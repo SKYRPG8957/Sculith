@@ -300,6 +300,14 @@ impl EnderDragonEntity {
         }
     }
 
+    pub(crate) fn is_dying(&self) -> bool {
+        *self
+            .phase
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            == EnderDragonPhase::Dying
+    }
+
     pub fn set_phase(&self, phase_type: EnderDragonPhase) {
         let mut phase_lock = self
             .phase
@@ -794,8 +802,10 @@ impl EnderDragonEntity {
                 .record(y, yaw);
         };
 
-        self.tick_growl();
-        self.tick_crystal_healing();
+        if !self.is_dying() {
+            self.tick_growl();
+            self.tick_crystal_healing();
+        }
 
         {
             let world = self.mob_entity.living_entity.entity.world.load();
@@ -825,7 +835,7 @@ impl EnderDragonEntity {
                 .ticks_sitting
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner) += 1;
-        } else {
+        } else if phase_type != EnderDragonPhase::Dying {
             self.handle_player_collisions();
             self.tick_block_breaking();
         }
@@ -873,6 +883,14 @@ impl Mob for EnderDragonEntity {
         self.ai_step();
     }
 
+    fn requires_custom_persistence(&self) -> bool {
+        true
+    }
+
+    fn on_die(&self, _source: Option<&dyn EntityBase>) {
+        self.set_phase(EnderDragonPhase::Dying);
+    }
+
     fn on_damage(&self, _damage_type: DamageType, _source: Option<&dyn EntityBase>) {
         let living = &self.mob_entity.living_entity;
         if living.health.load() <= 0.0 {
@@ -895,3 +913,6 @@ impl Vector3Ext for Vector3<f64> {
         dx * dx + dy * dy + dz * dz
     }
 }
+
+#[cfg(test)]
+mod death_tests;

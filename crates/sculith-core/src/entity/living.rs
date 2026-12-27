@@ -3170,6 +3170,9 @@ impl LivingEntity {
             .is_ok()
         {
             if let Some(mob) = dyn_self.get_mob() {
+                if let Some(raider) = mob.as_raider() {
+                    world.raider_died(raider, cause);
+                }
                 mob.on_die(cause.or(source));
             }
             self.movement_input.store(Vector3::default());
@@ -5263,12 +5266,24 @@ impl LivingEntity {
         }
     }
 
+    fn is_playing_instrument(item: &ItemStack) -> bool {
+        item.item.id == sculith_data::item::Item::GOAT_HORN.id
+            || (item
+                .get_data_component::<sculith_data::data_component_impl::InstrumentImpl>()
+                .is_some()
+                && item.get_data_component::<ConsumableImpl>().is_none())
+    }
     fn finish_active_item(
         &self,
         caller: &dyn EntityBase,
         item: &ItemStack,
         food_use: Option<(&Player, u8)>,
     ) {
+        // Playing an instrument completes the hand animation only. Never consume
+        // the horn, another item selected in the meantime or a second cooldown.
+        if food_use.is_none() && Self::is_playing_instrument(item) {
+            return;
+        }
         if let Some((player, slot)) = food_use {
             // Commit the bound stack before effects can run plugin code. A
             // concurrent inventory replacement must never pay for this use.
@@ -5476,7 +5491,16 @@ impl LivingEntity {
         // from continuing to be simulated (accumulating fall_distance/velocity).
         // We allow movement during death animation (20 ticks) so knockback is applied.
         let is_alive = !self.dead.load(Relaxed) && self.health.load() > 0.0;
-        let in_death_animation = self.health.load() <= 0.0 && self.death_time.load(Relaxed) < 20;
+        // The dragon's active death phase owns movement, XP and removal for
+        // 200 ticks. Other actors, including dragon-shaped placeholders, keep
+        // the normal living-entity death timer.
+        let dragon_death = self.entity.entity_type == &EntityType::ENDER_DRAGON
+            && caller
+                .cast_any()
+                .downcast_ref::<crate::entity::boss::ender_dragon::EnderDragonEntity>()
+                .is_some_and(crate::entity::boss::ender_dragon::EnderDragonEntity::is_dying);
+        let in_death_animation =
+            !dragon_death && self.health.load() <= 0.0 && self.death_time.load(Relaxed) < 20;
         if is_alive || in_death_animation {
             let _ = self.current_impulse_context_reset_grace_time.fetch_update(
                 Relaxed,
@@ -5604,7 +5628,7 @@ impl LivingEntity {
 
         self.refresh_dirty_attributes(caller);
 
-        if self.health.load() <= 0.0 {
+        if self.health.load() <= 0.0 && !dragon_death {
             let time = self
                 .death_time
                 .fetch_update(Relaxed, Relaxed, |time| Some(time.saturating_add(1)))
@@ -6110,56 +6134,6 @@ mod consumable_effect_tests {
         assert_eq!(random_teleport_coordinate(10.0, 16.0, 1.0), 18.0);
     }
 }
-/// Returns `true` if `damage_type` is in `#minecraft:bypasses_armor` (1.21.11).
-/// These sources bypass armor entirely (fall, drown, freeze, etc.).
-pub(crate) const fn bypasses_armor_durability(damage_type: &DamageType) -> bool {
-    // Bitmask lookup: O(1) with two instructions (shift + AND), no array scan.
-    // DamageType IDs can exceed 31; use u64 for sufficient range.
-    // TODO: Make data-driven once the data pack system can handle it without performance regressions.
-    // Compile-time assertions: ensure all bypassing types fit in u64 bitmask.
-    const _: () = assert!(
-        DamageType::FALL.id < 64
-            && DamageType::FLY_INTO_WALL.id < 64
-            && DamageType::ON_FIRE.id < 64
-            && DamageType::IN_WALL.id < 64
-            && DamageType::CRAMMING.id < 64
-            && DamageType::DROWN.id < 64
-            && DamageType::GENERIC.id < 64
-            && DamageType::WITHER.id < 64
-            && DamageType::DRAGON_BREATH.id < 64
-            && DamageType::STARVE.id < 64
-            && DamageType::ENDER_PEARL.id < 64
-            && DamageType::FREEZE.id < 64
-            && DamageType::STALAGMITE.id < 64
-            && DamageType::MAGIC.id < 64
-            && DamageType::INDIRECT_MAGIC.id < 64
-            && DamageType::OUT_OF_WORLD.id < 64
-            && DamageType::GENERIC_KILL.id < 64
-            && DamageType::SONIC_BOOM.id < 64
-            && DamageType::OUTSIDE_BORDER.id < 64,
-        "One or more bypass DamageType IDs exceed u64 bitmask width (>= 64)"
-    );
-    const BYPASS_MASK: u64 = (1u64 << DamageType::FALL.id)
-        | (1u64 << DamageType::FLY_INTO_WALL.id)
-        | (1u64 << DamageType::ON_FIRE.id)
-        | (1u64 << DamageType::IN_WALL.id)
-        | (1u64 << DamageType::CRAMMING.id)
-        | (1u64 << DamageType::DROWN.id)
-        | (1u64 << DamageType::GENERIC.id)
-        | (1u64 << DamageType::WITHER.id)
-        | (1u64 << DamageType::DRAGON_BREATH.id)
-        | (1u64 << DamageType::STARVE.id)
-        | (1u64 << DamageType::ENDER_PEARL.id)
-        | (1u64 << DamageType::FREEZE.id)
-        | (1u64 << DamageType::STALAGMITE.id)
-        | (1u64 << DamageType::MAGIC.id)
-        | (1u64 << DamageType::INDIRECT_MAGIC.id)
-        | (1u64 << DamageType::OUT_OF_WORLD.id)
-        | (1u64 << DamageType::GENERIC_KILL.id)
-        | (1u64 << DamageType::SONIC_BOOM.id)
-        | (1u64 << DamageType::OUTSIDE_BORDER.id);
-    (damage_type.id < 64) && ((BYPASS_MASK >> damage_type.id) & 1 == 1)
-}
 
 pub(crate) fn prevents_armor_change(stack: &ItemStack) -> bool {
     stack
@@ -6186,12 +6160,9 @@ pub(crate) fn prevents_equipment_drop(stack: &ItemStack) -> bool {
 mod tests {
     use super::*;
 
-    // ── bypasses_armor_durability ─────────────────────────────────────
-
-    /// Every member of `minecraft:bypasses_armor` (1.21.11) must return `true`.
+    /// Every member of `minecraft:bypasses_armor` must return `true`.
     #[test]
     fn bypasses_armor_durability_returns_true_for_tag_members() {
-        // Exact contents of the minecraft:bypasses_armor tag in 1.21.11.
         let bypassing: &[DamageType] = &[
             DamageType::ON_FIRE,
             DamageType::IN_WALL,
@@ -6215,7 +6186,7 @@ mod tests {
         ];
         for dt in bypassing {
             assert!(
-                bypasses_armor_durability(dt),
+                dt.has_tag(&tag::DamageType::MINECRAFT_BYPASSES_ARMOR),
                 "{} should bypass armor durability",
                 dt.message_id
             );
@@ -6241,7 +6212,7 @@ mod tests {
         ];
         for dt in physical {
             assert!(
-                !bypasses_armor_durability(dt),
+                !dt.has_tag(&tag::DamageType::MINECRAFT_BYPASSES_ARMOR),
                 "{} should NOT bypass armor durability",
                 dt.message_id
             );

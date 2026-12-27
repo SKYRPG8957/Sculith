@@ -672,19 +672,29 @@ pub fn generate_loot_from_handle(
 
 fn place_items_in_chest(
     inventory: &std::sync::Arc<dyn sculith_inventory::Inventory>,
-    mut items_to_place: Vec<ItemStack>,
+    items_to_place: Vec<ItemStack>,
     seed: i64,
 ) {
     if items_to_place.is_empty() {
         return;
     }
-
-    let inv_size = inventory.size();
-    let mut rng = Xoroshiro::from_seed(seed as u64);
-
-    let mut available_slots: Vec<usize> = (0..inv_size)
+    let available_slots = (0..inventory.size())
         .filter(|&slot| inventory.get_stack(slot).is_empty())
         .collect();
+    distribute_chest_loot(available_slots, items_to_place, seed, |slot, item| {
+        inventory.set_stack(slot, item);
+    });
+}
+
+/// Chest actors can keep their slot write guard through both selection and
+/// assignment without changing seeded placement for other inventories.
+pub(crate) fn distribute_chest_loot(
+    mut available_slots: Vec<usize>,
+    mut items_to_place: Vec<ItemStack>,
+    seed: i64,
+    mut place: impl FnMut(usize, ItemStack),
+) {
+    let mut rng = Xoroshiro::from_seed(seed as u64);
 
     for i in (1..available_slots.len()).rev() {
         let j = rng.next_bounded_i32((i + 1) as i32) as usize;
@@ -698,7 +708,7 @@ fn place_items_in_chest(
             tracing::warn!("Tried to over-fill a container");
             return;
         };
-        inventory.set_stack(slot, item);
+        place(slot, item);
     }
 }
 

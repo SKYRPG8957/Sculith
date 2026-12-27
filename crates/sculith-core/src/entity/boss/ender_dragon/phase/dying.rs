@@ -45,50 +45,51 @@ impl super::Phase for DyingPhase {
         let world = entity.world.load();
         let pos = entity.pos.load();
 
-        // 1. Resolve target location (center of the exit podium) if unset
+        // Approach once. During the upward death animation, the increasing
+        // distance to the podium must not restart the approach or revive the mob.
+        if death_time == 1 {
+            let origin = *dragon
+                .fight_origin
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            let top = world.get_top_block(Vector2::new(origin.0.x, origin.0.z));
+            let goal = Vector3::new(
+                f64::from(origin.0.x) + 0.5,
+                if top > world.min_y {
+                    f64::from(top)
+                } else {
+                    65.0
+                },
+                f64::from(origin.0.z) + 0.5,
+            );
+            *dragon
+                .target_location
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(goal);
+        }
         let target = {
-            let mut target_loc_lock = dragon
+            let mut target = dragon
                 .target_location
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
-
-            if target_loc_lock.is_none() {
-                let fight_origin = *dragon
-                    .fight_origin
-                    .lock()
-                    .unwrap_or_else(std::sync::PoisonError::into_inner);
-                let top_y = world.get_top_block(Vector2::new(fight_origin.0.x, fight_origin.0.z));
-                let egg_y = if top_y > world.min_y {
-                    top_y as f64
-                } else {
-                    65.0
-                };
-                *target_loc_lock = Some(Vector3::new(
-                    fight_origin.0.x as f64 + 0.5,
-                    egg_y,
-                    fight_origin.0.z as f64 + 0.5,
-                ));
+            if target.is_some_and(|goal| {
+                death_time > 150 || !(100.0..=22500.0).contains(&pos.distance_squared(goal))
+            }) {
+                *target = None;
             }
-            *target_loc_lock
+            *target
         };
-
-        // 2. Steer towards target podium and update health matching vanilla doServerTick
-        if let Some(target_pos) = target {
-            let dist_sq = pos.distance_squared(target_pos);
-            if (100.0..=22500.0).contains(&dist_sq) {
-                dragon.steer_toward(pos, target_pos, 3.0, 0.1);
-                dragon.mob_entity.living_entity.record_health(1.0);
-            } else {
-                dragon.mob_entity.living_entity.record_health(0.0);
-            }
+        if let Some(goal) = target {
+            dragon.steer_toward(pos, goal, 3.0, 0.1);
+        } else {
+            entity.velocity.store(Vector3::new(0.0, 0.1, 0.0));
         }
+        entity.move_entity(dragon, entity.velocity.load());
 
-        // 3. Play death sound at tick 1
         if death_time == 1 {
             world.play_sound(Sound::EntityEnderDragonDeath, SoundCategory::Hostile, &pos);
         }
 
-        // 4. Explosion particles matching doClientTick (every 10 ticks and during final ticks)
         if death_time % 10 == 0 || (180..=200).contains(&death_time) {
             let xo = (rand::random::<f32>() - 0.5) * 8.0;
             let yo = (rand::random::<f32>() - 0.5) * 4.0;
@@ -106,33 +107,30 @@ impl super::Phase for DyingPhase {
             );
         }
 
-        // 5. Spawn experience orbs
-        let xp_count = if let Some(ref fight_mutex) = world.dragon_fight
-            && !fight_mutex
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
-                .has_previously_killed_dragon()
-        {
-            12000
-        } else {
-            500
-        };
-
-        if death_time > 150 && death_time % 5 == 0 {
-            ExperienceOrbEntity::spawn(&world, pos, (xp_count as f32 * 0.08) as u32);
+        // Ten installments of 8%, then a final 20% on tick 200.
+        if death_time > 150 && death_time % 5 == 0 && world.level_info.load().game_rules.mob_drops {
+            let first = world.dragon_fight.as_ref().is_some_and(|mutex| {
+                let fight = mutex
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
+                fight.dragon_uuid() == Some(entity.entity_uuid)
+                    && !fight.has_previously_killed_dragon()
+            });
+            let reward = if first { 12_000 } else { 500 };
+            ExperienceOrbEntity::spawn(&world, pos, reward * 8 / 100);
+            if death_time == DEATH_TIMER_MAX {
+                ExperienceOrbEntity::spawn(&world, pos, reward / 5);
+            }
         }
 
-        entity.velocity.store(Vector3::new(0.0, 0.1, 0.0));
-
-        // 6. Complete death sequence at DEATH_TIMER_MAX
         if death_time >= DEATH_TIMER_MAX {
-            ExperienceOrbEntity::spawn(&world, pos, (xp_count as f32 * 0.2) as u32);
-
-            if let Some(ref fight_mutex) = world.dragon_fight {
-                fight_mutex
+            if let Some(mutex) = &world.dragon_fight {
+                let mut fight = mutex
                     .lock()
-                    .unwrap_or_else(std::sync::PoisonError::into_inner)
-                    .set_dragon_killed(&world, entity.entity_uuid);
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
+                if fight.dragon_uuid() == Some(entity.entity_uuid) {
+                    fight.set_dragon_killed(&world, entity.entity_uuid);
+                }
             }
             for part in &dragon.parts {
                 part.entity.remove();

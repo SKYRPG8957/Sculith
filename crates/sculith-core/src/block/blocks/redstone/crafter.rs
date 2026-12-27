@@ -12,6 +12,7 @@ use crate::block::{
 };
 use crate::entity::Entity;
 use crate::entity::item::ItemEntity;
+use crate::entity::player::advancement::trigger::AdvancementTrigger;
 use crate::world::World;
 use sculith_data::block_properties::{CrafterLikeProperties, HorizontalFacing, Orientation};
 use sculith_data::entity::EntityType;
@@ -35,6 +36,8 @@ use sculith_util::math::vector3::Vector3;
 use sculith_util::text::TextComponent;
 use sculith_world::tick::TickPriority;
 use sculith_world::world::BlockFlags;
+
+mod delivery;
 
 struct CrafterScreenFactory {
     crafter: Arc<CrafterBlockEntity>,
@@ -129,172 +132,122 @@ impl CrafterBlock {
             return;
         };
 
+        let (current, state) = world.get_block_and_state_id(pos);
+        if current != &Block::CRAFTER {
+            return;
+        }
+        let orientation = CrafterLikeProperties::from_state_id(state).orientation;
         let server = world.server.upgrade();
+        let grid = crafter.recipe_grid();
         let recipe = match_crafting_recipe(
-            crafter,
+            &grid,
             server
                 .as_deref()
                 .map(|s| &*s.recipe_manager as &dyn RecipeProvider),
         );
-        if let Some(recipe_result) = recipe
-            && Item::from_registry_key(
-                recipe_result
-                    .item_id
-                    .strip_prefix("minecraft:")
-                    .unwrap_or(&recipe_result.item_id),
-            )
-            .is_some()
-            && recipe_result.count > 0
-        {
-            let state = world.get_block_state(pos);
-            let mut props = CrafterLikeProperties::from_state_id(state.id);
+        let Some(recipe) = recipe.filter(|result| {
+            result.count > 0
+                && Item::from_registry_key(
+                    result
+                        .item_id
+                        .strip_prefix("minecraft:")
+                        .unwrap_or(&result.item_id),
+                )
+                .is_some()
+        }) else {
+            world.sync_world_event(WorldEvent::SoundCrafterFail, *pos, 0);
+            return;
+        };
 
+        let mut result = recipe.to_item_stack();
+        let recipe_id = format!("minecraft:{}", result.item.registry_key);
+        if let Some(server) = &server {
+            crate::world::map::resolve_map_post_processing(&mut result, server);
+            let mut event =
+                crate::plugin::api::events::block::crafter_craft::CrafterCraftEvent::new(
+                    *pos,
+                    world.clone(),
+                    result,
+                );
+            server.plugin_manager.fire_blocking(server, &mut event);
+            if event.cancelled {
+                return;
+            }
+            result = event.result;
+        }
+
+        if result.is_empty() {
+            return;
+        }
+        let inputs = grid
+            .items
+            .into_inner()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut outputs = vec![result];
+        for (slot, ingredient) in inputs.iter().enumerate() {
+            if !ingredient.is_empty()
+                && let Some(remainder) = recipe.remaining_item_for_slot(slot, ingredient)
+                && !remainder.is_empty()
+            {
+                outputs.push(remainder);
+            }
+        }
+        if server
+            .as_ref()
+            .is_some_and(|server| outputs.iter().any(|stack| !server.content.item(stack.item)))
+            || !delivery::deliver(world, crafter, &inputs, orientation, outputs)
+        {
+            return;
+        }
+
+        // Callbacks may have lowered power or replaced the block. Only change
+        // the animation property on the original, still-live crafter.
+        let (current, state) = world.get_block_and_state_id(pos);
+        if current == &Block::CRAFTER && crafter.is_live(world) {
+            let mut props = CrafterLikeProperties::from_state_id(state);
             crafter.set_crafting_ticks_remaining(Self::MAX_CRAFTING_TICKS);
             props.crafting = true;
             world.set_block_state(pos, props.to_state_id(block), BlockFlags::NOTIFY_LISTENERS);
-
-            let mut result_stack = recipe_result.to_item_stack();
-            if let Some(server) = server.as_deref() {
-                crate::world::map::resolve_map_post_processing(&mut result_stack, server);
+        }
+        let center_pos = pos.to_centered_f64();
+        let players = world.players.load();
+        for player in players.iter() {
+            let p = player.position();
+            if (p.x - center_pos.x).abs() <= 8.5
+                && (p.y - center_pos.y).abs() <= 8.5
+                && (p.z - center_pos.z).abs() <= 8.5
+            {
+                player.trigger_advancement(AdvancementTrigger::CrafterRecipeCrafted {
+                    recipe_id: recipe_id.clone(),
+                });
             }
-            if let Some(server) = server {
-                let mut event =
-                    crate::plugin::api::events::block::crafter_craft::CrafterCraftEvent::new(
-                        *pos,
-                        world.clone(),
-                        result_stack.clone(),
-                    );
-                server.plugin_manager.fire_blocking(&server, &mut event);
-                if event.cancelled {
-                    return;
-                }
-                result_stack = event.result;
-            }
-            Self::dispense_item(world, pos, crafter, &mut result_stack, props.orientation);
-
-            let recipe_id = format!("minecraft:{}", result_stack.item.registry_key);
-            let center_pos = pos.to_centered_f64();
-            let players = world.players.load();
-            for player in players.iter() {
-                let p = player.position();
-                if (p.x - center_pos.x).abs() <= 8.5
-                    && (p.y - center_pos.y).abs() <= 8.5
-                    && (p.z - center_pos.z).abs() <= 8.5
-                {
-                    player.trigger_advancement(
-                        crate::entity::player::advancement::trigger::AdvancementTrigger::CrafterRecipeCrafted {
-                            recipe_id: recipe_id.clone(),
-                        },
-                    );
-                }
-            }
-
-            for i in 0..CrafterBlockEntity::INVENTORY_SIZE {
-                let stack = crafter.get_stack(i);
-                if !stack.is_empty()
-                    && let Some(mut remainder_stack) =
-                        recipe_result.remaining_item_for_slot(i, &stack)
-                {
-                    Self::dispense_item(
-                        world,
-                        pos,
-                        crafter,
-                        &mut remainder_stack,
-                        props.orientation,
-                    );
-                }
-            }
-
-            for i in 0..CrafterBlockEntity::INVENTORY_SIZE {
-                let mut stack = crafter.get_stack(i);
-                if !stack.is_empty() {
-                    stack.decrement(1);
-                    crafter.set_stack(i, stack);
-                }
-            }
-            crafter.mark_dirty();
-        } else {
-            world.sync_world_event(WorldEvent::SoundCrafterFail, *pos, 0);
         }
     }
 
-    fn dispense_item(
+    fn make_drop(
         world: &Arc<World>,
         pos: &BlockPos,
-        crafter: &CrafterBlockEntity,
-        stack: &mut ItemStack,
-        orientation: Orientation,
-    ) {
-        let direction = orientation_to_front(orientation);
-        let opposite_dir = direction.opposite();
-        let target_pos = pos.offset(direction.to_offset());
+        drop_stack: ItemStack,
+        direction: BlockDirection,
+    ) -> Arc<ItemEntity> {
+        let facing_normal = to_normal_direction(direction);
+        let mut spawn_pos = pos.to_centered_f64().add(&(facing_normal * 0.7));
+        spawn_pos.y -= match direction {
+            BlockDirection::Up | BlockDirection::Down => 0.125,
+            _ => 0.15625,
+        };
 
-        if let Some(target_inv) = HopperBlockEntity::get_container_at(world, &target_pos) {
-            let max_stack = target_inv
-                .get_max_count_per_stack()
-                .min(stack.get_max_stack_size());
-            let is_crafter = target_inv.as_any().is::<CrafterBlockEntity>();
-            if is_crafter || stack.item_count > max_stack {
-                while !stack.is_empty() {
-                    let one_item = stack.split(1);
-                    if !HopperBlockEntity::add_item(
-                        Some(crafter),
-                        target_inv.as_ref(),
-                        one_item.clone(),
-                        Some(opposite_dir),
-                    )
-                    .is_empty()
-                    {
-                        stack.item_count += one_item.item_count;
-                        break;
-                    }
-                }
-            } else {
-                while !stack.is_empty() {
-                    let old_count = stack.item_count;
-                    let moved = std::mem::replace(stack, ItemStack::EMPTY.clone());
-                    *stack = HopperBlockEntity::add_item(
-                        Some(crafter),
-                        target_inv.as_ref(),
-                        moved,
-                        Some(opposite_dir),
-                    );
-                    if stack.item_count == old_count {
-                        break;
-                    }
-                }
-            }
-        }
+        let entity = Entity::new(world.clone(), spawn_pos, &EntityType::ITEM);
+        let rd = rng().random::<f64>().mul_add(0.1, 0.2);
+        let velocity = Vector3::new(
+            triangle(&mut rng(), facing_normal.x * rd, 0.017_227_5 * 6.),
+            triangle(&mut rng(), 0.2, 0.017_227_5 * 6.),
+            triangle(&mut rng(), facing_normal.z * rd, 0.017_227_5 * 6.),
+        );
 
-        if !stack.is_empty() {
-            let drop_stack = stack.split(stack.item_count);
-            let facing_normal = to_normal_direction(direction);
-            let mut spawn_pos = pos.to_centered_f64().add(&(facing_normal * 0.7));
-            spawn_pos.y -= match direction {
-                BlockDirection::Up | BlockDirection::Down => 0.125,
-                _ => 0.15625,
-            };
-
-            let entity = Entity::new(world.clone(), spawn_pos, &EntityType::ITEM);
-            let rd = rng().random::<f64>().mul_add(0.1, 0.2);
-            let velocity = Vector3::new(
-                triangle(&mut rng(), facing_normal.x * rd, 0.017_227_5 * 6.),
-                triangle(&mut rng(), 0.2, 0.017_227_5 * 6.),
-                triangle(&mut rng(), facing_normal.z * rd, 0.017_227_5 * 6.),
-            );
-
-            let item_entity = Arc::new(ItemEntity::new_with_velocity(
-                entity, drop_stack, velocity, 40,
-            ));
-            world.spawn_entity(item_entity);
-
-            world.sync_world_event(WorldEvent::SoundCrafterCraft, *pos, 0);
-            world.sync_world_event(
-                WorldEvent::ParticlesShootWhiteSmoke,
-                *pos,
-                to_data3d(direction),
-            );
-        }
+        Arc::new(ItemEntity::new_with_velocity(
+            entity, drop_stack, velocity, 40,
+        ))
     }
 }
 
@@ -426,3 +379,6 @@ impl BlockBehaviour for CrafterBlock {
         }
     }
 }
+
+#[cfg(test)]
+mod tests;

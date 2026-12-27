@@ -15,7 +15,7 @@ use crate::{
 
 mod components;
 
-pub use components::potion_contents_from_bedrock;
+pub use components::{goat_horn_from_aux, potion_contents_from_bedrock};
 
 // Empty NBT, followed by two empty block filter lists.
 const EMPTY_USER_DATA_LEN: usize = size_of::<i16>() + 2 * size_of::<i32>();
@@ -200,7 +200,7 @@ impl NetworkItemDescriptor {
                     id: VarInt::from(mapping.bedrock_item.id),
                     stack_size: stack.item_count as u16,
                     aux_value: VarUInt(
-                        components::potion_aux(stack, mapping.bedrock_item.id, legacy)
+                        components::item_aux(stack, mapping.bedrock_item.id, legacy)
                             .unwrap_or(mapping.bedrock_data),
                     ),
                     block_runtime_id: VarInt(if legacy && mapping.bedrock_block_state != 0 {
@@ -849,6 +849,88 @@ mod tests {
                 assert_eq!(stack.get_item().id, item.id);
             }
         }
+        Ok(())
+    }
+
+    #[test]
+    fn shared_horns_keep_their_java_instrument_and_match_bedrock_inventory_bytes()
+    -> Result<(), Box<dyn std::error::Error>> {
+        use crate::codec::item_stack_seralizer::ItemStackSerializer;
+        use sculith_data::data_component_impl::InstrumentImpl;
+        use sculith_util::version::JavaMinecraftVersion::{V_26_3, V_26_4};
+        use std::borrow::Cow;
+
+        // InventoryContent window 0 on BDS 1.26.63.1. The eight single horns
+        // have runtime ID 642, aux 0..7 and stack network IDs 2, 4, ... 16.
+        for (aux, name) in [
+            "ponder", "sing", "seek", "feel", "admire", "call", "yearn", "dream",
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let mut stack = ItemStack::new(1, &Item::GOAT_HORN);
+            let instrument = InstrumentImpl {
+                instrument: Cow::Owned(format!("minecraft:{name}_goat_horn")),
+            };
+            stack.set_data_component(instrument.clone());
+            let uid = NonZero::new(2 * (aux as i32 + 1)).ok_or("invalid uid")?;
+            stack.uid = uid;
+            let expected = [
+                0x82,
+                0x02,
+                1,
+                0,
+                aux as u8,
+                1,
+                (uid.get() * 2) as u8,
+                0,
+                10,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+            ];
+            for (legacy, version) in [(true, V_26_3), (false, V_26_4)] {
+                let mut wire = Vec::new();
+                NetworkItemStackDescriptor::for_protocol(&stack, legacy).write(&mut wire)?;
+                assert_eq!(wire, expected);
+                wire.clear();
+                ItemStackWrapper::for_protocol(&stack, legacy).write(&mut wire)?;
+                assert_eq!(wire, expected);
+                let mut input = wire.as_slice();
+                let drop = ItemStackWrapper::read(&mut input)?;
+                assert!(input.is_empty());
+                assert_eq!(drop.net_id, Some(uid));
+                assert_eq!(drop.aux_value, VarUInt(aux as u32));
+                wire.clear();
+                ItemStackSerializer(Cow::Borrowed(&stack))
+                    .write_with_version(&mut wire, &version)?;
+                let mut cursor = std::io::Cursor::new(wire.as_slice());
+                let decoded = ItemStackSerializer::read_with_version(&mut cursor, &version)?;
+                assert_eq!(cursor.position() as usize, wire.len());
+                assert_eq!(decoded.0.item, &Item::GOAT_HORN);
+                assert_eq!(
+                    decoded.0.get_data_component::<InstrumentImpl>(),
+                    Some(&instrument)
+                );
+                assert_eq!(stack.uid, uid);
+                assert_eq!(
+                    stack.get_data_component::<InstrumentImpl>(),
+                    Some(&instrument)
+                );
+            }
+        }
+        let mut ordinary = ItemStack::new(1, &Item::STICK);
+        ordinary.set_data_component(InstrumentImpl {
+            instrument: Cow::Borrowed("minecraft:dream_goat_horn"),
+        });
+        assert_eq!(NetworkItemDescriptor::from(&ordinary).aux_value, VarUInt(0));
         Ok(())
     }
 

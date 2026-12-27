@@ -57,6 +57,11 @@ impl std::fmt::Display for GetBlockError {
 }
 
 pub trait WorldPortalExt: Send + Sync {
+    /// Seed of the level that owns this feature pass. Synthetic registries default to zero.
+    fn generation_seed(&self) -> u64 {
+        0
+    }
+
     fn can_place_at(
         &self,
         block: &Block,

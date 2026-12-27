@@ -28,9 +28,7 @@ use sculith_util::math::position::BlockPos;
 use sculith_util::math::vector3::Vector3;
 use sculith_util::text::TextComponent;
 
-use super::villager::{
-    apply_potion, apply_random_dye, apply_stew_effect, trigger_trade_advancement,
-};
+use super::villager::{apply_potion, apply_random_dye, apply_stew_effect, merchant_trade_callback};
 use crate::entity::ageable::{AgeableData, AgeableMob};
 use crate::entity::ai::behavior::fleeing::{self, Flee};
 use crate::entity::ai::goal::escape_danger::EscapeDangerGoal;
@@ -501,7 +499,7 @@ impl WanderingTraderEntity {
                 < range * range
     }
 
-    fn complete_trade(&self, offer_index: usize, world: &Arc<World>, player_uuid: Uuid) {
+    fn complete_trade(&self, offer_index: usize, world: &Arc<World>) {
         let (reward_exp, reward_amount) = {
             let mut offers = self
                 .offers
@@ -522,10 +520,6 @@ impl WanderingTraderEntity {
         if reward_exp {
             let position = self.get_entity().pos.load().add_raw(0.0, 0.5, 0.0);
             ExperienceOrbEntity::spawn(world, position, reward_amount);
-        }
-
-        if let Some(player) = world.get_player_by_uuid(player_uuid) {
-            trigger_trade_advancement(&player);
         }
     }
 }
@@ -604,12 +598,9 @@ impl ScreenHandlerFactory for WanderingTraderEntity {
             }
         }));
 
-        let trade_weak = self_weak;
-        handler.on_trade = Some(Box::new(move |offer_index| {
-            let trade_weak = trade_weak.clone();
-            let world = world.clone();
-            if let Some(trader) = trade_weak.upgrade() {
-                trader.complete_trade(offer_index, &world, player_uuid);
+        handler.on_trade = Some(merchant_trade_callback(server_player, move |offer_index| {
+            if let Some(trader) = self_weak.upgrade() {
+                trader.complete_trade(offer_index, &world);
             }
         }));
 

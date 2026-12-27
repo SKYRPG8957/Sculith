@@ -1,5 +1,9 @@
 use crate::entity::effect::MobEffect;
 use crate::entity::living::LivingEntity;
+use crate::plugin::api::events::raid::RaidTriggerEvent;
+use crate::world::raid::Raids;
+use sculith_data::statistic::CustomStatistic;
+use std::sync::{Arc, PoisonError};
 
 pub struct RaidOmenMobEffect;
 
@@ -8,29 +12,56 @@ impl MobEffect for RaidOmenMobEffect {
         duration == 1
     }
 
-    fn apply_effect_tick(&self, living: &LivingEntity, _amplifier: u8) {
-        let world = living.entity.world.load();
-        if !world.dimension.can_start_raid {
+    fn apply_effect_tick(&self, living: &LivingEntity, amplifier: u8) {
+        let world = living.entity.world.load_full();
+        let Some(player) = world
+            .get_player_by_uuid(living.entity.entity_uuid)
+            .filter(|p| std::ptr::eq(&raw const p.living_entity, living))
+        else {
             return;
-        }
-        if let Some(entity) = world.get_entity_by_id(living.entity.entity_id)
-            && let Some(player) = entity.get_player()
-            && !player.is_spectator()
-        {
-            let raid_pos = player
-                .get_raid_omen_position()
-                .unwrap_or_else(|| living.entity.block_pos.load());
-            let mut raids = world
+        };
+        // Claim the original village before callbacks. A command-only effect or a
+        // transfer to another world has no village to start a raid in.
+        let Some(pos) = player.raid_omen_position.swap(None) else {
+            return;
+        };
+        if player.is_spectator()
+            || !living.is_alive()
+            || !Raids::enabled(&world)
+            || !world
                 .raids
                 .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
-            raids.create_or_extend_raid(raid_pos, &world);
-            player.increment_stat(
-                sculith_data::statistic::StatisticCategory::Custom,
-                sculith_data::statistic::CustomStatistic::RaidTrigger as i32,
-                1,
-            );
-            player.clear_raid_omen_position();
+                .unwrap_or_else(PoisonError::into_inner)
+                .accepts_omen(&pos)
+        {
+            return;
+        }
+        let mut trigger = RaidTriggerEvent::new(pos);
+        if let Some(server) = world.server.upgrade() {
+            server.plugin_manager.fire_blocking(&server, &mut trigger);
+        }
+        if trigger.cancelled
+            || player.is_spectator()
+            || !living.is_alive()
+            || !Arc::ptr_eq(&world, &player.world())
+            || !world
+                .get_player_by_uuid(player.gameprofile.id)
+                .is_some_and(|p| Arc::ptr_eq(&p, &player))
+        {
+            return;
+        }
+        let before_first_wave = {
+            let mut raids = world.raids.lock().unwrap_or_else(PoisonError::into_inner);
+            raids
+                .create_or_extend_with_omen(trigger.pos, &world, amplifier)
+                .and_then(|id| raids.get(id))
+                .is_some_and(|r| r.groups_spawned == 0)
+        };
+        if before_first_wave {
+            player.increment_custom_stat(CustomStatistic::RaidTrigger, 1);
         }
     }
 }
+
+#[cfg(test)]
+mod tests;

@@ -62,7 +62,9 @@ impl ItemBehaviour for EndCrystalItem {
         let entity = Entity::new(world.clone(), spawn_pos, &EntityType::END_CRYSTAL);
         let end_crystal = Arc::new(EndCrystalEntity::new(entity));
         end_crystal.set_show_bottom(false);
-        world.spawn_entity(end_crystal);
+        if !world.spawn_entity(end_crystal) {
+            return BlockActionResult::Fail;
+        }
         world.emit_game_event(GameEvent::EntityPlace.name(), location.to_f64());
         item.decrement_unless_creative(player.gamemode.load(), 1);
 

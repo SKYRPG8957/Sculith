@@ -45,6 +45,8 @@ pub mod breeding;
 pub mod data;
 pub mod golem;
 pub mod gossip;
+#[cfg(test)]
+mod market;
 pub mod reputation;
 pub mod sleep;
 pub use data::{
@@ -54,10 +56,24 @@ pub use data::{
 pub use gossip::GossipContainer;
 pub use reputation::ReputationEventType;
 
-pub(crate) fn trigger_trade_advancement(player: &Player) {
-    player.trigger_advancement(
-        crate::entity::player::advancement::trigger::AdvancementTrigger::TradedWithVillager,
-    );
+// MerchantScreenHandler invokes this only after consuming the validated payment.
+// Bind the original session, not a later connection that reuses its UUID.
+pub(super) fn merchant_trade_callback(
+    player: Option<&Player>,
+    commit: impl Fn(usize) + Send + Sync + 'static,
+) -> Box<dyn Fn(usize) + Send + Sync> {
+    let buyer = player.and_then(|p| {
+        p.world()
+            .get_player_by_uuid(p.gameprofile.id)
+            .filter(|current| std::ptr::eq(current.as_ref(), p))
+            .map(|current| Arc::downgrade(&current))
+    });
+    Box::new(move |index| {
+        if let Some(player) = buyer.as_ref().and_then(Weak::upgrade) {
+            player.record_merchant_trade();
+        }
+        commit(index);
+    })
 }
 
 fn enchanted_book_offer_items(
@@ -818,10 +834,28 @@ impl VillagerEntity {
 
         let mut pop_xp = 3 + self.get_random().random_range(0..4);
         let current_xp = self.xp.fetch_add(xp_gain, Ordering::Relaxed) + xp_gain;
-        let villager_data = *self
-            .villager_data
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        // Java 26.3 rewards each purchase, even several in one quick move.
+        // Do not leave the new level or its offers pending until a later AI tick.
+        let (villager_data, promoted) = {
+            let mut data = self
+                .villager_data
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            let advance =
+                can_level_up(data.level.0) && current_xp >= get_max_xp_per_level(data.level.0);
+            if advance {
+                data.level.0 += 1;
+            }
+            (*data, advance)
+        };
+        if promoted {
+            self.add_trades(villager_data.profession_enum(), villager_data.level.0);
+            // The caller still holds the active merchant screen. Let its regular
+            // reputation refresh publish both offer lists after the click returns.
+            self.increase_profession_level_on_update
+                .store(true, Ordering::Release);
+            pop_xp += 5;
+        }
         let bedrock_metadata = Self::bedrock_metadata(villager_data, current_xp);
         self.get_entity()
             .set_synced_data(tracked_data::villager::VILLAGER_DATA, villager_data);
@@ -832,14 +866,6 @@ impl VillagerEntity {
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(player_uuid);
 
-        if can_level_up(villager_data.level.0)
-            && current_xp >= get_max_xp_per_level(villager_data.level.0)
-        {
-            self.increase_profession_level_on_update
-                .store(true, Ordering::Relaxed);
-            pop_xp += 5;
-        }
-
         if reward_exp {
             ExperienceOrbEntity::spawn(
                 world,
@@ -848,7 +874,11 @@ impl VillagerEntity {
             );
         }
 
-        if let Some(player) = world.get_player_by_uuid(player_uuid) {
+        if !self
+            .increase_profession_level_on_update
+            .load(Ordering::Acquire)
+            && let Some(player) = world.get_player_by_uuid(player_uuid)
+        {
             self.resend_offers_to_player(&player);
         }
     }
@@ -925,23 +955,6 @@ impl VillagerEntity {
         self.send_trade_offers(&player, sync_id, &offers, villager_data);
     }
 
-    fn notify_trading_player_offers_updated(&self) {
-        if self
-            .trading_player
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .is_some()
-            && let Some(villager) = self
-                .self_weak
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
-                .as_ref()
-                .and_then(Weak::upgrade)
-        {
-            villager.resend_offers_to_trading_player();
-        }
-    }
-
     pub fn should_restock(&self, game_time: i64, day: i64) -> bool {
         let half_day_passed_time = self.last_restock_time.load(Ordering::Relaxed) + 12_000;
         let mut is_new_day = game_time > half_day_passed_time;
@@ -965,7 +978,7 @@ impl VillagerEntity {
                 offer.reset_uses();
             }
         }
-        self.notify_trading_player_offers_updated();
+        self.resend_offers_to_trading_player();
         self.last_restock_time.store(game_time, Ordering::Relaxed);
         self.restocks_today.fetch_add(1, Ordering::Relaxed);
     }
@@ -1029,7 +1042,7 @@ impl VillagerEntity {
         for _ in 0..missed_updates {
             self.update_demand();
         }
-        self.notify_trading_player_offers_updated();
+        self.resend_offers_to_trading_player();
     }
 
     fn update_demand(&self) {
@@ -1055,28 +1068,6 @@ impl VillagerEntity {
         restocks_today == 0
             || (restocks_today < 2
                 && game_time > self.last_restock_time.load(Ordering::Relaxed) + 2_400)
-    }
-
-    fn increase_merchant_career(&self) {
-        let data = *self
-            .villager_data
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        self.set_villager_data(VillagerData::new(
-            data.type_enum(),
-            data.profession_enum(),
-            data.level.0 + 1,
-        ));
-        self.update_trades();
-    }
-
-    fn update_trades(&self) {
-        let data = *self
-            .villager_data
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        self.add_trades(data.profession_enum(), data.level.0);
-        self.refresh_trading_player_prices(None);
     }
 
     pub fn set_unhappy(&self) {
@@ -1316,7 +1307,7 @@ impl ScreenHandlerFactory for VillagerEntity {
             }
         }));
 
-        handler.on_trade = Some(Box::new(move |offer_index| {
+        handler.on_trade = Some(merchant_trade_callback(server_player, move |offer_index| {
             if let Some(villager) = self_weak.upgrade() {
                 villager.complete_trade(offer_index, &world, player_uuid);
             }
@@ -1364,16 +1355,12 @@ impl VillagerEntity {
         if self.is_sleeping() && !self.check_bed_exists() {
             self.wake_up();
         }
-    }
 
-    fn villager_ai_step(&self) {
-        let world = self.get_entity().world.load();
-
+        // Screen refresh and player callbacks run outside the transaction's screen lock.
         if self
             .increase_profession_level_on_update
-            .swap(false, Ordering::Relaxed)
+            .swap(false, Ordering::AcqRel)
         {
-            self.increase_merchant_career();
             self.mob_entity.living_entity.add_effect(Effect {
                 effect_type: &StatusEffect::REGENERATION,
                 duration: 200,
@@ -1398,7 +1385,10 @@ impl VillagerEntity {
                 ActorEventID::VillagerHappy,
             );
         }
+    }
 
+    fn villager_ai_step(&self) {
+        let world = self.get_entity().world.load();
         if !self.mob_entity.is_no_ai() && self.get_random().random_range(0..100) == 0 {
             let pos = self.get_entity().block_pos.load();
             let raid_in_progress = world

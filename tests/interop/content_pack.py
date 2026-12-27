@@ -89,6 +89,19 @@ def verify(server, folder):
     ice = check(server, folder, "winter")
     assert ice[2] == {"winter", "brewing", "mob_frostbite"}
     assert check(server, folder, "winter,guardians")[0] == ice[0] + 2
+    machine = check(server, folder, "redstone")
+    assert machine[0] == base[0] and machine[1] > base[1] and machine[2] == {"redstone"}
+    assert check(server, folder, "redstone,mob_bee")[0] == base[0] + 1
+    end = check(server, folder, "end_portal,end_cities")
+    assert {"mob_ender_dragon", "ender_pearls", "mob_shulker"} <= end[2]
+    raids = check(server, folder, "raids")
+    assert {"raids", "villagers", "mob_pillager", "mob_vindicator", "mob_evoker",
+            "mob_witch", "mob_ravager", "archery"} <= raids[2]
+    assert "villager_trading" not in raids[2]
+    assert check(server, folder, "raids,villager_trading")[2] == raids[2] | trade[2]
+    trials = check(server, folder, "trial_chambers")
+    assert {"mob_breeze", "mob_husk", "mob_silverfish", "mob_stray", "tridents"} <= trials[2]
+    assert "end_portal" not in trials[2] and "trial_chambers" not in end[2]
     reject(server, folder, "mob_breez")
     reject(server, folder, "farming,farming")
     full = check(server, folder, "all")

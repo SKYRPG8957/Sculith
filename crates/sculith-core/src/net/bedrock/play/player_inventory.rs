@@ -33,7 +33,8 @@ use sculith_protocol::{
     bedrock::{
         client::{inventory_slot::CInventorySlot, item_stack_response::CItemStackResponse},
         network_item::{
-            ContainerName, FullContainerName, NetworkItemDescriptor, potion_contents_from_bedrock,
+            ContainerName, FullContainerName, NetworkItemDescriptor, goat_horn_from_aux,
+            potion_contents_from_bedrock,
         },
         server::{
             cursor_item_drag::{CURSOR_ITEM_DRAG_START, CURSOR_ITEM_DRAG_STOP, SCursorItemDrag},
@@ -676,6 +677,11 @@ pub fn creative_item(
     } else {
         JavaToBedrockItemMapping::from_bedrock(entry.item_id, entry.item_aux_value)?.java_item
     };
+    // The generated vanilla mapping falls back to the base horn for unknown aux.
+    // Advertise only variants that the server can actually grant.
+    if item == &Item::GOAT_HORN && goat_horn_from_aux(entry.item_aux_value).is_none() {
+        return None;
+    }
     (!legacy || item.java_26_3_id() == item.id).then_some(item)
 }
 
@@ -686,6 +692,9 @@ fn creative_stack(network_id: u32, legacy: bool) -> Option<ItemStack> {
     let contents = potion_contents_from_bedrock(entry.item_id, entry.item_aux_value);
     let limit = ItemStack::static_new_java(1, item).get_max_stack_size();
     let mut stack = ItemStack::new(limit, item);
+    if item == &Item::GOAT_HORN {
+        stack.set_data_component(goat_horn_from_aux(entry.item_aux_value)?);
+    }
     if let Some(contents) = contents {
         stack.set_data_component(contents);
     }
@@ -1887,6 +1896,67 @@ mod tests {
                 );
             }
         }
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn creative_goat_horns_use_catalog_variants_and_reject_mismatched_aux()
+    -> Result<(), Box<dyn std::error::Error>> {
+        use crate::net::{PacketRateLimiter, bedrock::nethernet::NetherNetSession};
+        use sculith_data::{
+            bedrock_creative::CREATIVE_ENTRIES, data_component_impl::InstrumentImpl,
+        };
+
+        let address = "127.0.0.1:0".parse()?;
+        let client = BedrockClient::new(
+            1,
+            NetherNetSession::test_session(address).await,
+            address,
+            Arc::default(),
+            PacketRateLimiter::new(false, 0.0, 0.0),
+            Weak::new(),
+        );
+        for protocol in [2225, 2259] {
+            client.protocol_version.store(protocol, Relaxed);
+            let legacy = protocol == 2225;
+            for (aux, name) in [
+                "ponder", "sing", "seek", "feel", "admire", "call", "yearn", "dream",
+            ]
+            .into_iter()
+            .enumerate()
+            {
+                let (index, entry) = CREATIVE_ENTRIES
+                    .iter()
+                    .enumerate()
+                    .find(|(_, entry)| {
+                        entry.item_id == BedrockItem::GOAT_HORN.id
+                            && entry.item_aux_value == aux as u32
+                    })
+                    .ok_or("missing horn entry")?;
+                let stack =
+                    creative_stack((index + 1) as u32, legacy).ok_or("missing creative horn")?;
+                assert_eq!((stack.item, stack.item_count), (&Item::GOAT_HORN, 1));
+                let tune = stack
+                    .get_data_component::<InstrumentImpl>()
+                    .ok_or("missing instrument")?;
+                assert_eq!(
+                    tune.instrument.as_ref(),
+                    format!("minecraft:{name}_goat_horn")
+                );
+                let mut packet = NetworkItemDescriptor::for_protocol(&stack, legacy);
+                assert!(client.matches_item_type_and_count(&packet, &stack));
+                for bad in [(aux as u32 + 1) % 8, 8, u32::MAX] {
+                    packet.aux_value = VarUInt(bad);
+                    assert!(!client.matches_item_type_and_count(&packet, &stack));
+                }
+                for bad in [8, u32::MAX] {
+                    let mut invalid = *entry;
+                    invalid.item_aux_value = bad;
+                    assert!(creative_item(&invalid, legacy).is_none());
+                }
+            }
+        }
+        client.close().await;
         Ok(())
     }
 

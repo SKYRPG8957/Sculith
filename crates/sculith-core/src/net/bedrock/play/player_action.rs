@@ -1,5 +1,6 @@
 #[allow(clippy::wildcard_imports)]
 use super::*;
+use crate::entity::decoration::item_frame::ItemFrameEntity;
 use crate::net::bedrock::mining::MIN_PREDICTED_BREAK_PROGRESS;
 use crate::plugin::api::events::block::block_damage::BlockDamageEvent;
 use crate::world::World;
@@ -72,6 +73,18 @@ impl BedrockClient {
                     player.stop_mining();
                 }
 
+                if state.is_air() {
+                    // A held punch must not remove the emptied frame a second time.
+                    let projected = if matches!(action, PlayerAction::ContinueDestroyBlock) {
+                        ItemFrameEntity::at_block(&world, location).is_some()
+                    } else {
+                        ItemFrameEntity::handle_bedrock_action(self, player, server, location, None)
+                    };
+                    if projected {
+                        player.stop_mining();
+                        return;
+                    }
+                }
                 let gamemode = player.gamemode.load();
                 if player.cannot_mine_block(Some(server), block, gamemode) {
                     player.stop_mining();

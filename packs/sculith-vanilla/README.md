@@ -40,8 +40,24 @@ Use `mob_pig` for a saddle and steering gear or `mob_cow` to milk cows.
 To farm crops and raise animals, set `vanilla-modules=farming,livestock`.
 The two groups work independently.
 
-Other groups include `archery`, `boats`, `brewing`, `decorations`, `end_portal`,
-`explosives`, `fishing`, `minecarts` and `trial_chambers`. Two summonable mobs without eggs are available as `mob_giant` and `mob_illusioner`.
+## Gameplay modules
+
+Choose the rows you want on one `vanilla-modules=` line, separated by commas.
+For the full pack, install the matching file and leave `vanilla-modules=auto`.
+
+| Gameplay | Modules | What the selection adds |
+| --- | --- | --- |
+| The End | `end_portal,end_cities` | Eyes of Ender, the dragon and end crystals, shulkers, the treasure item pool, elytra and rockets |
+| Trial chambers | `trial_chambers` | Encounter mobs, normal and ominous keys, vaults, equipment and rewards |
+| Village raids | `raids` | Villagers, raid mobs, ominous bottles, beds and bells. Add `villager_trading` if the villagers should also trade |
+| Beekeeping | `mob_bee` | Bees, nests, hives, bottles, shears, campfires and honey products |
+| Automation | `redstone` | Pistons, slime and honey blocks, power sources, hoppers, crafters and storage |
+| Golems | `mob_copper_golem,mob_iron_golem,mob_snow_golem` | Each golem and its building materials. Copper golems also use copper chests and regular chests |
+| Wither | `mob_wither` | Soul sand, soul soil, wither skeleton skulls, its projectiles, the nether star and beacon ingredients |
+
+For both kinds of item frame, include `decorations`. Other groups include
+`archery`, `boats`, `brewing`, `explosives`, `fishing` and `minecarts`.
+Two summonable mobs without eggs are available as `mob_giant` and `mob_illusioner`.
 Use `--check` for the resolved list. Each module in the [pack file](sculith-vanilla.scpack)
 lists its content and any `requires` dependencies. Modules select content across
 the server. They do not change where structures generate.
@@ -102,7 +118,18 @@ The catalogue covers 163 entity types and 1,686 item IDs in the current engine, 
 
 활과 쇠뇌는 `archery`, 배와 광산 수레는 `boats`와 `minecarts`, 낚시는 `fishing`,
 양조는 `brewing`, 장식은 `decorations`, 폭발물은 `explosives`에 묶여 있습니다.
-`end_portal`과 `trial_chambers`는 관련 몹과 아이템을 켭니다. 구조물 생성 설정은 그대로 유지됩니다.
+
+| 즐길 콘텐츠 | 모듈 | 함께 켜지는 항목 |
+| --- | --- | --- |
+| 엔드 탐험 | `end_portal,end_cities` | 엔더의 눈, 엔더 드래곤, 엔드 수정, 셜커, 엔드 도시 보물 목록, 겉날개와 폭죽 |
+| 시련의 회당 | `trial_chambers` | 시련 몹, 일반·불길한 열쇠와 금고, 장비와 보상 |
+| 마을 습격 | `raids` | 주민, 습격에 등장하는 몹, 불길한 병, 침대와 종. 주민과 거래하려면 `villager_trading`도 추가하세요 |
+| 양봉 | `mob_bee` | 벌, 벌집, 벌통, 유리병, 가위, 모닥불과 꿀 관련 아이템 |
+| 자동화 | `redstone` | 피스톤, 슬라임 블록, 꿀 블록, 전원, 호퍼, 자동 제작기와 보관함 |
+| 골렘 | `mob_copper_golem,mob_iron_golem,mob_snow_golem` | 각 골렘과 조립 재료. 구리 골렘을 고르면 구리 상자와 일반 상자도 함께 켜집니다 |
+| 위더 | `mob_wither` | 영혼 모래, 영혼 흙, 위더 스켈레톤 해골, 위더 투사체, 네더의 별과 신호기 재료 |
+
+두 종류의 아이템 액자를 모두 쓰려면 `decorations`를 추가하세요. 모듈을 켜도 구조물 생성 설정은 그대로 유지됩니다.
 생성 알이 없는 거인과 환술사는 `mob_giant`와 `mob_illusioner`로 선택합니다.
 [팩 파일](sculith-vanilla.scpack)에서 모듈의 `id`를 검색하면 필요한 모듈(`requires`)과 포함 항목을 볼 수 있습니다.
 적용 전에 `--check`로 실제로 켜지는 모듈을 확인하세요.

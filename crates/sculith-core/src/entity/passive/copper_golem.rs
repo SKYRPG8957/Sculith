@@ -1,3 +1,10 @@
+mod antenna;
+#[cfg(test)]
+mod antenna_tests;
+mod sorting;
+#[cfg(test)]
+mod sorting_tests;
+
 use std::sync::{
     Arc, Weak,
     atomic::{AtomicI32, AtomicI64, Ordering},
@@ -24,6 +31,44 @@ use crate::entity::{
     mob::{Mob, MobEntity},
     player::Player,
 };
+
+use sculith_protocol::bedrock::client::{CSyncActorProperty, PropertySyncData};
+
+pub(crate) static GOLEM_PROPERTIES: std::sync::LazyLock<CSyncActorProperty> =
+    std::sync::LazyLock::new(|| {
+        use sculith_nbt::tag::NbtTag;
+        let property = |name: &str, values: &[&str]| {
+            let mut def = NbtCompound::new();
+            def.put_string("name", name.to_owned());
+            if values.is_empty() {
+                def.put_int("type", 2);
+            } else {
+                def.put_int("type", 3);
+                def.put_list(
+                    "enum",
+                    values.iter().map(|&v| NbtTag::String(v.into())).collect(),
+                );
+            }
+            NbtTag::Compound(def)
+        };
+        let mut definition = NbtCompound::new();
+        definition.put_string("type", "minecraft:copper_golem".to_owned());
+        definition.put_list(
+            "properties",
+            vec![
+                property(
+                    "minecraft:chest_interaction",
+                    &["none", "take", "take_fail", "put", "put_fail"],
+                ),
+                property("minecraft:has_flower", &[]),
+                property(
+                    "minecraft:oxidation_level",
+                    &["unoxidized", "exposed", "weathered", "oxidized"],
+                ),
+            ],
+        );
+        CSyncActorProperty { definition }
+    });
 
 pub const EQUIPMENT_SLOT_ANTENNA: EquipmentSlot = EquipmentSlot::SADDLE;
 
@@ -101,7 +146,7 @@ impl CopperGolemState {
     }
 }
 
-/// Represents a Copper Golem, a passive creation mob made of copper blocks and lightning rod.
+/// A copper golem summoned by placing a carved pumpkin or jack o'lantern on copper.
 ///
 /// Wiki: <https://minecraft.wiki/w/Copper_Golem>
 pub struct CopperGolemEntity {
@@ -109,6 +154,7 @@ pub struct CopperGolemEntity {
     pub weather_state: AtomicI32,
     pub state: AtomicI32,
     pub next_weathering_tick: AtomicI64,
+    last_bedrock_properties: AtomicI32,
 }
 
 impl CopperGolemEntity {
@@ -119,6 +165,7 @@ impl CopperGolemEntity {
             weather_state: AtomicI32::new(WeatherState::Unaffected.id()),
             state: AtomicI32::new(CopperGolemState::Idle.id()),
             next_weathering_tick: AtomicI64::new(-1),
+            last_bedrock_properties: AtomicI32::new(0),
         };
         let mob_arc = Arc::new(golem);
         let mob_weak: Weak<dyn Mob> = {
@@ -130,12 +177,13 @@ impl CopperGolemEntity {
             let goal_selector = &mob_arc.mob_entity.goals_selector;
 
             goal_selector.add_goal(0, Box::new(SwimGoal::default()));
-            goal_selector.add_goal(1, Box::new(WanderAroundGoal::new(1.0)));
+            goal_selector.add_goal(1, Box::new(sorting::SortItems::default()));
+            goal_selector.add_goal(2, Box::new(WanderAroundGoal::new(1.0)));
             goal_selector.add_goal(
-                2,
+                3,
                 LookAtEntityGoal::with_default(mob_weak, &EntityType::PLAYER, 6.0),
             );
-            goal_selector.add_goal(3, Box::new(RandomLookAroundGoal::default()));
+            goal_selector.add_goal(4, Box::new(RandomLookAroundGoal::default()));
         };
 
         mob_arc
@@ -180,38 +228,11 @@ impl CopperGolemEntity {
 
     #[must_use]
     pub fn ready_for_shearing(&self) -> bool {
-        self.mob_entity
-            .living_entity
-            .entity_equipment
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .get(&EQUIPMENT_SLOT_ANTENNA)
-            .item
-            .has_tag(&tag::Item::MINECRAFT_SHEARABLE_FROM_COPPER_GOLEM)
+        self.flower().is_some()
     }
 
     pub fn shear(&self, category: SoundCategory) {
-        let entity = self.get_entity();
-        let world = entity.world.load();
-        let pos = entity.pos.load();
-        world.play_sound(Sound::EntityCopperGolemShear, category, &pos);
-        let antenna_item = self
-            .mob_entity
-            .living_entity
-            .entity_equipment
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .get(&EQUIPMENT_SLOT_ANTENNA);
-        self.mob_entity
-            .set_item_slot(&EQUIPMENT_SLOT_ANTENNA, ItemStack::EMPTY.clone());
-        if !antenna_item.is_empty() {
-            let drop_pos = sculith_util::math::vector3::Vector3::new(pos.x, pos.y + 1.5, pos.z);
-            let item_entity = Arc::new(crate::entity::item::ItemEntity::new(
-                Entity::new(world.clone(), drop_pos, &EntityType::ITEM),
-                antenna_item,
-            ));
-            world.spawn_entity(item_entity);
-        }
+        self.try_shear(category);
     }
 }
 
@@ -234,6 +255,12 @@ impl CustomSound for CopperGolemEntity {
 }
 
 impl Mob for CopperGolemEntity {
+    fn on_removed(&self) {
+        self.mob_entity
+            .goals_selector
+            .remove_goal::<sorting::SortItems>(self);
+    }
+
     fn mob_play_step_sound(&self, _pos: &BlockPos, _state: &BlockState) {
         self.play_entity_sound(self.step_sound(), 1.0, 1.0);
     }
@@ -274,6 +301,34 @@ impl Mob for CopperGolemEntity {
             .on_lightning_strike(caller, lightning);
     }
 
+    fn mob_bedrock_spawn_properties(&self) -> PropertySyncData {
+        PropertySyncData {
+            int_entries_list: [
+                (0, self.get_state().id()),
+                (1, i32::from(self.ready_for_shearing())),
+                (2, self.get_weather_state().id()),
+            ]
+            .into(),
+            ..PropertySyncData::default()
+        }
+    }
+
+    fn post_tick(&self) {
+        // Equipment transfers can change the flower independently of the AI goal.
+        // Read it after the inventory locks have been released.
+        let properties = self.get_state().id()
+            | (i32::from(self.ready_for_shearing()) << 3)
+            | (self.get_weather_state().id() << 4);
+        if self
+            .last_bedrock_properties
+            .swap(properties, Ordering::Relaxed)
+            != properties
+            && !self.get_entity().is_removed()
+        {
+            super::bedrock_variants::send_update(self);
+        }
+    }
+
     fn mob_init_data_tracker(&self) {
         let entity = self.get_entity();
         entity.set_synced_data(
@@ -286,62 +341,23 @@ impl Mob for CopperGolemEntity {
         );
     }
 
-    fn mob_interact(&self, player: &Arc<Player>, item_stack: &mut ItemStack) -> bool {
-        let entity = self.get_entity();
-        let world = entity.world.load();
+    fn mob_interact(&self, player: &Arc<Player>, stack: &mut ItemStack) -> bool {
+        self.use_item(player, stack, None)
+    }
 
-        if item_stack.item.id == Item::SHEARS.id && self.ready_for_shearing() {
-            if let Some(server) = world.server.upgrade() {
-                let mut event = crate::plugin::api::events::player::player_shear_entity::PlayerShearEntityEvent {
-                    player: player.clone(),
-                    entity_id: entity.entity_id,
-                    hand: 0,
-                    cancelled: false,
-                };
-                server.plugin_manager.fire_blocking(&server, &mut event);
-                if event.cancelled {
-                    return false;
-                }
-            }
-            self.shear(SoundCategory::Players);
-            world.emit_game_event(
-                sculith_data::game_event::GameEvent::Shear.name(),
-                entity.pos.load(),
-            );
-            let _ = player.damage_item_stack(item_stack, 1);
-            return true;
-        }
-
-        // Honeycomb waxing
-        if item_stack.item.id == Item::HONEYCOMB.id
-            && self.next_weathering_tick.load(Ordering::Relaxed) != -2
-        {
-            self.next_weathering_tick.store(-2, Ordering::Relaxed);
-            let pos = entity.pos.load();
-            world.play_sound(Sound::ItemHoneycombWaxOn, SoundCategory::Blocks, &pos);
-            return true;
-        }
-
-        // Axe scraping
-        if item_stack.item.has_tag(&tag::Item::MINECRAFT_AXES) {
-            let current_next = self.next_weathering_tick.load(Ordering::Relaxed);
-            if current_next == -2 {
-                self.next_weathering_tick.store(-1, Ordering::Relaxed);
-                let pos = entity.pos.load();
-                world.play_sound(Sound::ItemAxeScrape, SoundCategory::Blocks, &pos);
-                return true;
-            }
-
-            let weather_state = self.get_weather_state();
-            if weather_state != WeatherState::Unaffected {
-                self.set_weather_state(weather_state.previous());
-                self.next_weathering_tick.store(-1, Ordering::Relaxed);
-                let pos = entity.pos.load();
-                world.play_sound(Sound::ItemAxeScrape, SoundCategory::Blocks, &pos);
-                return true;
-            }
-        }
-
-        false
+    fn mob_interact_with_hand(
+        &self,
+        player: &Arc<Player>,
+        stack: &mut ItemStack,
+        hand: sculith_util::Hand,
+    ) -> Option<bool> {
+        let handled = self.use_item(player, stack, Some(hand));
+        // Both packet handlers write this value back. A plugin may have changed
+        // the hand or selected hotbar slot, including while refusing an action.
+        *stack = player.inventory.get_stack_in_hand(hand);
+        Some(handled)
     }
 }
+
+#[cfg(test)]
+mod wire;

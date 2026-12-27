@@ -56,7 +56,7 @@ cargo build --locked --release --target wasm32-wasip2 --manifest-path examples/s
 
 ## 네이티브 플러그인 업데이트
 
-생성기의 몹 설정과 가디언의 공격 대상을 보관하는 구조체가 바뀌어 네이티브 ABI가 71로 올랐습니다. ABI 70 이하의 Rust 플러그인은 새 서버와 같은 커밋과 Rust 도구 체인으로 다시 빌드하세요. 서버를 종료한 뒤 서버와 플러그인을 함께 교체하세요. Wasm 플러그인은 그대로 쓸 수 있습니다.
+엔드 전투 상태와 상자 전리품, 몹 행동에 쓰는 자료형이 바뀌어 네이티브 ABI가 72로 올랐습니다. ABI 71 이하의 Rust 플러그인은 새 서버와 같은 커밋과 Rust 도구 체인으로 다시 빌드하세요. 서버를 종료한 뒤 서버와 플러그인을 함께 교체하세요. Wasm 플러그인은 그대로 쓸 수 있습니다.
 
 이전 Windows 실행 파일은 업데이트할 때 이 안내를 표시하지 않을 수 있습니다. 서버의 [`PLUGIN_API_VERSION`](../crates/sculith-core/src/plugin/mod.rs)과 플러그인의 `SCULITH_API_VERSION`이 다르면 로더가 실행을 거부합니다. 숫자만 바꾸면 메모리 레이아웃이 달라 서버가 종료될 수 있습니다.
 

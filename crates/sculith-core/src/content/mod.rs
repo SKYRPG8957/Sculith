@@ -281,7 +281,11 @@ impl Content {
             if depth >= 64 || !profile.entity(kind) {
                 return false;
             }
-            if kind.id == EntityType::ITEM.id
+            // A filled frame owns its item. Park the entire saved record while
+            // the item is disabled; an empty frame legitimately has no Item.
+            if (kind.id == EntityType::ITEM.id
+                || kind.id == EntityType::ITEM_FRAME.id
+                || kind.id == EntityType::GLOW_ITEM_FRAME.id)
                 && let Some(item) = record
                     .get_compound("Item")
                     .and_then(|stack| stack.get_string("id"))

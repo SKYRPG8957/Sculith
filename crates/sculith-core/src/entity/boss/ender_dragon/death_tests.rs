@@ -1,0 +1,174 @@
+use super::{DEATH_TIMER_MAX, EnderDragonEntity, EnderDragonPhase};
+use crate::{
+    data::VanillaData,
+    entity::{Entity, EntityBase},
+    server::Server,
+    world::World,
+};
+use sculith_config::{
+    AdvancedConfiguration, BasicConfiguration, telemetry::TelemetryConfig, world::WorldPreset,
+};
+use sculith_data::{Block, dimension::Dimension, entity::EntityType};
+use sculith_nbt::compound::NbtCompound;
+use sculith_util::math::{position::BlockPos, vector2::Vector2, vector3::Vector3};
+use sculith_world::{chunk::ChunkData, world::BlockFlags};
+use std::sync::Arc;
+type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
+
+const CENTER: BlockPos = BlockPos::new(0, 65, 0);
+const EXIT: BlockPos = BlockPos::new(1, 65, 0);
+const EGG: BlockPos = BlockPos::new(0, 69, 0);
+
+async fn end(directory: &tempfile::TempDir) -> TestResult<(Arc<Server>, Arc<World>)> {
+    crate::content::install_for_test(directory)?;
+    let basic = BasicConfiguration {
+        default_level_name: directory
+            .path()
+            .join("world")
+            .to_string_lossy()
+            .into_owned(),
+        packs_directory: directory.path().join("packs"),
+        vanilla_modules: "all".into(),
+        allow_end: true,
+        allow_nether: false,
+        ..Default::default()
+    };
+    let mut cfg = AdvancedConfiguration::default();
+    cfg.networking.bedrock.enabled = false;
+    cfg.world.generator = WorldPreset::Flat;
+    let server = Server::new(
+        basic,
+        cfg,
+        TelemetryConfig::default(),
+        VanillaData::default(),
+        Vec::new(),
+    )
+    .await?;
+    let world = server
+        .worlds
+        .load()
+        .iter()
+        .find(|w| w.dimension == Dimension::THE_END)
+        .cloned()
+        .ok_or("no End world")?;
+    for x in [-1, 0, 5, 6] {
+        for z in -1..=0 {
+            world
+                .level
+                .loaded_chunks
+                .entry(Vector2::new(x, z))
+                .or_insert_with(|| ChunkData::empty_sync(x, z));
+        }
+    }
+    Ok((server, world))
+}
+
+fn kill_at_podium(world: &Arc<World>) -> TestResult<Arc<EnderDragonEntity>> {
+    let dragon = EnderDragonEntity::new(Entity::new(
+        world.clone(),
+        Vector3::new(0.5, 70.0, 0.5),
+        &EntityType::ENDER_DRAGON,
+    ));
+    assert!(world.spawn_entity(dragon.clone()));
+    {
+        let mut state = world
+            .dragon_fight
+            .as_ref()
+            .ok_or("missing fight")?
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        state.needs_state_scanning = false;
+        state.dragon_killed = false;
+        state.dragon_uuid = Some(dragon.get_entity().entity_uuid);
+        state.gateways = vec![0];
+        state.exit_portal_location = Some(CENTER);
+        state.spawn_exit_portal(world, false);
+    };
+    dragon.set_fight_origin(CENTER);
+    assert_eq!(world.get_block(&EXIT), &Block::AIR);
+    dragon.kill(dragon.as_ref());
+    let phase = *dragon
+        .phase
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    assert_eq!(phase, EnderDragonPhase::Dying);
+    Ok(dragon)
+}
+
+fn experience(world: &World) -> u32 {
+    let mut total = 0;
+    for entity in world.entities.load().iter() {
+        if entity.get_entity().entity_type == &EntityType::EXPERIENCE_ORB {
+            let mut nbt = NbtCompound::new();
+            entity.write_custom_nbt(&mut nbt);
+            total += nbt.get_short("Value").unwrap_or_default() as u32;
+        }
+    }
+    total
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn death_completes_both_fights_with_one_egg_and_exact_xp() -> TestResult {
+    let folder = tempfile::tempdir()?;
+    let (server, world) = end(&folder).await?;
+    for (first, total) in [(true, 12_000u32), (false, 500)] {
+        let before = experience(&world);
+        let dragon = kill_at_podium(&world)?;
+        for tick in 1..DEATH_TIMER_MAX {
+            dragon.tick(dragon.as_ref(), &server);
+            assert!(
+                !dragon.get_entity().is_removed(),
+                "discarded on tick {tick}"
+            );
+            if tick == 150 {
+                assert_eq!(experience(&world), before);
+            }
+        }
+        assert_eq!(world.get_block(&EXIT), &Block::AIR);
+        assert_eq!(experience(&world), before + total * 72 / 100);
+        dragon.tick(dragon.as_ref(), &server);
+        assert!(dragon.get_entity().is_removed());
+        assert_eq!(experience(&world), before + total);
+        assert_eq!(world.get_block(&EXIT), &Block::END_PORTAL);
+        assert_eq!(
+            world.get_block(&BlockPos::new(96, 75, 0)),
+            &Block::END_GATEWAY
+        );
+        assert_eq!(world.get_block(&EGG) == &Block::DRAGON_EGG, first);
+        if first {
+            world.set_block_state(
+                &EGG,
+                Block::AIR.default_state.id,
+                BlockFlags::NOTIFY_LISTENERS,
+            );
+        }
+        dragon.tick(dragon.as_ref(), &server);
+        assert_eq!(experience(&world), before + total);
+    }
+    server.shutdown().await;
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn no_mob_drops_suppresses_dragon_xp_but_keeps_exit() -> TestResult {
+    let folder = tempfile::tempdir()?;
+    let (server, world) = end(&folder).await?;
+    world.level_info.rcu(|info| {
+        let mut updated = (**info).clone();
+        updated.game_rules.mob_drops = false;
+        updated
+    });
+    let dragon = kill_at_podium(&world)?;
+    *dragon
+        .dragon_death_time
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner) = 154;
+    for _ in 155..=DEATH_TIMER_MAX {
+        dragon.tick(dragon.as_ref(), &server);
+        assert_eq!(experience(&world), 0);
+    }
+    assert!(dragon.get_entity().is_removed());
+    assert_eq!(world.get_block(&EXIT), &Block::END_PORTAL);
+    server.shutdown().await;
+    Ok(())
+}

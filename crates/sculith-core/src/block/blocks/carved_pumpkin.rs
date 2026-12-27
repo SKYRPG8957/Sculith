@@ -1,17 +1,25 @@
 use std::sync::Arc;
 
+use super::construct;
 use sculith_data::{
-    Block, BlockDirection, BlockId, BlockStateId, block_properties::WallTorchLikeProperties,
-    entity::EntityType, world::WorldEvent,
+    Block, BlockDirection, BlockId, BlockStateId,
+    block_properties::{ChestLikeProperties, WallTorchLikeProperties},
+    block_transformer::{get_unwaxed, get_waxed},
+    entity::EntityType,
+    item::Item,
+    sound::{Sound, SoundCategory},
 };
 use sculith_util::math::position::BlockPos;
-use sculith_world::world::BlockFlags;
 
 use crate::{
-    block::{BlockBehaviour, BlockMetadata, OnPlaceArgs, PlacedArgs, PlayerPlacedArgs},
+    block::{BlockBehaviour, BlockMetadata, OnPlaceArgs, PlacedArgs},
     entity::{
         Entity, EntityBase,
-        passive::{iron_golem::IronGolemEntity, snow_golem::SnowGolemEntity},
+        passive::{
+            copper_golem::{CopperGolemEntity, WeatherState},
+            iron_golem::IronGolemEntity,
+            snow_golem::SnowGolemEntity,
+        },
     },
     world::World,
 };
@@ -22,11 +30,34 @@ pub struct GolemPattern {
     base: BlockPos,
 }
 
-// Mojang uses some BlockPattern magic, way too complex tbh
+fn copper_chest(id: BlockId) -> Option<(&'static Block, WeatherState)> {
+    let raw = get_unwaxed(id);
+    let (chest, stage) = match raw.unwrap_or(id) {
+        BlockId::COPPER_BLOCK => (BlockId::COPPER_CHEST, WeatherState::Unaffected),
+        BlockId::EXPOSED_COPPER => (BlockId::EXPOSED_COPPER_CHEST, WeatherState::Exposed),
+        BlockId::WEATHERED_COPPER => (BlockId::WEATHERED_COPPER_CHEST, WeatherState::Weathered),
+        BlockId::OXIDIZED_COPPER => (BlockId::OXIDIZED_COPPER_CHEST, WeatherState::Oxidized),
+        _ => return None,
+    };
+    let id = if raw.is_some() {
+        get_waxed(chest)?
+    } else {
+        chest
+    };
+    Some((Block::from_id(id), stage))
+}
+
 #[must_use]
 pub fn find_golem_pattern(world: &Arc<World>, pos: &BlockPos) -> Option<GolemPattern> {
     let down_pos = pos.down();
     let upper = world.get_block(&down_pos);
+    if copper_chest(upper.id).is_some() {
+        return Some(GolemPattern {
+            entity_type: &EntityType::COPPER_GOLEM,
+            blocks: vec![*pos, down_pos],
+            base: down_pos,
+        });
+    }
     let lower = world.get_block(&down_pos.down());
 
     if upper == &Block::SNOW_BLOCK && lower == &Block::SNOW_BLOCK {
@@ -67,33 +98,56 @@ pub fn find_golem_pattern(world: &Arc<World>, pos: &BlockPos) -> Option<GolemPat
     None
 }
 
-fn spawn_golem(world: &Arc<World>, pattern: &GolemPattern) {
-    for &pos in &pattern.blocks {
-        let state_id = world.get_block_state_id(&pos);
-        world.set_block_state(
-            &pos,
-            Block::AIR.default_state.id,
-            BlockFlags::NOTIFY_LISTENERS,
-        );
-        world.sync_world_event(
-            WorldEvent::ParticlesDestroyBlock,
-            pos,
-            i32::from(state_id.as_u16()),
-        );
+fn spawn_golem(world: &Arc<World>, pattern: &GolemPattern, head: &BlockPos) {
+    let block = world.get_block(head);
+    if !matches!(block.id, BlockId::CARVED_PUMPKIN | BlockId::JACK_O_LANTERN) {
+        return;
     }
-
     let mut spawn_pos = pattern.base.to_centered_f64();
-    spawn_pos.y = f64::from(pattern.base.0.y) + 0.05;
-    let entity = Entity::new(world.clone(), spawn_pos, pattern.entity_type);
-    let golem: Arc<dyn EntityBase> = if pattern.entity_type == &EntityType::SNOW_GOLEM {
-        SnowGolemEntity::new(entity)
+    let mut replacement = None;
+    let copper = if pattern.entity_type == &EntityType::COPPER_GOLEM {
+        let Some((chest, stage)) = copper_chest(world.get_block(&pattern.base).id) else {
+            return;
+        };
+        if let Some(server) = world.server.upgrade()
+            && !Item::from_id(chest.item_id).is_some_and(|item| server.content.item(item))
+        {
+            return;
+        }
+        let mut props = ChestLikeProperties::default(chest);
+        props.facing =
+            WallTorchLikeProperties::from_state_id(world.get_block_state_id(head)).facing;
+        replacement = Some((pattern.base, props.to_state_id(chest)));
+        Some(stage)
     } else {
-        IronGolemEntity::new(entity)
+        None
     };
-    world.spawn_entity(golem);
-
-    for &pos in &pattern.blocks {
-        world.update_neighbors(&pos, None);
+    spawn_pos.y = f64::from(pattern.base.0.y) + if copper.is_some() { 1.0 } else { 0.05 };
+    let entity = Entity::new(world.clone(), spawn_pos, pattern.entity_type);
+    let (actor, name): (Arc<dyn EntityBase>, &str) = if let Some(stage) = copper {
+        let golem = CopperGolemEntity::new(entity);
+        golem.set_weather_state(stage);
+        (golem, "minecraft:copper_golem")
+    } else if pattern.entity_type == &EntityType::SNOW_GOLEM {
+        (SnowGolemEntity::new(entity), "minecraft:snow_golem")
+    } else {
+        let golem = IronGolemEntity::new(entity);
+        golem.set_player_created(true);
+        (golem, "minecraft:iron_golem")
+    };
+    if construct::assemble(world, &actor, &pattern.blocks, replacement, || {
+        find_golem_pattern(world, head).is_some_and(|fresh| {
+            fresh.entity_type == pattern.entity_type && fresh.blocks == pattern.blocks
+        })
+    }) {
+        if copper.is_some() {
+            world.play_sound(
+                Sound::EntityCopperGolemSpawn,
+                SoundCategory::Neutral,
+                &spawn_pos,
+            );
+        }
+        construct::award(world, actor.as_ref(), name, 5.0);
     }
 }
 
@@ -122,19 +176,10 @@ impl BlockBehaviour for CarvedPumpkinBlock {
             return;
         }
         if let Some(pattern) = find_golem_pattern(args.world, args.position) {
-            spawn_golem(args.world, &pattern);
-        }
-    }
-
-    fn player_placed(&self, args: PlayerPlacedArgs<'_>) {
-        if let Some(pattern) = find_golem_pattern(args.world, args.position)
-            && pattern.entity_type == &EntityType::IRON_GOLEM
-        {
-            args.player.trigger_advancement(
-                crate::entity::player::advancement::trigger::AdvancementTrigger::SummonedEntity {
-                    entity_type: "minecraft:iron_golem".to_string(),
-                },
-            );
+            spawn_golem(args.world, &pattern, args.position);
         }
     }
 }
+
+#[cfg(test)]
+mod assembly;

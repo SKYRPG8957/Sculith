@@ -1,11 +1,17 @@
 use rustc_hash::FxHashSet;
-use std::sync::{Arc, Mutex};
+use std::sync::{
+    Arc, Mutex,
+    atomic::{AtomicU64, Ordering as AtomicOrdering},
+};
+
+pub(super) mod reward;
 
 use rand::RngExt;
 use sculith_data::block_properties::{TrialSpawnerLikeProperties, TrialSpawnerState};
 use sculith_data::data_component_impl::EquipmentSlot;
 use sculith_data::effect::StatusEffect;
 use sculith_data::entity::EntityType;
+#[cfg(test)]
 use sculith_data::item::Item;
 use sculith_data::item_stack::ItemStack;
 use sculith_data::potion::Effect;
@@ -58,7 +64,7 @@ impl PlayerDetector {
     #[must_use]
     pub fn detect(&self, world: &World, spawner_pos: BlockPos, range: i32) -> Vec<Uuid> {
         let center = spawner_pos.to_centered_f64();
-        let max_dist_sq = f64::from(range * range);
+        let max_dist_sq = f64::from(range).powi(2);
 
         match self {
             Self::NoCreativePlayers => {
@@ -73,7 +79,7 @@ impl PlayerDetector {
                             return None;
                         }
                         let ent = player.get_entity();
-                        if !ent.is_alive() {
+                        if !player.living_entity.is_alive() {
                             return None;
                         }
                         let pos = ent.pos.load();
@@ -201,7 +207,7 @@ impl Default for TrialSpawnerConfig {
                 data: SpawnData::default(),
                 weight: 1,
             }],
-            loot_tables_to_eject: Vec::new(),
+            loot_tables_to_eject: Self::default_loot(),
             items_to_drop_when_ominous: None,
         }
     }
@@ -238,14 +244,19 @@ impl From<&sculith_data::trial_spawner::TrialSpawnerConfigData> for TrialSpawner
             })
             .collect();
 
-        let loot_tables_to_eject = data
-            .loot_tables_to_eject
-            .iter()
-            .map(|lt| WeightedLootTable {
-                data: lt.loot_table.to_string(),
-                weight: lt.weight,
-            })
-            .collect();
+        // The generated registry represents an omitted field with an empty
+        // slice. In the vanilla codec omission inherits the normal 1:1 pool.
+        let loot_tables_to_eject = if data.loot_tables_to_eject.is_empty() {
+            Self::default_loot()
+        } else {
+            data.loot_tables_to_eject
+                .iter()
+                .map(|lt| WeightedLootTable {
+                    data: lt.loot_table.to_string(),
+                    weight: lt.weight,
+                })
+                .collect()
+        };
 
         Self {
             spawn_range: data.spawn_range,
@@ -262,21 +273,60 @@ impl From<&sculith_data::trial_spawner::TrialSpawnerConfigData> for TrialSpawner
 }
 
 impl TrialSpawnerConfig {
+    fn default_loot() -> Vec<WeightedLootTable> {
+        [
+            "minecraft:spawners/trial_chamber/consumables",
+            "minecraft:spawners/trial_chamber/key",
+        ]
+        .into_iter()
+        .map(|key| WeightedLootTable {
+            data: key.into(),
+            weight: 1,
+        })
+        .collect()
+    }
+
     pub const DEFAULT_ITEMS_TO_DROP_WHEN_OMINOUS: &'static str =
         "minecraft:spawners/trial_chamber/items_to_drop_when_ominous";
     pub const TICKS_BETWEEN_ITEM_SPAWNERS: i64 = 160;
 
+    // The generated key registry carries the mob IDs and weights, but not
+    // IsBaby and Size from the vanilla room's spawn_potentials.entity tags.
+    fn with_room_variants(mut self, name: &str) -> Self {
+        let room = name
+            .strip_suffix("/normal")
+            .or_else(|| name.strip_suffix("/ominous"))
+            .unwrap_or(name);
+        let variant = TrialSpawnerKey::from_name(room);
+        for (index, entry) in self.spawn_potentials.iter_mut().enumerate() {
+            let Some(kind) = entry.data.entity_type else {
+                continue;
+            };
+            let mut data = NbtCompound::new();
+            match variant {
+                Some(TrialSpawnerKey::SmallMeleeBabyZombie) => data.put_bool("IsBaby", true),
+                Some(TrialSpawnerKey::SmallMeleeSlime) => {
+                    data.put_int("Size", if index == 0 { 1 } else { 2 });
+                }
+                _ => break,
+            }
+            data.put_string("id", format!("minecraft:{}", kind.resource_name));
+            entry.data.raw_entity_nbt = Some(data);
+        }
+        self
+    }
+
     #[must_use]
     pub fn from_key(key: &str) -> Option<Self> {
         if let Some(cfg) = sculith_data::trial_spawner::get_trial_spawner_config(key) {
-            return Some(Self::from(cfg));
+            return Some(Self::from(cfg).with_room_variants(key));
         }
         if let Some(trial_key) = TrialSpawnerKey::from_name(key) {
-            return Some(Self::from(trial_key.normal_config()));
+            return Some(Self::from(trial_key.normal_config()).with_room_variants(key));
         }
         let with_normal = format!("{key}/normal");
         if let Some(cfg) = sculith_data::trial_spawner::get_trial_spawner_config(&with_normal) {
-            return Some(Self::from(cfg));
+            return Some(Self::from(cfg).with_room_variants(key));
         }
         None
     }
@@ -284,14 +334,14 @@ impl TrialSpawnerConfig {
     #[must_use]
     pub fn from_ominous_key(key: &str) -> Option<Self> {
         if let Some(cfg) = sculith_data::trial_spawner::get_trial_spawner_config(key) {
-            return Some(Self::from(cfg));
+            return Some(Self::from(cfg).with_room_variants(key));
         }
         if let Some(trial_key) = TrialSpawnerKey::from_name(key) {
-            return Some(Self::from(trial_key.ominous_config()));
+            return Some(Self::from(trial_key.ominous_config()).with_room_variants(key));
         }
         let with_ominous = format!("{key}/ominous");
         if let Some(cfg) = sculith_data::trial_spawner::get_trial_spawner_config(&with_ominous) {
-            return Some(Self::from(cfg));
+            return Some(Self::from(cfg).with_room_variants(key));
         }
         None
     }
@@ -324,13 +374,17 @@ impl TrialSpawnerConfig {
         if self.spawn_potentials.is_empty() {
             return Some(SpawnData::default());
         }
-        let total_weight: i32 = self.spawn_potentials.iter().map(|p| p.weight.max(1)).sum();
+        let total_weight: i64 = self
+            .spawn_potentials
+            .iter()
+            .map(|p| i64::from(p.weight.max(1)))
+            .sum();
         if total_weight <= 0 {
             return self.spawn_potentials.first().map(|p| p.data.clone());
         }
         let mut roll = rand::rng().random_range(0..total_weight);
         for potential in &self.spawn_potentials {
-            let weight = potential.weight.max(1);
+            let weight = i64::from(potential.weight.max(1));
             if roll < weight {
                 return Some(potential.data.clone());
             }
@@ -344,17 +398,17 @@ impl TrialSpawnerConfig {
         if self.loot_tables_to_eject.is_empty() {
             return None;
         }
-        let total_weight: i32 = self
+        let total_weight: i64 = self
             .loot_tables_to_eject
             .iter()
-            .map(|p| p.weight.max(1))
+            .map(|p| i64::from(p.weight.max(1)))
             .sum();
         if total_weight <= 0 {
             return self.loot_tables_to_eject.first().map(|p| p.data.clone());
         }
         let mut roll = rand::rng().random_range(0..total_weight);
         for loot in &self.loot_tables_to_eject {
-            let weight = loot.weight.max(1);
+            let weight = i64::from(loot.weight.max(1));
             if roll < weight {
                 return Some(loot.data.clone());
             }
@@ -368,7 +422,7 @@ impl TrialSpawnerConfig {
         let mut cfg = Self::default();
 
         if let Some(v) = nbt.get_int("spawn_range") {
-            cfg.spawn_range = v;
+            cfg.spawn_range = v.clamp(1, 128);
         }
         if let Some(v) = nbt
             .get_float("total_mobs")
@@ -414,6 +468,7 @@ impl TrialSpawnerConfig {
         if let Some(list) = nbt.get_list("spawn_potentials") {
             let potentials: Vec<WeightedSpawnData> = list
                 .iter()
+                .take(256)
                 .filter_map(|tag| {
                     let compound = tag.extract_compound()?;
                     let data_compound = compound.get_compound("data")?;
@@ -432,6 +487,7 @@ impl TrialSpawnerConfig {
         if let Some(list) = nbt.get_list("loot_tables_to_eject") {
             cfg.loot_tables_to_eject = list
                 .iter()
+                .take(256)
                 .filter_map(|tag| {
                     let compound = tag.extract_compound()?;
                     let data = compound.get_string("data")?.to_string();
@@ -473,16 +529,15 @@ impl TrialSpawnerConfig {
         }
         nbt.put("spawn_potentials", NbtTag::List(potentials_list));
 
-        if !self.loot_tables_to_eject.is_empty() {
-            let mut loot_list = Vec::new();
-            for loot in &self.loot_tables_to_eject {
-                let mut loot_cmp = NbtCompound::new();
-                loot_cmp.put_string("data", loot.data.clone());
-                loot_cmp.put_int("weight", loot.weight);
-                loot_list.push(NbtTag::Compound(loot_cmp));
-            }
-            nbt.put("loot_tables_to_eject", NbtTag::List(loot_list));
+        // An explicit empty list is distinct from an absent default.
+        let mut loot_list = Vec::new();
+        for loot in &self.loot_tables_to_eject {
+            let mut loot_cmp = NbtCompound::new();
+            loot_cmp.put_string("data", loot.data.clone());
+            loot_cmp.put_int("weight", loot.weight);
+            loot_list.push(NbtTag::Compound(loot_cmp));
         }
+        nbt.put("loot_tables_to_eject", NbtTag::List(loot_list));
 
         if let Some(drop) = &self.items_to_drop_when_ominous {
             nbt.put_string("items_to_drop_when_ominous", drop.clone());
@@ -514,8 +569,8 @@ impl TrialSpawnerFullConfig {
     #[must_use]
     pub fn from_key(key: &sculith_data::trial_spawner::TrialSpawnerKey) -> Self {
         Self {
-            normal: TrialSpawnerConfig::from(key.normal_config()),
-            ominous: TrialSpawnerConfig::from(key.ominous_config()),
+            normal: TrialSpawnerConfig::from(key.normal_config()).with_room_variants(key.name()),
+            ominous: TrialSpawnerConfig::from(key.ominous_config()).with_room_variants(key.name()),
             target_cooldown_length: 36000,
             required_player_range: 14,
         }
@@ -627,6 +682,7 @@ impl TrialSpawnerStateData {
         self.cooldown_ends_at = game_time + TrialSpawnerConfig::TICKS_BETWEEN_ITEM_SPAWNERS;
         self.total_mobs_spawned = 0;
         self.next_spawn_data = None;
+        self.ejecting_loot_table = None;
         self.dispensing.0 = None;
     }
 
@@ -808,7 +864,7 @@ impl TrialSpawnerStateData {
 }
 
 /// Core Trial Spawner engine and state machine logic.
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct TrialSpawner {
     pub data: TrialSpawnerStateData,
     pub config: TrialSpawnerFullConfig,
@@ -902,21 +958,52 @@ impl TrialSpawner {
             game_time + i64::from(self.active_config().ticks_between_spawn);
     }
 
+    fn has_nearby_player(&self, world: &World, position: BlockPos) -> bool {
+        let center = position.to_centered_f64();
+        let radius_squared = f64::from(self.config.required_player_range).powi(2);
+        world.players.load().iter().any(|player| {
+            !matches!(
+                player.gamemode.load(),
+                sculith_util::GameMode::Creative | sculith_util::GameMode::Spectator
+            ) && player.living_entity.is_alive()
+                && player
+                    .get_entity()
+                    .pos
+                    .load()
+                    .squared_distance_to_vec(&center)
+                    <= radius_squared
+        })
+    }
+
     pub fn try_detect_players(&mut self, world: &Arc<World>, spawner_pos: BlockPos) -> bool {
-        let detected =
+        let mut detected =
             self.player_detector
                 .detect(world, spawner_pos, self.config.required_player_range);
-
+        // Starting a trial and consuming an omen require sight. Once active,
+        // joining an existing group is range-based, including behind cover.
+        let first = self.data.registered_players.is_empty();
+        let center = spawner_pos.to_centered_f64();
+        if first && self.player_detector == PlayerDetector::NoCreativePlayers {
+            detected.retain(|id| {
+                world
+                    .get_player_by_uuid(*id)
+                    .is_some_and(|p| Self::in_line_of_sight(world, center, p.eye_position()))
+            });
+        }
         if !self.is_ominous {
             let mut ominous_player = None;
             for &uuid in &detected {
                 if let Some(player) = world.get_player_by_uuid(uuid) {
-                    if player.has_effect(&StatusEffect::TRIAL_OMEN) {
-                        ominous_player = Some((player, false));
-                        break;
+                    let trial = player.has_effect(&StatusEffect::TRIAL_OMEN);
+                    if !trial && !player.has_effect(&StatusEffect::BAD_OMEN) {
+                        continue;
                     }
-                    if player.has_effect(&StatusEffect::BAD_OMEN) {
-                        ominous_player = Some((player, true));
+                    if !first && !Self::in_line_of_sight(world, center, player.eye_position()) {
+                        continue;
+                    }
+                    ominous_player = Some((player, !trial));
+                    if trial {
+                        break;
                     }
                 }
             }
@@ -977,8 +1064,7 @@ impl TrialSpawner {
     }
 
     pub fn get_state(&self, world: &World, spawner_pos: BlockPos) -> TrialSpawnerState {
-        let block_id = world.get_block_state_id(&spawner_pos);
-        let block = world.get_block(&spawner_pos);
+        let (block, block_id) = world.get_block_and_state_id(&spawner_pos);
         if block.id == sculith_data::BlockId::TRIAL_SPAWNER {
             TrialSpawnerLikeProperties::from_state_id(block_id).trial_spawner_state
         } else {
@@ -987,8 +1073,7 @@ impl TrialSpawner {
     }
 
     pub fn set_state(&self, world: &Arc<World>, spawner_pos: BlockPos, state: TrialSpawnerState) {
-        let block_id = world.get_block_state_id(&spawner_pos);
-        let block = world.get_block(&spawner_pos);
+        let (block, block_id) = world.get_block_and_state_id(&spawner_pos);
         if block.id == sculith_data::BlockId::TRIAL_SPAWNER {
             let mut props = TrialSpawnerLikeProperties::from_state_id(block_id);
             if props.trial_spawner_state != state {
@@ -1003,8 +1088,7 @@ impl TrialSpawner {
     }
 
     pub fn set_ominous(&self, world: &Arc<World>, spawner_pos: BlockPos, ominous: bool) {
-        let block_id = world.get_block_state_id(&spawner_pos);
-        let block = world.get_block(&spawner_pos);
+        let (block, block_id) = world.get_block_and_state_id(&spawner_pos);
         if block.id == sculith_data::BlockId::TRIAL_SPAWNER {
             let mut props = TrialSpawnerLikeProperties::from_state_id(block_id);
             if props.ominous != ominous {
@@ -1043,13 +1127,7 @@ impl TrialSpawner {
             };
             let spawn_data = self.data.get_or_create_next_spawn_data(active_cfg);
             let ent_type = spawn_data.and_then(|sd| sd.entity_type)?;
-            let equip = spawn_data
-                .and_then(|sd| {
-                    sd.equipment
-                        .as_ref()
-                        .and_then(|eq| eq.get_string("loot_table"))
-                })
-                .map(ToString::to_string);
+            let equip = spawn_data.and_then(|sd| sd.equipment.clone());
             let raw = spawn_data.and_then(|sd| sd.raw_entity_nbt.as_ref());
             let baby = raw
                 .and_then(|r| {
@@ -1058,14 +1136,22 @@ impl TrialSpawner {
                 })
                 .unwrap_or(false);
             let size = raw.and_then(|r| {
-                r.get_byte("Size")
-                    .or_else(|| r.get_int("Size").map(|i| i as i8))
+                r.get_int("Size")
+                    .or_else(|| r.get_byte("Size").map(i32::from))
             });
             // finalizes only when the entity compound is just the id.
             let only_id = raw.is_none_or(|r| r.child_tags.len() <= 1);
             (ent_type, active_cfg.spawn_range, equip, baby, size, only_id)
         };
 
+        if world
+            .server
+            .upgrade()
+            .is_some_and(|server| !server.content.entity(entity_type))
+        {
+            return None;
+        }
+        let ticket = TrialTicket::capture(world, spawner_pos);
         let mut rng = rand::rng();
 
         let mut chosen_pos = None;
@@ -1117,38 +1203,15 @@ impl TrialSpawner {
             mob.spawn_as_baby();
         }
 
-        if let Some(size) = slime_size {
-            entity
-                .get_entity()
-                .set_synced_data(sculith_data::tracked_data::slime::ID_SIZE, i32::from(size));
-        }
-
-        if let Some(equip) = equipment_loot_table
-            && let Some(loot_table) = world.get_loot_table(&equip)
-            && let Some(living) = entity.get_living_entity()
+        if let Some(size) = slime_size
+            && (entity_type == &EntityType::SLIME || entity_type == &EntityType::MAGMA_CUBE)
+            && let Some(mob) = entity.get_mob()
         {
-            let seed = rand::random::<i64>();
-            let items = loot_table.generate_loot_with_context(
-                seed,
-                &crate::world::loot::LootContextParameters {
-                    world: Some(world),
-                    ..Default::default()
-                },
-            );
-            let mut equipment = living
-                .entity_equipment
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
-            let mut equipment_changes = Vec::new();
-            for item in items {
-                let slot = item
-                    .get_data_component::<sculith_data::data_component_impl::EquippableImpl>()
-                    .map_or(EquipmentSlot::MAIN_HAND, |eq| eq.slot.clone());
-                equipment.put(&slot, item.clone());
-                equipment_changes.push((slot, item));
-            }
-            drop(equipment);
-            living.send_equipment_changes(&equipment_changes);
+            let mut tag = NbtCompound::new();
+            tag.put_int("Size", size.clamp(0, 126));
+            mob.mob_read_nbt(&tag);
+            let living = &mob.get_mob_entity().living_entity;
+            living.health.store(living.get_max_health());
         }
 
         let mut event =
@@ -1163,7 +1226,6 @@ impl TrialSpawner {
             return None;
         }
 
-        // TODO: load the spawn data entity NBT into the mob instead of the baby/slime-size special cases.
         if only_id {
             crate::entity::mob::spawn::finalize_spawn(
                 &entity,
@@ -1172,7 +1234,13 @@ impl TrialSpawner {
                 None,
             );
         }
-        world.spawn_entity(entity);
+        if !world.spawn_entity_with_init(
+            entity,
+            || ticket.is_current(world),
+            |entity| Self::init_trial_mob(world, entity, equipment_loot_table.as_ref()),
+        ) {
+            return None;
+        }
 
         let flame_data = i32::from(self.is_ominous);
         world.sync_world_event(
@@ -1188,6 +1256,59 @@ impl TrialSpawner {
         );
 
         Some(entity_uuid)
+    }
+
+    fn init_trial_mob(world: &World, entity: &dyn EntityBase, equipment: Option<&NbtCompound>) {
+        let Some(mob) = entity.get_mob() else {
+            entity.init_data_tracker();
+            return;
+        };
+        mob.get_mob_entity().set_persistence_required();
+        let Some((settings, table)) = equipment.and_then(|cfg| {
+            let table = world.get_loot_table(cfg.get_string("loot_table")?)?;
+            Some((cfg, table))
+        }) else {
+            entity.init_data_tracker();
+            return;
+        };
+        let chance = settings
+            .get_float("slot_drop_chances")
+            .filter(|val| val.is_finite());
+        let server = world.server.upgrade();
+        let living = &mob.get_mob_entity().living_entity;
+        let items = table.generate_loot_with_context(
+            rand::random(),
+            &crate::world::loot::LootContextParameters {
+                world: Some(world),
+                this_entity: Some(entity),
+                position: Some(entity.get_entity().pos.load()),
+                ..Default::default()
+            },
+        );
+        // Set explicit equipment once after both vetoes, before initial tracking.
+        // The generic spawn initializer would reroll it, losing slot drop chances.
+        for stack in items {
+            if stack.is_empty() || server.as_ref().is_some_and(|s| !s.content.item(stack.item)) {
+                continue;
+            }
+            let slot = stack
+                .get_data_component::<sculith_data::data_component_impl::EquippableImpl>()
+                .map_or(EquipmentSlot::MAIN_HAND, |eq| eq.slot.clone());
+            living
+                .entity_equipment
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .put(&slot, stack);
+            if let Some(chance) = chance {
+                living
+                    .equipment_drop_chances
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .insert(slot, chance);
+            }
+        }
+        living.apply_current_equipment_attribute_modifiers();
+        mob.mob_init_data_tracker();
     }
 
     fn in_line_of_sight(world: &Arc<World>, origin: Vector3<f64>, dest: Vector3<f64>) -> bool {
@@ -1207,6 +1328,9 @@ impl TrialSpawner {
         spawner_pos: BlockPos,
         game_time: i64,
     ) {
+        if game_time < self.data.cooldown_ends_at {
+            return;
+        }
         let config = self.active_config().clone();
         let dispensing = self.data.get_dispensing_items(world, &config, spawner_pos);
         let total_weight: i32 = dispensing.iter().map(|(_, w)| *w).sum();
@@ -1228,10 +1352,13 @@ impl TrialSpawner {
             return;
         };
 
-        if game_time < self.data.cooldown_ends_at {
+        if world
+            .server
+            .upgrade()
+            .is_some_and(|server| !server.content.item(item_to_dispense.item))
+        {
             return;
         }
-
         let Some(pos) = self.calculate_position_to_spawn_spawner(world, spawner_pos) else {
             return;
         };
@@ -1241,7 +1368,9 @@ impl TrialSpawner {
             pos,
             item_to_dispense,
         );
-        world.spawn_entity(item_spawner);
+        if !world.spawn_entity(item_spawner) {
+            return;
+        }
 
         let pitch = (rng.random::<f32>() - rng.random::<f32>()).mul_add(0.2, 1.0);
         let sound_pos = BlockPos::floored_v(pos).to_centered_f64();
@@ -1342,34 +1471,35 @@ impl TrialSpawner {
         spawner_pos: BlockPos,
         ejecting_loot_table: Option<&str>,
     ) {
-        let mut dropped_any = false;
-        if let Some(key) = ejecting_loot_table
-            && let Some(loot_table) = world.get_loot_table(key)
-        {
-            let seed = rand::random::<i64>();
-            let items = loot_table.generate_loot_with_context(
-                seed,
-                &crate::world::loot::LootContextParameters {
-                    world: Some(world),
-                    ..Default::default()
-                },
-            );
-            for stack in items {
-                world.drop_stack(&spawner_pos, stack);
-                dropped_any = true;
-            }
-        }
+        Self::try_eject_reward(world, spawner_pos, ejecting_loot_table);
+    }
 
-        if !dropped_any {
-            let key_item = if self.is_ominous {
-                &Item::OMINOUS_TRIAL_KEY
-            } else {
-                &Item::TRIAL_KEY
-            };
-            world.drop_stack(&spawner_pos, ItemStack::new(1, key_item));
+    fn try_eject_reward(
+        world: &Arc<World>,
+        spawner_pos: BlockPos,
+        ejecting_loot_table: Option<&str>,
+    ) -> bool {
+        // An intentionally empty pool (or missing table) never mints a free key.
+        let Some(loot_table) = ejecting_loot_table.and_then(|id| world.get_loot_table(id)) else {
+            return true;
+        };
+        let items = loot_table.generate_loot_with_context(
+            rand::random(),
+            &crate::world::loot::LootContextParameters {
+                world: Some(world),
+                position: Some(spawner_pos.to_centered_f64()),
+                ..Default::default()
+            },
+        );
+        if items.is_empty() {
+            return true;
         }
-
+        let ticket = TrialTicket::capture(world, spawner_pos);
+        if !reward::eject(world, spawner_pos, items, || ticket.is_current(world)) {
+            return false;
+        }
         world.sync_world_event(WorldEvent::AnimationTrialSpawnerEjectItem, spawner_pos, 0);
+        true
     }
 
     pub fn tick_server(&mut self, world: &Arc<World>, spawner_pos: BlockPos, is_ominous: bool) {
@@ -1382,7 +1512,11 @@ impl TrialSpawner {
         self.data.current_mobs.retain(|id| {
             if let Some(entity) = world.get_entity_by_uuid(*id) {
                 let ent = entity.get_entity();
-                if ent.is_alive() && ent.pos.load().squared_distance_to_vec(&center) <= max_dist_sq
+                if ent.is_alive()
+                    && entity
+                        .get_living_entity()
+                        .is_none_or(crate::entity::living::LivingEntity::is_alive)
+                    && ent.pos.load().squared_distance_to_vec(&center) <= max_dist_sq
                 {
                     return true;
                 }
@@ -1401,8 +1535,9 @@ impl TrialSpawner {
                 game_time + i64::from(self.active_config().ticks_between_spawn);
         }
 
+        let ticket = TrialTicket::capture(world, spawner_pos);
         let next_state = self.tick_and_get_next(world, spawner_pos, current_state);
-        if next_state != current_state {
+        if next_state != current_state && ticket.is_current(world) {
             self.set_state(world, spawner_pos, next_state);
         }
     }
@@ -1487,7 +1622,8 @@ impl TrialSpawner {
                 if self.data.total_mobs_spawned >= total_mobs_needed
                     && self.data.current_mobs.is_empty()
                 {
-                    self.data.cooldown_ends_at = game_time + self.config.target_cooldown_length;
+                    self.data.cooldown_ends_at =
+                        game_time.saturating_add(self.config.target_cooldown_length);
                     self.data.total_mobs_spawned = 0;
                     self.data.ejecting_loot_table = self.active_config().pick_loot_table();
                     self.data.next_mob_spawns_at = game_time + 40;
@@ -1499,6 +1635,7 @@ impl TrialSpawner {
                         && let Some(uuid) = self.spawn_mob(world, spawner_pos)
                     {
                         self.data.current_mobs.insert(uuid);
+                        self.data.next_spawn_data = self.active_config().pick_spawn_data();
                         self.data.total_mobs_spawned += 1;
                         self.data.next_mob_spawns_at = game_time + i64::from(ticks_between_spawn);
                     }
@@ -1512,7 +1649,13 @@ impl TrialSpawner {
                         SoundCategory::Blocks,
                         &spawner_pos.to_f64(),
                     );
-                    self.data.next_mob_spawns_at = game_time + 20;
+                    // The first payout is at +60 from the last kill; further
+                    // ejections occur every 30 ticks on the same table.
+                    self.data.next_mob_spawns_at = self
+                        .data
+                        .cooldown_ends_at
+                        .saturating_sub(self.config.target_cooldown_length)
+                        .saturating_add(60);
                     TrialSpawnerState::EjectingReward
                 } else {
                     TrialSpawnerState::WaitingForRewardEjection
@@ -1521,15 +1664,23 @@ impl TrialSpawner {
             TrialSpawnerState::EjectingReward => {
                 if game_time >= self.data.next_mob_spawns_at {
                     if let Some(player_id) = self.data.registered_players.iter().copied().next() {
+                        self.data.next_mob_spawns_at = game_time.saturating_add(30);
+                        if self.data.ejecting_loot_table.is_none() {
+                            self.data.ejecting_loot_table = self.active_config().pick_loot_table();
+                        }
+                        if !Self::try_eject_reward(
+                            world,
+                            spawner_pos,
+                            self.data.ejecting_loot_table.as_deref(),
+                        ) {
+                            return TrialSpawnerState::EjectingReward;
+                        }
                         self.data.registered_players.remove(&player_id);
-                        let loot_table = self.active_config().pick_loot_table();
-                        self.eject_reward(world, spawner_pos, loot_table.as_deref());
                         world.play_sound(
                             Sound::BlockTrialSpawnerEjectItem,
                             SoundCategory::Blocks,
                             &spawner_pos.to_f64(),
                         );
-                        self.data.next_mob_spawns_at = game_time + 20;
                         TrialSpawnerState::EjectingReward
                     } else {
                         world.play_sound(
@@ -1537,7 +1688,7 @@ impl TrialSpawner {
                             SoundCategory::Blocks,
                             &spawner_pos.to_f64(),
                         );
-                        self.data.next_mob_spawns_at = game_time + 20;
+                        self.data.ejecting_loot_table = None;
                         TrialSpawnerState::Cooldown
                     }
                 } else {
@@ -1549,9 +1700,12 @@ impl TrialSpawner {
                     self.try_detect_players(world, spawner_pos);
                     if self.is_ominous {
                         self.data.total_mobs_spawned = 0;
-                        self.data.next_mob_spawns_at = 0;
+                        self.data.next_mob_spawns_at =
+                            game_time.saturating_add(Self::DETECT_PLAYER_SPAWN_BUFFER);
                         return TrialSpawnerState::Active;
                     }
+                    // A passerby without an omen did not join another trial.
+                    self.data.registered_players.clear();
                 }
 
                 if game_time >= self.data.cooldown_ends_at {
@@ -1587,9 +1741,50 @@ impl TrialSpawner {
     }
 }
 
+/// Replacing an actor or using a spawn egg while a plugin runs invalidates
+/// the old trial. Pin its allocation so a replacement can never compare equal.
+struct TrialTicket {
+    position: BlockPos,
+    actor: Option<Arc<dyn BlockEntity>>,
+    revision: u64,
+}
+
+impl TrialTicket {
+    fn capture(world: &World, position: BlockPos) -> Self {
+        let actor = world.get_block_entity(&position);
+        let revision = actor
+            .as_ref()
+            .and_then(|owner| owner.as_any().downcast_ref::<TrialSpawnerBlockEntity>())
+            .map_or(0, |live| live.revision.load(AtomicOrdering::Acquire));
+        Self {
+            position,
+            actor,
+            revision,
+        }
+    }
+
+    fn is_current(&self, world: &World) -> bool {
+        let Some(owner) = &self.actor else {
+            return world.get_block_entity(&self.position).is_none();
+        };
+        owner
+            .as_any()
+            .downcast_ref::<TrialSpawnerBlockEntity>()
+            .is_some_and(|actor| {
+                actor.revision.load(AtomicOrdering::Acquire) == self.revision
+                    && world
+                        .get_block_entity(&self.position)
+                        .is_some_and(|live| Arc::ptr_eq(&live, owner))
+                    && world.get_block(&self.position).id == sculith_data::BlockId::TRIAL_SPAWNER
+            })
+    }
+}
+
 pub struct TrialSpawnerBlockEntity {
     pub position: BlockPos,
     pub trial_spawner: Mutex<TrialSpawner>,
+    operation: reward::Operation,
+    revision: AtomicU64,
 }
 
 impl BlockEntity for TrialSpawnerBlockEntity {
@@ -1602,16 +1797,80 @@ impl BlockEntity for TrialSpawnerBlockEntity {
     }
 
     fn tick(&self, world: &Arc<World>) {
-        let block_id = world.get_block_state_id(&self.position);
-        let block = world.get_block(&self.position);
-        let is_ominous = if block.id == sculith_data::BlockId::TRIAL_SPAWNER {
-            TrialSpawnerLikeProperties::from_state_id(block_id).ominous
-        } else {
-            false
+        let Some(_operation) = self.operation.enter() else {
+            return;
         };
+        let (block, state) = world.get_block_and_state_id(&self.position);
+        if block.id != sculith_data::BlockId::TRIAL_SPAWNER {
+            return;
+        }
+        let props = TrialSpawnerLikeProperties::from_state_id(state);
+        let now = world.get_world_age();
+        let ticket = TrialTicket::capture(world, self.position);
+        let Some(actor) = &ticket.actor else {
+            return;
+        };
+        if !actor
+            .as_any()
+            .downcast_ref::<Self>()
+            .is_some_and(|live| std::ptr::eq(live, self))
+        {
+            return;
+        }
 
-        if let Ok(mut spawner) = self.trial_spawner.lock() {
-            spawner.tick_server(world, self.position, is_ominous);
+        // Never hold the actor mutex during a world mutation or spawn hook.
+        // NBT readers see the previous complete tick until the new one commits.
+        let mut next = {
+            let spawner = self
+                .trial_spawner
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            match props.trial_spawner_state {
+                TrialSpawnerState::WaitingForRewardEjection | TrialSpawnerState::EjectingReward
+                    if now < spawner.data.next_mob_spawns_at =>
+                {
+                    return;
+                }
+                TrialSpawnerState::Cooldown
+                    if props.ominous && now < spawner.data.cooldown_ends_at =>
+                {
+                    return;
+                }
+                TrialSpawnerState::WaitingForPlayers
+                    if spawner.player_detector == PlayerDetector::NoCreativePlayers
+                        && spawner.data.registered_players.is_empty()
+                        && spawner.can_spawn_in_level(world)
+                        && spawner.data.has_mob_to_spawn(spawner.active_config())
+                        && !spawner.has_nearby_player(world, self.position) =>
+                {
+                    return;
+                }
+                _ => {}
+            }
+            spawner.clone()
+        };
+        next.tick_server(world, self.position, props.ominous);
+        if !ticket.is_current(world) {
+            return;
+        }
+        let changed = {
+            let mut live = self
+                .trial_spawner
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            if ticket.revision != self.revision.load(AtomicOrdering::Acquire) {
+                return;
+            }
+            let changed = next.data.total_mobs_spawned != live.data.total_mobs_spawned
+                || next.data.registered_players.len() != live.data.registered_players.len()
+                || next.data.current_mobs.len() != live.data.current_mobs.len()
+                || next.data.next_mob_spawns_at != live.data.next_mob_spawns_at
+                || next.is_ominous != live.is_ominous;
+            *live = next;
+            changed
+        };
+        if changed {
+            world.update_block_entity(actor);
         }
     }
 
@@ -1623,6 +1882,8 @@ impl BlockEntity for TrialSpawnerBlockEntity {
         spawner.load(nbt);
         Self {
             position,
+            operation: reward::Operation::default(),
+            revision: AtomicU64::new(0),
             trial_spawner: Mutex::new(spawner),
         }
     }
@@ -1636,7 +1897,12 @@ impl BlockEntity for TrialSpawnerBlockEntity {
     fn chunk_data_nbt(&self) -> Option<NbtCompound> {
         self.trial_spawner.try_lock().ok().map(|spawner| {
             let mut nbt = NbtCompound::new();
-            spawner.store(&mut nbt);
+            if let Some(spawn) = &spawner.data.next_spawn_data {
+                let mut data = NbtCompound::new();
+                spawn.write_nbt(&mut data);
+                nbt.put_compound("spawn_data", data);
+            }
+            nbt.put_long("next_mob_spawns_at", spawner.data.next_mob_spawns_at);
             nbt
         })
     }
@@ -1653,6 +1919,8 @@ impl TrialSpawnerBlockEntity {
     pub fn new(position: BlockPos) -> Self {
         Self {
             position,
+            operation: reward::Operation::default(),
+            revision: AtomicU64::new(0),
             trial_spawner: Mutex::new(TrialSpawner::default()),
         }
     }
@@ -1661,6 +1929,8 @@ impl TrialSpawnerBlockEntity {
     pub fn with_config(position: BlockPos, config: TrialSpawnerFullConfig) -> Self {
         Self {
             position,
+            operation: reward::Operation::default(),
+            revision: AtomicU64::new(0),
             trial_spawner: Mutex::new(TrialSpawner::new(config, PlayerDetector::default())),
         }
     }
@@ -1671,16 +1941,37 @@ impl TrialSpawnerBlockEntity {
     }
 
     pub fn set_entity_type(&self, entity_type: &'static EntityType, world: &Arc<World>) {
-        if let Ok(mut spawner) = self.trial_spawner.lock() {
-            spawner.override_entity_to_spawn(entity_type, world, self.position);
-        }
+        self.reconfigure(world, |config| config.override_entity(entity_type));
     }
 
     pub fn set_trial_spawner_key(&self, key: &TrialSpawnerKey, world: &Arc<World>) {
-        if let Ok(mut spawner) = self.trial_spawner.lock() {
-            spawner.config = TrialSpawnerFullConfig::from_key(key);
+        self.reconfigure(world, |_| TrialSpawnerFullConfig::from_key(key));
+    }
+
+    fn reconfigure(
+        &self,
+        world: &Arc<World>,
+        update: impl FnOnce(&TrialSpawnerFullConfig) -> TrialSpawnerFullConfig,
+    ) {
+        {
+            let mut spawner = self
+                .trial_spawner
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            spawner.config = update(&spawner.config);
             spawner.data.reset();
-            spawner.set_state(world, self.position, TrialSpawnerState::Inactive);
+            self.revision.fetch_add(1, AtomicOrdering::Release)
+        };
+        let (block, state) = world.get_block_and_state_id(&self.position);
+        if block.id == sculith_data::BlockId::TRIAL_SPAWNER {
+            let mut props = TrialSpawnerLikeProperties::from_state_id(state);
+            props.trial_spawner_state = TrialSpawnerState::Inactive;
+            world.set_block_state_if(
+                &self.position,
+                props.to_state_id(block),
+                sculith_world::world::BlockFlags::NOTIFY_ALL,
+                |current| current == state,
+            );
         }
     }
 }
@@ -1735,3 +2026,6 @@ mod tests {
         assert!(loaded.data.registered_players.contains(&test_uuid));
     }
 }
+
+#[cfg(test)]
+mod progression;

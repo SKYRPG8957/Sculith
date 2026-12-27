@@ -58,6 +58,7 @@ pub mod bed;
 pub mod carpet;
 pub mod chiseled_bookshelf;
 pub mod conduit;
+mod construct;
 pub mod flower_pots;
 pub mod jukebox;
 pub mod lectern;

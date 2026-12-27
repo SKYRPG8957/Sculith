@@ -499,3 +499,177 @@ fn full_pack_exports_the_26_4_catalogue() -> io::Result<()> {
     }
     Ok(())
 }
+
+#[test]
+fn adventure_modules_keep_their_own_loot_and_projectiles() -> io::Result<()> {
+    let vaults = Content::parse(DISTRIBUTION, "trial_chambers")?;
+    for kind in [
+        &EntityType::BREEZE_WIND_CHARGE,
+        &EntityType::OMINOUS_ITEM_SPAWNER,
+        &EntityType::TRIDENT,
+        &EntityType::SMALL_FIREBALL,
+    ] {
+        assert!(vaults.entity(kind), "{}", kind.resource_name);
+    }
+    for item in [
+        &Item::VAULT,
+        &Item::TRIAL_KEY,
+        &Item::OMINOUS_TRIAL_KEY,
+        &Item::HEAVY_CORE,
+        &Item::BREEZE_ROD,
+        &Item::MACE,
+        &Item::CHAINMAIL_HELMET,
+        &Item::DIAMOND_AXE,
+        &Item::HONEY_BOTTLE,
+        &Item::MUSIC_DISC_PRECIPICE,
+        &Item::FLOW_BANNER_PATTERN,
+        &Item::BOLT_ARMOR_TRIM_SMITHING_TEMPLATE,
+    ] {
+        assert!(vaults.item(item), "{}", item.registry_key);
+    }
+    assert!(!vaults.entity(&EntityType::SHULKER));
+    let city = Content::parse(DISTRIBUTION, "end_cities")?;
+    for kind in [
+        &EntityType::SHULKER,
+        &EntityType::SHULKER_BULLET,
+        &EntityType::ITEM_FRAME,
+        &EntityType::FIREWORK_ROCKET,
+    ] {
+        assert!(city.entity(kind), "{}", kind.resource_name);
+    }
+    for item in [
+        &Item::ELYTRA,
+        &Item::FIREWORK_ROCKET,
+        &Item::DRAGON_HEAD,
+        &Item::SHULKER_SHELL,
+        &Item::SHULKER_BOX,
+        &Item::PURPLE_SHULKER_BOX,
+        &Item::SPIRE_ARMOR_TRIM_SMITHING_TEMPLATE,
+    ] {
+        assert!(city.item(item), "{}", item.registry_key);
+    }
+    assert!(!city.entity(&EntityType::ENDER_DRAGON));
+    let end = Content::parse(DISTRIBUTION, "end_portal,end_cities")?;
+    assert!(end.entity(&EntityType::ENDER_DRAGON) && end.entity(&EntityType::END_CRYSTAL));
+    assert!(end.entity(&EntityType::SHULKER) && end.item(&Item::END_CRYSTAL));
+    assert!(end.item(&Item::GLASS) && end.item(&Item::GHAST_TEAR));
+    assert!(!end.item(&Item::TRIAL_KEY));
+    Ok(())
+}
+
+#[test]
+fn redstone_tools_and_beekeeping_can_be_selected_without_loading_the_herd() -> io::Result<()> {
+    let machines = Content::parse(DISTRIBUTION, "redstone")?;
+    for item in [
+        &Item::HOPPER,
+        &Item::CRAFTER,
+        &Item::STICKY_PISTON,
+        &Item::SLIME_BLOCK,
+        &Item::HONEY_BLOCK,
+        &Item::WAXED_WEATHERED_COPPER_BULB,
+        &Item::TARGET,
+        &Item::DAYLIGHT_DETECTOR,
+        &Item::DROPPER,
+        &Item::OBSERVER,
+        &Item::OAK_BUTTON,
+        &Item::OAK_PRESSURE_PLATE,
+    ] {
+        assert!(machines.item(item), "{}", item.registry_key);
+    }
+    assert!(!machines.entity(&EntityType::BEE));
+    let apiary = Content::parse(DISTRIBUTION, "mob_bee")?;
+    for item in [
+        &Item::BEEHIVE,
+        &Item::BEE_NEST,
+        &Item::HONEY_BOTTLE,
+        &Item::HONEYCOMB,
+        &Item::HONEY_BLOCK,
+        &Item::HONEYCOMB_BLOCK,
+        &Item::DANDELION,
+        &Item::CAMPFIRE,
+        &Item::SHEARS,
+    ] {
+        assert!(apiary.item(item), "{}", item.registry_key);
+    }
+    assert!(apiary.entity(&EntityType::BEE) && !apiary.entity(&EntityType::COW));
+    assert!(!apiary.item(&Item::CRAFTER));
+    Ok(())
+}
+
+#[test]
+fn assembly_modules_keep_summoning_materials_and_boss_rewards() -> io::Result<()> {
+    let copper = Content::parse(DISTRIBUTION, "mob_copper_golem")?;
+    assert!(copper.entity(&EntityType::COPPER_GOLEM));
+    assert!(!copper.entity(&EntityType::IRON_GOLEM));
+    for item in [
+        &Item::EXPOSED_COPPER,
+        &Item::OXIDIZED_COPPER_CHEST,
+        &Item::WAXED_WEATHERED_COPPER,
+        &Item::WAXED_OXIDIZED_COPPER_CHEST,
+        &Item::COPPER_GOLEM_STATUE,
+        &Item::OXIDIZED_COPPER_GOLEM_STATUE,
+        &Item::CHEST,
+        &Item::TRAPPED_CHEST,
+        &Item::SHEARS,
+        &Item::IRON_AXE,
+        &Item::JACK_O_LANTERN,
+    ] {
+        assert!(copper.item(item), "{}", item.registry_key);
+    }
+    let boss = Content::parse(DISTRIBUTION, "mob_wither")?;
+    assert!(boss.entity(&EntityType::WITHER) && boss.entity(&EntityType::WITHER_SKULL));
+    for item in [
+        &Item::WITHER_SKELETON_SKULL,
+        &Item::SOUL_SAND,
+        &Item::SOUL_SOIL,
+        &Item::NETHER_STAR,
+        &Item::BEACON,
+    ] {
+        assert!(boss.item(item), "{}", item.registry_key);
+    }
+    assert!(!boss.entity(&EntityType::COPPER_GOLEM));
+    for module in ["mob_iron_golem", "mob_snow_golem"] {
+        let golem = Content::parse(DISTRIBUTION, module)?;
+        assert!(golem.item(&Item::CARVED_PUMPKIN) && golem.item(&Item::JACK_O_LANTERN));
+        assert!(!golem.entity(&EntityType::WITHER));
+    }
+    Ok(())
+}
+
+#[test]
+fn raids_provide_the_full_wave_roster_without_enabling_unrelated_content() -> io::Result<()> {
+    let raids = Content::parse(DISTRIBUTION, "raids")?;
+    for actor in [
+        &EntityType::VILLAGER,
+        &EntityType::VINDICATOR,
+        &EntityType::EVOKER,
+        &EntityType::EVOKER_FANGS,
+        &EntityType::VEX,
+        &EntityType::PILLAGER,
+        &EntityType::RAVAGER,
+        &EntityType::WITCH,
+        &EntityType::SPLASH_POTION,
+        &EntityType::ARROW,
+    ] {
+        assert!(raids.entity(actor), "{}", actor.resource_name);
+    }
+    for item in [
+        &Item::OMINOUS_BOTTLE,
+        &Item::BELL,
+        &Item::WHITE_BED,
+        &Item::WHITE_BANNER,
+        &Item::IRON_AXE,
+        &Item::CROSSBOW,
+        &Item::ARROW,
+        &Item::POTION,
+        &Item::SPLASH_POTION,
+        &Item::TOTEM_OF_UNDYING,
+    ] {
+        assert!(raids.item(item), "{}", item.id);
+    }
+    assert!(!raids.entity(&EntityType::BREEZE));
+    assert!(!raids.entity(&EntityType::ENDER_DRAGON));
+    assert!(!raids.item(&Item::TRIAL_KEY));
+    assert!(!Content::parse(DISTRIBUTION, "villagers")?.entity(&EntityType::PILLAGER));
+    Ok(())
+}

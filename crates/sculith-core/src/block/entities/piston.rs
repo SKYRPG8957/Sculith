@@ -5,6 +5,7 @@ use sculith_data::{Block, BlockDirection, BlockState};
 use sculith_nbt::compound::NbtCompound;
 use sculith_util::atomic_cell::AtomicCell;
 use sculith_util::math::{boundingbox::BoundingBox, position::BlockPos, vector3::Vector3};
+use sculith_world::block::BlockStateCodec;
 
 use crate::world::{BlockFlags, World};
 
@@ -78,10 +79,12 @@ impl PistonBlockEntity {
         // Stretch by motion to get the swept volume (one tick of animation).
         let motion = Self::dir_vec(motion_dir, delta);
         let swept = block_aabb.stretch(motion);
+        let slime =
+            !self.source && self.pushed_block_state.id == Block::SLIME_BLOCK.default_state.id;
 
         for entity in world.get_entities_at_box(&swept) {
             let e = entity.get_entity();
-            if e.no_physics.load(Ordering::Relaxed) {
+            if e.no_physics.load(Ordering::Relaxed) || e.is_removed() {
                 continue;
             }
             // Player movement is client-authoritative; vanilla still nudges them
@@ -97,6 +100,18 @@ impl PistonBlockEntity {
             }
             let push_amount = intersection.min(delta) + 0.01;
             Self::move_entity(e, motion_dir, push_amount);
+
+            // A launcher replaces just the velocity along the stroke, including
+            // on retraction. The other components still belong to the actor.
+            if slime {
+                let axis = motion_dir.to_axis().into();
+                let speed = if motion_dir.positive() { 1.0 } else { -1.0 };
+                let mut velocity = e.velocity.load();
+                if (velocity.get_axis(axis) - speed).abs() > f64::EPSILON {
+                    velocity.set_axis(axis, speed);
+                    e.set_velocity(velocity);
+                }
+            }
 
             // For a retracting head, vanilla also shoves the entity OUT of the
             // piston body cube. Without this, entities get pulled into the
@@ -207,10 +222,44 @@ impl PistonBlockEntity {
     }
 }
 
+const MOVED_STATE: &str = "blockState";
 const FACING: &str = "facing";
-const LAST_PROGRESS: &str = "progress";
+const PROGRESS: &str = "progress";
 const EXTENDING: &str = "extending";
 const SOURCE: &str = "source";
+
+fn read_moved_state(nbt: &NbtCompound) -> Option<&'static BlockState> {
+    let data = nbt.get_compound(MOVED_STATE)?;
+    let name = data.get_string("Name")?;
+    if name.len() > 128 {
+        return None;
+    }
+    let block = Block::from_name(name)?;
+    // A moving piston cannot carry an inventory or another moving block actor.
+    if block.default_state.block_entity_type != u16::MAX {
+        return None;
+    }
+    let Some(fields) = data.get_compound("Properties") else {
+        return Some(block.default_state);
+    };
+    // Decode against this block's own allowed values. Generic property names
+    // can mean different things to different blocks, and some have no states.
+    if fields.child_tags.len() > 32 {
+        return None;
+    }
+    let mut props = Vec::with_capacity(fields.child_tags.len());
+    for (key, tag) in &fields.child_tags {
+        if key.len() <= 64
+            && let Some(value) = tag.extract_string().filter(|value| value.len() <= 64)
+            && let Ok(property) = block.parse_property(key, value)
+        {
+            props.push(property);
+        }
+    }
+    Some(BlockState::from_id(
+        block.apply_properties(block.default_state.id, &props),
+    ))
+}
 
 impl BlockEntity for PistonBlockEntity {
     fn resource_location(&self) -> &'static str {
@@ -256,39 +305,47 @@ impl BlockEntity for PistonBlockEntity {
     where
         Self: Sized,
     {
-        // TODO
-        let pushed_block_state = Block::AIR.default_state;
-        let facing = nbt.get_byte(FACING).unwrap_or(0);
-        let last_progress = nbt.get_float(LAST_PROGRESS).unwrap_or(0.0);
+        let pushed_block_state = read_moved_state(nbt).unwrap_or(Block::AIR.default_state);
+        let facing = nbt
+            .get_byte(FACING)
+            .map(i32::from)
+            .or_else(|| nbt.get_int(FACING))
+            .and_then(|index| u8::try_from(index).ok())
+            .and_then(BlockDirection::from_index)
+            .unwrap_or(BlockDirection::Down);
+        let progress = nbt
+            .get_float(PROGRESS)
+            .filter(|value| value.is_finite())
+            .unwrap_or(0.0)
+            .clamp(0.0, 1.0);
         let extending = nbt.get_bool(EXTENDING).unwrap_or(false);
         let source = nbt.get_bool(SOURCE).unwrap_or(false);
         Self {
             pushed_block_state,
             position,
-            facing: BlockDirection::from_index(facing as u8).unwrap_or(BlockDirection::Down),
-            current_progress: last_progress.into(),
-            last_progress: last_progress.into(),
+            facing,
+            current_progress: progress.into(),
+            last_progress: progress.into(),
             extending,
             source,
         }
     }
 
     fn write_nbt(&self, nbt: &mut NbtCompound) {
-        // TODO: pushed_block_state
+        nbt.put_compound(
+            MOVED_STATE,
+            BlockStateCodec::state_to_nbt(self.pushed_block_state.id),
+        );
         nbt.put_byte(FACING, self.facing.to_index() as i8);
-        nbt.put_float(LAST_PROGRESS, self.last_progress.load());
+        // Persist the completed step. Replaying it would push drops twice.
+        nbt.put_float(PROGRESS, self.current_progress.load());
         nbt.put_bool(EXTENDING, self.extending);
         nbt.put_bool(SOURCE, self.source);
     }
 
     fn chunk_data_nbt(&self) -> Option<NbtCompound> {
         let mut nbt = NbtCompound::new();
-        // TODO: pushed_block_state
-        nbt.put_byte(FACING, self.facing.to_index() as i8);
-        nbt.put_float(LAST_PROGRESS, self.last_progress.load());
-        nbt.put_bool(EXTENDING, self.extending);
-        nbt.put_bool(SOURCE, self.source);
-        // TODO: duplicated code because of async :c
+        self.write_nbt(&mut nbt);
         Some(nbt)
     }
 

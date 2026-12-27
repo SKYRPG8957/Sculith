@@ -13,7 +13,7 @@ use sculith_util::math::vector3::Vector3;
 use sculith_util::text::TextComponent;
 
 use crate::entity::EntityBase;
-use crate::entity::mob::raider::create_ominous_banner;
+use crate::entity::mob::raider::{Raider, create_ominous_banner};
 use crate::entity::r#type::from_type;
 use crate::world::World;
 use crate::world::bossbar::{Bossbar, BossbarColor, BossbarDivisions};
@@ -260,7 +260,18 @@ impl Raid {
     }
 
     pub fn absorb_raid_omen(&mut self) -> bool {
-        self.raid_omen_level = (self.raid_omen_level + 1).clamp(1, Self::MAX_RAID_OMEN_LEVEL);
+        self.absorb_omen(0)
+    }
+
+    fn accepts_omen(&self) -> bool {
+        self.status == RaidStatus::Ongoing && self.raid_omen_level < Self::MAX_RAID_OMEN_LEVEL
+    }
+
+    fn absorb_omen(&mut self, amplifier: u8) -> bool {
+        if !self.accepts_omen() {
+            return false;
+        }
+        self.set_raid_omen_level(self.raid_omen_level + i32::from(amplifier) + 1);
         true
     }
 
@@ -337,6 +348,10 @@ impl Raid {
                     f64::from(pos.0.z) + 0.5,
                 );
                 let entity_base = from_type(raider_type.entity_type(), spawn_pos, world, uuid);
+                if !world.approve_spawn(entity_base.as_ref()) {
+                    continue;
+                }
+                entity_base.init_data_tracker();
 
                 if let Some(mob) = entity_base.get_mob()
                     && let Some(raider) = mob.as_raider()
@@ -376,6 +391,10 @@ impl Raid {
                     if let Some(riding_type) = riding_type {
                         let rider_uuid = Uuid::new_v4();
                         let rider_base = from_type(riding_type, spawn_pos, world, rider_uuid);
+                        if !world.approve_spawn(rider_base.as_ref()) {
+                            continue;
+                        }
+                        rider_base.init_data_tracker();
                         if let Some(mob) = rider_base.get_mob()
                             && let Some(raider) = mob.as_raider()
                         {
@@ -396,10 +415,46 @@ impl Raid {
     }
 
     pub fn join_raid(&mut self, wave: i32, uuid: Uuid, entity_base: &Arc<dyn EntityBase>) {
-        self.group_raider_map.entry(wave).or_default().insert(uuid);
+        if entity_base.get_entity().entity_uuid != uuid
+            || !self.group_raider_map.entry(wave).or_default().insert(uuid)
+        {
+            return;
+        }
+        if let Some(raider) = entity_base.get_mob().and_then(|mob| mob.as_raider()) {
+            raider.set_wave(wave);
+            raider.get_raider_data().raid_id.store(Some(self.id));
+        }
 
         if let Some(living) = entity_base.get_living_entity() {
             self.total_health += living.health.load();
+        }
+    }
+
+    fn record_death(&mut self, death: &RaiderDeath) {
+        // RaidId and Wave also come from NBT. Only the active roster proves membership.
+        if !self.active
+            || self.status != RaidStatus::Ongoing
+            || !self
+                .group_raider_map
+                .get_mut(&death.wave)
+                .is_some_and(|wave| wave.remove(&death.member))
+        {
+            return;
+        }
+        if self.group_to_leader_map.get(&death.wave) == Some(&death.member) {
+            self.group_to_leader_map.remove(&death.wave);
+        }
+        if let Some(killer) = death.killer {
+            self.add_hero_of_the_village(killer);
+        }
+    }
+
+    fn release_member(id: i32, member: &dyn EntityBase) {
+        if let Some(raider) = member.get_mob().and_then(|mob| mob.as_raider()) {
+            let _ = raider
+                .get_raider_data()
+                .raid_id
+                .compare_exchange(Some(id), None);
         }
     }
 
@@ -469,7 +524,16 @@ impl Raid {
         let center_f64 = self.center.to_f64();
         let entities = world.entities.load();
 
-        for raiders in self.group_raider_map.values_mut() {
+        // A spawn or bossbar callback may have killed a member before this periodic cleanup.
+        if let Ok(mut pending) = world.raids.try_lock()
+            && let Some(deaths) = &mut pending.deferred_deaths
+        {
+            let id = self.id;
+            for death in deaths.extract_if(.., |death| death.raid == id) {
+                self.record_death(&death);
+            }
+        }
+        for (wave, raiders) in &mut self.group_raider_map {
             let mut wave_dead = Vec::new();
             for &raider_uuid in raiders.iter() {
                 let entity = entities
@@ -484,6 +548,7 @@ impl Raid {
                         let pos = e.get_entity().pos.load();
                         let dist_sq = pos.squared_distance_to_vec(&center_f64);
                         if is_dead || dist_sq >= Self::RAID_REMOVAL_THRESHOLD_SQR {
+                            Self::release_member(self.id, e.as_ref());
                             wave_dead.push(raider_uuid);
                         }
                     }
@@ -495,6 +560,9 @@ impl Raid {
 
             for uuid in wave_dead {
                 raiders.remove(&uuid);
+                if self.group_to_leader_map.get(wave) == Some(&uuid) {
+                    self.group_to_leader_map.remove(wave);
+                }
             }
         }
     }
@@ -595,6 +663,11 @@ impl Raid {
 
                 self.started = true;
                 self.spawn_group(world, spawn_pos);
+                if self.get_total_raiders_alive() == 0 {
+                    // A disabled pack or a vetoed wave cannot count as a victory.
+                    self.stop(world);
+                    return;
+                }
                 self.play_sound(world, spawn_pos);
             }
 
@@ -615,7 +688,10 @@ impl Raid {
                     };
                     let players = world.players.load();
                     for player in players.iter() {
-                        if self.heroes_of_the_village.contains(&player.gameprofile.id) {
+                        if self.heroes_of_the_village.contains(&player.gameprofile.id)
+                            && !player.is_spectator()
+                            && Arc::ptr_eq(&player.world(), world)
+                        {
                             player.add_effect(effect.clone());
                             player.increment_stat(
                                 sculith_data::statistic::StatisticCategory::Custom,
@@ -652,14 +728,91 @@ impl Raid {
     }
 }
 
+struct RaiderDeath {
+    raid: i32,
+    wave: i32,
+    member: Uuid,
+    killer: Option<Uuid>,
+}
+
+impl World {
+    pub(crate) fn raider_died(&self, raider: &dyn Raider, cause: Option<&dyn EntityBase>) {
+        let Some(id) = raider.get_raider_data().raid_id.swap(None) else {
+            return;
+        };
+        // Loot can credit a previous hit. Hero credit uses only the killing blow,
+        // whose cause is the owner for projectiles and the projectile if unowned.
+        let killer = cause
+            .and_then(EntityBase::get_player)
+            .filter(|player| {
+                std::ptr::eq(self, player.world().as_ref())
+                    && self
+                        .get_player_by_uuid(player.gameprofile.id)
+                        .is_some_and(|current| std::ptr::eq(current.as_ref(), *player))
+            })
+            .map(|player| player.gameprofile.id);
+        let death = RaiderDeath {
+            raid: id,
+            wave: raider.get_wave(),
+            member: raider.get_entity().entity_uuid,
+            killer,
+        };
+        let mut raids = self
+            .raids
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if let Some(raid) = raids.get_mut(id) {
+            raid.record_death(&death);
+        } else if let Some(deaths) = &mut raids.deferred_deaths {
+            deaths.push(death);
+        }
+    }
+}
+
 #[derive(Default)]
 pub struct Raids {
     pub raid_map: HashMap<i32, Raid>,
     pub next_id: i32,
     pub tick_counter: u64,
+    deferred_deaths: Option<Vec<RaiderDeath>>,
 }
 
 impl Raids {
+    pub(super) fn tick_world(world: &Arc<World>) {
+        // Reserve IDs for raids started by callbacks and collect deaths until the
+        // active raids return. No lock spans a spawn, packet send or player award.
+        let mut active = {
+            let mut slot = world
+                .raids
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            if slot.deferred_deaths.is_some() {
+                return;
+            }
+            let pending = Self {
+                next_id: slot.next_id,
+                deferred_deaths: Some(Vec::new()),
+                ..Self::default()
+            };
+            std::mem::replace(&mut *slot, pending)
+        };
+        active.tick(world);
+        let mut slot = world
+            .raids
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        active.raid_map.extend(slot.raid_map.drain());
+        active.next_id = slot.next_id.max(active.next_id);
+        if let Some(deaths) = slot.deferred_deaths.take() {
+            for death in deaths {
+                if let Some(raid) = active.get_mut(death.raid) {
+                    raid.record_death(&death);
+                }
+            }
+        }
+        *slot = active;
+    }
+
     #[must_use]
     pub fn get(&self, raid_id: i32) -> Option<&Raid> {
         self.raid_map.get(&raid_id)
@@ -704,34 +857,45 @@ impl Raids {
         closest
     }
 
+    pub(crate) fn enabled(world: &World) -> bool {
+        world.dimension.can_start_raid
+            && world.level_info.load().difficulty != Difficulty::Peaceful
+            && RaiderType::VALUES
+                .iter()
+                .all(|kind| world.allows_entity(kind.entity_type()))
+    }
+
+    pub(crate) fn accepts_omen(&self, pos: &BlockPos) -> bool {
+        self.get_raid_at(pos).is_none_or(Raid::accepts_omen)
+    }
+
     pub fn create_or_extend_raid(
         &mut self,
         raid_position: BlockPos,
         world: &Arc<World>,
     ) -> Option<i32> {
-        let raid_center_pos = raid_position;
+        self.create_or_extend_with_omen(raid_position, world, 0)
+    }
 
-        let existing_id = self.raid_map.iter().find_map(|(&id, r)| {
-            let dist = r
-                .center
-                .to_f64()
-                .squared_distance_to_vec(&raid_center_pos.to_f64());
-            (r.is_active() && dist <= Raid::VALID_RAID_RADIUS_SQR).then_some(id)
-        });
-
-        if let Some(id) = existing_id {
-            if let Some(raid) = self.raid_map.get_mut(&id) {
-                raid.absorb_raid_omen();
-            }
-            Some(id)
-        } else {
-            self.next_id += 1;
-            let id = self.next_id;
-            let mut raid = Raid::new(id, raid_center_pos, world.level_info.load().difficulty);
-            raid.absorb_raid_omen();
-            self.raid_map.insert(id, raid);
-            Some(id)
+    pub(crate) fn create_or_extend_with_omen(
+        &mut self,
+        pos: BlockPos,
+        world: &World,
+        amplifier: u8,
+    ) -> Option<i32> {
+        if !Self::enabled(world) || !world.is_in_build_limit(pos) {
+            return None;
         }
+        if let Some(raid) = self.get_raid_at_mut(&pos) {
+            return raid.absorb_omen(amplifier).then_some(raid.id);
+        }
+        self.next_id = self.next_id.checked_add(1)?;
+        let id = self.next_id;
+        let mut raid = Raid::new(id, pos, world.level_info.load().difficulty);
+        // A newly created raid has no previous omen to add to the bottle's level.
+        raid.set_raid_omen_level(i32::from(amplifier) + 1);
+        self.raid_map.insert(id, raid);
+        Some(id)
     }
 
     pub fn tick(&mut self, world: &Arc<World>) {
@@ -747,8 +911,16 @@ impl Raids {
 
         for id in stopped_ids {
             if let Some(mut raid) = self.raid_map.remove(&id) {
+                for &member in raid.group_raider_map.values().flatten() {
+                    if let Some(entity) = world.get_entity_by_uuid(member) {
+                        Raid::release_member(id, entity.as_ref());
+                    }
+                }
                 raid.remove_all_players(world);
             }
         }
     }
 }
+
+#[cfg(test)]
+mod rewards;

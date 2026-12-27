@@ -4,28 +4,40 @@ use std::sync::{
 };
 
 use rand::RngExt;
-use sculith_data::BlockState;
 use sculith_data::entity::EntityType;
 use sculith_data::item::Item;
 use sculith_data::item_stack::ItemStack;
 use sculith_data::sound::Sound;
 use sculith_data::tag::{self, Taggable};
+use sculith_data::{BlockState, attributes::Attributes};
 use sculith_nbt::compound::NbtCompound;
+use sculith_protocol::bedrock::client::set_actor_data::{MetadataValue, entity_data_key};
 use sculith_util::math::position::BlockPos;
 
 use crate::entity::{
     Entity, EntityBase,
     ageable::{AgeableData, AgeableMob},
+    ai::brain::{
+        Brain,
+        memory::{PackedMemories, types::RAM_COOLDOWN_TICKS},
+    },
     ai::goal::{
         breed::BreedGoal, escape_danger::EscapeDangerGoal, follow_parent::FollowParentGoal,
         look_around::RandomLookAroundGoal, look_at_entity::LookAtEntityGoal, swim::SwimGoal,
         tempt::TemptGoal, wander_around::WanderAroundGoal,
     },
-    mob::{Mob, MobEntity},
+    mob::{
+        Mob, MobEntity, MobMetadata,
+        spawn::{EntitySpawnReason, SpawnGroupData},
+    },
     passive::animal::Animal,
     player::Player,
 };
 use crate::item::items::bucket::milk;
+
+use crate::world::World;
+
+mod ram;
 
 pub struct GoatEntity {
     pub mob_entity: MobEntity,
@@ -66,6 +78,7 @@ impl GoatEntity {
                 )),
             );
             goal_selector.add_goal(4, Box::new(FollowParentGoal::new(1.25)));
+            goal_selector.add_goal(5, Box::<ram::RamGoal>::default());
             goal_selector.add_goal(6, Box::new(WanderAroundGoal::new(1.0)));
             goal_selector.add_goal(
                 7,
@@ -74,6 +87,7 @@ impl GoatEntity {
             goal_selector.add_goal(8, Box::new(RandomLookAroundGoal::default()));
         };
 
+        mob_arc.reset_ram_cooldown(false);
         mob_arc
     }
 
@@ -97,12 +111,9 @@ impl GoatEntity {
     }
 
     pub fn set_has_left_horn(&self, has_horn: bool) {
-        self.has_left_horn.store(has_horn, Ordering::Relaxed);
-        let entity = self.get_entity();
-        entity.set_synced_data(
-            sculith_data::tracked_data::goat::DATA_HAS_LEFT_HORN,
-            has_horn,
-        );
+        if self.has_left_horn.swap(has_horn, Ordering::Relaxed) != has_horn {
+            self.publish_horns();
+        }
     }
 
     #[must_use]
@@ -111,22 +122,71 @@ impl GoatEntity {
     }
 
     pub fn set_has_right_horn(&self, has_horn: bool) {
-        self.has_right_horn.store(has_horn, Ordering::Relaxed);
+        if self.has_right_horn.swap(has_horn, Ordering::Relaxed) != has_horn {
+            self.publish_horns();
+        }
+    }
+
+    fn visible_horns(&self) -> i32 {
+        if self.is_baby() {
+            0
+        } else {
+            i32::from(self.has_left_horn()) + i32::from(self.has_right_horn())
+        }
+    }
+
+    fn publish_horns(&self) {
         let entity = self.get_entity();
         entity.set_synced_data(
-            sculith_data::tracked_data::goat::DATA_HAS_RIGHT_HORN,
-            has_horn,
+            sculith_data::tracked_data::goat::DATA_HAS_LEFT_HORN,
+            self.has_left_horn(),
         );
+        entity.set_synced_data(
+            sculith_data::tracked_data::goat::DATA_HAS_RIGHT_HORN,
+            self.has_right_horn(),
+        );
+        MobMetadata::new()
+            .with_bedrock_data(
+                entity_data_key::GOAT_HORN_COUNT,
+                MetadataValue::Int(self.visible_horns()),
+            )
+            .send_to_viewers(entity);
     }
 }
 
 impl AgeableMob for GoatEntity {
+    fn age_boundary_reached(&self) {
+        self.mob_entity.living_entity.set_attribute_base(
+            &Attributes::ATTACK_DAMAGE,
+            if self.is_baby() { 1.0 } else { 2.0 },
+        );
+    }
+
     fn get_ageable_data(&self) -> &AgeableData {
         &self.ageable_data
     }
 }
 
 impl Animal for GoatEntity {
+    fn get_breed_offspring(&self, partner: &dyn EntityBase) -> Arc<dyn EntityBase> {
+        let entity = self.get_entity();
+        let child = Self::new(Entity::new(
+            entity.world.load_full(),
+            entity.pos.load(),
+            &EntityType::GOAT,
+        ));
+        let parent = if self.get_random().random::<bool>() {
+            self.is_screaming()
+        } else {
+            partner
+                .cast_any()
+                .downcast_ref::<Self>()
+                .is_some_and(Self::is_screaming)
+        };
+        child.set_screaming(parent || self.get_random().random::<f64>() < 0.02);
+        child
+    }
+
     fn play_eating_sound(&self) {
         let sound = if self.is_screaming() {
             Sound::EntityGoatScreamingEat
@@ -143,6 +203,55 @@ impl Animal for GoatEntity {
 }
 
 impl Mob for GoatEntity {
+    fn finalize_spawn(
+        &self,
+        world: &Arc<World>,
+        _reason: EntitySpawnReason,
+        group_data: Option<SpawnGroupData>,
+    ) -> Option<SpawnGroupData> {
+        let group = self.default_finalize_spawn(world, group_data);
+        let mut rng = self.get_random();
+        self.set_screaming(rng.random::<f64>() < 0.02);
+        if !self.is_baby() && rng.random::<f32>() < 0.1 {
+            if rng.random::<bool>() {
+                self.set_has_left_horn(false);
+            } else {
+                self.set_has_right_horn(false);
+            }
+        }
+        group
+    }
+
+    fn make_brain(&self, packed: &PackedMemories) -> Brain {
+        let mut brain = Brain::default();
+        brain.register_memory(RAM_COOLDOWN_TICKS.id());
+        brain.load_packed(packed);
+        brain
+    }
+
+    fn custom_server_ai_step(&self, _caller: &dyn EntityBase) {
+        self.mob_entity.with_brain(self, |brain| {
+            if let Some(remaining) = brain.get(RAM_COOLDOWN_TICKS).copied() {
+                if remaining <= 1 {
+                    brain.erase(RAM_COOLDOWN_TICKS.id());
+                } else {
+                    brain.set(RAM_COOLDOWN_TICKS, remaining - 1);
+                }
+            }
+        });
+    }
+
+    fn mob_metadata(&self) -> Option<MobMetadata> {
+        let mut meta = MobMetadata::new().with_bedrock_data(
+            entity_data_key::GOAT_HORN_COUNT,
+            MetadataValue::Int(self.visible_horns()),
+        );
+        if self.mob_entity.is_no_ai() {
+            meta = meta.no_ai(true);
+        }
+        Some(meta)
+    }
+
     fn calculate_fall_damage(&self, fall_distance: f32, damage_modifier: f32) -> i32 {
         self.mob_entity
             .living_entity
@@ -171,6 +280,9 @@ impl Mob for GoatEntity {
     fn mob_read_nbt(&self, nbt: &NbtCompound) {
         if let Some(screaming) = nbt.get_bool("IsScreamingGoat") {
             self.set_screaming(screaming);
+        }
+        if self.is_screaming() && nbt.get_compound("Brain").is_none() {
+            self.reset_ram_cooldown(false);
         }
         if let Some(left) = nbt.get_bool("HasLeftHorn") {
             self.set_has_left_horn(left);
@@ -491,3 +603,6 @@ mod milking_tests {
         Ok(())
     }
 }
+
+#[cfg(test)]
+mod ram_tests;

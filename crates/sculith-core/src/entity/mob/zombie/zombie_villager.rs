@@ -11,19 +11,23 @@ use sculith_data::item::Item;
 use sculith_data::item_stack::ItemStack;
 use sculith_data::potion::Effect;
 use sculith_data::sound::Sound;
+use sculith_data::statistic::StatisticCategory;
 use sculith_data::tag::{self, Taggable};
 use sculith_data::tracked_data;
 use sculith_data::villager::{VillagerProfession, VillagerType};
 use sculith_data::world::WorldEvent;
+use sculith_inventory::player::player_inventory::PlayerInventory;
 use sculith_nbt::compound::NbtCompound;
+use sculith_protocol::bedrock::client::set_actor_data::entity_data_flag;
 use sculith_protocol::bedrock::server::ActorEventID;
 use sculith_util::atomic_cell::AtomicCell;
 use sculith_util::math::position::BlockPos;
+use sculith_util::{GameMode, Hand};
 use uuid::Uuid;
 
 use crate::entity::custom_sound::CustomSound;
 use crate::entity::mob::Mob;
-use crate::entity::mob::conversion::{ConversionParams, convert_to};
+use crate::entity::mob::conversion::{ConversionParams, convert_single};
 use crate::entity::mob::equipment::RegionalDifficulty;
 use crate::entity::mob::spawn::{EntitySpawnReason, SpawnGroupData};
 use crate::entity::mob::zombie::ZombieEntityBase;
@@ -65,6 +69,9 @@ impl ZombieVillagerEntity {
     const MAX_SPECIAL_BLOCKS_COUNT: i32 = 14;
     const SPECIAL_BLOCK_RADIUS: i32 = 4;
     const NOT_CONVERTING: i32 = -1;
+    // Transient ownership of the apple or the final tick. Never persisted.
+    const TRANSITION: i32 = -2;
+    const RETRY_TICKS: i32 = 20;
     /// Nausea the cured villager wakes up with.
     const NAUSEA_DURATION: i32 = 200;
 
@@ -77,7 +84,7 @@ impl ZombieVillagerEntity {
             villager_nbt: std::sync::Mutex::new(NbtCompound::new()),
             villager_xp: AtomicI32::new(0),
             converting: AtomicBool::new(false),
-            conversion_time: AtomicI32::new(0),
+            conversion_time: AtomicI32::new(Self::NOT_CONVERTING),
             conversion_starter: AtomicCell::new(None),
         })
     }
@@ -155,7 +162,12 @@ impl ZombieVillagerEntity {
 
     fn set_converting(&self, converting: bool) {
         self.converting.store(converting, Ordering::Relaxed);
-        self.get_entity().set_synced_data(
+        let entity = self.get_entity();
+        let flags = (1i64 << entity_data_flag::CONVERTING) | (1i64 << entity_data_flag::SHAKING);
+        if entity.update_bedrock_base_flags(flags, converting) {
+            entity.send_bedrock_flags_to_watchers();
+        }
+        entity.set_synced_data(
             tracked_data::zombie_villager::DATA_CONVERTING_ID,
             converting,
         );
@@ -203,7 +215,7 @@ impl ZombieVillagerEntity {
         let entity = &living.entity;
 
         self.conversion_starter.store(starter);
-        self.conversion_time.store(ticks, Ordering::Relaxed);
+        self.conversion_time.store(ticks, Ordering::Release);
         self.set_converting(true);
         living.remove_effect(&StatusEffect::WEAKNESS);
         living.add_effect(Effect {
@@ -259,95 +271,178 @@ impl ZombieVillagerEntity {
         progress
     }
 
-    /// Drops guaranteed-drop gear and keeps the slots whose items must not leave the body.
-    fn drop_preserved_equipment(&self) -> Vec<(EquipmentSlot, ItemStack)> {
+    /// Run only after the replacement has been approved and this actor retired.
+    /// A refused drop stays in the same inventory slot as bound equipment.
+    fn transfer_equipment(&self, world: &Arc<World>, villager: &VillagerEntity) {
         let mob = &self.mob_entity.mob_entity;
-        let mut kept = Vec::new();
+        let pos = self.get_entity().block_pos.load();
         for slot in &EQUIPMENT_SLOTS {
-            let stack = mob
+            let guaranteed = mob.drop_chance(slot) > 1.0;
+            let mut equipment = mob
                 .living_entity
                 .entity_equipment
                 .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
-                .get(slot);
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            let stack = equipment.get(slot);
             if stack.is_empty() {
                 continue;
             }
-            if prevents_armor_change(&stack) {
-                kept.push((slot.clone(), stack));
-            } else if mob.drop_chance(slot) > 1.0 {
-                mob.set_item_slot(slot, ItemStack::EMPTY.clone());
-                self.get_entity().spawn_at_location(stack);
+            let bound = prevents_armor_change(&stack);
+            if !bound && !guaranteed {
+                continue;
             }
-        }
-        kept
-    }
-
-    /// Replaces the zombie villager with the villager it remembers being.
-    fn finish_conversion(&self) {
-        let entity = self.get_entity();
-        let world = entity.world.load_full();
-        let kept = self.drop_preserved_equipment();
-        convert_to(
-            self,
-            &EntityType::VILLAGER,
-            ConversionParams::single(false, false),
-            |converted| {
-                let Some(villager) = converted.cast_any().downcast_ref::<VillagerEntity>() else {
-                    return;
-                };
-                {
-                    let mut inventory = villager
-                        .inventory
-                        .lock()
-                        .unwrap_or_else(std::sync::PoisonError::into_inner);
-                    for (slot, stack) in kept {
-                        let index = slot.get_slot_index() as usize;
-                        if let Some(inventory_slot) = inventory.get_mut(index) {
-                            *inventory_slot = stack;
-                        }
-                    }
-                }
-                villager.set_villager_data_finalized(self.get_villager_data_finalized());
-                let mut nbt = self
-                    .villager_nbt
+            equipment.put(slot, ItemStack::EMPTY.clone());
+            drop(equipment);
+            if (bound || !world.try_drop_stack(&pos, stack.clone(), || true))
+                && let Some(destination) = villager
+                    .inventory
                     .lock()
                     .unwrap_or_else(std::sync::PoisonError::into_inner)
-                    .clone();
-                nbt.put_int("Xp", self.villager_xp.load(Ordering::Relaxed));
-                villager.set_villager_data(self.get_villager_data());
-                villager.mob_read_nbt(&nbt);
-                villager.finalize_spawn(&world, EntitySpawnReason::Conversion, None);
-                villager.mob_entity.refresh_brain(villager);
+                    .get_mut(slot.get_slot_index() as usize)
+            {
+                *destination = stack;
+            }
+        }
+    }
 
-                if let Some(starter) = self.conversion_starter.load()
-                    && let Some(player) = world.get_player_by_uuid(starter)
+    fn restore_villager(&self, world: &Arc<World>, villager: &VillagerEntity) {
+        convert_single(self, villager, ConversionParams::single(false, false));
+        self.transfer_equipment(world, villager);
+        villager.set_villager_data_finalized(self.get_villager_data_finalized());
+        let mut nbt = self
+            .villager_nbt
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone();
+        nbt.put_int("Xp", self.villager_xp.load(Ordering::Relaxed));
+        villager.set_villager_data(self.get_villager_data());
+        villager.mob_read_nbt(&nbt);
+        villager.finalize_spawn(world, EntitySpawnReason::Conversion, None);
+        villager.mob_entity.refresh_brain(villager);
+        villager.mob_entity.living_entity.add_effect(Effect {
+            effect_type: &StatusEffect::NAUSEA,
+            duration: Self::NAUSEA_DURATION,
+            amplifier: 0,
+            ambient: false,
+            show_particles: true,
+            show_icon: true,
+            blend: false,
+        });
+    }
+
+    fn can_convert(world: &World) -> bool {
+        world.server.upgrade().is_some_and(|server| {
+            server.content.entity(&EntityType::ZOMBIE_VILLAGER)
+                && server.content.entity(&EntityType::VILLAGER)
+        })
+    }
+
+    /// Let spawn hooks inspect the live source. A removal or movement by a hook
+    /// invalidates the transfer before any equipment, rewards or trades are paid out.
+    fn finish_conversion(&self) -> bool {
+        let entity = self.get_entity();
+        let world = entity.world.load_full();
+        if !Self::can_convert(&world) {
+            return false;
+        }
+        let pos = entity.pos.load();
+        let villager = VillagerEntity::new(Entity::new(world.clone(), pos, &EntityType::VILLAGER));
+        let holder = entity.get_leash_holder();
+        let spawned = world.spawn_entity_with_init(
+            villager.clone(),
+            || {
+                if !world
+                    .get_entity_by_id(entity.entity_id)
+                    .is_some_and(|source| std::ptr::eq(source.get_entity(), entity))
                 {
-                    player.trigger_advancement(AdvancementTrigger::CuredZombieVillager);
-                    villager.on_reputation_event_from(
-                        ReputationEventType::ZombieVillagerCured,
-                        starter,
-                    );
+                    return false;
                 }
-
-                villager.mob_entity.living_entity.add_effect(Effect {
-                    effect_type: &StatusEffect::NAUSEA,
-                    duration: Self::NAUSEA_DURATION,
-                    amplifier: 0,
-                    ambient: false,
-                    show_particles: true,
-                    show_icon: true,
-                    blend: false,
-                });
-                if !entity.is_silent() {
-                    world.sync_world_event(
-                        WorldEvent::SoundZombieConverted,
-                        entity.block_pos.load(),
-                        0,
-                    );
-                }
+                world.remove_entity_into(self, |claim| {
+                    if self.mob_entity.mob_entity.living_entity.is_alive()
+                        && self.conversion_time.load(Ordering::Acquire) == Self::TRANSITION
+                        && self.is_converting()
+                        && entity.pos.load() == pos
+                        && std::ptr::eq(entity.world.load().as_ref(), world.as_ref())
+                    {
+                        claim();
+                    }
+                })
+            },
+            |actor| {
+                self.restore_villager(&world, &villager);
+                actor.init_data_tracker();
             },
         );
+        if !spawned {
+            return false;
+        }
+        if let Some(holder) = holder {
+            villager.get_entity().attach_leash(&holder);
+        }
+        if let Some(starter) = self.conversion_starter.load()
+            && let Some(player) = world.get_player_by_uuid(starter)
+        {
+            player.trigger_advancement(AdvancementTrigger::CuredZombieVillager);
+            villager.on_reputation_event_from(ReputationEventType::ZombieVillagerCured, starter);
+        }
+        if !entity.is_silent() {
+            world.sync_world_event(WorldEvent::SoundZombieConverted, entity.block_pos.load(), 0);
+        }
+        true
+    }
+
+    fn try_cure(&self, player: &Player, stack: &mut ItemStack, hand: Option<Hand>) {
+        let world = player.world();
+        let mode = player.gamemode.load();
+        let living = &self.mob_entity.mob_entity.living_entity;
+        if stack.is_empty()
+            || mode == GameMode::Spectator
+            || !std::ptr::eq(living.entity.world.load().as_ref(), world.as_ref())
+            || !Self::can_convert(&world)
+            || !world
+                .server
+                .upgrade()
+                .is_some_and(|server| server.content.item(&Item::GOLDEN_APPLE))
+            || !living.is_alive()
+            || !living.has_effect(&StatusEffect::WEAKNESS)
+            || self
+                .conversion_time
+                .compare_exchange(
+                    Self::NOT_CONVERTING,
+                    Self::TRANSITION,
+                    Ordering::AcqRel,
+                    Ordering::Acquire,
+                )
+                .is_err()
+        {
+            return;
+        }
+        let mut remaining = stack.clone();
+        remaining.decrement_unless_creative(mode, 1);
+        if let Some(hand) = hand {
+            let slot = match hand {
+                Hand::Right => usize::from(player.inventory.get_selected_slot()),
+                Hand::Left => PlayerInventory::OFF_HAND_SLOT,
+            };
+            if !player
+                .inventory
+                .replace_slot_if_unchanged(slot, stack, remaining.clone())
+            {
+                self.conversion_time
+                    .store(Self::NOT_CONVERTING, Ordering::Release);
+                return;
+            }
+        }
+        *stack = remaining;
+        self.start_converting(
+            Some(player.get_entity().entity_uuid),
+            rand::random_range(
+                Self::VILLAGER_CONVERSION_WAIT_MIN..=Self::VILLAGER_CONVERSION_WAIT_MAX,
+            ),
+        );
+        if hand.is_some() && mode != GameMode::Creative {
+            player.increment_stat(StatisticCategory::Used, i32::from(Item::GOLDEN_APPLE.id), 1);
+        }
     }
 }
 
@@ -467,34 +562,57 @@ impl Mob for ZombieVillagerEntity {
         self.set_villager_data_finalized(true);
     }
 
+    fn mob_interact_with_hand(
+        &self,
+        player: &Arc<Player>,
+        stack: &mut ItemStack,
+        hand: Hand,
+    ) -> Option<bool> {
+        if stack.get_item() != &Item::GOLDEN_APPLE {
+            // None would retry the main hand when Java clicked with an empty offhand.
+            return (hand == Hand::Left
+                && player.inventory.held_item().item == &Item::GOLDEN_APPLE)
+                .then(|| self.mob_entity.mob_interact(player, stack));
+        }
+        self.try_cure(player, stack, Some(hand));
+        // The caller writes this back. Preserve hand changes made by effect or stat hooks.
+        *stack = player.inventory.get_stack_in_hand(hand);
+        Some(true)
+    }
+
     fn mob_interact(&self, player: &Arc<Player>, item_stack: &mut ItemStack) -> bool {
         if item_stack.get_item() == &Item::GOLDEN_APPLE {
-            if self
-                .mob_entity
-                .mob_entity
-                .living_entity
-                .has_effect(&StatusEffect::WEAKNESS)
-            {
-                item_stack.decrement_unless_creative(player.gamemode.load(), 1);
-                self.start_converting(
-                    Some(player.get_entity().entity_uuid),
-                    rand::random_range(
-                        Self::VILLAGER_CONVERSION_WAIT_MIN..=Self::VILLAGER_CONVERSION_WAIT_MAX,
-                    ),
-                );
-            }
+            self.try_cure(player, item_stack, None);
             return true;
         }
         self.mob_entity.mob_interact(player, item_stack)
     }
 
     fn mob_tick(&self, _caller: &dyn EntityBase) {
-        if !self.get_entity().is_alive() || !self.is_converting() {
+        if !self.is_converting() || !self.mob_entity.mob_entity.living_entity.is_alive() {
             return;
         }
-        let progress = self.conversion_progress();
-        if self.conversion_time.fetch_sub(progress, Ordering::Relaxed) - progress <= 0 {
-            self.finish_conversion();
+        let remaining = self.conversion_time.load(Ordering::Acquire);
+        if remaining < 0 {
+            return;
+        }
+        let next = remaining - self.conversion_progress();
+        // Reserve completion before any spawn hook can re-enter this tick.
+        let update = if next > 0 { next } else { Self::TRANSITION };
+        if self
+            .conversion_time
+            .compare_exchange(remaining, update, Ordering::AcqRel, Ordering::Acquire)
+            .is_ok()
+            && next <= 0
+            && !self.finish_conversion()
+        {
+            // Keep the elapsed cure eligible without firing a rejected spawn every tick.
+            let _ = self.conversion_time.compare_exchange(
+                Self::TRANSITION,
+                Self::RETRY_TICKS,
+                Ordering::AcqRel,
+                Ordering::Acquire,
+            );
         }
     }
 
@@ -519,7 +637,7 @@ impl Mob for ZombieVillagerEntity {
         nbt.put_int(
             "ConversionTime",
             if self.is_converting() {
-                self.conversion_time.load(Ordering::Relaxed)
+                self.conversion_time.load(Ordering::Acquire).max(0)
             } else {
                 Self::NOT_CONVERTING
             },
@@ -546,7 +664,7 @@ impl Mob for ZombieVillagerEntity {
             .get_int("ConversionTime")
             .unwrap_or(Self::NOT_CONVERTING)
         {
-            Self::NOT_CONVERTING => {
+            value if value < 0 => {
                 self.conversion_time
                     .store(Self::NOT_CONVERTING, Ordering::Relaxed);
                 self.set_converting(false);
@@ -557,3 +675,6 @@ impl Mob for ZombieVillagerEntity {
         }
     }
 }
+
+#[cfg(test)]
+mod tests;

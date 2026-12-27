@@ -4,6 +4,7 @@ use rand::RngExt;
 use sculith_data::{
     Block, BlockDirection, BlockStateId,
     block_properties::ChorusFlowerLikeProperties,
+    item::Item,
     tag::{self, Taggable},
     world::WorldEvent,
 };
@@ -15,7 +16,6 @@ use sculith_world::{
 };
 
 use super::chorus_plant;
-use crate::entity::projectile::{may_break, may_interact};
 use crate::{
     block::{
         BlockBehaviour, CanPlaceAtArgs, GetStateForNeighborUpdateArgs, OnProjectileHitArgs,
@@ -60,11 +60,9 @@ impl BlockBehaviour for ChorusFlowerBlock {
     }
 
     fn on_projectile_hit(&self, args: OnProjectileHitArgs<'_>) {
-        if may_interact(args.projectile, args.world, args.position)
-            && may_break(args.projectile, args.world)
-        {
+        if args.server.content.item(&Item::CHORUS_FLOWER) {
             args.world
-                .break_block(args.position, None, BlockFlags::NOTIFY_ALL);
+                .break_block_from_projectile(args.position, args.state.id, args.projectile);
         }
     }
 
@@ -239,3 +237,6 @@ pub fn can_survive(block_accessor: &dyn BlockAccessor, pos: &BlockPos) -> bool {
 
     plant_count == 1
 }
+
+#[cfg(test)]
+mod tests;

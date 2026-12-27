@@ -119,11 +119,14 @@ impl BlockEntity for HopperBlockEntity {
         let Some(properties) = hopper_properties(block.id, state.id) else {
             return;
         };
-        if self.cooldown_time.fetch_sub(1, Ordering::Relaxed) <= 0 {
+        // fetch_sub returns the old value. A transfer that stored 8 becomes
+        // eligible as the eighth subsequent tick decrements 1 to 0.
+        if self.cooldown_time.fetch_sub(1, Ordering::Relaxed) <= 1 {
             self.cooldown_time.store(0, Ordering::Relaxed);
             if properties.enabled
                 && let Some(entity) = world.get_block_entity(&self.position)
                 && let Some(hopper) = entity.as_any().downcast_ref::<Self>()
+                && std::ptr::eq(hopper, self)
             {
                 hopper.try_move_items(properties, world);
             }
@@ -384,20 +387,39 @@ impl HopperBlockEntity {
         y: f64,
         z: f64,
     ) -> Option<Arc<dyn Inventory>> {
-        let search_box = BoundingBox::new(
-            Vector3::new(x - 0.5, y - 0.5, z - 0.5),
-            Vector3::new(x + 0.5, y + 0.5, z + 0.5),
-        );
-        let candidates: Vec<Arc<dyn EntityBase>> = world
-            .get_entities_at_box(&search_box)
-            .into_iter()
-            .filter(|entity| entity.get_entity().is_alive() && entity.has_container_inventory())
-            .collect();
+        let candidates = Self::container_entities(world, x, y, z);
         if candidates.is_empty() {
             return None;
         }
         let index = rand::rng().random_range(0..candidates.len());
         candidates[index].get_container_inventory()
+    }
+
+    fn container_entities(world: &World, x: f64, y: f64, z: f64) -> Vec<Arc<dyn EntityBase>> {
+        let search_box = BoundingBox::new(
+            Vector3::new(x - 0.5, y - 0.5, z - 0.5),
+            Vector3::new(x + 0.5, y + 0.5, z + 0.5),
+        );
+        world
+            .get_entities_at_box(&search_box)
+            .into_iter()
+            .filter(|entity| entity.get_entity().is_alive() && entity.has_container_inventory())
+            .collect()
+    }
+
+    pub(crate) fn still_has_container(
+        world: &World,
+        pos: &BlockPos,
+        target: &Arc<dyn Inventory>,
+    ) -> bool {
+        let center = pos.to_centered_f64();
+        Self::container_entities(world, center.x, center.y, center.z)
+            .iter()
+            .any(|entity| {
+                entity
+                    .get_container_inventory()
+                    .is_some_and(|live| Arc::ptr_eq(&live, target))
+            })
     }
 
     fn is_full_container(container: &dyn Inventory, direction: BlockDirection) -> bool {
@@ -425,7 +447,7 @@ impl HopperBlockEntity {
         true
     }
 
-    fn can_place_item_in_container(
+    pub(crate) fn can_place_item_in_container(
         container: &dyn Inventory,
         stack: &ItemStack,
         slot: usize,
@@ -798,46 +820,56 @@ impl HopperBlockEntity {
 
         let mut current = to.get_stack(slot);
         let was_empty = to.is_empty();
-        let max_count = to.get_max_count_per_stack().min(stack.get_max_stack_size());
-        let mut success = false;
-
-        if current.is_empty() {
-            if stack.item_count > max_count {
-                to.set_stack(slot, stack.split(max_count));
-            } else {
-                to.set_stack(slot, stack);
-                stack = ItemStack::EMPTY.clone();
-            }
-            success = true;
-        } else if current.item_count < max_count && current.are_items_and_components_equal(&stack) {
-            let space = max_count - current.item_count;
-            let count = stack.item_count.min(space);
-            if count > 0 {
-                stack.decrement(count);
-                current.item_count += count;
-                to.set_stack(slot, current);
-                success = true;
-            }
+        if Self::merge_slot(&mut current, &mut stack, to.get_max_count_per_stack()) {
+            to.set_stack(slot, current);
+            Self::finish_insertion(from, to, was_empty);
         }
-
-        if success {
-            if was_empty
-                && let Some(hopper) = to.as_any().downcast_ref::<Self>()
-                && hopper.cooldown_time.load(Ordering::Relaxed) <= 8
-            {
-                let skip_tick = i32::from(
-                    from.and_then(|src| src.as_any().downcast_ref::<Self>())
-                        .is_some_and(|from_hopper| {
-                            hopper.ticked_game_time.load(Ordering::Relaxed)
-                                >= from_hopper.ticked_game_time.load(Ordering::Relaxed)
-                        }),
-                );
-                hopper.cooldown_time.store(8 - skip_tick, Ordering::Relaxed);
-            }
-            to.mark_dirty();
-        }
-
         stack
+    }
+
+    /// Apply the same stack limits and component matching to a real transfer
+    /// and to a crafter's pending output, without changing the live container.
+    pub(crate) fn merge_slot(current: &mut ItemStack, stack: &mut ItemStack, limit: u8) -> bool {
+        let max_count = limit.min(stack.get_max_stack_size());
+        if max_count == 0 || stack.is_empty() {
+            return false;
+        }
+        if current.is_empty() {
+            *current = if stack.item_count > max_count {
+                stack.split(max_count)
+            } else {
+                std::mem::replace(stack, ItemStack::EMPTY.clone())
+            };
+            return true;
+        }
+        if current.item_count >= max_count || !current.are_items_and_components_equal(stack) {
+            return false;
+        }
+        let count = stack.item_count.min(max_count - current.item_count);
+        stack.decrement(count);
+        current.item_count += count;
+        true
+    }
+
+    pub(crate) fn finish_insertion(
+        from: Option<&dyn Inventory>,
+        to: &dyn Inventory,
+        was_empty: bool,
+    ) {
+        if was_empty
+            && let Some(hopper) = to.as_any().downcast_ref::<Self>()
+            && hopper.cooldown_time.load(Ordering::Relaxed) <= 8
+        {
+            let skip_tick = i32::from(
+                from.and_then(|src| src.as_any().downcast_ref::<Self>())
+                    .is_some_and(|from_hopper| {
+                        hopper.ticked_game_time.load(Ordering::Relaxed)
+                            >= from_hopper.ticked_game_time.load(Ordering::Relaxed)
+                    }),
+            );
+            hopper.cooldown_time.store(8 - skip_tick, Ordering::Relaxed);
+        }
+        to.mark_dirty();
     }
 }
 

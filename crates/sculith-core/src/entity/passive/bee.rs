@@ -8,6 +8,7 @@ use sculith_data::entity::EntityType;
 use sculith_data::item_stack::ItemStack;
 use sculith_data::tag::{self, Taggable};
 use sculith_nbt::compound::NbtCompound;
+use sculith_util::atomic_cell::AtomicCell;
 use sculith_util::math::position::BlockPos;
 
 use crate::entity::ai::behavior::hunting::{self, Hunt};
@@ -33,6 +34,24 @@ use crate::entity::{
     passive::animal::Animal,
     player::Player,
 };
+
+mod forage;
+
+use sculith_protocol::bedrock::client::{CSyncActorProperty, PropertySyncData};
+use std::sync::LazyLock;
+
+pub(crate) static NECTAR_PROPERTY: LazyLock<CSyncActorProperty> = LazyLock::new(|| {
+    let mut nectar = NbtCompound::new();
+    nectar.put_string("name", "minecraft:has_nectar".to_owned());
+    nectar.put_int("type", 2);
+    let mut definition = NbtCompound::new();
+    definition.put_string("type", "minecraft:bee".to_owned());
+    definition.put_list(
+        "properties",
+        vec![sculith_nbt::tag::NbtTag::Compound(nectar)],
+    );
+    CSyncActorProperty { definition }
+});
 
 pub const FLAG_ROLL: u8 = 2;
 pub const FLAG_HAS_STUNG: u8 = 4;
@@ -67,6 +86,8 @@ pub struct BeeEntity {
     pub cannot_enter_hive_ticks: AtomicI32,
     pub crops_grown_since_pollination: AtomicI32,
     pub time_since_sting: AtomicI32,
+    pub(crate) hive_pos: AtomicCell<Option<BlockPos>>,
+    pub(crate) flower_pos: AtomicCell<Option<BlockPos>>,
 }
 
 impl BeeEntity {
@@ -99,6 +120,8 @@ impl BeeEntity {
             cannot_enter_hive_ticks: AtomicI32::new(0),
             crops_grown_since_pollination: AtomicI32::new(0),
             time_since_sting: AtomicI32::new(0),
+            hive_pos: AtomicCell::new(None),
+            flower_pos: AtomicCell::new(None),
         };
         let mob_arc = Arc::new(bee);
         let mob_weak: Weak<dyn Mob> = {
@@ -115,6 +138,7 @@ impl BeeEntity {
             );
             goal_selector.add_goal(2, BreedGoal::new(1.0));
             goal_selector.add_goal(3, Box::new(TemptGoal::new(1.25, &[], false)));
+            goal_selector.add_goal(4, Box::<forage::ForageGoal>::default());
             goal_selector.add_goal(5, Box::new(FollowParentGoal::new(1.25)));
             goal_selector.add_goal(8, Box::new(WanderAroundGoal::new(1.0)));
             goal_selector.add_goal(9, Box::new(SwimGoal::default()));
@@ -167,7 +191,14 @@ impl BeeEntity {
     }
 
     pub fn set_has_nectar(&self, val: bool) {
+        if val {
+            self.ticks_without_nectar.store(0, Ordering::Relaxed);
+        }
+        let changed = self.has_nectar() != val;
         self.set_flag(FLAG_HAS_NECTAR, val);
+        if changed {
+            super::bedrock_variants::send_update(self);
+        }
     }
 
     #[must_use]
@@ -269,6 +300,17 @@ impl Mob for BeeEntity {
     }
 
     fn mob_write_nbt(&self, nbt: &mut NbtCompound) {
+        for (name, position) in [
+            ("hive_pos", self.hive_pos.load()),
+            ("flower_pos", self.flower_pos.load()),
+        ] {
+            if let Some(pos) = position {
+                nbt.put(
+                    name,
+                    sculith_nbt::tag::NbtTag::IntArray(vec![pos.0.x, pos.0.y, pos.0.z]),
+                );
+            }
+        }
         nbt.put_bool("HasNectar", self.has_nectar());
         nbt.put_bool("HasStung", self.has_stung());
         nbt.put_int(
@@ -286,6 +328,12 @@ impl Mob for BeeEntity {
     }
 
     fn mob_read_nbt(&self, nbt: &NbtCompound) {
+        let pos = |name| match nbt.get_int_array(name)? {
+            &[x, y, z] => Some(BlockPos::new(x, y, z)),
+            _ => None,
+        };
+        self.hive_pos.store(pos("hive_pos"));
+        self.flower_pos.store(pos("flower_pos"));
         if let Some(nectar) = nbt.get_bool("HasNectar") {
             self.set_has_nectar(nectar);
         }
@@ -310,6 +358,18 @@ impl Mob for BeeEntity {
     }
 
     fn custom_server_ai_step(&self, _caller: &dyn EntityBase) {
+        let _ = self.cannot_enter_hive_ticks.fetch_update(
+            Ordering::Relaxed,
+            Ordering::Relaxed,
+            |remaining| (remaining > 0).then(|| remaining - 1),
+        );
+        if !self.has_nectar() {
+            let _ = self.ticks_without_nectar.fetch_update(
+                Ordering::Relaxed,
+                Ordering::Relaxed,
+                |elapsed| Some(elapsed.saturating_add(1)),
+            );
+        }
         if self.has_stung() {
             let time = self.time_since_sting.fetch_add(1, Ordering::Relaxed) + 1;
             if time >= 1200 {
@@ -317,6 +377,13 @@ impl Mob for BeeEntity {
             }
         }
         self.update_persistent_anger();
+    }
+
+    fn mob_bedrock_spawn_properties(&self) -> PropertySyncData {
+        PropertySyncData {
+            int_entries_list: [(0, i32::from(self.has_nectar()))].into(),
+            ..PropertySyncData::default()
+        }
     }
 
     fn mob_init_data_tracker(&self) {
@@ -335,3 +402,6 @@ impl Mob for BeeEntity {
         self.animal_interact(player, item_stack)
     }
 }
+
+#[cfg(test)]
+mod wire;

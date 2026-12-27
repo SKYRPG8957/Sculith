@@ -49,7 +49,7 @@ impl FireworkRocketEntity {
         let mut random = RandomGenerator::Xoroshiro(Xoroshiro::from_seed(get_seed()));
         let life_time = Self::compute_lifetime(&stack, &mut random);
 
-        entity.set_velocity(Vector3::new(
+        entity.store_velocity(Vector3::new(
             random.next_triangular(0.0, 0.002_297),
             0.05,
             random.next_triangular(0.0, 0.002_297),
@@ -83,7 +83,7 @@ impl FireworkRocketEntity {
         let life_time = Self::compute_lifetime(&stack, &mut random);
 
         let thrown = ThrownItemEntity::new(entity, shooter, GRAVITY);
-        thrown.entity.set_velocity(Vector3::new(
+        thrown.entity.store_velocity(Vector3::new(
             random.next_triangular(0.0, 0.002_297),
             0.05,
             random.next_triangular(0.0, 0.002_297),
@@ -120,6 +120,9 @@ impl FireworkRocketEntity {
 
     pub fn explode_and_remove(&self, world: &World) {
         let entity = self.get_entity();
+        if entity.is_removed() {
+            return;
+        }
         if let Some(server) = world.server.upgrade() {
             let mut event =
                 crate::plugin::api::events::entity::firework_explode::FireworkExplodeEvent {
@@ -128,6 +131,8 @@ impl FireworkRocketEntity {
                 };
             server.plugin_manager.fire_blocking(&server, &mut event);
             if event.cancelled {
+                // The fuse has expired even if the explosion is suppressed.
+                entity.remove();
                 return;
             }
         }
@@ -243,51 +248,52 @@ impl EntityBase for FireworkRocketEntity {
     }
 
     fn tick(&self, caller: &dyn EntityBase, server: &Server) {
-        self.entity.process_tick(caller, server);
-
         let entity = self.get_entity();
         let world = entity.world.load();
-        let mut velocity = entity.velocity.load();
-
         if let Some(shooter_id) = self.attached_to_entity {
-            if let Some(shooter) = world.get_entity_by_id(shooter_id) {
-                let shooter = shooter.get_entity();
-
-                if shooter.is_fall_flying() {
-                    let mut boost_cancelled = false;
-                    if let Some(player) = self.entity.owner.get_player(&world)
-                        && let Some(server) = world.server.upgrade()
-                    {
-                        let mut event = crate::plugin::api::events::player::player_elytra_boost::PlayerElytraBoostEvent {
-                            player,
-                            firework_id: entity.entity_id,
-                            cancelled: false,
-                        };
-                        server.plugin_manager.fire_blocking(&server, &mut event);
-                        if event.cancelled {
-                            boost_cancelled = true;
-                        }
-                    }
-                    if !boost_cancelled {
-                        let rotation = shooter.rotation().to_f64();
-                        // Boost from the client motion, the server doesn't simulate player flight
-                        let shooter_vel = shooter.known_movement();
-
-                        let new_shooter_vel =
-                            shooter_vel + (rotation * 0.1 + (rotation * 1.5 - shooter_vel) * 0.5);
-
-                        shooter.set_velocity(new_shooter_vel);
-
-                        entity.set_pos(shooter.pos.load());
-                        entity.set_velocity(new_shooter_vel);
-                    }
-                }
+            // An attached firework follows its owner. A second, independent
+            // thrown-projectile step can hit terrain before the boost is applied.
+            entity.tick(caller, server);
+            if entity.is_removed() {
+                return;
             }
-        } else if !self.shot_at_angle.load(Ordering::Relaxed) {
-            velocity.x *= 1.15;
-            velocity.z *= 1.15;
-            velocity.y += 0.04;
-            entity.set_velocity(velocity);
+            self.entity.owner.tick(entity);
+            let Some(actor) = world.get_entity_by_id(shooter_id).filter(|actor| {
+                let owner = actor.get_entity();
+                owner.is_alive()
+                    && self.entity.owner.matches(owner)
+                    && std::sync::Arc::ptr_eq(&world, &owner.world.load())
+                    && actor
+                        .get_living_entity()
+                        .is_none_or(crate::entity::living::LivingEntity::is_alive)
+            }) else {
+                entity.remove();
+                return;
+            };
+            let shooter = actor.get_entity();
+            if shooter.is_fall_flying() {
+                let rotation = shooter.rotation().to_f64();
+                let motion = shooter.known_movement();
+                shooter.set_velocity(motion + (rotation * 0.1 + (rotation * 1.5 - motion) * 0.5));
+            }
+            if !std::sync::Arc::ptr_eq(&world, &shooter.world.load()) {
+                entity.remove();
+                return;
+            }
+            entity.set_pos(shooter.pos.load());
+            entity.store_velocity(shooter.velocity.load());
+        } else {
+            self.entity.process_tick(caller, server);
+            if entity.is_removed() {
+                return;
+            }
+            if !self.shot_at_angle.load(Ordering::Relaxed) {
+                let mut velocity = entity.velocity.load();
+                velocity.x *= 1.15;
+                velocity.z *= 1.15;
+                velocity.y += 0.04;
+                entity.set_velocity(velocity);
+            }
         }
 
         let current_life = self.life.fetch_add(1, Ordering::Relaxed);

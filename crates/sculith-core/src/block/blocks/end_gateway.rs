@@ -33,9 +33,9 @@ impl BlockBehaviour for EndGatewayBlock {
             return;
         }
 
-        end_gateway.trigger_cooldown(args.world, *args.position);
-
         if let Some(destination) = end_gateway.get_portal_position(args.world, *args.position) {
+            // A pending terrain request isn't a teleport.
+            end_gateway.trigger_cooldown(args.world, *args.position);
             let yaw = entity.yaw.load();
             let pitch = entity.pitch.load();
             args.entity

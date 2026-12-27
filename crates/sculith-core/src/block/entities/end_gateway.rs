@@ -11,7 +11,58 @@ use std::sync::{Arc, Mutex};
 
 use crate::world::World;
 
+use crate::world::end_chunks::EndChunks;
+
+// A route can cross at most 16 columns towards the island, 16 away, and
+// needs one final search area. Hold the probes while the entity is waiting.
+struct Route {
+    tickets: Vec<EndChunks>,
+    remaining: u8,
+}
+
+impl Route {
+    const fn new() -> Self {
+        Self {
+            tickets: Vec::new(),
+            remaining: 0,
+        }
+    }
+
+    fn tick(&mut self) {
+        if self.remaining != 0 {
+            self.remaining -= 1;
+            if self.remaining == 0 {
+                self.tickets.clear();
+            }
+        }
+    }
+
+    fn ready(&mut self, world: &World, center: Vector2<i32>, radius: u8) -> bool {
+        self.remaining = 100;
+        if !self
+            .tickets
+            .iter()
+            .any(|ticket| ticket.covers(center, radius))
+        {
+            if self.tickets.len() >= 36 {
+                self.tickets.clear();
+            }
+            self.tickets
+                .push(EndChunks::request(&world.level, center, radius));
+        }
+        let r = i32::from(radius);
+        (-r..=r).all(|dx| {
+            (-r..=r).all(|dz| {
+                world
+                    .level
+                    .is_chunk_loaded(&Vector2::new(center.x + dx, center.y + dz))
+            })
+        })
+    }
+}
+
 pub struct EndGatewayBlockEntity {
+    route: Mutex<Route>,
     pub position: BlockPos,
     pub age: Mutex<i64>,
     pub teleport_cooldown: Mutex<i32>,
@@ -50,6 +101,7 @@ impl BlockEntity for EndGatewayBlockEntity {
             });
         Self {
             position,
+            route: Mutex::new(Route::new()),
             age: Mutex::new(age),
             teleport_cooldown: Mutex::new(0),
             exact_teleport: Mutex::new(exact_teleport),
@@ -96,9 +148,12 @@ impl BlockEntity for EndGatewayBlockEntity {
     }
 
     fn tick(&self, world: &Arc<World>) {
+        if let Ok(mut route) = self.route.try_lock() {
+            route.tick();
+        }
         let cooling_down = self.is_cooling_down();
         if let Ok(mut age) = self.age.lock() {
-            *age += 1;
+            *age = age.saturating_add(1);
             if cooling_down {
                 if let Ok(mut cooldown) = self.teleport_cooldown.lock() {
                     *cooldown -= 1;
@@ -154,6 +209,7 @@ impl EndGatewayBlockEntity {
     pub const fn new(position: BlockPos) -> Self {
         Self {
             position,
+            route: Mutex::new(Route::new()),
             age: Mutex::new(0),
             teleport_cooldown: Mutex::new(0),
             exact_teleport: Mutex::new(false),
@@ -192,7 +248,7 @@ impl EndGatewayBlockEntity {
 
     pub fn beam_animation_tick(&self) {
         if let Ok(mut age) = self.age.lock() {
-            *age += 1;
+            *age = age.saturating_add(1);
         }
         if self.is_cooling_down()
             && let Ok(mut cd) = self.teleport_cooldown.lock()
@@ -227,30 +283,61 @@ impl EndGatewayBlockEntity {
         current_level: &Arc<World>,
         portal_entry_pos: BlockPos,
     ) -> Option<Vector3<f64>> {
+        // Block callbacks may re-enter this gateway. Only one collision can
+        // publish the return portal, and contention can retry on the next tick.
+        let mut route = self.route.try_lock().ok()?;
         let exit_portal_opt = self.exit_portal.lock().ok().and_then(|opt| *opt);
         if exit_portal_opt.is_none()
             && current_level.dimension == sculith_data::dimension::Dimension::THE_END
         {
-            let exit_portal_pos =
-                Self::find_or_create_valid_teleport_pos(current_level, portal_entry_pos);
+            let exit_portal_pos = Self::find_or_create_valid_teleport_pos(
+                current_level,
+                portal_entry_pos,
+                &mut route,
+            )?;
             let exit_portal_pos = BlockPos::new(
                 exit_portal_pos.0.x,
                 exit_portal_pos.0.y + Self::GATEWAY_HEIGHT_ABOVE_SURFACE,
                 exit_portal_pos.0.z,
             );
+            if !current_level.is_in_build_limit(exit_portal_pos.up().up()) {
+                return None;
+            }
             tracing::debug!("Creating portal at {:?}", exit_portal_pos);
             Self::spawn_gateway_portal(current_level, exit_portal_pos, portal_entry_pos);
+            if current_level.get_block(&exit_portal_pos) != &Block::END_GATEWAY
+                || !current_level
+                    .get_block_entity(&exit_portal_pos)
+                    .is_some_and(|e| e.as_any().is::<Self>())
+            {
+                return None;
+            }
             let exact = self.exact_teleport.lock().is_ok_and(|g| *g);
             self.set_exit_position(exit_portal_pos, exact);
+            if let Some(source) = current_level.get_block_entity(&portal_entry_pos) {
+                current_level.update_block_entity(&source);
+            }
         }
 
         let exit_portal = self.exit_portal.lock().ok().and_then(|opt| *opt)?;
         let exact = self.exact_teleport.lock().is_ok_and(|g| *g);
+        if !current_level.is_in_build_limit(exit_portal)
+            || !route.ready(
+                current_level,
+                exit_portal.chunk_position(),
+                u8::from(!exact),
+            )
+        {
+            return None;
+        }
         let pos = if exact {
             exit_portal
         } else {
             Self::find_exit_position(current_level, exit_portal)
         };
+        if !current_level.is_in_build_limit(pos) {
+            return None;
+        }
         Some(Vector3::new(
             pos.0.x as f64 + 0.5,
             pos.0.y as f64,
@@ -272,11 +359,18 @@ impl EndGatewayBlockEntity {
     fn find_or_create_valid_teleport_pos(
         level: &Arc<World>,
         end_gateway_pos: BlockPos,
-    ) -> BlockPos {
-        let exit_portal_xz = Self::find_exit_portal_xz_pos_tentative(level, end_gateway_pos);
+        route: &mut Route,
+    ) -> Option<BlockPos> {
+        let exit_portal_xz =
+            Self::find_exit_portal_xz_pos_tentative(level, end_gateway_pos, route)?;
         let chunk_x = (exit_portal_xz.x / 16.0).floor() as i32;
         let chunk_z = (exit_portal_xz.z / 16.0).floor() as i32;
 
+        // Include the 16-block search, the 3x3 gateway and the landing pad
+        // before writing any blocks. Unloaded terrain must never become void.
+        if !route.ready(level, Vector2::new(chunk_x, chunk_z), 2) {
+            return None;
+        }
         let exit_portal_pos = Self::find_valid_spawn_in_chunk(level, chunk_x, chunk_z);
         let exit_portal_pos = exit_portal_pos.map_or_else(
             || {
@@ -298,10 +392,14 @@ impl EndGatewayBlockEntity {
             },
         );
 
-        Self::find_tallest_block(level, exit_portal_pos, 16, true)
+        Some(Self::find_tallest_block(level, exit_portal_pos, 16, true))
     }
 
-    fn find_exit_portal_xz_pos_tentative(level: &World, end_gateway_pos: BlockPos) -> Vector3<f64> {
+    fn find_exit_portal_xz_pos_tentative(
+        level: &World,
+        end_gateway_pos: BlockPos,
+        route: &mut Route,
+    ) -> Option<Vector3<f64>> {
         let mut dir = Vector3::new(end_gateway_pos.0.x as f64, 0.0, end_gateway_pos.0.z as f64);
         let len = dir.x.hypot(dir.z);
         if len > 0.0 {
@@ -314,42 +412,42 @@ impl EndGatewayBlockEntity {
         let mut exit_portal_xz = Vector3::new(dir.x * 1024.0, 0.0, dir.z * 1024.0);
 
         let mut chunk_limit = 16;
-        while !Self::is_chunk_empty(level, exit_portal_xz) && chunk_limit > 0 {
+        while chunk_limit > 0 && !Self::is_chunk_empty(level, exit_portal_xz, route)? {
             chunk_limit -= 1;
             exit_portal_xz.x -= dir.x * 16.0;
             exit_portal_xz.z -= dir.z * 16.0;
         }
 
         let mut forward_limit = 16;
-        while Self::is_chunk_empty(level, exit_portal_xz) && forward_limit > 0 {
+        while forward_limit > 0 && Self::is_chunk_empty(level, exit_portal_xz, route)? {
             forward_limit -= 1;
             exit_portal_xz.x += dir.x * 16.0;
             exit_portal_xz.z += dir.z * 16.0;
         }
 
-        exit_portal_xz
+        Some(exit_portal_xz)
     }
 
-    fn is_chunk_empty(level: &World, xz_pos: Vector3<f64>) -> bool {
+    fn is_chunk_empty(level: &World, xz_pos: Vector3<f64>, route: &mut Route) -> Option<bool> {
         let chunk_x = (xz_pos.x / 16.0).floor() as i32;
         let chunk_z = (xz_pos.z / 16.0).floor() as i32;
         let chunk_pos = Vector2::new(chunk_x, chunk_z);
-        level
-            .level
-            .read_chunk_sync(&chunk_pos, |chunk| {
-                let sections = chunk
-                    .section
-                    .block_sections
-                    .read()
-                    .unwrap_or_else(std::sync::PoisonError::into_inner);
-                sections.iter().all(|s| match s {
-                    sculith_world::chunk::palette::BlockPalette::Homogeneous(id) => {
-                        sculith_data::block_properties::is_air(*id)
-                    }
-                    sculith_world::chunk::palette::BlockPalette::Heterogeneous(_) => false,
-                })
+        if !route.ready(level, chunk_pos, 0) {
+            return None;
+        }
+        level.level.read_chunk_sync(&chunk_pos, |chunk| {
+            let sections = chunk
+                .section
+                .block_sections
+                .read()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            sections.iter().all(|s| match s {
+                sculith_world::chunk::palette::BlockPalette::Homogeneous(id) => {
+                    sculith_data::block_properties::is_air(*id)
+                }
+                sculith_world::chunk::palette::BlockPalette::Heterogeneous(_) => false,
             })
-            .unwrap_or(true)
+        })
     }
 
     fn find_tallest_block(
@@ -466,8 +564,12 @@ impl EndGatewayBlockEntity {
                             Block::END_GATEWAY.default_state.id,
                             BlockFlags::NOTIFY_LISTENERS,
                         );
+                        if world.get_block(&target) != &Block::END_GATEWAY {
+                            return;
+                        }
                         let return_gateway = Arc::new(Self {
                             position: target,
+                            route: Mutex::new(Route::new()),
                             age: Mutex::new(0),
                             teleport_cooldown: Mutex::new(0),
                             exact_teleport: Mutex::new(false),
@@ -498,3 +600,6 @@ impl EndGatewayBlockEntity {
         }
     }
 }
+
+#[cfg(test)]
+mod route_tests;

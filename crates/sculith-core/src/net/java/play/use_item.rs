@@ -83,7 +83,10 @@ impl JavaClient {
             snapshot.correct(player);
             return;
         }
-        player.increment_stat(StatisticCategory::Used, item_id as i32, 1);
+        // Horns and rockets count the use only after a successful action.
+        if item_id != Item::GOAT_HORN.id && item_id != Item::FIREWORK_ROCKET.id {
+            player.increment_stat(StatisticCategory::Used, item_id as i32, 1);
+        }
         Self::prepare_hand_item_for_use(player, hand, &mut item_in_hand);
         server
             .item_registry

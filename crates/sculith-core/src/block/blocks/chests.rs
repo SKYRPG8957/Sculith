@@ -8,7 +8,6 @@ use sculith_data::block_properties::{
     BlockProperties, ChestLikeProperties, ChestType, HorizontalFacing,
 };
 use sculith_data::entity::EntityPose;
-use sculith_data::loot_table::get_loot_table;
 use sculith_data::sound::Sound;
 use sculith_data::tag::{self, Taggable};
 use sculith_data::{Block, BlockDirection, translation};
@@ -39,8 +38,9 @@ use crate::entity::passive::cat::CatEntity;
 use crate::entity::passive::tamable::TamableAnimal;
 use crate::entity::player::Player;
 use crate::world::World;
-use crate::world::loot::{LootContextParameters, fill_chest_inventory_handle};
 use sculith_data::BlockState;
+
+mod loot;
 
 struct ChestScreenFactory {
     inventory: Arc<dyn Inventory>,
@@ -315,41 +315,29 @@ pub(crate) fn get_chest_inventory(
         }
     }
 
-    let unpack_non_player = |entity: &Arc<dyn BlockEntity>, pos: &BlockPos| {
-        if let Some(world_arc) = unpack_world
-            && let Some((loot_key, seed)) = entity.take_loot_table()
-            && let Some(table) = get_loot_table(&loot_key)
-            && let Some(inv) = entity.clone().get_inventory()
-        {
-            fill_chest_inventory_handle(
-                &inv,
-                &crate::world::loot::LootTableHandle::Static(table),
-                seed,
-                &LootContextParameters {
-                    world: Some(world_arc),
-                    position: Some(pos.to_f64()),
-                    ..Default::default()
-                },
-            );
-            inv.mark_dirty();
+    let second = neighbor
+        .and_then(|pos| world.get_block_entity(&pos))
+        .filter(|actor| chest_actor_matches(block, actor.as_ref()));
+    if let Some(source) = unpack_world {
+        if !std::ptr::eq(world, source.as_ref()) {
+            return None;
         }
-    };
+        loot::unpack(
+            source,
+            &first_chest,
+            second.as_ref(),
+            None,
+            ignore_being_blocked,
+        )?;
+    }
 
-    unpack_non_player(&first_chest, position);
     let first_inventory = first_chest.get_inventory()?;
-
-    if let Some(neighbor) = neighbor
-        && let Some(second_chest) = world.get_block_entity(&neighbor)
-        && chest_actor_matches(block, second_chest.as_ref())
-    {
-        unpack_non_player(&second_chest, &neighbor);
-        if let Some(second_inventory) = second_chest.get_inventory() {
-            return Some(if matches!(chest_props.r#type, ChestType::Right) {
-                DoubleInventory::new(first_inventory, second_inventory)
-            } else {
-                DoubleInventory::new(second_inventory, first_inventory)
-            });
-        }
+    if let Some(second_inventory) = second.and_then(BlockEntity::get_inventory) {
+        return Some(if matches!(chest_props.r#type, ChestType::Right) {
+            DoubleInventory::new(first_inventory, second_inventory)
+        } else {
+            DoubleInventory::new(second_inventory, first_inventory)
+        });
     }
 
     Some(first_inventory)
@@ -405,41 +393,14 @@ fn get_chest_screen_handler_factory(
         }
         Some((position, actor))
     };
-    let unpack = |position: BlockPos, entity: &Arc<dyn BlockEntity>| {
-        if let Some((loot_key, seed)) = entity.take_loot_table()
-            && let Some(table) = get_loot_table(&loot_key)
-            && let Some(inv) = entity.clone().get_inventory()
-        {
-            args.player.trigger_advancement(
-                crate::entity::player::advancement::trigger::AdvancementTrigger::PlayerGeneratesContainerLoot {
-                    loot_table_id: loot_key.clone(),
-                },
-            );
-            fill_chest_inventory_handle(
-                &inv,
-                &crate::world::loot::LootTableHandle::Static(table),
-                seed,
-                &LootContextParameters {
-                    world: Some(args.world),
-                    position: Some(position.to_f64()),
-                    this_entity: Some(args.player.as_ref()),
-                    luck: args
-                        .player
-                        .living_entity
-                        .get_attribute_value(&sculith_data::attributes::Attributes::LUCK)
-                        as f32,
-                    ..Default::default()
-                },
-            );
-            inv.mark_dirty();
-        }
-    };
-
     if args.player.gamemode.load() != GameMode::Spectator {
-        unpack(*args.position, &first);
-        if let Some((position, actor)) = &second {
-            unpack(*position, actor);
-        }
+        loot::unpack(
+            args.world,
+            &first,
+            second.as_ref().map(|(_, actor)| actor),
+            Some(args.player),
+            false,
+        )?;
     }
     let loot_pending = first.has_loot_table()
         || second
@@ -831,3 +792,6 @@ impl ChestTypeExt for ChestType {
         }
     }
 }
+
+#[cfg(test)]
+mod loot_tests;

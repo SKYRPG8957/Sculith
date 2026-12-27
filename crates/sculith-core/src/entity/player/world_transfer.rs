@@ -249,9 +249,12 @@ impl WorldTransfer {
         let player = &self.player;
         let destination = &self.destination.world;
         player.world_change.store(WorldChange::Arriving);
+        let changed_world = !Arc::ptr_eq(&self.source, destination);
+        if changed_world {
+            player.clear_raid_omen_position();
+        }
         if let Some(client) = player.client.bedrock() {
             client.begin_world_input_epoch();
-            let changed_world = !Arc::ptr_eq(&self.source, destination);
             if changed_world || self.respawn.is_some() {
                 client.retire_camera_attachment(None);
             }

@@ -9,11 +9,15 @@ use sculith_data::entity::EntityType;
 use sculith_data::item::Item;
 use sculith_data::item_stack::ItemStack;
 use sculith_data::sound::Sound;
+use sculith_inventory::player::player_inventory::PlayerInventory;
 use sculith_nbt::compound::NbtCompound;
 use sculith_protocol::codec::item_stack_seralizer::ItemStackSerializer;
 use sculith_protocol::java::client::play::{CSetEntityMetadata, Metadata};
+use sculith_util::Hand;
 use sculith_util::atomic_cell::AtomicCell;
 use sculith_util::math::vector3::Vector3;
+
+mod bedrock;
 
 /// An item frame or glow item frame.
 ///
@@ -122,17 +126,24 @@ impl ItemFrameEntity {
         }
 
         let play_sound = !item_stack.is_empty();
-        let item_serializer = ItemStackSerializer::from(item_stack.clone());
         *self
             .item_stack
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner) = item_stack;
 
+        self.update_item(play_sound, update_neighbours);
+    }
+
+    fn update_item(&self, play_sound: bool, update_neighbours: bool) {
         self.entity.set_synced_data(
             sculith_data::tracked_data::item_frame::ITEM,
-            item_serializer,
+            ItemStackSerializer::from(self.get_item()),
         );
-
+        self.update_bedrock(if play_sound {
+            bedrock::Change::Fill
+        } else {
+            bedrock::Change::Empty
+        });
         if play_sound {
             self.entity.play_sound(self.get_add_item_sound());
         }
@@ -152,8 +163,11 @@ impl ItemFrameEntity {
         let rot = rotation % 8;
         self.rotation.store(rot, Ordering::Relaxed);
 
-        self.entity
-            .set_synced_data(sculith_data::tracked_data::item_frame::ROTATION, rot as i32);
+        self.entity.set_synced_data(
+            sculith_data::tracked_data::item_frame::ROTATION,
+            i32::from(rot),
+        );
+        self.update_bedrock(bedrock::Change::Rotate);
 
         if update_neighbours {
             let world = self.entity.world.load();
@@ -227,44 +241,144 @@ impl ItemFrameEntity {
         }
     }
 
+    /// Reserve an empty frame and charge exactly one original stack before
+    /// any equipment, neighbor or packet callback can re-enter the interaction.
+    fn use_frame(&self, player: &Player, held: &mut ItemStack, hand: Option<Hand>) -> bool {
+        if self.is_fixed()
+            || self.entity.is_removed()
+            || (hand.is_some()
+                && self
+                    .entity
+                    .world
+                    .load()
+                    .item_build_access(player, self.entity.block_pos.load())
+                    .is_none())
+        {
+            return false;
+        }
+        let mut displayed = self
+            .item_stack
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if !displayed.is_empty() {
+            drop(displayed);
+            self.set_rotation(self.get_rotation() + 1, true);
+            self.entity.play_sound(self.get_rotate_item_sound());
+            return true;
+        }
+        if held.is_empty() {
+            return false;
+        }
+        let item = held.copy_with_count(1);
+        let item_id = item.item.id;
+        let changed = if player.is_creative() {
+            None
+        } else {
+            let remaining = if held.item_count == 1 {
+                ItemStack::EMPTY.clone()
+            } else {
+                let mut stack = held.clone();
+                stack.decrement(1);
+                stack
+            };
+            let charged = if let Some(hand) = hand {
+                let slot = match hand {
+                    Hand::Right => usize::from(player.inventory().get_selected_slot()),
+                    Hand::Left => PlayerInventory::OFF_HAND_SLOT,
+                };
+                if !player
+                    .inventory()
+                    .replace_slot_if_unchanged(slot, held, remaining.clone())
+                {
+                    return false;
+                }
+                Some(slot)
+            } else {
+                None
+            };
+            *held = remaining;
+            charged
+        };
+        *displayed = item;
+        drop(displayed);
+        if let Some(slot) = changed {
+            player.increment_stat(
+                sculith_data::statistic::StatisticCategory::Used,
+                i32::from(item_id),
+                1,
+            );
+            player.sync_hand_slot(slot, held.clone());
+        }
+        self.update_item(true, true);
+        true
+    }
+
+    /// The displayed stack stays in its frame during both spawn callbacks.
+    /// Nested interactions can win the transfer, but never spawn a second copy.
+    fn remove_displayed(&self, creative: bool) -> bool {
+        let stack = self.get_item();
+        if stack.is_empty() || self.is_fixed() {
+            return false;
+        }
+        let world = self.entity.world.load_full();
+        let pos = self.entity.block_pos.load();
+        let rotation = self.get_rotation();
+        let take = || {
+            if self.entity.is_removed()
+                || self.is_fixed()
+                || self.get_rotation() != rotation
+                || self.entity.block_pos.load() != pos
+                || !Arc::ptr_eq(&world, &self.entity.world.load())
+            {
+                return false;
+            }
+            let mut current = self
+                .item_stack
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            if current.uid != stack.uid || !current.are_equal(&stack) {
+                return false;
+            }
+            *current = ItemStack::EMPTY.clone();
+            true
+        };
+        let removed = if !creative && rand::random::<f32>() < self.get_drop_chance() {
+            world.try_drop_stack(&pos, stack.clone(), take)
+        } else {
+            take()
+        };
+        if removed {
+            self.update_item(false, true);
+        }
+        removed
+    }
+
     pub fn drop_item(&self, caused_by: Option<&dyn EntityBase>, with_frame: bool) {
         if self.is_fixed() {
             return;
         }
-
-        let item_stack = self.get_item();
-        *self
-            .item_stack
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner) = ItemStack::EMPTY.clone();
-        let item_serializer = ItemStackSerializer::from(ItemStack::EMPTY.clone());
-        self.entity.set_synced_data(
-            sculith_data::tracked_data::item_frame::ITEM,
-            item_serializer,
-        );
-
-        let is_creative_player = caused_by.is_some_and(|s| {
-            s.cast_any()
-                .downcast_ref::<Player>()
-                .is_some_and(Player::is_creative)
-        });
-
-        if is_creative_player {
+        let creative = caused_by
+            .and_then(EntityBase::get_player)
+            .is_some_and(Player::is_creative);
+        if !with_frame {
+            self.remove_displayed(creative);
             return;
         }
-
+        let item_stack = std::mem::replace(
+            &mut *self
+                .item_stack
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner),
+            ItemStack::EMPTY.clone(),
+        );
+        if creative {
+            return;
+        }
         let world = self.entity.world.load();
         let pos = self.entity.block_pos.load();
-
-        if with_frame {
-            world.drop_stack(&pos, self.get_frame_item_stack_with_data());
-        }
-
-        if !item_stack.is_empty() {
-            let drop_chance = self.item_drop_chance.load();
-            if rand::random::<f32>() < drop_chance {
-                world.drop_stack(&pos, item_stack);
-            }
+        world.drop_stack(&pos, self.get_frame_item_stack_with_data());
+        if !item_stack.is_empty() && rand::random::<f32>() < self.get_drop_chance() {
+            world.drop_stack(&pos, item_stack);
         }
     }
 }
@@ -343,6 +457,10 @@ impl EntityBase for ItemFrameEntity {
             .set_synced_data(sculith_data::tracked_data::item_frame::ROTATION, rotation);
     }
 
+    fn send_bedrock_spawn_packet(&self, client: &crate::net::bedrock::BedrockClient) {
+        self.project(client);
+    }
+
     fn send_java_spawn_packet(&self, client: &crate::net::java::JavaClient) {
         let spawn_packet = self.entity.create_spawn_packet();
         if let Ok(data) = client.serialize_packet(&spawn_packet) {
@@ -375,30 +493,20 @@ impl EntityBase for ItemFrameEntity {
     }
 
     fn interact(&self, player: &Arc<Player>, item_stack: &mut ItemStack) -> bool {
-        if self.is_fixed() {
-            return false;
-        }
+        self.use_frame(player, item_stack, None)
+    }
 
-        let frame_has_item = !self.get_item().is_empty();
-        let has_held_item = !item_stack.is_empty();
-
-        if frame_has_item {
-            let new_rot = self.get_rotation() + 1;
-            self.set_rotation(new_rot, true);
-            self.entity.play_sound(self.get_rotate_item_sound());
-            true
-        } else if has_held_item && !self.entity.removed.load(Ordering::Relaxed) {
-            let mut new_stack = item_stack.clone();
-            new_stack.item_count = 1;
-            self.set_item(new_stack, true);
-
-            if !player.is_creative() {
-                item_stack.decrement(1);
-            }
-            true
-        } else {
-            false
-        }
+    fn interact_with_hand(
+        &self,
+        player: &Arc<Player>,
+        stack: &mut ItemStack,
+        hand: Hand,
+    ) -> Option<bool> {
+        let used = self.use_frame(player, stack, Some(hand));
+        // The general Java and Bedrock handlers write the returned hand back.
+        // Preserve edits made by equipment or packet listeners.
+        *stack = player.inventory().get_stack_in_hand(hand);
+        Some(used)
     }
 
     fn damage_with_context(
@@ -410,6 +518,19 @@ impl EntityBase for ItemFrameEntity {
         source: Option<&dyn EntityBase>,
         _cause: Option<&dyn EntityBase>,
     ) -> bool {
+        if self.entity.is_removed()
+            || source
+                .and_then(EntityBase::get_player)
+                .is_some_and(|player| {
+                    self.entity
+                        .world
+                        .load()
+                        .item_build_access(player, self.entity.block_pos.load())
+                        .is_none()
+                })
+        {
+            return false;
+        }
         let fixed = self.is_fixed();
         let is_creative_player = source.is_some_and(|s| {
             s.cast_any()
@@ -433,7 +554,9 @@ impl EntityBase for ItemFrameEntity {
             damage_type == DamageType::EXPLOSION || damage_type == DamageType::PLAYER_EXPLOSION;
 
         if !is_explosion && has_item {
-            self.drop_item(source, false);
+            if !self.remove_displayed(is_creative_player) {
+                return false;
+            }
             self.entity.play_sound(self.get_remove_item_sound());
         } else {
             self.drop_item(source, true);
@@ -447,3 +570,6 @@ impl EntityBase for ItemFrameEntity {
         self
     }
 }
+
+#[cfg(test)]
+mod tests;

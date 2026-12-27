@@ -31,6 +31,7 @@ macro_rules! impl_block_entity_for_chest {
                     comparator_dirty: std::sync::atomic::AtomicBool::new(false),
                     viewers: $crate::block::viewer::ViewerCountTracker::new(),
                     loot_table: StdMutex::new(loot_table_key),
+                    opening_loot: std::sync::atomic::AtomicBool::new(false),
                     loot_table_seed,
                     metadata: $crate::block::entities::ContainerMetadata::from_nbt(nbt),
                 };
@@ -150,6 +151,9 @@ macro_rules! impl_block_entity_for_chest {
                     .loot_table
                     .lock()
                     .unwrap_or_else(std::sync::PoisonError::into_inner);
+                if self.opening_loot.load(std::sync::atomic::Ordering::Acquire) {
+                    return None;
+                }
                 guard.take().map(|key| (key, self.loot_table_seed))
             }
 
@@ -375,6 +379,7 @@ macro_rules! impl_chest_helper_methods {
                     comparator_dirty: AtomicBool::new(false),
                     viewers: $crate::block::viewer::ViewerCountTracker::new(),
                     loot_table: StdMutex::new(None),
+                    opening_loot: AtomicBool::new(false),
                     loot_table_seed: 0,
                     metadata: $crate::block::entities::ContainerMetadata::default(),
                 }

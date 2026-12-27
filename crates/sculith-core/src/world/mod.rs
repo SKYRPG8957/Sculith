@@ -35,6 +35,7 @@ pub mod brightness;
 pub mod chunker;
 mod entity_chunks;
 mod entity_index;
+mod structure_frames;
 pub(crate) use entity_index::{EntityIndex, IsolatedMovement, with_registry_reuse_scope};
 pub mod cat_spawner;
 mod custom_data;
@@ -223,6 +224,7 @@ pub mod border;
 pub mod bossbar;
 pub mod custom_bossbar;
 pub mod dragon_fight;
+pub(crate) mod end_chunks;
 pub mod end_podium;
 pub mod entity_tracker;
 pub mod environment;
@@ -559,6 +561,25 @@ impl World {
         )
     }
 
+    fn read_dragon_fight(
+        level: &Level,
+        dimension: &Dimension,
+    ) -> Option<std::sync::Mutex<dragon_fight::DragonFight>> {
+        if dimension.minecraft_name == Dimension::THE_END.minecraft_name {
+            let folder = &level.level_folder.dim_folder;
+            match dragon_fight::Snapshot::read(folder, level.seed.0) {
+                Ok(state) => Some(std::sync::Mutex::new(state)),
+                Err(err) => {
+                    // Do not let a fresh fight overwrite a damaged save or reissue rewards.
+                    error!(%err, path = %folder.display(), "End dragon fight disabled until its save is repaired");
+                    None
+                }
+            }
+        } else {
+            None
+        }
+    }
+
     pub(crate) fn load_with_scoreboard(
         level: Arc<Level>,
         level_info: Arc<ArcCell<LevelData>>,
@@ -573,8 +594,7 @@ impl World {
         // Load portal POI from disk (PoiStorage::new automatically loads from disk if files exist)
         let portal_poi = portal::PortalPoiStorage::new(level.level_folder.poi_folder.clone());
         let poi_chunk_receiver = level.chunk_listener.add_global_chunk_listener();
-        let dragon_fight = (dimension.minecraft_name == Dimension::THE_END.minecraft_name)
-            .then(|| std::sync::Mutex::new(dragon_fight::DragonFight::new()));
+        let dragon_fight = Self::read_dragon_fight(&level, &dimension);
 
         let (custom_data_file, custom_data) =
             custom_data::CustomDataFile::load(&level.level_folder);
@@ -1055,8 +1075,8 @@ impl World {
             if let Err(err) = self.save_ticking_areas().await {
                 error!(%err, world = %self.level.level_folder.root_folder.display(), "Failed to save ticking areas on world shutdown");
             }
-            if let Err(err) = self.save_scoreboard(writer).await {
-                error!(%err, dimension = self.dimension.minecraft_name, "Failed to save scoreboard on world shutdown");
+            if let Err(err) = self.save_dimension_state(writer).await {
+                error!(%err, dimension = self.dimension.minecraft_name, "Failed to save dimension state on world shutdown");
             }
         }
     }
@@ -2261,25 +2281,7 @@ impl World {
         let poi_chunks_done = sample_prelude_phase();
         self.tick_environment();
         let environment_done = sample_prelude_phase();
-        let mut raids = {
-            let mut guard = self
-                .raids
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
-            std::mem::take(&mut *guard)
-        };
-        raids.tick(self);
-        {
-            let mut guard = self
-                .raids
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
-            for (id, raid) in guard.raid_map.drain() {
-                raids.raid_map.insert(id, raid);
-            }
-            raids.next_id = raids.next_id.max(guard.next_id);
-            *guard = raids;
-        };
+        raid::Raids::tick_world(self);
 
         let t_chunks = std::time::Instant::now();
         self.tick_chunks_inner(coordinated);
@@ -4444,6 +4446,16 @@ impl World {
                     client.send_packet(&variants.definition).await;
                 }
             }
+            if server.content.entity(&EntityType::COPPER_GOLEM) {
+                client
+                    .send_packet(&*crate::entity::passive::copper_golem::GOLEM_PROPERTIES)
+                    .await;
+            }
+            if server.content.entity(&EntityType::BEE) {
+                client
+                    .send_packet(&*crate::entity::passive::bee::NECTAR_PROPERTY)
+                    .await;
+            }
         }
 
         if let Ok(data) = client.serialize_packet(&CBiomeDefinitionList) {
@@ -5732,7 +5744,7 @@ impl World {
             committed: false,
         };
         self.save_ticking_areas().await?;
-        let _writer = self.save_scoreboard(writer).await?;
+        let _writer = self.save_dimension_state(writer).await?;
         rollback.committed = true;
         Ok(())
     }
@@ -6099,6 +6111,32 @@ impl World {
         commit: impl FnOnce() -> bool,
         init: impl FnOnce(&dyn EntityBase),
     ) -> bool {
+        if !self.approve_spawn(entity.as_ref()) || !commit() {
+            return false;
+        }
+        init(entity.as_ref());
+        self.add_entity_silent(entity);
+        true
+    }
+
+    /// A crafter or trial chamber may eject several items together. A veto
+    /// on any one must precede all inventory and reward state changes.
+    pub(crate) fn spawn_item_batch(
+        self: &Arc<Self>,
+        drops: Vec<Arc<ItemEntity>>,
+        commit: impl FnOnce() -> bool,
+    ) -> bool {
+        if !drops.iter().all(|item| self.approve_spawn(item.as_ref())) || !commit() {
+            return false;
+        }
+        for item in drops {
+            item.init_data_tracker();
+            self.add_entity_silent(item);
+        }
+        true
+    }
+
+    fn approve_spawn(self: &Arc<Self>, entity: &dyn EntityBase) -> bool {
         if let Some(server) = self.server.upgrade()
             && (!server.content.entity(entity.get_entity().entity_type)
                 || server
@@ -6117,11 +6155,6 @@ impl World {
             return false;
         }
 
-        if !commit() {
-            return false;
-        }
-        init(entity.as_ref());
-        self.add_entity_silent(entity);
         true
     }
 
@@ -6206,6 +6239,18 @@ impl World {
     }
 
     pub fn remove_entity(&self, entity: &dyn EntityBase) {
+        self.remove_entity_into(entity, |claim| {
+            claim();
+        });
+    }
+
+    /// Transfer a live actor into storage only if this removal wins the discard CAS.
+    /// The transfer must not wait or call plugins. Tracking callbacks run after it returns.
+    pub(crate) fn remove_entity_into(
+        &self,
+        entity: &dyn EntityBase,
+        transfer: impl FnOnce(&mut dyn FnMut() -> bool),
+    ) -> bool {
         // Entity::remove passes its base projection; retain the registered living owner.
         let id = entity.get_entity().entity_id;
         let registered = self
@@ -6224,8 +6269,16 @@ impl World {
                 .regional_actors
                 .read()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
-            if !base_entity.mark_discarded() {
-                return;
+            let mut removed = false;
+            transfer(&mut || {
+                if removed || !base_entity.mark_discarded() {
+                    return false;
+                }
+                removed = true;
+                true
+            });
+            if !removed {
+                return false;
             }
         }
 
@@ -6256,6 +6309,7 @@ impl World {
         if let Some(mob) = entity.get_mob() {
             mob.get_mob_entity().finish_removal(mob);
         }
+        true
     }
 
     pub async fn remove_entities_in_chunks(
@@ -6911,6 +6965,72 @@ impl World {
         expected: Option<BlockStateId>,
         can_commit: impl FnOnce(bool) -> bool,
     ) -> Option<BlockStateId> {
+        self.break_block_as(position, cause, flags, expected, None, can_commit)
+    }
+
+    /// The shooter supplies permissions and the break event's player. Loot
+    /// sees the projectile, never a tool the shooter selected after firing.
+    pub(crate) fn break_block_from_projectile(
+        self: &Arc<Self>,
+        position: &BlockPos,
+        expected: BlockStateId,
+        projectile: &dyn EntityBase,
+    ) -> Option<BlockStateId> {
+        use crate::entity::projectile::{may_break, may_interact};
+
+        let actor = projectile.get_entity();
+        if !self.allows_entity(actor.entity_type) {
+            return None;
+        }
+        let owner = projectile.get_projectile_owner()?;
+        let id = owner.uuid();
+        let shooter = owner.get_player(self);
+        let allowed = || {
+            if actor.is_removed() || !Arc::ptr_eq(self, &actor.world.load()) || owner.uuid() != id {
+                return false;
+            }
+            if let Some(player) = &shooter {
+                if !player.can_tick_in(self)
+                    || !player.living_entity.is_alive()
+                    || player.is_spectator()
+                    || !self
+                        .get_player_by_uuid(player.gameprofile.id)
+                        .is_some_and(|live| Arc::ptr_eq(&live, player))
+                {
+                    return false;
+                }
+            } else if let Some(uuid) = id
+                && !self
+                    .get_entity_by_uuid(uuid)
+                    .is_some_and(|mob| mob.get_player().is_none() && !mob.get_entity().is_removed())
+            {
+                // An unresolved owner is not an ownerless dispenser shot.
+                return false;
+            }
+            may_interact(projectile, self, position) && may_break(projectile, self)
+        };
+        if !allowed() {
+            return None;
+        }
+        self.break_block_as(
+            position,
+            shooter.as_ref(),
+            BlockFlags::NOTIFY_ALL,
+            Some(expected),
+            Some(projectile),
+            |ran_hooks| !ran_hooks || allowed(),
+        )
+    }
+
+    fn break_block_as(
+        self: &Arc<Self>,
+        position: &BlockPos,
+        cause: Option<&Arc<Player>>,
+        flags: BlockFlags,
+        expected: Option<BlockStateId>,
+        projectile: Option<&dyn EntityBase>,
+        can_commit: impl FnOnce(bool) -> bool,
+    ) -> Option<BlockStateId> {
         if let Some(player) = cause
             && self.is_in_spawn_protection(player, position)
         {
@@ -6924,6 +7044,7 @@ impl World {
 
         let access = match cause {
             Some(player) => self.player_build_access(player, *position)?,
+            None if projectile.is_some() => BuildAccess::Player,
             None => BuildAccess::Unrestricted,
         };
         let (broken_block, broken_block_state) = self.get_block_and_state(position);
@@ -6947,21 +7068,24 @@ impl World {
             });
         // Custom loot tables can read the terrain and block entity. Roll
         // while the original block is present, then publish only on commit.
+        let miner = cause.filter(|_| projectile.is_none());
         let drops = (!flags.contains(BlockFlags::SKIP_DROPS)).then(|| {
-            let tool = cause
+            let tool = miner
                 .map(|player| player.inventory().held_item())
                 .filter(|item| !item.is_empty());
             let loot_state = crate::block::blocks::decorated_pot::DecoratedPotBlock::loot_state(
                 broken_block,
                 drop_state,
-                cause,
+                miner,
             );
             let params = crate::world::loot::LootContextParameters {
                 world: Some(self),
                 tool,
                 block_state: Some(loot_state),
                 position: Some(drop_at.to_f64()),
-                killed_by_player: Some(cause.is_some()),
+                killed_by_player: Some(miner.is_some()),
+                this_entity: projectile
+                    .or_else(|| miner.map(|player| player.as_ref() as &dyn EntityBase)),
                 ..Default::default()
             };
             let items = crate::block::roll_block_drops(self, broken_block, &params);
@@ -7002,7 +7126,7 @@ impl World {
                 || block_entity,
             );
         }
-        self.broadcast_destroy_block_particles(position, broken_state_id, new_state_id, cause);
+        self.broadcast_destroy_block_particles(position, broken_state_id, new_state_id, miner);
 
         Some(broken_state_id)
     }
@@ -9060,8 +9184,8 @@ impl World {
         };
         let regions_result = save.await;
         drop(snapshot);
-        let scoreboard_result = if regions_result.is_ok() {
-            self.save_scoreboard(writer).await.map(drop)
+        let dimension_result = if regions_result.is_ok() {
+            self.save_dimension_state(writer).await.map(drop)
         } else {
             Ok(())
         };
@@ -9069,7 +9193,7 @@ impl World {
             .and(custom_data_result)
             .and(ticking_areas_result)
             .and(regions_result)
-            .and(scoreboard_result)?;
+            .and(dimension_result)?;
 
         let mut save_event = crate::plugin::api::events::world::world_save::WorldSaveEvent::new(
             format!("{:?}", self.dimension),
@@ -9080,7 +9204,7 @@ impl World {
         Ok(())
     }
 
-    async fn save_scoreboard(
+    async fn save_dimension_state(
         &self,
         writer: OwnedMutexGuard<()>,
     ) -> Result<OwnedMutexGuard<()>, String> {
@@ -9089,16 +9213,30 @@ impl World {
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .clone();
+        let fight = self.dragon_fight.as_ref().map(|state| {
+            let state = state
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            dragon_fight::Snapshot::from(&*state)
+        });
         let folder = self.level.level_folder.dim_folder.clone();
         tokio::task::spawn_blocking(move || {
-            // Keep this snapshot ordered even when its caller drops the save future.
-            scoreboard::persistence::write(&folder, &board).map_err(|err| {
-                format!("Failed to save scoreboard in {}: {err}", folder.display())
-            })?;
+            // Keep both files ordered even when the caller drops the save future.
+            let board = scoreboard::persistence::write(&folder, &board)
+                .map_err(|err| format!("Failed to save scoreboard in {}: {err}", folder.display()));
+            if let Some(state) = fight {
+                state.write(&folder).map_err(|err| {
+                    format!(
+                        "Failed to save End dragon fight in {}: {err}",
+                        folder.display()
+                    )
+                })?;
+            }
+            board?;
             Ok(writer)
         })
         .await
-        .map_err(|err| format!("World scoreboard save task failed: {err}"))?
+        .map_err(|err| format!("Dimension save task failed: {err}"))?
     }
 
     fn queue_world_metadata_autosave(self: &Arc<Self>) {
@@ -9120,8 +9258,8 @@ impl World {
             if let Err(err) = world.save_ticking_areas().await {
                 error!(%err, world = %world.level.level_folder.root_folder.display(), "Failed to autosave ticking areas");
             }
-            if let Err(err) = world.save_scoreboard(writer).await {
-                error!(%err, dimension = world.dimension.minecraft_name, "Failed to autosave world scoreboard");
+            if let Err(err) = world.save_dimension_state(writer).await {
+                error!(%err, dimension = world.dimension.minecraft_name, "Failed to autosave dimension state");
             }
         });
     }
@@ -9585,6 +9723,10 @@ pub struct WorldPortal(pub Arc<World>);
 
 // Pure Beauty :cap:
 impl WorldPortalExt for WorldPortal {
+    fn generation_seed(&self) -> u64 {
+        self.0.level.seed.0
+    }
+
     fn save_evicted_block_entities(&self, pos: Vector2<i32>, chunk: &ChunkData) {
         let Some((_, live)) = self.0.block_entities.remove(&pos) else {
             return;
@@ -9647,6 +9789,18 @@ impl WorldPortalExt for WorldPortal {
     fn spawn_structure_entities(&self, entities: Vec<(NbtCompound, &'static Biome)>) {
         for (mut nbt, biome) in entities {
             nbt.child_tags.remove("UUID");
+            if matches!(
+                nbt.get_string("id"),
+                Some(
+                    "minecraft:item_frame"
+                        | "minecraft:glow_item_frame"
+                        | "item_frame"
+                        | "glow_item_frame"
+                )
+            ) {
+                structure_frames::spawn(&self.0, nbt);
+                continue;
+            }
             if let Some(entity) = load_static_entity_from_nbt(&nbt, Vector3::default(), &self.0) {
                 if let Some(mob) = entity.get_mob() {
                     mob.finalize_spawn_in_biome(biome);

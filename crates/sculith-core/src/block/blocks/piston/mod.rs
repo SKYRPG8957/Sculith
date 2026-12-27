@@ -1,7 +1,6 @@
 use piston::PistonBlock;
-use sculith_data::Block;
-use sculith_data::BlockDirection;
 use sculith_data::block_state::PistonBehavior;
+use sculith_data::{Block, BlockDirection, BlockState};
 use sculith_util::math::position::BlockPos;
 
 use crate::world::World;
@@ -46,10 +45,20 @@ impl<'a> PistonHandler<'a> {
         }
     }
 
+    // World reads normally return air for an unloaded chunk. It is not a
+    // valid destination, and we cannot rule out a sticky attachment there.
+    fn loaded(&self, pos: &BlockPos) -> Option<(&'static Block, &'static BlockState)> {
+        self.world
+            .get_block_state_id_if_loaded(pos)
+            .map(BlockState::from_id_with_block)
+    }
+
     pub fn calculate_push(&mut self) -> bool {
         self.moved_blocks.clear();
         self.broken_blocks.clear();
-        let (block, block_state) = self.world.get_block_and_state(&self.pos_to);
+        let Some((block, block_state)) = self.loaded(&self.pos_to) else {
+            return false;
+        };
 
         if !PistonBlock::is_movable(
             block,
@@ -64,15 +73,18 @@ impl<'a> PistonHandler<'a> {
             }
             return false;
         }
-        if !self.try_move(self.pos_to, self.motion_direction) {
+        if !self.try_move(self.pos_to, self.motion_direction, block, block_state) {
             return false;
         }
-        for i in 0..self.moved_blocks.len() {
-            let block_pos = self.moved_blocks[i];
+        // A side branch can add more sticky branches. Visit the growing plan
+        // before any blocks are moved, up to the shared twelve-block limit.
+        let mut i = 0;
+        while let Some(&block_pos) = self.moved_blocks.get(i) {
             let block = self.world.get_block(&block_pos);
             if Self::is_block_sticky(block) && !self.try_move_adjacent_block(block, &block_pos) {
                 return false;
             }
+            i += 1;
         }
         true
     }
@@ -96,18 +108,18 @@ impl<'a> PistonHandler<'a> {
             || (!self.retracted && pos == self.pos_from.offset(self.piston_direction.to_offset()))
     }
 
-    fn try_move(&mut self, pos: BlockPos, dir: BlockDirection) -> bool {
-        let (mut block, block_state) = self.world.get_block_and_state(&pos);
-        if block_state.is_air() {
-            return true;
-        }
-        if !PistonBlock::is_movable(block, block_state, self.motion_direction, false, dir) {
-            return true;
-        }
-        if self.is_piston_head_or_base(pos) {
-            return true;
-        }
-        if self.moved_blocks.contains(&pos) {
+    fn try_move(
+        &mut self,
+        pos: BlockPos,
+        dir: BlockDirection,
+        mut block: &'static Block,
+        block_state: &BlockState,
+    ) -> bool {
+        if block_state.is_air()
+            || self.is_piston_head_or_base(pos)
+            || self.moved_blocks.contains(&pos)
+            || !PistonBlock::is_movable(block, block_state, self.motion_direction, false, dir)
+        {
             return true;
         }
         let mut i = 1;
@@ -116,10 +128,17 @@ impl<'a> PistonHandler<'a> {
         }
         while Self::is_block_sticky(block) {
             let block_pos = pos.offset_dir(self.motion_direction.opposite().to_offset(), i as i32);
-            let block2 = block;
-            let (next_block, next_state) = self.world.get_block_and_state(&block_pos);
+            if self.is_piston_head_or_base(block_pos)
+                || self.moved_blocks.contains(&block_pos)
+                || !self.world.is_in_build_limit(block_pos)
+            {
+                break;
+            }
+            let Some((next_block, next_state)) = self.loaded(&block_pos) else {
+                return false;
+            };
             if next_state.is_air()
-                || !Self::is_adjacent_block_stuck(block2, next_block)
+                || !Self::is_adjacent_block_stuck(block, next_block)
                 || !PistonBlock::is_movable(
                     next_block,
                     next_state,
@@ -127,7 +146,6 @@ impl<'a> PistonHandler<'a> {
                     false,
                     self.motion_direction.opposite(),
                 )
-                || self.is_piston_head_or_base(block_pos)
             {
                 break;
             }
@@ -159,7 +177,9 @@ impl<'a> PistonHandler<'a> {
                 }
                 return true;
             }
-            let (block, block_state) = self.world.get_block_and_state(&block_pos2);
+            let Some((block, block_state)) = self.loaded(&block_pos2) else {
+                return false;
+            };
             if block_state.is_air()
                 || (!self.retracted
                     && block_pos2 == self.pos_from.offset(self.piston_direction.to_offset()))
@@ -190,16 +210,9 @@ impl<'a> PistonHandler<'a> {
     }
 
     fn set_moved_blocks(&mut self, from: usize, to: usize) {
-        let mut list = Vec::new();
-        let mut list2 = Vec::new();
-        let mut list3 = Vec::new();
-        list.extend_from_slice(&self.moved_blocks[0..to]);
-        list2.extend_from_slice(&self.moved_blocks[self.moved_blocks.len() - from..]);
-        list3.extend_from_slice(&self.moved_blocks[to..self.moved_blocks.len() - from]);
-        self.moved_blocks.clear();
-        self.moved_blocks.extend(list);
-        self.moved_blocks.extend(list2);
-        self.moved_blocks.extend(list3);
+        // This new line met an earlier one. Move the suffix in front of that
+        // line so reverse installation still places the leading blocks first.
+        self.moved_blocks[to..].rotate_right(from);
     }
 
     fn try_move_adjacent_block(&mut self, block: &Block, pos: &BlockPos) -> bool {
@@ -208,9 +221,14 @@ impl<'a> PistonHandler<'a> {
                 continue;
             }
             let block_pos = pos.offset(direction.to_offset());
-            let block_state2 = self.world.get_block(&block_pos);
-            if Self::is_adjacent_block_stuck(block_state2, block)
-                && !self.try_move(block_pos, direction)
+            if !self.world.is_in_build_limit(block_pos) {
+                continue;
+            }
+            let Some((next, state)) = self.loaded(&block_pos) else {
+                return false;
+            };
+            if Self::is_adjacent_block_stuck(next, block)
+                && !self.try_move(block_pos, direction, next, state)
             {
                 return false;
             }

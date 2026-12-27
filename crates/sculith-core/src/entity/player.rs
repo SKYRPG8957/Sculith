@@ -882,6 +882,7 @@ pub struct Player {
     pub screen_handler_sync_id: AtomicU8,
     pub screen_handler_listener: Arc<dyn ScreenHandlerListener>,
     pub inventory_changed: Arc<AtomicBool>,
+    pending_trade_advancement: AtomicU8,
     pub screen_handler_sync_handler: Arc<SyncHandler>,
     pub tab_list_header: Mutex<TextComponent>,
     pub tab_list_footer: Mutex<TextComponent>,
@@ -1244,6 +1245,7 @@ impl Player {
             screen_handler_sync_id: AtomicU8::new(0),
             screen_handler_listener: Arc::new(ScreenListener(inventory_changed.clone())),
             inventory_changed,
+            pending_trade_advancement: AtomicU8::new(0),
             screen_handler_sync_handler: Arc::new(SyncHandler::new()),
             tab_list_header: Mutex::new(TextComponent::text("")),
             tab_list_footer: Mutex::new(TextComponent::text("")),
@@ -1417,10 +1419,12 @@ impl Player {
 
     fn send_item_cooldown(&self, group: String, duration: i32) {
         if let Some(client) = self.client.bedrock() {
-            let category = group
-                .strip_prefix("minecraft:")
-                .unwrap_or(&group)
-                .to_owned();
+            // BDS uses a namespaced horn category but bare names for e.g. ender pearls.
+            let category = match group.as_str() {
+                "goat_horn" | "minecraft:goat_horn" => "minecraft:goat_horn",
+                _ => group.strip_prefix("minecraft:").unwrap_or(&group),
+            }
+            .to_owned();
             client.try_enqueue_client_packet(
                 &sculith_protocol::bedrock::client::CStartItemCooldown {
                     category,
@@ -1732,6 +1736,8 @@ impl Player {
         {
             self.on_handled_screen_closed();
         }
+        // Include a purchase made just before disconnect in the departure save.
+        self.finish_merchant_trades();
 
         let vehicle = self.living_entity.entity.get_vehicle();
         if let Some(vehicle) = vehicle {
@@ -5980,50 +5986,48 @@ impl Player {
     }
 
     pub fn tick_raid_omen(&self) {
+        if self.get_raid_omen_position().is_some() && !self.has_effect(&StatusEffect::RAID_OMEN) {
+            // A bucket of milk or an effect command can cancel the countdown.
+            self.clear_raid_omen_position();
+        }
         if self.is_spectator() {
             return;
         }
-
-        if let Some(bad_omen) = self.get_effect(&StatusEffect::BAD_OMEN)
-            && !self.has_effect(&StatusEffect::RAID_OMEN)
+        let Some(bad_omen) = self.get_effect(&StatusEffect::BAD_OMEN) else {
+            return;
+        };
+        let world = self.world();
+        let pos = self.get_entity().block_pos.load();
+        if self.has_effect(&StatusEffect::RAID_OMEN)
+            || !crate::world::raid::Raids::enabled(&world)
+            || !world.is_village(&pos)
+            || !world
+                .raids
+                .try_lock()
+                .is_ok_and(|raids| raids.accepts_omen(&pos))
         {
-            let world = self.world();
-            if !world.dimension.can_start_raid {
-                return;
-            }
-            let player_pos = self.living_entity.entity.block_pos.load();
-            let pos_f64 = self.living_entity.entity.pos.load();
-
-            let village_pos = world
-                .is_village(&player_pos)
-                .then_some(player_pos)
-                .or_else(|| {
-                    world.raids.try_lock().ok().and_then(|raids| {
-                        raids
-                            .get_nearby_raid(&player_pos, 64.0 * 64.0)
-                            .map(|r| r.center)
-                    })
-                });
-
-            if let Some(pos) = village_pos {
-                if let Some(p) = self.world().get_player_by_uuid(self.gameprofile.id) {
-                    let bad_omen_amplifier = bad_omen.amplifier;
-                    p.living_entity.remove_effect(&StatusEffect::BAD_OMEN);
-                    p.set_raid_omen_position(pos);
-                    let effect = Effect {
-                        effect_type: &StatusEffect::RAID_OMEN,
-                        duration: 600,
-                        amplifier: bad_omen_amplifier,
-                        ambient: false,
-                        show_particles: true,
-                        show_icon: true,
-                        blend: true,
-                    };
-                    p.add_effect(effect);
-                }
-                world.play_sound(Sound::BlockBellResonate, SoundCategory::Neutral, &pos_f64);
-            }
+            return;
         }
+        self.add_effect(Effect {
+            effect_type: &StatusEffect::RAID_OMEN,
+            duration: 600,
+            amplifier: bad_omen.amplifier,
+            ambient: false,
+            show_particles: true,
+            show_icon: true,
+            blend: true,
+        });
+        // A vetoed transition must leave Bad Omen available for a trial spawner.
+        if !self.has_effect(&StatusEffect::RAID_OMEN) || !Arc::ptr_eq(&world, &self.world()) {
+            return;
+        }
+        self.set_raid_omen_position(pos);
+        self.living_entity.remove_effect(&StatusEffect::BAD_OMEN);
+        world.play_sound(
+            Sound::BlockBellResonate,
+            SoundCategory::Neutral,
+            &self.position(),
+        );
     }
 
     pub fn set_health(&self, health: f32) {
@@ -8437,7 +8441,56 @@ impl Player {
         PlayerAdvancement::finish_award(&player, advancement, result);
     }
 
+    const TRADE_AT_WORLD_HEIGHT: u8 = 2;
+
+    /// Called inside a merchant screen lock, before any trade effects can move the buyer.
+    /// Keep the highest qualifying purchase per session until it is safe to run callbacks.
+    pub(crate) fn record_merchant_trade(&self) {
+        let level = if self.position().y >= 319.0 {
+            Self::TRADE_AT_WORLD_HEIGHT
+        } else {
+            1
+        };
+        self.pending_trade_advancement
+            .fetch_max(level, Ordering::Relaxed);
+    }
+
+    fn finish_merchant_trades(&self) {
+        use sculith_data::Advancement;
+        if self.pending_trade_advancement.load(Ordering::Relaxed) == 0 {
+            return;
+        }
+        let pending = self.pending_trade_advancement.swap(0, Ordering::Relaxed);
+        if pending == 0 {
+            return;
+        }
+        let mut progress = self
+            .advancements
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let Some(player) = progress.player.upgrade() else {
+            return;
+        };
+        let traded = progress.award(Advancement::ADVENTURE_TRADE, "traded");
+        let high = (pending == Self::TRADE_AT_WORLD_HEIGHT).then(|| {
+            progress.award(
+                Advancement::ADVENTURE_TRADE_AT_WORLD_HEIGHT,
+                "trade_at_world_height",
+            )
+        });
+        drop(progress);
+        PlayerAdvancement::finish_award(&player, Advancement::ADVENTURE_TRADE, traded);
+        if let Some(high) = high {
+            PlayerAdvancement::finish_award(
+                &player,
+                Advancement::ADVENTURE_TRADE_AT_WORLD_HEIGHT,
+                high,
+            );
+        }
+    }
+
     pub fn check_inventory_advancements(&self) {
+        self.finish_merchant_trades();
         if self.inventory_changed.swap(false, Ordering::Relaxed)
             && let Some(p) = self.world().get_player_by_uuid(self.gameprofile.id)
         {
@@ -8906,6 +8959,14 @@ impl EntityBase for Player {
     #[expect(clippy::too_many_lines)]
     fn write_custom_nbt(&self, nbt: &mut NbtCompound) {
         self.write_shoulders(nbt);
+        if let Some(pos) = self.get_raid_omen_position()
+            && self.has_effect(&StatusEffect::RAID_OMEN)
+        {
+            nbt.put(
+                "raid_omen_position",
+                NbtTag::IntArray(vec![pos.0.x, pos.0.y, pos.0.z]),
+            );
+        }
         nbt.put_int("DataVersion", DATA_VERSION);
         // Regional edits take these locks in the same order.
         let cursor = self
@@ -9059,6 +9120,15 @@ impl EntityBase for Player {
     #[expect(clippy::too_many_lines)]
     fn read_custom_nbt(&self, nbt: &NbtCompound) {
         self.read_shoulders(nbt);
+        self.clear_raid_omen_position();
+        if let Some(&[x, y, z]) = nbt.get_int_array("raid_omen_position")
+            && self.has_effect(&StatusEffect::RAID_OMEN)
+        {
+            let pos = BlockPos::new(x, y, z);
+            if self.world().is_in_build_limit(pos) {
+                self.set_raid_omen_position(pos);
+            }
+        }
         self.inventory.read_nbt_non_mut(nbt);
         if let Some(mut cursor) = nbt
             .get_compound("SculithCursor")

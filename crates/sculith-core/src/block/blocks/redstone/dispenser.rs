@@ -1108,45 +1108,39 @@ impl DispenserBlock {
             }
 
             let any = entity.cast_any();
-            let sheared = if let Some(sheep) = any.downcast_ref::<SheepEntity>()
+            if let Some(sheep) = any.downcast_ref::<SheepEntity>()
                 && sheep.ready_for_shearing()
             {
                 sheep.shear(SoundCategory::Blocks, tool);
-                true
             } else if let Some(mooshroom) = any.downcast_ref::<MooshroomEntity>()
                 && !mooshroom.is_baby()
             {
                 mooshroom.shear(SoundCategory::Blocks, tool);
-                true
             } else if let Some(snow_golem) = any.downcast_ref::<SnowGolemEntity>()
                 && snow_golem.ready_for_shearing()
             {
                 snow_golem.shear(SoundCategory::Blocks, tool);
-                true
             } else if let Some(sulfur_cube) = any.downcast_ref::<SulfurCubeEntity>()
                 && sulfur_cube.has_body_item()
             {
                 sulfur_cube.shear();
-                true
             } else if let Some(copper_golem) = any.downcast_ref::<CopperGolemEntity>()
                 && copper_golem.ready_for_shearing()
             {
-                copper_golem.shear(SoundCategory::Blocks);
-                true
+                if !copper_golem.try_shear(SoundCategory::Blocks) {
+                    return false;
+                }
             } else if let Some(bogged) = any.downcast_ref::<BoggedSkeletonEntity>()
                 && bogged.ready_for_shearing()
             {
                 bogged.shear(SoundCategory::Blocks, tool);
-                true
             } else {
-                false
-            };
-
-            if sheared {
-                ctx.world
-                    .emit_game_event(GameEvent::Shear.name(), target.to_centered_f64());
-                return true;
+                continue;
             }
+
+            ctx.world
+                .emit_game_event(GameEvent::Shear.name(), target.to_centered_f64());
+            return true;
         }
 
         false
@@ -1490,6 +1484,70 @@ mod tests {
         DispenserBlock::dispense(&ctx, &dispenser, &mut dispensed);
         dispenser.set_stack(0, dispensed);
         dispenser.get_stack(0)
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn copper_antenna_dispenser_rejected_drop_preserves_tool_and_flower() -> TestResult {
+        use crate::{
+            net::bedrock::mixed_content_session,
+            plugin::{
+                BoxFuture, EventHandler, EventPriority,
+                api::events::entity::item_spawn::ItemSpawnEvent,
+            },
+            server::Server,
+        };
+        use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
+        struct Cancel(AtomicUsize);
+        impl EventHandler<ItemSpawnEvent> for Cancel {
+            fn handle_blocking<'a>(
+                &'a self,
+                _: &'a Arc<Server>,
+                event: &'a mut ItemSpawnEvent,
+            ) -> BoxFuture<'a, ()> {
+                Box::pin(async move {
+                    self.0.fetch_add(1, Relaxed);
+                    event.cancelled = true;
+                })
+            }
+        }
+        let root = tempfile::tempdir()?;
+        crate::content::install_for_test(&root)?;
+        let (server, world, players, client) = mixed_content_session(&root, "all").await;
+        let pos = BlockPos::new(15, 100, 11);
+        // A veto consumes the attempt. It must not try the next golem in the target block.
+        let golems = [0.0, 0.25].map(|offset| {
+            let golem = CopperGolemEntity::new(Entity::new(
+                world.clone(),
+                BlockPos::new(15, 100, 12).to_centered_f64() + Vector3::new(0.0, 0.0, offset),
+                &EntityType::COPPER_GOLEM,
+            ));
+            golem
+                .mob_entity
+                .set_item_slot(&EQUIPMENT_SLOT_ANTENNA, ItemStack::new(1, &Item::POPPY));
+            assert!(world.spawn_entity(golem.clone()));
+            golem
+        });
+        let veto = Arc::new(Cancel(AtomicUsize::new(0)));
+        server
+            .plugin_manager
+            .register(veto.clone(), EventPriority::Normal, true);
+        let tool = ItemStack::new(1, &Item::SHEARS);
+        let output = fire_dispenser(&world, pos, Facing::South, tool.clone());
+        assert_eq!(veto.0.load(Relaxed), 1);
+        assert!(golems.iter().all(|golem| golem.ready_for_shearing()));
+        assert!(tool.are_equal(&output));
+        assert!(
+            !world
+                .entities
+                .load()
+                .iter()
+                .any(|e| e.get_item_entity().is_some())
+        );
+        world.players.store(Arc::default());
+        players[1].client.java().ok_or("no Java client")?.close();
+        client.close().await;
+        world.level.shutdown().await;
+        Ok(())
     }
 
     #[tokio::test]

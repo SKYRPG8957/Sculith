@@ -1,6 +1,7 @@
 use super::{Entity, EntityBase, living::LivingEntity};
 use crate::block::blocks::bubble_column;
 use crate::entity::projectile_deflection::{ProjectileDeflection, deflect};
+use crate::plugin::entity::projectile_hit::ProjectileHitEvent;
 use crate::server::Server;
 use crate::world::World;
 use crate::world::game_event::GameEventContext;
@@ -225,7 +226,7 @@ pub enum HitOutcome {
     Hit,
     /// The target turned the projectile away instead.
     Deflected,
-    /// The block was gone by the time the projectile got there.
+    /// The block disappeared or the projectile rejected the impact.
     Ignored,
 }
 
@@ -235,8 +236,32 @@ pub fn hit_target_or_deflect_self(
     hit: ProjectileHit,
     server: &Server,
 ) -> HitOutcome {
-    let world = projectile.get_entity().world.load();
-    match &hit {
+    hit_target_or_deflect_with(
+        projectile,
+        hit,
+        server,
+        |_| true,
+        |accepted| projectile.on_hit(accepted),
+    )
+}
+
+fn arrow_hit_event(actor: &Entity, hit: &ProjectileHit) -> Option<ProjectileHitEvent> {
+    let server = actor.world.load().server.upgrade()?;
+    server.plugin_manager.fire_blocking_lazy(&server, || {
+        let victim = match hit {
+            ProjectileHit::Entity { entity, .. } => Some(entity.get_entity().entity_id),
+            ProjectileHit::Block { .. } => None,
+        };
+        ProjectileHitEvent::new(actor.entity_id, hit.hit_pos(), victim)
+    })
+}
+
+fn deflect_or_ignore(
+    projectile: &dyn EntityBase,
+    hit: &ProjectileHit,
+    world: &World,
+) -> Option<HitOutcome> {
+    match hit {
         ProjectileHit::Entity { entity, .. } => {
             let deflection = entity.deflection(projectile);
             if deflection != ProjectileDeflection::None {
@@ -253,7 +278,7 @@ pub fn hit_target_or_deflect_self(
                 {
                     owner.set_last_deflected_by(entity.get_entity());
                 }
-                return HitOutcome::Deflected;
+                return Some(HitOutcome::Deflected);
             }
         }
         ProjectileHit::Block {
@@ -261,7 +286,7 @@ pub fn hit_target_or_deflect_self(
         } => {
             if !world_border {
                 if world.get_block_state(pos).is_air() {
-                    return HitOutcome::Ignored;
+                    return Some(HitOutcome::Ignored);
                 }
             } else if projectile.should_bounce_on_world_border()
                 && deflect(
@@ -275,16 +300,29 @@ pub fn hit_target_or_deflect_self(
                     Vector3::new(0.2, 0.2, 0.2),
                 )
             {
-                return HitOutcome::Deflected;
+                return Some(HitOutcome::Deflected);
             }
         }
     }
-    on_hit(projectile, hit, server);
-    HitOutcome::Hit
+    None
 }
 
-fn on_hit(projectile: &dyn EntityBase, hit: ProjectileHit, server: &Server) {
+/// A projectile can veto a confirmed impact after checking for deflection, before
+/// touching a block, redirecting another shot or notifying vibration listeners.
+fn hit_target_or_deflect_with(
+    projectile: &dyn EntityBase,
+    hit: ProjectileHit,
+    server: &Server,
+    accepts: impl FnOnce(&ProjectileHit) -> bool,
+    apply: impl FnOnce(ProjectileHit),
+) -> HitOutcome {
     let world = projectile.get_entity().world.load();
+    if let Some(outcome) = deflect_or_ignore(projectile, &hit, &world) {
+        return outcome;
+    }
+    if !accepts(&hit) {
+        return HitOutcome::Ignored;
+    }
     let land_pos = match &hit {
         ProjectileHit::Entity {
             entity, hit_pos, ..
@@ -302,17 +340,53 @@ fn on_hit(projectile: &dyn EntityBase, hit: ProjectileHit, server: &Server) {
                     Vector3::new(1.0, 1.0, 1.0),
                 );
             }
-            *hit_pos
+            let position = *hit_pos;
+            apply(hit);
+            position
         }
-        ProjectileHit::Block { pos, hit_pos, .. } => {
+        ProjectileHit::Block {
+            pos,
+            hit_pos,
+            world_border,
+            ..
+        } => {
+            let position = pos.to_centered_f64();
             let (block, state) = world.get_block_and_state(pos);
-            world
-                .block_registry
-                .on_projectile_hit(block, &world, projectile, pos, state, hit_pos, server);
-            pos.to_centered_f64()
+            // Only these implementations expose ProjectileHitEvent. Keep custom
+            // entities and other projectiles on their own on_hit path.
+            let data = projectile as &dyn std::any::Any;
+            let arrow = data.downcast_ref::<arrow::ArrowEntity>();
+            let trident = data.downcast_ref::<trident::TridentEntity>();
+            let mut interact = true;
+            if arrow.is_some() || trident.is_some() {
+                let actor = projectile.get_entity();
+                let owner = projectile.get_projectile_owner();
+                let shooter = owner.and_then(|value| value.uuid());
+                if let Some(event) = arrow_hit_event(actor, &hit) {
+                    if actor.is_removed() || !Arc::ptr_eq(&world, &actor.world.load()) {
+                        return HitOutcome::Ignored;
+                    }
+                    interact = !event.cancelled
+                        && shooter == owner.and_then(|value| value.uuid())
+                        && world.get_block_state_id_if_loaded(pos) == Some(state.id);
+                }
+            }
+            if interact {
+                world
+                    .block_registry
+                    .on_projectile_hit(block, &world, projectile, pos, state, hit_pos, server);
+            }
+            // A veto prevents the interaction, not the physical collision.
+            if let Some(arrow) = arrow {
+                arrow.on_hit_block(pos, interact);
+            } else if let Some(trident) = trident {
+                trident.on_hit_block(pos, *hit_pos, interact && !world_border);
+            } else {
+                apply(hit);
+            }
+            position
         }
     };
-    projectile.on_hit(hit);
     world.emit_game_event_with_context(
         GameEvent::ProjectileLand.name(),
         land_pos,
@@ -320,6 +394,7 @@ fn on_hit(projectile: &dyn EntityBase, hit: ProjectileHit, server: &Server) {
             source_entity: Some(projectile),
         },
     );
+    HitOutcome::Hit
 }
 
 /// A projectile that speeds itself up along its direction instead of falling: fireballs, wither
@@ -739,3 +814,6 @@ mod tests {
         Ok(())
     }
 }
+
+#[cfg(test)]
+mod block_impact;

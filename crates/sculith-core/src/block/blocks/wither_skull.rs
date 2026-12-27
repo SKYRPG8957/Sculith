@@ -1,20 +1,19 @@
+use super::construct;
 use sculith_data::{
     Block, BlockDirection, BlockId, BlockState, BlockStateId,
     entity::EntityType,
     tag::{self, Taggable},
-    world::WorldEvent,
 };
 use sculith_util::{Difficulty, math::position::BlockPos};
-use sculith_world::world::BlockFlags;
 use std::sync::Arc;
 
 use crate::block::entities::skull::SkullBlockEntity;
 use crate::{
     block::{
         BlockBehaviour, BlockMetadata, OnNeighborUpdateArgs, OnPlaceArgs, PathComputationType,
-        PlacedArgs, PlayerPlacedArgs, blocks::skull_block::SkullBlock,
+        PlacedArgs, blocks::skull_block::SkullBlock,
     },
-    entity::{Entity, boss::wither::WitherEntity},
+    entity::{Entity, EntityBase, boss::wither::WitherEntity},
     world::World,
 };
 
@@ -76,30 +75,22 @@ pub fn find_wither_pattern(world: &Arc<World>, skull_pos: &BlockPos) -> Option<W
     None
 }
 
-fn spawn_wither(world: &Arc<World>, pattern: &WitherPattern) {
-    for pos in pattern.blocks {
-        let state_id = world.get_block_state_id(&pos);
-        world.set_block_state(
-            &pos,
-            Block::AIR.default_state.id,
-            BlockFlags::NOTIFY_LISTENERS,
-        );
-        world.sync_world_event(
-            WorldEvent::ParticlesDestroyBlock,
-            pos,
-            i32::from(state_id.as_u16()),
-        );
+fn spawn_wither(world: &Arc<World>, pattern: &WitherPattern, head: &BlockPos) {
+    if !matches!(
+        world.get_block(head).id,
+        BlockId::WITHER_SKELETON_SKULL | BlockId::WITHER_SKELETON_WALL_SKULL
+    ) {
+        return;
     }
-
     let mut spawn_pos = pattern.center.to_centered_f64();
     spawn_pos.y = f64::from(pattern.center.0.y) + 0.55;
-    let entity = Entity::new(world.clone(), spawn_pos, &EntityType::WITHER);
-    let wither = WitherEntity::new(entity);
+    let wither = WitherEntity::new(Entity::new(world.clone(), spawn_pos, &EntityType::WITHER));
     wither.make_invulnerable();
-    world.spawn_entity(wither);
-
-    for pos in pattern.blocks {
-        world.update_neighbors(&pos, None);
+    let actor: Arc<dyn EntityBase> = wither;
+    if construct::assemble(world, &actor, &pattern.blocks, None, || {
+        find_wither_pattern(world, head).is_some_and(|fresh| fresh.blocks == pattern.blocks)
+    }) {
+        construct::award(world, actor.as_ref(), "minecraft:wither", 50.0);
     }
 }
 
@@ -125,17 +116,7 @@ impl BlockBehaviour for WitherSkeletonSkullBlock {
             .add_block_entity(Arc::new(SkullBlockEntity::new(*args.position)));
 
         if let Some(pattern) = find_wither_pattern(args.world, args.position) {
-            spawn_wither(args.world, &pattern);
-        }
-    }
-
-    fn player_placed(&self, args: PlayerPlacedArgs<'_>) {
-        if find_wither_pattern(args.world, args.position).is_some() {
-            args.player.trigger_advancement(
-                crate::entity::player::advancement::trigger::AdvancementTrigger::SummonedEntity {
-                    entity_type: "minecraft:wither".to_string(),
-                },
-            );
+            spawn_wither(args.world, &pattern, args.position);
         }
     }
 

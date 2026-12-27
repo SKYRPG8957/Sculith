@@ -2,8 +2,6 @@ use std::ops::BitOr;
 
 use rand::RngExt;
 use sculith_data::entity::EntityStatus;
-use sculith_data::item::Item;
-use sculith_data::item_stack::ItemStack;
 use sculith_data::tag::{self, Taggable};
 use sculith_protocol::bedrock::server::actor_event::ActorEventID;
 use sculith_util::math::boundingbox::BoundingBox;
@@ -12,7 +10,7 @@ use super::{Controls, Goal};
 use crate::entity::EntityBase;
 use crate::entity::ai::target_predicate::TargetPredicate;
 use crate::entity::mob::Mob;
-use crate::entity::passive::copper_golem::EQUIPMENT_SLOT_ANTENNA;
+use crate::entity::passive::copper_golem::CopperGolemEntity;
 
 pub const OFFER_TICKS: i32 = 400;
 const OFFER_TARGET_RANGE: f64 = 6.0;
@@ -124,23 +122,15 @@ impl Goal for OfferFlowerGoal {
         {
             let world = mob.get_entity().world.load();
             if let Some(target) = world.get_entity_by_id(target_id)
-                && let Some(target_mob) = target.get_mob()
+                && let Some(golem) = target.cast_any().downcast_ref::<CopperGolemEntity>()
                 && target
                     .get_entity()
                     .entity_type
                     .has_tag(&tag::EntityType::MINECRAFT_ACCEPTS_IRON_GOLEM_GIFT)
-                && target_mob
-                    .get_mob_entity()
-                    .is_slot_empty(&EQUIPMENT_SLOT_ANTENNA)
                 && Self::golem_bounding_box(mob)
                     .intersects(&target.get_entity().bounding_box.load())
             {
-                target_mob
-                    .get_mob_entity()
-                    .set_item_slot_and_drop_when_killed(
-                        &EQUIPMENT_SLOT_ANTENNA,
-                        ItemStack::new(1, &Item::POPPY),
-                    );
+                golem.accept_flower();
             }
         }
 

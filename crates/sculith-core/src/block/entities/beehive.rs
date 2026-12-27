@@ -2,7 +2,9 @@ use super::BlockEntity;
 use sculith_nbt::compound::NbtCompound;
 use sculith_nbt::tag::NbtTag;
 use sculith_util::math::position::BlockPos;
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
+
+mod residents;
 
 pub struct BeehiveBlockEntity {
     pub position: BlockPos,
@@ -26,6 +28,7 @@ impl BlockEntity for BeehiveBlockEntity {
         let bees = nbt
             .get_list("bees")
             .or_else(|| nbt.get_list("Bees"))
+            .filter(|entries| entries.len() <= Self::CAPACITY)
             .map(<[_]>::to_vec);
         let flower_pos = nbt
             .get_int_array("flower_pos")
@@ -48,6 +51,10 @@ impl BlockEntity for BeehiveBlockEntity {
         }
     }
 
+    fn tick(&self, world: &Arc<crate::world::World>) {
+        self.advance_residents(world);
+    }
+
     fn write_nbt(&self, nbt: &mut NbtCompound) {
         if let Ok(b) = self.bees.lock()
             && let Some(b) = b.as_ref()
@@ -64,23 +71,7 @@ impl BlockEntity for BeehiveBlockEntity {
         }
     }
 
-    fn chunk_data_nbt(&self) -> Option<NbtCompound> {
-        let mut nbt = NbtCompound::new();
-        if let Ok(bees) = self.bees.try_lock()
-            && let Some(ref b) = *bees
-        {
-            nbt.put_list("bees", b.clone());
-        }
-        if let Ok(flower_pos) = self.flower_pos.try_lock()
-            && let Some(ref fp) = *flower_pos
-        {
-            nbt.put(
-                "flower_pos",
-                sculith_nbt::tag::NbtTag::IntArray(vec![fp.0.x, fp.0.y, fp.0.z]),
-            );
-        }
-        Some(nbt)
-    }
+    // Resident NBT belongs to the save and the carried block, not a chunk viewer.
 
     fn collect_item_components(&self, stack: &mut sculith_data::item_stack::ItemStack) {
         if let Ok(bees) = self.bees.lock()
@@ -97,6 +88,7 @@ impl BlockEntity for BeehiveBlockEntity {
         if let Some(bees) =
             stack.get_data_component::<sculith_data::data_component_impl::BeesImpl>()
             && !bees.bees.is_empty()
+            && bees.bees.len() <= Self::CAPACITY
         {
             *self
                 .bees
@@ -111,6 +103,8 @@ impl BlockEntity for BeehiveBlockEntity {
 }
 
 impl BeehiveBlockEntity {
+    const CAPACITY: usize = 3;
+
     pub const ID: &'static str = "minecraft:beehive";
     #[must_use]
     pub const fn new(position: BlockPos) -> Self {
@@ -121,3 +115,6 @@ impl BeehiveBlockEntity {
         }
     }
 }
+
+#[cfg(test)]
+mod tests;

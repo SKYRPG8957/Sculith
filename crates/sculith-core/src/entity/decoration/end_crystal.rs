@@ -89,7 +89,7 @@ impl EntityBase for EndCrystalEntity {
         _source: Option<&dyn EntityBase>,
         cause: Option<&dyn EntityBase>,
     ) -> bool {
-        if self.is_invulnerable() {
+        if self.entity.is_removed() || self.is_invulnerable() {
             return false;
         }
 

@@ -345,9 +345,9 @@ impl TridentEntity {
         true
     }
 
-    fn on_hit_block(&self, pos: &BlockPos, hit_pos: Vector3<f64>, world_border: bool) {
+    pub(super) fn on_hit_block(&self, pos: &BlockPos, hit_pos: Vector3<f64>, interact: bool) {
         let world = self.entity.world.load();
-        if !world_border {
+        if interact {
             let weapon_stack = self.item();
             let owner_player = self.owner.get_player(&world);
             EnchantmentHelper::on_trident_hit_block(
@@ -640,29 +640,15 @@ impl EntityBase for TridentEntity {
     }
 
     fn on_hit(&self, hit: ProjectileHit) {
-        let (event_pos, hit_entity_id) = match &hit {
-            ProjectileHit::Block { hit_pos, .. } => (*hit_pos, None),
-            ProjectileHit::Entity {
-                entity, hit_pos, ..
-            } => (*hit_pos, Some(entity.get_entity().entity_id)),
-        };
-        let mut hit_event =
-            crate::plugin::api::events::entity::projectile_hit::ProjectileHitEvent::new(
-                self.entity.entity_id,
-                event_pos,
-                hit_entity_id,
-            );
-        if let Some(server) = self.entity.world.load().server.upgrade() {
-            server.plugin_manager.fire_blocking(&server, &mut hit_event);
-        }
-
+        let cancelled =
+            super::arrow_hit_event(&self.entity, &hit).is_some_and(|event| event.cancelled);
         match hit {
             ProjectileHit::Block {
                 pos,
                 hit_pos,
                 world_border,
                 ..
-            } => self.on_hit_block(&pos, hit_pos, world_border),
+            } => self.on_hit_block(&pos, hit_pos, !world_border && !cancelled),
             ProjectileHit::Entity {
                 entity: target,
                 hit_pos,

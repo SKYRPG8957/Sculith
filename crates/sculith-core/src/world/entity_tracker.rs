@@ -1925,6 +1925,14 @@ impl TrackedEntity {
         }
     }
 
+    fn item_frame(&self) -> Option<&crate::entity::decoration::item_frame::ItemFrameEntity> {
+        let kind = self.entity.get_entity().entity_type.id;
+        if kind != EntityType::ITEM_FRAME.id && kind != EntityType::GLOW_ITEM_FRAME.id {
+            return None;
+        }
+        self.entity.cast_any().downcast_ref()
+    }
+
     pub fn remove_pairing(&self, player: &Player) {
         let entity_ids = [self.entity_id.into()];
         match player.client.as_ref() {
@@ -1936,6 +1944,10 @@ impl TrackedEntity {
             }
             ClientPlatform::Bedrock(client) => {
                 client.retire_camera_attachment(Some(self.entity_id));
+                if let Some(frame) = self.item_frame() {
+                    frame.restore_bedrock_block(client);
+                    return;
+                }
                 let packet = CRemoveActor::new(VarLong(i64::from(self.entity_id)));
                 if let Ok(data) = client.serialize_packet(&packet) {
                     client.try_enqueue_packet(data);
@@ -1980,7 +1992,14 @@ impl TrackedEntity {
             }
         }
         let split = start.map(|_| Instant::now());
-        if bedrock_count != 0 {
+        if bedrock_count != 0
+            && let Some(frame) = self.item_frame()
+        {
+            for client in viewers.bedrock_clients().iter() {
+                client.retire_camera_attachment(Some(self.entity_id));
+                frame.restore_bedrock_block(client);
+            }
+        } else if bedrock_count != 0 {
             let packet = CRemoveActor::new(VarLong(i64::from(self.entity_id)));
             let retire = |client: &&Arc<BedrockClient>| {
                 client.retire_camera_attachment(Some(self.entity_id));
@@ -2303,7 +2322,7 @@ impl TrackedEntity {
         true
     }
 
-    fn viewers(&self) -> Arc<[Arc<Player>]> {
+    pub(crate) fn viewers(&self) -> Arc<[Arc<Player>]> {
         self.seen_by
             .read()
             .unwrap_or_else(std::sync::PoisonError::into_inner)

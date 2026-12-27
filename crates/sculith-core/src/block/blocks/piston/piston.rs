@@ -1,6 +1,6 @@
 use std::sync::Arc;
 
-use crate::block::entities::{has_block_block_entity, piston::PistonBlockEntity};
+use crate::block::entities::piston::PistonBlockEntity;
 use crate::entity::EntityBase;
 use rand::RngExt;
 use rustc_hash::FxHashMap;
@@ -43,7 +43,6 @@ impl PistonBlock {
         can_break: bool,
         piston_dir: BlockDirection,
     ) -> bool {
-        // TODO: more checks
         if state.is_air() {
             return true;
         }
@@ -67,10 +66,13 @@ impl PistonBlock {
         match state.piston_behavior {
             sculith_data::block_state::PistonBehavior::Destroy => return can_break,
             sculith_data::block_state::PistonBehavior::Block => return false,
-            sculith_data::block_state::PistonBehavior::PushOnly => return dir == piston_dir,
+            sculith_data::block_state::PistonBehavior::PushOnly if dir != piston_dir => {
+                return false;
+            }
             _ => {}
         }
-        !has_block_block_entity(block)
+        // Many blocks share a block entity type with a different registry name.
+        state.block_entity_type == u16::MAX
     }
 }
 
@@ -512,3 +514,6 @@ fn move_piston(
 
     true
 }
+
+#[cfg(test)]
+mod farm;

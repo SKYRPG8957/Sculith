@@ -2,7 +2,9 @@ use crate::block::entities::BlockEntity;
 use crate::world::World;
 use sculith_data::block_properties::CrafterLikeProperties;
 use sculith_data::item_stack::ItemStack;
-use sculith_inventory::crafting::recipes::RecipeInputInventory;
+use sculith_inventory::crafting::{
+    crafting_inventory::CraftingInventory, recipes::RecipeInputInventory,
+};
 use sculith_inventory::{
     Clearable, Inventory, PropertyDelegate, sync_read_items_from_nbt, sync_write_items_to_nbt,
 };
@@ -76,13 +78,11 @@ impl BlockEntity for CrafterBlockEntity {
             metadata: super::ContainerMetadata::from_nbt(nbt),
         };
 
-        sync_read_items_from_nbt(
-            nbt,
-            crafter
-                .items
-                .get_mut()
-                .unwrap_or_else(std::sync::PoisonError::into_inner),
-        );
+        let items = crafter
+            .items
+            .get_mut()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        sync_read_items_from_nbt(nbt, items);
 
         if let Some(NbtTag::IntArray(disabled)) = nbt.get("disabled_slots") {
             let disabled_array = crafter
@@ -90,7 +90,8 @@ impl BlockEntity for CrafterBlockEntity {
                 .get_mut()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
             for &idx in disabled {
-                if (0..Self::INVENTORY_SIZE as i32).contains(&idx) {
+                if (0..Self::INVENTORY_SIZE as i32).contains(&idx) && items[idx as usize].is_empty()
+                {
                     disabled_array[idx as usize] = true;
                 }
             }
@@ -105,13 +106,16 @@ impl BlockEntity for CrafterBlockEntity {
             let next = remaining - 1;
             self.crafting_ticks_remaining.store(next, Ordering::Relaxed);
             if next == 0 {
-                let state = world.get_block_state(&self.position);
-                let mut props = CrafterLikeProperties::from_state_id(state.id);
+                let (block, state) = world.get_block_and_state_id(&self.position);
+                if block != &sculith_data::Block::CRAFTER || !self.is_live(world) {
+                    return;
+                }
+                let mut props = CrafterLikeProperties::from_state_id(state);
                 if props.crafting {
                     props.crafting = false;
                     world.set_block_state(
                         &self.position,
-                        props.to_state_id(state.id.to_block()),
+                        props.to_state_id(block),
                         BlockFlags::NOTIFY_ALL,
                     );
                 }
@@ -204,6 +208,15 @@ impl BlockEntity for CrafterBlockEntity {
             .write()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         super::apply_container_items_to_slice(stack, &mut *items);
+        let mut disabled = self
+            .disabled_slots
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        for (item, flag) in items.iter().zip(disabled.iter_mut()) {
+            if !item.is_empty() {
+                *flag = false;
+            }
+        }
     }
 
     fn collect_pick_item_components(&self, stack: &mut ItemStack) {
@@ -246,6 +259,91 @@ impl CrafterBlockEntity {
         }
     }
 
+    pub(crate) fn is_live(&self, world: &World) -> bool {
+        world
+            .get_block_entity(&self.position)
+            .is_some_and(|entity| {
+                entity
+                    .as_any()
+                    .downcast_ref::<Self>()
+                    .is_some_and(|live| std::ptr::eq(live, self))
+            })
+    }
+
+    /// Recipe lookup and plugin calls work on a detached grid. Never retain a
+    /// slot lock across events, including the spawn events for returned items.
+    pub(crate) fn recipe_grid(&self) -> CraftingInventory {
+        let items = self
+            .items
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        CraftingInventory {
+            width: 3,
+            height: 3,
+            items: RwLock::new(items.to_vec()),
+        }
+    }
+
+    pub(crate) fn consume_recipe(&self, expected: &[ItemStack]) -> bool {
+        let mut items = self
+            .items
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if items.len() != expected.len()
+            || !items
+                .iter()
+                .zip(expected)
+                .all(|(a, b)| a.uid == b.uid && a.are_equal(b))
+        {
+            return false;
+        }
+        for item in items.iter_mut().filter(|item| !item.is_empty()) {
+            item.decrement(1);
+            if item.is_empty() {
+                item.clear();
+            }
+        }
+        self.mark_dirty();
+        true
+    }
+
+    pub(crate) fn slot_mask(&self) -> [bool; Self::INVENTORY_SIZE] {
+        *self
+            .disabled_slots
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    /// A chain of crafters applies this rule again after each individual item.
+    pub(crate) fn accepts_slot(
+        items: &[ItemStack],
+        disabled: &[bool; Self::INVENTORY_SIZE],
+        slot: usize,
+    ) -> bool {
+        if items.len() != Self::INVENTORY_SIZE || slot >= Self::INVENTORY_SIZE || disabled[slot] {
+            return false;
+        }
+        let existing = &items[slot];
+        let count = existing.item_count;
+        if count >= existing.get_max_stack_size() {
+            return false;
+        }
+        if existing.is_empty() {
+            return true;
+        }
+        for other_slot in (slot + 1)..Self::INVENTORY_SIZE {
+            if !disabled[other_slot] {
+                let other = &items[other_slot];
+                if other.is_empty()
+                    || (other.item_count < count && other.are_items_and_components_equal(existing))
+                {
+                    return false;
+                }
+            }
+        }
+        true
+    }
+
     #[must_use]
     pub fn is_slot_disabled(&self, slot: usize) -> bool {
         if slot < Self::INVENTORY_SIZE {
@@ -258,7 +356,11 @@ impl CrafterBlockEntity {
     }
 
     pub fn set_slot_state(&self, slot: usize, enabled: bool) {
-        if self.slot_can_be_disabled(slot) {
+        let items = self
+            .items
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if items.get(slot).is_some_and(ItemStack::is_empty) {
             let mut disabled = self
                 .disabled_slots
                 .write()
@@ -368,48 +470,23 @@ impl Inventory for CrafterBlockEntity {
     }
 
     fn set_stack(&self, slot: usize, stack: ItemStack) {
-        if self.is_slot_disabled(slot) {
-            self.set_slot_state(slot, true);
-        }
         let mut items = self
             .items
             .write()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
+        self.disabled_slots
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)[slot] = false;
         items[slot] = stack;
         self.mark_dirty();
     }
 
     fn is_valid_slot_for(&self, slot: usize, _stack: &ItemStack) -> bool {
-        if slot >= Self::INVENTORY_SIZE || self.is_slot_disabled(slot) {
-            return false;
-        }
         let items = self
             .items
             .read()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        let existing = &items[slot];
-        let count = existing.item_count;
-        if count >= existing.get_max_stack_size() {
-            return false;
-        }
-        if existing.is_empty() {
-            return true;
-        }
-        let disabled = self
-            .disabled_slots
-            .read()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        for other_slot in (slot + 1)..Self::INVENTORY_SIZE {
-            if !disabled[other_slot] {
-                let other = &items[other_slot];
-                if other.is_empty()
-                    || (other.item_count < count && other.are_items_and_components_equal(existing))
-                {
-                    return false;
-                }
-            }
-        }
-        true
+        Self::accepts_slot(&*items, &self.slot_mask(), slot)
     }
 
     fn mark_dirty(&self) {

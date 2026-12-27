@@ -42,7 +42,8 @@ def drops(table):
                 result.add(key(node["name"]))
             elif kind == "minecraft:tag":
                 result.update(tag(key(node["items"].removeprefix("#"))))
-            elif kind == "minecraft:loot_table":
+            # Named tables need a lookup. Inline tables are visited below.
+            elif kind == "minecraft:loot_table" and isinstance(node["value"], str):
                 result.update(drops(key(node["value"])))
             pending.extend(node.values())
     return frozenset(result)
@@ -86,7 +87,8 @@ COMPANIONS = {
 TOOLS = {
     "allay": "amethyst_shard jukebox note_block music_disc_cat",
     "armadillo": "brush armadillo_scute wolf_armor",
-    "bee": "bee_nest beehive honeycomb honey_bottle glass_bottle shears campfire",
+    "bee": ("bee_nest beehive honeycomb honeycomb_block honey_bottle honey_block "
+            "glass_bottle shears campfire soul_campfire sugar"),
     "bogged": "shears red_mushroom brown_mushroom tipped_arrow",
     "breeze": "breeze_rod wind_charge",
     "camel": "saddle",
@@ -120,7 +122,7 @@ TOOLS = {
     "trader_llama": "chest",
     "turtle": "turtle_egg turtle_scute",
     "witch": "potion splash_potion glass_bottle",
-    "wither": "soul_sand wither_skeleton_skull",
+    "wither": "soul_sand soul_soil wither_skeleton_skull nether_star beacon glass obsidian",
     "wolf": "bone wolf_armor armadillo_scute shears",
     "zombie_horse": "saddle",
     "zombie_nautilus": "saddle",
@@ -152,6 +154,16 @@ def mob_module(name, items, cooked):
     available = set(loot) | {name + "_spawn_egg"}
     available.update(cooked[i] for i in loot if i in cooked)
     available.update(TOOLS.get(name, "").split())
+    if name in {"iron_golem", "snow_golem", "copper_golem"}:
+        available.update({"pumpkin", "jack_o_lantern", "shears"})
+    if name == "copper_golem":
+        available.update(i for i in items if i.endswith(("copper_golem_statue", "copper_chest")))
+        available.update({
+            "exposed_copper", "weathered_copper", "oxidized_copper", "waxed_copper_block",
+            "waxed_exposed_copper", "waxed_weathered_copper", "waxed_oxidized_copper",
+            "chest", "trapped_chest", "poppy",
+        })
+        available.update(tag("axes"))
     if name in ACTIVITY:
         available.update(drops("gameplay/" + ACTIVITY[name]))
     for suffix in ("_food", "_tempt_items", "_bucket_food"):
@@ -180,6 +192,37 @@ def mob_module(name, items, cooked):
     if name == "parched":
         module["immune_to_weakness"] = [name]
     return module
+
+
+def trial_items():
+    # Include rewards, ominous projectiles, equipment, dispensers and supply rooms.
+    tables = DATA / "loot_table"
+    items = {"trial_spawner", "vault", "heavy_core", "mace", "experience_bottle",
+             "enchanted_book", "ominous_bottle", "trial_key", "ominous_trial_key"}
+    for file in tables.rglob("*.json"):
+        table = file.relative_to(tables).with_suffix("").as_posix()
+        if "trial_chamber" in table:
+            items.update(drops(table))
+    return sorted(items)
+
+
+def machinery(items):
+    parts = set("""
+        redstone redstone_block redstone_torch repeater comparator target lever
+        stone_pressure_plate polished_blackstone_pressure_plate light_weighted_pressure_plate
+        heavy_weighted_pressure_plate daylight_detector hopper crafter dispenser dropper
+        piston sticky_piston slime_block slime_ball honey_block observer redstone_lamp
+        tripwire_hook string chest trapped_chest barrel furnace smoker blast_furnace
+        note_block jukebox lectern chiseled_bookshelf decorated_pot composter
+        lightning_rod copper_bulb sculk_sensor calibrated_sculk_sensor
+        iron_door iron_trapdoor iron_ingot iron_nugget gold_ingot copper_ingot
+        quartz glowstone glowstone_dust cobblestone stone smooth_stone stone_slab
+        oak_planks crafting_table stick glass paper book writable_book
+        water_bucket lava_bucket bucket cauldron
+    """.split())
+    parts.update(tag("buttons") | tag("wooden_pressure_plates") | tag("rails"))
+    parts.update(i for i in items if i.endswith(("_copper_bulb", "_lightning_rod")))
+    return sorted(parts)
 
 
 def gameplay_modules(items):
@@ -222,14 +265,26 @@ def gameplay_modules(items):
                       "paper", "gunpowder", "glowstone_dust", "tripwire_hook"])
     yield dict(id="explosives", entities=["tnt", "small_fireball"],
                items=["tnt", "flint_and_steel", "gunpowder", "sand", "fire_charge", "dispenser"])
+    yield dict(id="redstone", items=machinery(items))
+    yield dict(id="raids", requires=["villagers", "mob_pillager", "mob_vindicator",
+               "mob_evoker", "mob_witch", "mob_ravager", "archery"],
+               items=["ominous_bottle", "white_banner", "emerald", "bell", "white_bed",
+                      "iron_axe", "totem_of_undying"])
     yield dict(id="trial_chambers", requires=["mob_breeze", "mob_bogged", "mob_husk",
-               "mob_skeleton", "mob_stray", "mob_slime", "mob_silverfish", "spiders", "brewing"],
-               entities=["ominous_item_spawner", "experience_bottle"],
-               items=["trial_key", "ominous_trial_key", "ominous_bottle", "heavy_core", "mace", "vault",
-                      "trial_spawner", "experience_bottle", "golden_apple", "diamond", "enchanted_book"])
+               "mob_skeleton", "mob_stray", "mob_slime", "mob_silverfish", "spiders", "brewing",
+               "tridents", "ender_pearls"], entities=["ominous_item_spawner", "experience_bottle",
+               "small_fireball", "snowball", "egg"], items=trial_items())
     yield dict(id="end_portal", requires=["ender_pearls", "mob_ender_dragon"],
                entities=["eye_of_ender"], items=["ender_eye", "end_portal_frame", "blaze_powder",
-                                                 "blaze_rod", "obsidian", "end_stone"])
+                         "blaze_rod", "obsidian", "end_stone", "glass", "ghast_tear"])
+    yield dict(id="end_cities", requires=["mob_shulker"],
+               entities=["item_frame", "firework_rocket"],
+               items=sorted(drops("chests/end_city_treasure") | tag("shulker_boxes") |
+                            tag("dyes") | {"chest", "item_frame", "dragon_head", "elytra",
+                            "firework_rocket", "firework_star", "paper", "gunpowder",
+                            "end_rod", "chorus_flower", "chorus_fruit", "popped_chorus_fruit",
+                            "purpur_block", "purpur_pillar", "purpur_stairs", "purpur_slab",
+                            "end_stone", "end_stone_bricks", "phantom_membrane"}))
     yield dict(id="brewing", entities=["splash_potion", "lingering_potion", "area_effect_cloud"],
                items=sorted({"potion", "splash_potion", "lingering_potion", "tipped_arrow",
                              "brewing_stand", "glass_bottle", "cauldron", "water_bucket", "bucket",

@@ -406,8 +406,8 @@ pending form and its existing expiry. Later shared forms can open immediately.
 Rebuild native plugins against the server revision you deploy. The [native
 loader](../crates/sculith-core/src/plugin/loader/native.rs) compares the plugin
 version with [`PLUGIN_API_VERSION`](../crates/sculith-core/src/plugin/mod.rs).
-Native ABI 71 adds state to mob spawners and guardians. Rebuild
-plugins from ABI 70 or earlier with the same Rust toolchain and revision as the
+Native ABI 72 changes the types used for the End fight, chest loot and mob behaviour.
+Rebuild plugins from ABI 71 or earlier with the same Rust toolchain and revision as the
 server. Stop the server before replacing the binaries. The Wasm interface is unchanged.
 Read entity tags with `get_scoreboard_tags` or
 `has_scoreboard_tag` and update them with `add_scoreboard_tag` or

@@ -76,9 +76,13 @@ const fn chunk_population_seed(cx: i32, cz: i32, world_seed: u64) -> u64 {
 }
 
 /// Minimal `WorldPortalExt` implementation for synthetic chunk placement.
-struct CommandBlockRegistry;
+struct CommandBlockRegistry(u64);
 
 impl WorldPortalExt for CommandBlockRegistry {
+    fn generation_seed(&self) -> u64 {
+        self.0
+    }
+
     fn can_place_at(
         &self,
         block: &sculith_data::Block,
@@ -409,7 +413,7 @@ impl CommandExecutor for PlaceStructureExecutor {
                 });
 
                 if has_non_jigsaw {
-                    let reg = CommandBlockRegistry;
+                    let reg = CommandBlockRegistry(context.world().level.seed.0);
 
                     let mut min_x = i32::MAX;
                     let mut min_z = i32::MAX;
@@ -592,7 +596,7 @@ impl CommandExecutor for PlaceFeatureExecutor {
 
         let snapshot = snapshot_blocks(&chunk, cx, cz, chunk_min_y, chunk_height);
 
-        let reg = CommandBlockRegistry;
+        let reg = CommandBlockRegistry(context.world().level.seed.0);
         let seed = hash_block_pos(block_pos.0.x, block_pos.0.y, block_pos.0.z) as u64;
         let mut random = RandomGenerator::Legacy(LegacyRand::from_seed(seed));
 

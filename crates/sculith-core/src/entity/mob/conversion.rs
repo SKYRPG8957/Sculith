@@ -78,7 +78,7 @@ pub fn split_on_death(
     world.spawn_entity(converted);
 }
 
-fn convert_single(from: &dyn Mob, to: &dyn Mob, params: ConversionParams) {
+pub(super) fn convert_single(from: &dyn Mob, to: &dyn Mob, params: ConversionParams) {
     let from_mob = from.get_mob_entity();
     let to_mob = to.get_mob_entity();
     let from_living = &from_mob.living_entity;

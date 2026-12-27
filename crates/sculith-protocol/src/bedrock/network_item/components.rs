@@ -1,8 +1,9 @@
 use sculith_data::{
     data_component_impl::{
         ChargedProjectilesImpl, DyedColorImpl, EnchantmentGlintOverrideImpl, EnchantmentsImpl,
-        LoreImpl, PotionContentsImpl, StoredEnchantmentsImpl, TrimImpl,
+        InstrumentImpl, LoreImpl, PotionContentsImpl, StoredEnchantmentsImpl, TrimImpl,
     },
+    instrument::Instrument,
     item::{Item, JavaToBedrockItemMapping},
     item_stack::{ItemStack, bedrock},
 };
@@ -11,7 +12,41 @@ use sculith_util::{text::TextComponent, translation::Locale};
 
 pub use bedrock::potion_contents_from_bedrock;
 
-pub(super) fn potion_aux(stack: &ItemStack, bedrock_id: i16, legacy: bool) -> Option<u32> {
+// Bedrock orders horn variants by sound (0 through 7). The Java registry is
+// alphabetical, so its numeric IDs cannot be used as auxiliary data.
+const HORNS: [Instrument; 8] = [
+    Instrument::PonderGoatHorn,
+    Instrument::SingGoatHorn,
+    Instrument::SeekGoatHorn,
+    Instrument::FeelGoatHorn,
+    Instrument::AdmireGoatHorn,
+    Instrument::CallGoatHorn,
+    Instrument::YearnGoatHorn,
+    Instrument::DreamGoatHorn,
+];
+
+/// Resolve the variant from a server-side creative catalog entry.
+#[must_use]
+pub fn goat_horn_from_aux(aux: u32) -> Option<InstrumentImpl> {
+    let instrument = HORNS.get(usize::try_from(aux).ok()?)?;
+    Some(InstrumentImpl {
+        instrument: std::borrow::Cow::Borrowed(instrument.asset_id()),
+    })
+}
+
+pub(super) fn item_aux(stack: &ItemStack, bedrock_id: i16, legacy: bool) -> Option<u32> {
+    if stack.item.id == Item::GOAT_HORN.id {
+        let component = stack.get_data_component::<InstrumentImpl>()?;
+        let instrument = Instrument::from_name(&component.instrument)?;
+        return HORNS
+            .iter()
+            .position(|i| *i == instrument)
+            .map(|i| i as u32);
+    }
+    potion_aux(stack, bedrock_id, legacy)
+}
+
+fn potion_aux(stack: &ItemStack, bedrock_id: i16, legacy: bool) -> Option<u32> {
     if !bedrock::uses_potion_aux(bedrock_id) && stack.item != &Item::TIPPED_ARROW {
         return None;
     }

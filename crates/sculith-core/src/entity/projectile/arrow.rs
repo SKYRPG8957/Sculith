@@ -531,26 +531,10 @@ impl EntityBase for ArrowEntity {
     }
 
     fn on_hit(&self, hit: ProjectileHit) {
-        let (hit_pos, hit_entity) = match hit {
-            ProjectileHit::Block { hit_pos, .. } => (hit_pos, None),
-            ProjectileHit::Entity {
-                ref entity,
-                hit_pos,
-                ..
-            } => (hit_pos, Some(entity.get_entity().entity_id)),
-        };
-        let mut hit_event =
-            crate::plugin::api::events::entity::projectile_hit::ProjectileHitEvent::new(
-                self.entity.entity_id,
-                hit_pos,
-                hit_entity,
-            );
-        if let Some(server) = self.entity.world.load().server.upgrade() {
-            server.plugin_manager.fire_blocking(&server, &mut hit_event);
-        }
-
+        let cancelled =
+            super::arrow_hit_event(&self.entity, &hit).is_some_and(|event| event.cancelled);
         match hit {
-            ProjectileHit::Block { pos, .. } => self.on_hit_block(&pos),
+            ProjectileHit::Block { pos, .. } => self.on_hit_block(&pos, !cancelled),
             ProjectileHit::Entity {
                 entity: target,
                 hit_pos,
@@ -624,10 +608,11 @@ impl EntityBase for ArrowEntity {
 }
 
 impl ArrowEntity {
-    fn on_hit_block(&self, pos: &BlockPos) {
+    pub(super) fn on_hit_block(&self, pos: &BlockPos, interact: bool) {
         let entity = self.get_entity();
         let world = entity.world.load();
-        if world.get_block(pos) == &sculith_data::Block::TARGET
+        if interact
+            && world.get_block(pos) == &sculith_data::Block::TARGET
             && let Some(player) = self.owner.get_player(&world)
         {
             player.trigger_advancement(

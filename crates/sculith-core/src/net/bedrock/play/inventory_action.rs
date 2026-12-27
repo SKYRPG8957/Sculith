@@ -1,6 +1,7 @@
 #[allow(clippy::wildcard_imports)]
 use super::*;
 use crate::block::{BlockPlacement, registry::BlockActionResult};
+use crate::entity::decoration::item_frame::ItemFrameEntity;
 use crate::{entity::player::ItemUseSnapshot, item::registry::should_try_block_placement};
 use sculith_data::item::Item;
 use sculith_protocol::{
@@ -88,6 +89,25 @@ impl BedrockClient {
                         cursor_pos: data.click_position,
                         hand: Hand::Right,
                     };
+                    let runtime = data.block_runtime_id.0;
+                    let claimed_frame = ItemFrameEntity::is_frame_runtime(runtime);
+                    let unknown_air = runtime == 0
+                        && world
+                            .get_block_state_if_loaded(&data.block_position)
+                            .is_some_and(sculith_data::BlockState::is_air);
+                    if claimed_frame || unknown_air {
+                        let handled = data.trigger_type != SIMULATION_TICK_TRIGGER
+                            && ItemFrameEntity::handle_bedrock_action(
+                                self,
+                                player,
+                                &server,
+                                data.block_position,
+                                Some((&placement, runtime)),
+                            );
+                        if handled || claimed_frame {
+                            return;
+                        }
+                    }
                     let snapshot = ItemUseSnapshot::new(player, Hand::Right);
                     let before_use = &snapshot.stack;
                     if before_use.item.id == Item::FISHING_ROD.id
@@ -153,6 +173,18 @@ impl BedrockClient {
                             let selected = player.inventory().get_selected_slot() as usize;
                             player.inventory().set_held_item(held_item.clone());
                             player.sync_hand_slot(selected, held_item);
+                        }
+                        return;
+                    }
+
+                    if before_use.item.id == Item::GOAT_HORN.id
+                        || (before_use.item.id == Item::FIREWORK_ROCKET.id
+                            && player.get_entity().is_fall_flying())
+                    {
+                        if snapshot.unchanged(player) {
+                            server.item_registry.on_use(before_use, player, Hand::Right);
+                        } else {
+                            snapshot.correct_block_use(player, &placement, None);
                         }
                         return;
                     }
@@ -264,7 +296,11 @@ impl BedrockClient {
                         return;
                     }
 
-                    if !held.is_empty() {
+                    // Horns and rockets count the use only after a successful action.
+                    if !held.is_empty()
+                        && held.item.id != Item::GOAT_HORN.id
+                        && held.item.id != Item::FIREWORK_ROCKET.id
+                    {
                         player.increment_stat(
                             sculith_data::statistic::StatisticCategory::Used,
                             held.item.id as i32,
@@ -350,7 +386,11 @@ impl BedrockClient {
                 let Some(target) = world.get_entity_by_id(target_runtime_id) else {
                     return;
                 };
-                if !player.can_interact_with_entity(target.as_ref(), 1.0) {
+                // Frames have no Bedrock actor runtime ID. Their block action
+                // checks pairing and reach before firing the entity event.
+                if target.cast_any().is::<ItemFrameEntity>()
+                    || !player.can_interact_with_entity(target.as_ref(), 1.0)
+                {
                     return;
                 }
                 let Some(server) = world.server.upgrade() else {

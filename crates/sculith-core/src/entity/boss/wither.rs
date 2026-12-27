@@ -409,10 +409,6 @@ impl WitherEntity {
 
         if !entity.is_alive() || self.mob_entity.living_entity.health.load() <= 0.0 {
             self.remove_all_bossbar(&world);
-            if !self.dropped_loot.swap(true, Ordering::SeqCst) {
-                let pos = entity.block_pos.load();
-                world.drop_stack(&pos, ItemStack::new(1, &Item::NETHER_STAR));
-            }
             return false;
         }
 
@@ -680,12 +676,28 @@ impl Mob for WitherEntity {
         if !entity.is_alive() || self.mob_entity.living_entity.health.load() <= 0.0 {
             let world = entity.world.load_full();
             self.remove_all_bossbar(&world);
-            if !self.dropped_loot.swap(true, Ordering::SeqCst) {
-                let pos = entity.get_entity().block_pos.load();
-                world.drop_stack(&pos, ItemStack::new(1, &Item::NETHER_STAR));
-            }
         } else {
             self.update_bossbar(&entity.world.load(), self.bossbar_progress.load());
+        }
+    }
+
+    fn drop_inventory(&self) {
+        // Settle the star in the common death path. Despawns and restored
+        // corpses can still tick, but must not create another reward.
+        if self.dropped_loot.swap(true, Ordering::AcqRel) || !Mob::should_drop_loot(self) {
+            return;
+        }
+        let entity = self.get_entity();
+        let world = entity.world.load_full();
+        if world
+            .server
+            .upgrade()
+            .is_none_or(|server| server.content.item(&Item::NETHER_STAR))
+        {
+            world.drop_stack(
+                &entity.block_pos.load(),
+                ItemStack::new(1, &Item::NETHER_STAR),
+            );
         }
     }
 
@@ -697,5 +709,67 @@ impl Mob for WitherEntity {
         if let Some(invul) = nbt.get_int("Invul") {
             self.set_invulnerable_ticks(invul);
         }
+    }
+}
+
+#[cfg(test)]
+mod rewards {
+    use super::{Entity, EntityBase, EntityType, Item, Mob, Ordering, WitherEntity};
+    use crate::net::bedrock::mixed_content_session;
+    use sculith_util::math::vector3::Vector3;
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn wither_star_is_a_death_reward_and_obeys_the_world_rule()
+    -> Result<(), Box<dyn std::error::Error>> {
+        for enabled in [false, true] {
+            let dir = tempfile::tempdir()?;
+            crate::content::install_for_test(&dir)?;
+            // Damage resolves through the live server, including the death hook.
+            let (server, arena, players, client) = mixed_content_session(&dir, "mob_wither").await;
+            arena.level_info.rcu(|info| {
+                let mut next = (**info).clone();
+                next.game_rules.mob_drops = enabled;
+                next
+            });
+            let boss = WitherEntity::new(Entity::new(
+                arena.clone(),
+                Vector3::new(5.0, 90.0, 5.0),
+                &EntityType::WITHER,
+            ));
+            assert!(arena.spawn_entity(boss.clone()));
+            let stars = || {
+                arena
+                    .entities
+                    .load()
+                    .iter()
+                    .filter_map(|a| a.get_item_entity())
+                    .map(|item| {
+                        let stack = item
+                            .get_item_stack()
+                            .lock()
+                            .unwrap_or_else(std::sync::PoisonError::into_inner);
+                        if stack.item.id == Item::NETHER_STAR.id {
+                            u32::from(stack.item_count)
+                        } else {
+                            0
+                        }
+                    })
+                    .sum::<u32>()
+            };
+            boss.kill(boss.as_ref());
+            assert_eq!(boss.mob_entity.living_entity.health.load(), 0.0);
+            assert_eq!(stars(), u32::from(enabled));
+            for _ in 0..3 {
+                boss.tick_wither_lifecycle();
+                Mob::post_tick(boss.as_ref());
+            }
+            assert_eq!(stars(), u32::from(enabled));
+            assert!(boss.dropped_loot.load(Ordering::Relaxed));
+            arena.players.store(std::sync::Arc::default());
+            drop(players);
+            client.close().await;
+            server.shutdown().await;
+        }
+        Ok(())
     }
 }
