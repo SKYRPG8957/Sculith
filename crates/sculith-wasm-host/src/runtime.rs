@@ -107,7 +107,7 @@ pub struct PluginRuntime {
     store_spawner: Arc<dyn RuntimeSpawner>,
 }
 
-pub(super) struct PreparedComponent {
+pub struct PreparedComponent {
     component: Component,
     api_version: PluginApiVersion,
     binding_language: Option<String>,
@@ -288,7 +288,7 @@ impl PluginRuntime {
     }
 }
 
-pub(super) fn read_plugin(path: &Path) -> std::io::Result<Vec<u8>> {
+pub fn read_plugin(path: &Path) -> std::io::Result<Vec<u8>> {
     const LIMIT: u64 = 1024 * 1024 * 1024;
     let file = fs::File::open(path)?;
     let invalid =
@@ -771,9 +771,10 @@ mod tests {
         super::publish_component(dir.path(), &path, b"first")?;
         let mut reader = std::fs::File::open(&path)?;
         super::publish_component(dir.path(), &path, b"second")?;
-        let mut previous = Vec::new();
-        reader.read_to_end(&mut previous)?;
-        assert_eq!(previous, b"first");
+        let mut previous = [0; 5];
+        reader.read_exact(&mut previous)?;
+        assert_eq!(&previous, b"first");
+        assert_eq!(reader.metadata()?.len(), 5);
         assert_eq!(std::fs::read(&path)?, b"second");
         assert_eq!(std::fs::read_dir(dir.path())?.count(), 1);
         Ok(())
