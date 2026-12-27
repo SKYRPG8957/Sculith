@@ -74,19 +74,19 @@ impl JavaClient {
         if !(sneaking
             && (!inventory.held_item().is_empty() || !inventory.off_hand_item().is_empty()))
         {
-            let result = server
-                .block_registry
-                .use_clicked_block(player, server, world, block, &placement, &mut item);
+            let (result, transfer) =
+                snapshot.use_clicked_block(player, server, block, &placement, &mut item);
             if matches!(result, BlockActionResult::Fail) {
                 snapshot.correct_block_use(player, &placement, None);
                 return Ok(());
             }
             if result.consumes_action() {
-                if !item.are_equal(before) || !snapshot.unchanged(player) {
-                    snapshot.record_block_use(player);
-                }
+                let used = !item.are_equal(before) || !snapshot.unchanged(player);
+                let changed = snapshot.finish_block_use(player, item, used, transfer);
                 trigger_item_used_on_block_advancement(player, world, &position, block, before);
-                sync_used_hand_item(player, hand, slot_index, before, item);
+                if changed {
+                    player.sync_hand_slot(slot_index, inventory.get_slot(slot_index));
+                }
 
                 if matches!(result, BlockActionResult::SuccessServer) {
                     player.swing_hand(hand, true);
@@ -130,8 +130,9 @@ impl JavaClient {
             }
         }
 
-        if should_try_decrement || item_result.consumes_action() || !item.are_equal(before) {
-            snapshot.record_block_use(player);
+        let used = should_try_decrement || item_result.consumes_action() || !item.are_equal(before);
+        let changed = snapshot.finish_block_use(player, item, used, None);
+        if used {
             trigger_item_used_on_block_advancement(player, world, &position, block, before);
         }
 
@@ -139,7 +140,9 @@ impl JavaClient {
             player.swing_hand(hand, true);
         }
 
-        sync_used_hand_item(player, hand, slot_index, before, item);
+        if changed {
+            player.sync_hand_slot(slot_index, inventory.get_slot(slot_index));
+        }
 
         Ok(())
     }
@@ -227,35 +230,4 @@ fn trigger_item_used_on_block_advancement(
             biome,
         },
     );
-}
-
-fn sync_used_hand_item(
-    player: &Player,
-    hand: Hand,
-    slot_index: usize,
-    before: &ItemStack,
-    after: ItemStack,
-) {
-    if after.are_equal(before) {
-        return;
-    }
-
-    // Broadcast the break entity status before the slot sync; the client
-    // needs the old item texture in the slot for break particles.
-    if before.is_damageable() && after.is_empty() {
-        let slot = if slot_index == player.inventory.get_selected_slot() as usize {
-            &EquipmentSlot::MAIN_HAND
-        } else {
-            &EquipmentSlot::OFF_HAND
-        };
-        player.increment_stat(StatisticCategory::Broken, i32::from(before.item.id), 1);
-        player.world().send_entity_status(
-            player.get_entity(),
-            equipment_break_status(slot),
-            ActorEventID::None,
-        );
-    }
-
-    player.inventory().set_stack_in_hand(hand, after.clone());
-    player.sync_hand_slot(slot_index, after);
 }

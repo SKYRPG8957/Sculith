@@ -136,45 +136,28 @@ impl BedrockClient {
                         return;
                     }
 
+                    let selected = usize::from(player.inventory.get_selected_slot());
                     let mut held_item = before_use.clone();
-                    let result = if !player.get_entity().is_sneaking() || held_item.is_empty() {
-                        server.block_registry.use_clicked_block(
-                            player,
-                            &server,
-                            world,
-                            block,
-                            &placement,
-                            &mut held_item,
-                        )
-                    } else {
-                        BlockActionResult::Pass
-                    };
+                    let (result, transfer) =
+                        if !player.get_entity().is_sneaking() || held_item.is_empty() {
+                            snapshot.use_clicked_block(
+                                player,
+                                &server,
+                                block,
+                                &placement,
+                                &mut held_item,
+                            )
+                        } else {
+                            (BlockActionResult::Pass, None)
+                        };
                     if matches!(result, BlockActionResult::Fail) {
                         snapshot.correct_block_use(player, &placement, None);
                         return;
                     }
                     if result.consumes_action() {
-                        if !held_item.are_equal(before_use) || !snapshot.unchanged(player) {
-                            snapshot.record_block_use(player);
-                        }
-                        if !held_item.are_equal(before_use) {
-                            if before_use.is_damageable() && held_item.is_empty() {
-                                player.increment_stat(
-                                    sculith_data::statistic::StatisticCategory::Broken,
-                                    i32::from(before_use.item.id),
-                                    1,
-                                );
-                                player.world().send_entity_status(
-                                    player.get_entity(),
-                                    crate::entity::equipment_break_status(
-                                        &EquipmentSlot::MAIN_HAND,
-                                    ),
-                                    ActorEventID::None,
-                                );
-                            }
-                            let selected = player.inventory().get_selected_slot() as usize;
-                            player.inventory().set_held_item(held_item.clone());
-                            player.sync_hand_slot(selected, held_item);
+                        let used = !held_item.are_equal(before_use) || !snapshot.unchanged(player);
+                        if snapshot.finish_block_use(player, held_item, used, transfer) {
+                            player.sync_hand_slot(selected, player.inventory.get_slot(selected));
                         }
                         return;
                     }
@@ -208,7 +191,6 @@ impl BedrockClient {
 
                     let mut stack = held_item;
                     if !stack.is_empty() {
-                        let item_id = stack.item.id;
                         let before = stack.clone();
                         let item_result = server.item_registry.use_on_block(
                             &mut stack,
@@ -224,7 +206,7 @@ impl BedrockClient {
                             snapshot.correct_block_use(player, &placement, None);
                             return;
                         }
-                        if should_try_block_placement(&item_result)
+                        let used = if should_try_block_placement(&item_result)
                             && let Some(placed_block) =
                                 sculith_data::Block::from_item_id(stack.item.id)
                         {
@@ -259,23 +241,11 @@ impl BedrockClient {
                                 return;
                             }
                             stack.decrement_unless_creative(player.gamemode.load(), 1);
-                            snapshot.record_block_use(player);
-                        } else if item_result.consumes_action() || !stack.are_equal(&before) {
-                            snapshot.record_block_use(player);
-                        }
-                        if before.is_damageable() && stack.is_empty() {
-                            player.increment_stat(
-                                sculith_data::statistic::StatisticCategory::Broken,
-                                item_id as i32,
-                                1,
-                            );
-                            player.world().send_entity_status(
-                                player.get_entity(),
-                                crate::entity::equipment_break_status(&EquipmentSlot::MAIN_HAND),
-                                ActorEventID::None,
-                            );
-                        }
-                        player.inventory().set_held_item(stack);
+                            true
+                        } else {
+                            item_result.consumes_action() || !stack.are_equal(&before)
+                        };
+                        snapshot.finish_block_use(player, stack, used, None);
                     }
                 } else if data.action_type.0 == 1 {
                     // Click air / Use item

@@ -5,21 +5,25 @@ use sculith_data::{
     data_component_impl::{CanPlaceOnImpl, EquipmentSlot, EquipmentType, EquippableImpl},
     entity::EntityType,
     item_stack::ItemStack,
+    statistic::{CustomStatistic, StatisticCategory},
 };
 use sculith_inventory::{
     player::player_inventory::PlayerInventory,
     screen_handler::{InventoryPlayer, ScreenHandler},
 };
 use sculith_protocol::{
-    codec::item_stack_seralizer::ItemStackSerializer, java::client::play::CSetPlayerInventory,
+    bedrock::server::actor_event::ActorEventID, codec::item_stack_seralizer::ItemStackSerializer,
+    java::client::play::CSetPlayerInventory,
 };
 use sculith_util::{GameMode, Hand, math::position::BlockPos};
 
 use crate::{
     block::{
         BlockPlacement,
-        blocks::{bed, chests, vertical},
+        blocks::{bed, cauldron, chests, vertical},
+        registry::BlockActionResult,
     },
+    entity::{EntityBase, equipment_break_status},
     plugin::player::player_interact_event::{InteractAction, PlayerInteractEvent},
     server::Server,
     world::World,
@@ -132,14 +136,71 @@ impl ItemUseSnapshot {
         self.correct(player);
     }
 
-    pub(crate) fn record_block_use(&self, player: &Player) {
-        if !self.stack.is_empty() {
-            player.increment_stat(
-                sculith_data::statistic::StatisticCategory::Used,
-                i32::from(self.stack.item.id),
-                1,
-            );
+    pub(crate) fn use_clicked_block(
+        &self,
+        player: &Arc<Player>,
+        server: &Server,
+        block: &Block,
+        placement: &BlockPlacement,
+        item: &mut ItemStack,
+    ) -> (BlockActionResult, Option<CustomStatistic>) {
+        let transfer =
+            cauldron::transfer_statistic(&self.world, &placement.clicked_pos, block, &self.stack);
+        let result = server.block_registry.use_clicked_block(
+            player,
+            server,
+            &self.world,
+            block,
+            placement,
+            item,
+        );
+        // Consume can signal a blocked action, e.g. lava under water.
+        let credit = transfer.filter(|_| result == BlockActionResult::Success);
+        (result, credit)
+    }
+
+    /// Returns whether this action replaced the hand slot. A statistic handler
+    /// can replace the item or change the selection. Commit first, then let
+    /// the caller sync the live contents of the original slot.
+    pub(crate) fn finish_block_use(
+        &self,
+        player: &Player,
+        after: ItemStack,
+        count_use: bool,
+        transfer: Option<CustomStatistic>,
+    ) -> bool {
+        let changed = !self.stack.are_equal(&after);
+        let broke = changed && self.stack.is_damageable() && after.is_empty();
+        let (slot, equipment) = self.hand_slot();
+        if changed
+            && (!Arc::ptr_eq(&self.world, &player.world())
+                || !player
+                    .inventory
+                    .replace_slot_if_unchanged(slot, &self.stack, after))
+        {
+            self.correct(player);
+            return false;
         }
+
+        if let Some(stat) = transfer {
+            player.increment_stat(StatisticCategory::Custom, stat as i32, 1);
+        }
+        // Successful creative transfers can leave the source stack unchanged.
+        if (count_use || transfer.is_some()) && !self.stack.is_empty() {
+            player.increment_stat(StatisticCategory::Used, i32::from(self.stack.item.id), 1);
+        }
+        if broke {
+            player.increment_stat(StatisticCategory::Broken, i32::from(self.stack.item.id), 1);
+            // The break animation needs the old client texture before slot sync.
+            if Arc::ptr_eq(&self.world, &player.world()) {
+                self.world.send_entity_status(
+                    player.get_entity(),
+                    equipment_break_status(&equipment),
+                    ActorEventID::None,
+                );
+            }
+        }
+        changed
     }
 
     pub(crate) fn unchanged(&self, player: &Player) -> bool {
@@ -151,11 +212,15 @@ impl ItemUseSnapshot {
             && self.stack.are_equal(&current)
     }
 
-    pub(crate) fn correct(&self, player: &Player) {
-        let (slot, equipment) = match self.hand {
+    fn hand_slot(&self) -> (usize, EquipmentSlot) {
+        match self.hand {
             Hand::Right => (usize::from(self.selected), EquipmentSlot::MAIN_HAND),
             Hand::Left => (PlayerInventory::OFF_HAND_SLOT, EquipmentSlot::OFF_HAND),
-        };
+        }
+    }
+
+    pub(crate) fn correct(&self, player: &Player) {
+        let (slot, equipment) = self.hand_slot();
         let stack = player.inventory.get_slot(slot);
         player.try_send_slot_set_packet(&CSetPlayerInventory::new(
             (slot as i32).into(),
@@ -297,3 +362,6 @@ impl Player {
         }
     }
 }
+
+#[cfg(test)]
+mod after_use;

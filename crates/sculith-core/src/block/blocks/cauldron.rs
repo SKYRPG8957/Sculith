@@ -64,6 +64,38 @@ fn fire_cauldron_change(
     !event.cancelled
 }
 
+/// Bucket and bottle transfers formerly credited both counters inside the
+/// block callback. Defer both until the player's hand reflects the exchange.
+/// Check for mixtures before use since the last draw removes their actor.
+pub(crate) fn transfer_statistic(
+    world: &World,
+    pos: &BlockPos,
+    block: &Block,
+    held: &ItemStack,
+) -> Option<CustomStatistic> {
+    if !matches!(
+        block.id,
+        BlockId::CAULDRON
+            | BlockId::WATER_CAULDRON
+            | BlockId::LAVA_CAULDRON
+            | BlockId::POWDER_SNOW_CAULDRON
+    ) {
+        return None;
+    }
+    let id = held.item.id;
+    let stat = if id == Item::WATER_BUCKET.id
+        || id == Item::LAVA_BUCKET.id
+        || id == Item::POWDER_SNOW_BUCKET.id
+    {
+        CustomStatistic::FillCauldron
+    } else if id == Item::BUCKET.id || id == Item::GLASS_BOTTLE.id || is_water_potion(held) {
+        CustomStatistic::UseCauldron
+    } else {
+        return None;
+    };
+    world.get_block_entity(pos).is_none().then_some(stat)
+}
+
 fn cauldron_level(block_id: BlockId, state_id: BlockStateId) -> i32 {
     match block_id {
         BlockId::WATER_CAULDRON | BlockId::POWDER_SNOW_CAULDRON => {
@@ -265,14 +297,7 @@ impl CauldronBlock {
         ) {
             return BlockActionResult::Pass;
         }
-        let used_item_id = item_stack.item.id;
         create_filled_result(item_stack, player, ItemStack::new(1, &Item::BUCKET), true);
-        player.increment_stat(
-            StatisticCategory::Custom,
-            CustomStatistic::FillCauldron as i32,
-            1,
-        );
-        player.increment_stat(StatisticCategory::Used, i32::from(used_item_id), 1);
         world.set_block_state(pos, new_state_id, BlockFlags::NOTIFY_ALL);
         world.play_sound(sound, SoundCategory::Blocks, &pos.to_f64());
         world.emit_game_event(GameEvent::FluidPlace.name(), pos.to_centered_f64());
@@ -313,12 +338,6 @@ impl CauldronBlock {
             return BlockActionResult::Pass;
         }
         create_filled_result(item_stack, player, ItemStack::new(1, filled_item), true);
-        player.increment_stat(
-            StatisticCategory::Custom,
-            CustomStatistic::UseCauldron as i32,
-            1,
-        );
-        player.increment_stat(StatisticCategory::Used, i32::from(Item::BUCKET.id), 1);
         world.set_block_state(
             pos,
             Block::CAULDRON.default_state.id,
@@ -355,12 +374,6 @@ impl CauldronBlock {
             ItemStack::new(1, &Item::GLASS_BOTTLE),
             true,
         );
-        player.increment_stat(
-            StatisticCategory::Custom,
-            CustomStatistic::UseCauldron as i32,
-            1,
-        );
-        player.increment_stat(StatisticCategory::Used, i32::from(Item::POTION.id), 1);
         world.set_block_state(
             pos,
             layered_state_id(&Block::WATER_CAULDRON, 1),
@@ -393,12 +406,6 @@ impl CauldronBlock {
                 return BlockActionResult::Pass;
             }
             create_filled_result(item_stack, player, water_bottle(), true);
-            player.increment_stat(
-                StatisticCategory::Custom,
-                CustomStatistic::UseCauldron as i32,
-                1,
-            );
-            player.increment_stat(StatisticCategory::Used, i32::from(Item::GLASS_BOTTLE.id), 1);
             lower_fill_level(world, pos, &Block::WATER_CAULDRON, level);
             world.play_sound(Sound::ItemBottleFill, SoundCategory::Blocks, &pos.to_f64());
             world.emit_game_event(GameEvent::FluidPickup.name(), pos.to_centered_f64());
@@ -425,12 +432,6 @@ impl CauldronBlock {
                 ItemStack::new(1, &Item::GLASS_BOTTLE),
                 true,
             );
-            player.increment_stat(
-                StatisticCategory::Custom,
-                CustomStatistic::UseCauldron as i32,
-                1,
-            );
-            player.increment_stat(StatisticCategory::Used, i32::from(Item::POTION.id), 1);
             world.set_block_state(
                 pos,
                 layered_state_id(&Block::WATER_CAULDRON, level + 1),
