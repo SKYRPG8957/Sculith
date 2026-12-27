@@ -46,3 +46,38 @@ the outgoing packet ID and payload, cancels a marked stop, and leaves a final
 sentinel untouched. Independent Java and Bedrock decoders check the exact result
 and order. The previous current-client observer path fails this check because
 it discards returned edits.
+
+## Unsigned Wasm policy
+
+Run the policy test with the same unsigned component and a server built from the same revision.
+
+```sh
+python3 tests/interop/plugin_policy.py /path/to/sculith \
+  tests/interop/plugin/target/wasm32-wasip2/release/sculith_wasm_audio_probe.wasm
+```
+
+The test starts an isolated flat world with both game listeners disabled. It checks eight combinations of signature verification, the server default and the plugin override. Each case checks the initial load, a console load and the list of active plugins. The test checks that the compiled component keeps the same file identity, size and modification time across all eight cases.
+
+## Command suggestions during Wasm reload
+
+Build the server and Wasm component first. From the repository root, run the following checks with the Go version in `tests/interop/bedrock/go.mod`.
+
+```sh
+out=$(mktemp -d)
+(
+  cd tests/interop/bedrock
+  go build -mod=readonly -o "$out/catalog-2225" ./cmd/catalog
+  cd protocol-2259
+  go build -mod=readonly -o "$out/catalog-2259" ../cmd/catalog
+)
+wasm=tests/interop/plugin/target/wasm32-wasip2/release/sculith_wasm_audio_probe.wasm
+for version in 777 778; do
+  python3 tests/interop/plugin_catalog.py target/release/sculith "$wasm" --protocol "$version"
+done
+TOKIO_WORKER_THREADS=1 python3 tests/interop/plugin_catalog.py target/release/sculith \
+  "$wasm" --protocol 777 --bedrock "$out/catalog-2225" --bedrock-protocol 2225
+TOKIO_WORKER_THREADS=1 python3 tests/interop/plugin_catalog.py target/release/sculith \
+  "$wasm" --protocol 778 --bedrock "$out/catalog-2259" --bedrock-protocol 2259
+```
+
+The Bedrock check connects an operator, a regular member and a Java observer to a fresh server. It checks both command enums as a pair during load and unload, rejects contradictory suggestions, then verifies permission revocation. Both Bedrock clients must still receive the final game mode change.
