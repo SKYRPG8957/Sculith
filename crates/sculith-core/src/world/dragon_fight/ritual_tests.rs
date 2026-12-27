@@ -324,7 +324,7 @@ async fn unloaded_ritual_crystals_pause_until_the_entity_chunk_returns() -> Test
     check_paused();
     world.apply_entity_chunk_changes();
     assert!(world.get_entity_by_uuid(north).is_some());
-    {
+    let respawning = {
         let mut state = fight
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
@@ -333,8 +333,9 @@ async fn unloaded_ritual_crystals_pause_until_the_entity_chunk_returns() -> Test
         assert_eq!(state.respawn_crystals, ids);
         crystals[1].get_entity().remove();
         assert!(state.tick_respawn_stage(&world, stage).is_none());
-        assert!(!state.is_respawning())
+        state.is_respawning()
     };
+    assert!(!respawning);
     world.level.shutdown().await;
     Ok(())
 }
