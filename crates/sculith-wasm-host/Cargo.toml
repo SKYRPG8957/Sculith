@@ -15,11 +15,13 @@ doctest = false
 v0_2 = ["dep:sculith-wasm-host-v0_2"]
 
 [dependencies]
+rayon.workspace = true
 sculith-core.workspace = true
 sculith-wasm-host-common.workspace = true
 sculith-wasm-host-v0_1.workspace = true
 sculith-wasm-host-v0_2 = { workspace = true, optional = true }
 sculith-plugin-runtime.workspace = true
+tempfile.workspace = true
 tokio = { workspace = true, features = ["macros", "rt-multi-thread", "sync", "time"] }
 tracing.workspace = true
 wasmtime = { workspace = true }
@@ -27,7 +29,6 @@ wasmtime-wasi = { workspace = true }
 wasmtime-wasi-http = { workspace = true }
 
 [dev-dependencies]
-tempfile.workspace = true
 wasm-encoder.workspace = true
 tokio = { workspace = true, features = ["test-util"] }
 

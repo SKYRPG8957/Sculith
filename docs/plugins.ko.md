@@ -66,10 +66,24 @@ ABI 69부터 `BonemealArgs`에 행동 주체인 `player`가 들어갑니다. 디
 
 `Context::player_has_permission`은 실행 중에 부여하거나 거부한 권한, 로그인 UUID에 연결한 역할, 등록된 기본값을 순서대로 확인합니다. 권한 검사 이벤트에서 호출해도 같은 이벤트가 반복되지 않습니다.
 
+## Wasm 서명과 권한
+
+`server.properties`에서 서명 검증과 로드 허용 여부를 따로 설정합니다.
+
+| 설정 | 기본값 | 동작 |
+| --- | --- | --- |
+| `engine.plugins.verify_signatures` | `true` | 파일을 열 때 서명을 확인하고 서명이 없거나 유효하지 않으면 경고합니다. |
+| `engine.plugins.allow_unsigned` | `true` | `false`로 바꾸면 유효한 서명이 있는 Wasm 파일만 로드합니다. |
+| `engine.plugins.overrides.<플러그인 이름>.allow_unsigned` | 서버 설정 상속 | 해당 플러그인에만 적용됩니다. 파일명 대신 플러그인에 등록된 이름을 씁니다. |
+
+`verify_signatures=false`여도 `allow_unsigned=false`가 적용되는 플러그인은 서명을 확인합니다. 예외를 허용하기 전에 파일의 출처를 확인하세요. 이름이 같은 다른 파일에도 예외가 적용됩니다.
+
+서버가 실행 중일 때 Wasm 파일을 바꿔도 이미 열어 둔 파일의 서명 판정이 바뀌지 않습니다. 권한 승인 기록은 파일 내용과 요청 권한을 기준으로 찾습니다. 새 파일을 불러온 뒤에는 콘솔의 `plugin list`에서 이름과 버전을 확인하세요.
+
 ## 로딩 문제가 있을 때
 
 - `--list-permissions`는 서버 내장 권한만 출력합니다. 플러그인 권한은 플러그인이 로드될 때 등록됩니다. [역할 설정](roles.md#한국어)을 확인하세요.
-- 서명 없는 플러그인을 차단한 서버에서는 직접 빌드한 예제도 건너뛸 수 있습니다. 격리된 테스트 서버에서만 `server.properties`에 `engine.plugins.overrides.sculith-rpg.allow_unsigned=true`를 넣으세요. `--check`는 설정을 검사하지만 Wasm 파일을 열지 않습니다. 시작 로그에서 오류를 확인하고 콘솔의 `plugin list`에서 `sculith-rpg`와 버전을 확인하세요. 서명 확인이 켜져 있으면 로드가 허용된 파일에도 서명 없음 경고가 표시됩니다.
+- 격리된 테스트 서버에서 직접 빌드한 예제가 거부되면 `engine.plugins.overrides.sculith-rpg.allow_unsigned=true`로 해당 플러그인만 허용하세요. `--check`는 Wasm 파일을 열지 않으므로 시작 로그도 확인하세요.
 - 시작할 때 `Duplicate plugin`이 기록되면 로그에 나온 두 경로를 확인하세요. 등록 이름이 같으면 서버가 경로순으로 첫 번째 파일을 선택하고 나머지는 건너뜁니다. 서버를 중지하고 사용할 파일 하나만 남긴 뒤 다시 시작하세요.
 - `sculith-plugin-api`의 `register_plugin!`은 Wasm 진입점을 내보냅니다. 네이티브 플러그인은 [로더](../crates/sculith-core/src/plugin/loader/native.rs)가 확인하는 `SCULITH_API_VERSION`, `sculith_bind_host`, `METADATA`, `plugin`을 내보냅니다. 네이티브 코드는 서버 프로세스의 권한으로 실행되므로 출처를 확인하세요. [연결 테스트 코드](../tests/interop/connections/src/lib.rs)는 인벤토리와 이벤트를 의도적으로 변경하므로 격리된 테스트에서만 씁니다.
 - 네이티브 플러그인 파일을 교체할 때는 먼저 서버를 종료하세요. `plugin unload`를 실행해도 라이브러리가 메모리에 남을 수 있습니다. 이 경우 `plugin load`로 다시 불러와도 이전 코드가 실행되고, 파일을 덮어쓰면 서버가 비정상 종료될 수 있습니다.

@@ -22,6 +22,38 @@ pub type PluginLoadFuture<'a> = Pin<
 pub type PluginUnloadFuture<'a> =
     Pin<Box<dyn Future<Output = Result<(), LoaderError>> + Send + 'a>>;
 
+/// Optional envelope for loaders which already read the complete plugin.
+/// Approval must refer to those bytes even if a hot reload replaces the file.
+pub struct PluginFileData {
+    pub data: Box<dyn Any + Send + Sync>,
+    pub hash: String,
+    pub signature: SignatureCheck,
+}
+
+/// A loader may defer verification until the file's metadata selects a policy.
+pub enum SignatureCheck {
+    Checked(bool),
+    Deferred(Box<dyn FnOnce() -> bool + Send + Sync>),
+}
+
+impl SignatureCheck {
+    pub(super) async fn accepts(self, allow_unsigned: bool) -> bool {
+        if allow_unsigned {
+            return true;
+        }
+        match self {
+            Self::Checked(valid) => valid,
+            Self::Deferred(check) => match tokio::task::spawn_blocking(check).await {
+                Ok(valid) => valid,
+                Err(error) => {
+                    tracing::error!("Plugin signature task failed: {error}");
+                    false
+                }
+            },
+        }
+    }
+}
+
 pub trait PluginLoader: Send + Sync {
     /// Load a plugin from the specified path
     fn load<'a>(&'a self, path: &'a Path) -> PluginLoadFuture<'a>;
@@ -84,4 +116,32 @@ pub enum LoaderError {
 
     #[error("Wasm plugin initialization error: {0}")]
     WasmInitializationError(Box<dyn std::error::Error + Send + Sync>),
+}
+
+#[cfg(test)]
+mod tests {
+    use super::SignatureCheck;
+    use std::sync::{
+        Arc,
+        atomic::{AtomicUsize, Ordering},
+    };
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn deferred_signature_checks_only_run_when_required_and_off_the_worker() {
+        let worker = std::thread::current().id();
+        let calls = Arc::new(AtomicUsize::new(0));
+        let deferred = || {
+            let calls = Arc::clone(&calls);
+            SignatureCheck::Deferred(Box::new(move || {
+                calls.fetch_add(1, Ordering::Relaxed);
+                std::thread::current().id() != worker
+            }))
+        };
+        assert!(deferred().accepts(true).await);
+        assert_eq!(calls.load(Ordering::Relaxed), 0);
+        assert!(deferred().accepts(false).await);
+        assert_eq!(calls.load(Ordering::Relaxed), 1);
+        assert!(!SignatureCheck::Checked(false).accepts(false).await);
+        assert!(SignatureCheck::Checked(true).accepts(false).await);
+    }
 }

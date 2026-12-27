@@ -1,5 +1,7 @@
 use futures::future::join_all;
-use loader::{LoaderError, PluginLoader, native::NativePluginLoader};
+use loader::{
+    LoaderError, PluginFileData, PluginLoader, SignatureCheck, native::NativePluginLoader,
+};
 use notify::{EventKind, RecursiveMode, Watcher, event::ModifyKind};
 use sculith_util::arc_cell::ArcCell;
 use std::{
@@ -244,6 +246,7 @@ struct PreparedPlugin {
     metadata: PluginMetadata,
     loader_data: Box<dyn Any + Send + Sync>,
     loader: Arc<dyn PluginLoader>,
+    file_hash: Option<String>,
 }
 
 /// Runs a plugin's `on_load` hook and returns its metadata once the plugin is active.
@@ -689,6 +692,7 @@ impl PluginManager {
             metadata,
             loader_data,
             loader,
+            ..
         } = candidate;
 
         let context = Arc::new(Context::new(
@@ -870,7 +874,7 @@ impl PluginManager {
             for loader in &loaders {
                 if loader.can_load(&path) {
                     match self.open_plugin(loader, &path).await {
-                        Ok(candidate) => {
+                        Ok((candidate, signature)) => {
                             let name = &candidate.metadata.name;
                             let plugin_override =
                                 server.advanced_config.plugins.overrides.get(name);
@@ -885,7 +889,7 @@ impl PluginManager {
                                 .and_then(|o| o.allow_unsigned)
                                 .unwrap_or(server.advanced_config.plugins.allow_unsigned);
 
-                            if !allow_unsigned && !loader.is_signed(&path) {
+                            if !signature.accepts(allow_unsigned).await {
                                 error!(
                                     "Plugin \"{name}\" ({path:?}) is unsigned or invalid and allow_unsigned is disabled in configuration, skipping."
                                 );
@@ -936,13 +940,7 @@ impl PluginManager {
                 }
                 let (allowed, wait_time) = self
                     .clone()
-                    .check_permissions_cached(
-                        &path,
-                        &candidate.metadata,
-                        &mut cache,
-                        &cache_path,
-                        server,
-                    )
+                    .check_permissions_cached(&path, &candidate, &mut cache, &cache_path, server)
                     .await;
 
                 total_wait_time += wait_time;
@@ -973,11 +971,12 @@ impl PluginManager {
     async fn check_permissions_cached(
         &self,
         path: &Path,
-        metadata: &PluginMetadata,
+        candidate: &PreparedPlugin,
         cache: &mut cache::PermissionCache,
         cache_path: &Path,
         server: &Arc<Server>,
     ) -> (bool, std::time::Duration) {
+        let metadata = &candidate.metadata;
         let plugin_config = &server.advanced_config.plugins;
         let plugin_override = plugin_config.overrides.get(&metadata.name);
 
@@ -1003,7 +1002,16 @@ impl PluginManager {
             return (true, std::time::Duration::ZERO);
         }
 
-        let hash = cache::calculate_hash(path).await.unwrap_or_default();
+        let hash = match &candidate.file_hash {
+            Some(hash) => hash.clone(),
+            None => match cache::calculate_hash(path).await {
+                Ok(hash) => hash,
+                Err(error) => {
+                    error!("Cannot check cached permissions for {path:?}: {error}");
+                    return (false, std::time::Duration::ZERO);
+                }
+            },
+        };
 
         if let Some(entry) = cache.entries.get(&hash)
             && entry.permissions_requested == metadata.permissions
@@ -1093,15 +1101,29 @@ impl PluginManager {
         &self,
         loader: &Arc<dyn PluginLoader>,
         path: &Path,
-    ) -> Result<PreparedPlugin, LoaderError> {
+    ) -> Result<(PreparedPlugin, SignatureCheck), LoaderError> {
         self.before_plugin_load(path);
-        let (instance, metadata, loader_data) = loader.load(path).await?;
-        Ok(PreparedPlugin {
-            instance,
-            metadata,
-            loader_data,
-            loader: loader.clone(),
-        })
+        let (instance, metadata, data) = loader.load(path).await?;
+        let (loader_data, file_hash, signature) = match data.downcast::<PluginFileData>() {
+            Ok(file) => (file.data, Some(file.hash), file.signature),
+            Err(data) => {
+                // Other loaders keep their existing signature policy and ABI.
+                let loader = loader.clone();
+                let path = path.to_owned();
+                let check = SignatureCheck::Deferred(Box::new(move || loader.is_signed(&path)));
+                (data, None, check)
+            }
+        };
+        Ok((
+            PreparedPlugin {
+                instance,
+                metadata,
+                loader_data,
+                loader: loader.clone(),
+                file_hash,
+            },
+            signature,
+        ))
     }
 
     async fn prepare_plugin(
@@ -1118,7 +1140,7 @@ impl PluginManager {
         let loaders = self.get_loaders().await;
         for loader in &loaders {
             if loader.can_load(path) {
-                let candidate = self.open_plugin(loader, path).await?;
+                let (candidate, signature) = self.open_plugin(loader, path).await?;
                 let name = &candidate.metadata.name;
 
                 let plugin_override = server.advanced_config.plugins.overrides.get(name);
@@ -1133,7 +1155,7 @@ impl PluginManager {
                     .and_then(|o| o.allow_unsigned)
                     .unwrap_or(server.advanced_config.plugins.allow_unsigned);
 
-                if !allow_unsigned && !loader.is_signed(path) {
+                if !signature.accepts(allow_unsigned).await {
                     return Err(ManagerError::LoaderError(LoaderError::RuntimeError(
                         format!(
                             "Plugin \"{name}\" is unsigned or invalid and allow_unsigned is disabled"
@@ -1147,13 +1169,7 @@ impl PluginManager {
                 let mut cache = cache::PermissionCache::load(&cache_path).await;
 
                 let (allowed, _) = self
-                    .check_permissions_cached(
-                        path,
-                        &candidate.metadata,
-                        &mut cache,
-                        &cache_path,
-                        server,
-                    )
+                    .check_permissions_cached(path, &candidate, &mut cache, &cache_path, server)
                     .await;
 
                 if !allowed {
@@ -2117,12 +2133,17 @@ mod tests {
                     dependencies: names.map(str::to_owned).collect(),
                     permissions: Vec::new(),
                 };
-                let library = FakeLibrary(library_open);
-                Ok((
-                    Arc::new(plugin) as Arc<dyn Plugin>,
-                    metadata,
-                    Box::new(library) as Box<dyn Any + Send + Sync>,
-                ))
+                let library = Box::new(FakeLibrary(library_open)) as Box<dyn Any + Send + Sync>;
+                let data = if path.extension().is_some_and(|ext| ext == "mock") {
+                    Box::new(PluginFileData {
+                        data: library,
+                        hash: cache::calculate_hash_for_bytes(file.as_bytes()),
+                        signature: SignatureCheck::Checked(false),
+                    }) as Box<dyn Any + Send + Sync>
+                } else {
+                    library
+                };
+                Ok((Arc::new(plugin) as Arc<dyn Plugin>, metadata, data))
             })
         }
 
@@ -2199,6 +2220,49 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn replacing_a_file_does_not_transfer_its_approval_to_an_open_plugin()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let plugins = FakePlugins::new(true).await?;
+        let manager = &plugins.server.plugin_manager;
+        let loader: Arc<dyn PluginLoader> = Arc::new(FakeLoader {
+            can_unload: true,
+            state: Arc::clone(&plugins.state),
+        });
+        let path = plugins.folder.join("replace.mock");
+        std::fs::write(&path, "original")?;
+        let (mut plugin, signature) = manager.open_plugin(&loader, &path).await?;
+        std::fs::write(&path, "replacement")?;
+        assert!(loader.is_signed(&path));
+        assert!(!signature.accepts(false).await);
+        assert!(plugin.loader_data.is::<FakeLibrary>());
+        plugin.metadata.permissions.push("probe:access".to_owned());
+        let mut cache = cache::PermissionCache::default();
+        for (content, approved) in [("original", false), ("replacement", true)] {
+            cache.entries.insert(
+                cache::calculate_hash_for_bytes(content.as_bytes()),
+                cache::PermissionCacheEntry {
+                    permissions_requested: plugin.metadata.permissions.clone(),
+                    approved,
+                },
+            );
+        }
+        let (approved, _) = manager
+            .check_permissions_cached(
+                &path,
+                &plugin,
+                &mut cache,
+                &plugins.folder.join("cache.json"),
+                &plugins.server,
+            )
+            .await;
+        assert!(!approved);
+        drop(plugin);
+        assert!(!plugins.state.outlived_library.load(Relaxed));
+        plugins.server.shutdown().await;
+        Ok(())
+    }
+
+    #[tokio::test]
     async fn startup_chooses_the_same_file_before_sorting_dependencies()
     -> Result<(), Box<dyn std::error::Error>> {
         let plugins = FakePlugins::new(true).await?;
@@ -2213,7 +2277,7 @@ mod tests {
             let mut candidates = Vec::new();
             for file in order.into_iter().chain(["other.fake"]) {
                 let path = plugins.folder.join(file);
-                let mut candidate = manager.open_plugin(&loader, &path).await?;
+                let (mut candidate, _) = manager.open_plugin(&loader, &path).await?;
                 if file == "example.fake" {
                     candidate.metadata.dependencies.push("unavailable".into());
                 }

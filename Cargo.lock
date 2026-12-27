@@ -3293,6 +3293,7 @@ dependencies = [
 name = "sculith-wasm-host"
 version = "0.2.5"
 dependencies = [
+ "rayon",
  "sculith-core",
  "sculith-plugin-runtime",
  "sculith-wasm-host-common",

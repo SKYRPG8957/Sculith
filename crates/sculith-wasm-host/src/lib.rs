@@ -10,7 +10,7 @@ use runtime::PluginRuntime;
 use sculith_core::server::Server;
 use sculith_wasm_host_common::{
     concurrent_store::{LegacySyncReentry, TokioSpawner},
-    plugin::WasmPlugin,
+    plugin::{PluginInitError, WasmPlugin},
     scheduler::TaskScheduler,
     signature::is_wasm_signed,
 };
@@ -18,7 +18,7 @@ use tracing::warn;
 
 use sculith_core::plugin::{
     Context, Plugin, PluginFuture,
-    loader::{LoaderError, PluginLoadFuture, PluginLoader, PluginUnloadFuture},
+    loader::{LoaderError, PluginFileData, PluginLoadFuture, PluginLoader, PluginUnloadFuture},
 };
 
 mod runtime;
@@ -88,17 +88,28 @@ impl PluginLoader for WasmPluginLoader {
     fn load<'a>(&'a self, path: &'a Path) -> PluginLoadFuture<'a> {
         Box::pin(async {
             let path = path.to_owned();
-
+            let legacy_sync_reentry = self.legacy_sync_reentry.clone();
+            let task_scheduler = Arc::clone(&self.task_scheduler);
+            let verify_signatures = self.verify_signatures;
             let spawner = Arc::new(TokioSpawner::new(tokio::runtime::Handle::current()));
-            let runtime = PluginRuntime::new(
-                &path,
-                self.legacy_sync_reentry.clone(),
-                Arc::clone(&self.task_scheduler),
-                spawner,
-            )
-            .map_err(|error| LoaderError::WasmInitializationError(Box::new(error)))?;
+
+            // A cold load can take seconds. Leave the network workers free while
+            // preparing the engine, checking the file and populating its cache.
+            let prepared = tokio::task::spawn_blocking(move || {
+                let runtime =
+                    PluginRuntime::new(&path, legacy_sync_reentry, task_scheduler, spawner)?;
+                let (component, hash, signature) =
+                    runtime.prepare_plugin(&path, verify_signatures)?;
+                Ok::<_, PluginInitError>((runtime, component, hash, signature))
+            })
+            .await
+            .map_err(|error| {
+                LoaderError::InitializationFailed(format!("Wasm preparation task failed: {error}"))
+            })?;
+            let (runtime, component, hash, signature) =
+                prepared.map_err(|error| LoaderError::WasmInitializationError(Box::new(error)))?;
             let (plugin, metadata) = runtime
-                .init_plugin(&path, self.verify_signatures)
+                .init_plugin(component)
                 .await
                 .map_err(|error| LoaderError::WasmInitializationError(Box::new(error)))?;
 
@@ -110,7 +121,11 @@ impl PluginLoader for WasmPluginLoader {
             Ok((
                 Arc::new(WasmPluginHandle(plugin)) as Arc<dyn Plugin>,
                 metadata,
-                Box::new(language) as Box<dyn Any + Send + Sync>,
+                Box::new(PluginFileData {
+                    data: Box::new(language),
+                    hash,
+                    signature,
+                }) as Box<dyn Any + Send + Sync>,
             ))
         })
     }
@@ -130,8 +145,7 @@ impl PluginLoader for WasmPluginLoader {
     }
 
     fn is_signed(&self, path: &Path) -> bool {
-        let wasm_bytes = std::fs::read(path).unwrap_or_default();
-        is_wasm_signed(&wasm_bytes)
+        runtime::read_plugin(path).is_ok_and(|bytes| is_wasm_signed(&bytes))
     }
 
     fn on_tick(&self, server: &Arc<Server>) {
@@ -139,6 +153,76 @@ impl PluginLoader for WasmPluginLoader {
     }
 
     fn binding_language(&self, data: &(dyn Any + Send + Sync)) -> Option<String> {
-        data.downcast_ref::<String>().cloned()
+        let payload = data
+            .downcast_ref::<PluginFileData>()
+            .map_or(data, |file| file.data.as_ref());
+        payload.downcast_ref::<String>().cloned()
+    }
+}
+
+#[cfg(test)]
+mod load_tests {
+    use super::{LoaderError, PluginLoader, WasmPluginLoader};
+    use sculith_wasm_host_common::plugin::PluginInitError;
+    use tokio::sync::oneshot;
+
+    #[test]
+    fn binding_language_survives_the_plugin_manager_unpacking_the_file() {
+        use sculith_core::plugin::loader::{PluginFileData, SignatureCheck};
+        let loader = WasmPluginLoader::new(true);
+        let file = PluginFileData {
+            data: Box::new("rust".to_owned()),
+            hash: String::new(),
+            signature: SignatureCheck::Checked(false),
+        };
+        for data in [
+            &file as &(dyn std::any::Any + Send + Sync),
+            file.data.as_ref(),
+        ] {
+            assert_eq!(loader.binding_language(data).as_deref(), Some("rust"));
+        }
+    }
+
+    #[test]
+    fn opening_a_plugin_yields_before_preparation() -> Result<(), Box<dyn std::error::Error>> {
+        let root = tempfile::tempdir()?;
+        let path = root.path().join("missing.wasm");
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .max_blocking_threads(1)
+            .enable_all()
+            .build()?;
+
+        runtime.block_on(async {
+            // Keep the only blocking worker busy so even a fast local file lookup
+            // cannot finish while the network worker polls the loader once.
+            let (started, running) = oneshot::channel();
+            let (release, go) = oneshot::channel::<()>();
+            let worker = tokio::task::spawn_blocking(move || {
+                let _ = started.send(());
+                let _ = go.blocking_recv();
+            });
+            running.await?;
+            let loader = WasmPluginLoader::new(true);
+            let mut pending = loader.load(&path);
+            let first = tokio::select! {
+                biased;
+                result = &mut pending => Some(result),
+                () = std::future::ready(()) => None,
+            };
+            let _ = release.send(());
+            worker.await?;
+            assert!(
+                first.is_none(),
+                "plugin preparation ran on the runtime worker"
+            );
+            assert!(matches!(
+                pending.await,
+                Err(LoaderError::WasmInitializationError(err))
+                    if matches!(err.downcast_ref::<PluginInitError>(),
+                        Some(PluginInitError::FileReadFailed(e))
+                            if e.kind() == std::io::ErrorKind::NotFound)
+            ));
+            Ok(())
+        })
     }
 }

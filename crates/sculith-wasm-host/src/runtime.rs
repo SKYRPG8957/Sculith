@@ -1,10 +1,19 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
-use std::{any::Any, fs, net::SocketAddr, path::Path, sync::Arc};
+use std::{
+    any::Any,
+    fs,
+    io::{Read, Write},
+    net::SocketAddr,
+    path::Path,
+    sync::{Arc, LazyLock},
+};
 use wasmtime::{Cache, CacheConfig, Engine, component::Component, component::Linker};
 use wasmtime_wasi::{FsPerms, WasiCtxBuilder, sockets::SocketAddrUse};
 
-use sculith_core::plugin::{Context, PluginMetadata, cache::calculate_hash_for_bytes, permissions};
+use sculith_core::plugin::{
+    Context, PluginMetadata, cache::calculate_hash_for_bytes, loader::SignatureCheck, permissions,
+};
 use sculith_plugin_runtime::RuntimeSpawner;
 use sculith_wasm_host_common::{
     concurrent_store::{self, LegacySyncReentry, StoreMode},
@@ -12,7 +21,9 @@ use sculith_wasm_host_common::{
         ComponentNames, PluginApiVersion, PluginInitError, WasmPlugin, normalize_component_names,
     },
     scheduler::TaskScheduler,
-    signature::{strip_marketplace_sections, verify_wasm_plugin},
+    signature::{
+        MarketplaceMetadata, is_wasm_signed, strip_marketplace_sections, verify_wasm_plugin,
+    },
     state::PluginHostState,
 };
 
@@ -96,6 +107,13 @@ pub struct PluginRuntime {
     store_spawner: Arc<dyn RuntimeSpawner>,
 }
 
+pub(super) struct PreparedComponent {
+    component: Component,
+    api_version: PluginApiVersion,
+    binding_language: Option<String>,
+    marketplace_metadata: Option<MarketplaceMetadata>,
+}
+
 impl PluginRuntime {
     pub fn new<P: AsRef<Path>>(
         path: P,
@@ -142,32 +160,44 @@ impl PluginRuntime {
         }
     }
 
-    pub async fn init_plugin<P: AsRef<Path>>(
+    pub(super) fn prepare_plugin(
         &self,
-        path: P,
+        path: &Path,
         verify_signatures: bool,
-    ) -> Result<(Arc<WasmPlugin>, PluginMetadata), PluginInitError> {
-        let wasm_bytes = std::fs::read(&path).map_err(PluginInitError::FileReadFailed)?;
-        let marketplace_metadata = maybe_verify_wasm_plugin(
-            &wasm_bytes,
-            &path.as_ref().to_string_lossy(),
-            verify_signatures,
-            |bytes, path_str| {
-                let verification = verify_wasm_plugin(bytes, path_str);
-                (verification.is_signed && verification.is_valid)
-                    .then_some(verification.metadata)
-                    .flatten()
-            },
-        )
-        .flatten();
-
-        let mut wasm_bytes = strip_marketplace_sections(&wasm_bytes).unwrap_or(wasm_bytes);
+    ) -> Result<(PreparedComponent, String, SignatureCheck), PluginInitError> {
+        let raw = read_plugin(path).map_err(PluginInitError::FileReadFailed)?;
+        let hash = calculate_hash_for_bytes(&raw);
+        let mut wasm_bytes = strip_marketplace_sections(&raw).unwrap_or_else(|_| raw.clone());
+        let (signature, marketplace_metadata) =
+            inspect_signature(raw, path, verify_signatures, is_wasm_signed);
 
         let (api_version, binding_language) =
             inspect_plugin(normalize_component_names(&mut wasm_bytes)?)?;
         let engine = self.engine(api_version);
         let component = load_component(engine, &wasm_bytes, &self.cache_dir)?;
+        Ok((
+            PreparedComponent {
+                component,
+                api_version,
+                binding_language,
+                marketplace_metadata,
+            },
+            hash,
+            signature,
+        ))
+    }
 
+    pub(super) async fn init_plugin(
+        &self,
+        prepared: PreparedComponent,
+    ) -> Result<(Arc<WasmPlugin>, PluginMetadata), PluginInitError> {
+        let PreparedComponent {
+            component,
+            api_version,
+            binding_language,
+            marketplace_metadata,
+        } = prepared;
+        let engine = self.engine(api_version);
         let (plugin_instance, store, metadata) = match api_version {
             PluginApiVersion::V0_1 => {
                 let instance_pre = self
@@ -258,16 +288,42 @@ impl PluginRuntime {
     }
 }
 
-fn maybe_verify_wasm_plugin<T, F>(
-    wasm_bytes: &[u8],
-    path_str: &str,
+pub(super) fn read_plugin(path: &Path) -> std::io::Result<Vec<u8>> {
+    const LIMIT: u64 = 1024 * 1024 * 1024;
+    let file = fs::File::open(path)?;
+    let invalid =
+        || std::io::Error::new(std::io::ErrorKind::InvalidData, "Wasm plugin exceeds 1 GiB");
+    if file.metadata()?.len() > LIMIT {
+        return Err(invalid());
+    }
+    let mut bytes = Vec::new();
+    file.take(LIMIT + 1).read_to_end(&mut bytes)?;
+    if bytes.len() as u64 > LIMIT {
+        return Err(invalid());
+    }
+    Ok(bytes)
+}
+
+fn inspect_signature(
+    bytes: Vec<u8>,
+    path: &Path,
     verify_signatures: bool,
-    verify: F,
-) -> Option<T>
-where
-    F: FnOnce(&[u8], &str) -> T,
-{
-    verify_signatures.then(|| verify(wasm_bytes, path_str))
+    check: fn(&[u8]) -> bool,
+) -> (SignatureCheck, Option<MarketplaceMetadata>) {
+    if !verify_signatures {
+        // The per-plugin policy is only known after metadata is loaded. Skip
+        // the check unless that policy requires it, keeping the original bytes.
+        return (
+            SignatureCheck::Deferred(Box::new(move || check(&bytes))),
+            None,
+        );
+    }
+    let result = verify_wasm_plugin(&bytes, &path.to_string_lossy());
+    let valid = result.is_signed && result.is_valid;
+    (
+        SignatureCheck::Checked(valid),
+        if valid { result.metadata } else { None },
+    )
 }
 
 /// Checks the plugin's declared API version before selecting the compilation engine.
@@ -366,35 +422,70 @@ fn setup_linker_v0_2(engine: &Engine) -> wasmtime::Result<Linker<PluginHostState
     Ok(linker)
 }
 
+// A cold compile may last several seconds. Bound concurrent compiles and
+// leave the simulation pool available even on a one-worker server.
+static COMPILER: LazyLock<Result<rayon::ThreadPool, rayon::ThreadPoolBuildError>> =
+    LazyLock::new(|| {
+        rayon::ThreadPoolBuilder::new()
+            .num_threads(1)
+            .thread_name(|_| "Wasm-Compiler".to_owned())
+            .build()
+    });
+
 fn load_component(
     engine: &Engine,
     wasm_bytes: &[u8],
     cache_dir: &Path,
 ) -> Result<Component, PluginInitError> {
+    cached_component(engine, wasm_bytes, cache_dir, || {
+        Component::new(engine, wasm_bytes)
+    })
+}
+
+fn cached_component(
+    engine: &Engine,
+    wasm_bytes: &[u8],
+    cache_dir: &Path,
+    compile: impl FnOnce() -> wasmtime::Result<Component> + Send,
+) -> Result<Component, PluginInitError> {
     let hash = calculate_hash_for_bytes(wasm_bytes);
     let cache_name = format!("{hash}-{}.cwasm", env!("CARGO_PKG_VERSION"));
     let cache_path = cache_dir.join(cache_name);
 
-    if cache_path.exists() {
-        // SAFETY: Cache file was generated by Wasmtime for this exact WASM binary hash and package version.
-        match unsafe { Component::deserialize_file(engine, &cache_path) } {
-            Ok(component) => return Ok(component),
-            Err(_) => {
-                let _ = fs::remove_file(&cache_path);
-            }
-        }
+    // SAFETY: Only use our Wasmtime cache for this specific binary hash and
+    // package version. Writers publish a complete file and never modify it.
+    let cached = || unsafe { Component::deserialize_file(engine, &cache_path) };
+    if let Ok(component) = cached() {
+        return Ok(component);
     }
 
-    let component =
-        Component::new(engine, wasm_bytes).map_err(PluginInitError::ComponentNewFailed)?;
-    fs::write(
-        &cache_path,
-        component
+    let compiler = COMPILER.as_ref().map_err(|error| {
+        PluginInitError::ComponentNewFailed(wasmtime::Error::msg(error.to_string()))
+    })?;
+    compiler.install(|| {
+        // A previous load may have published this component while we queued.
+        if let Ok(component) = cached() {
+            return Ok(component);
+        }
+        let component = compile().map_err(PluginInitError::ComponentNewFailed)?;
+        let bytes = component
             .serialize()
-            .map_err(PluginInitError::ComponentCacheSerializeFailed)?,
-    )
-    .map_err(PluginInitError::ComponentCacheWriteFailed)?;
-    Ok(component)
+            .map_err(PluginInitError::ComponentCacheSerializeFailed)?;
+        // Two simultaneous loads may miss the same cache entry. A reader must never
+        // map a partially written component, nor may a writer truncate an active map.
+        if let Err(error) = publish_component(cache_dir, &cache_path, &bytes) {
+            // On Windows the winner may already have mapped the destination.
+            return cached().map_err(|_| PluginInitError::ComponentCacheWriteFailed(error));
+        }
+        Ok(component)
+    })
+}
+
+fn publish_component(dir: &Path, path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    let mut staged = tempfile::NamedTempFile::new_in(dir)?;
+    staged.write_all(bytes)?;
+    staged.persist(path).map_err(|err| err.error)?;
+    Ok(())
 }
 
 pub fn guest_exports<T: 'static>(instance: &Arc<dyn Any + Send + Sync>) -> wasmtime::Result<&T> {
@@ -670,6 +761,63 @@ mod tests {
     };
 
     const PORT: u16 = 25_565;
+
+    #[test]
+    fn cache_replacement_does_not_rewrite_an_open_component() -> std::io::Result<()> {
+        use std::io::Read;
+
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join("component.cwasm");
+        super::publish_component(dir.path(), &path, b"first")?;
+        let mut reader = std::fs::File::open(&path)?;
+        super::publish_component(dir.path(), &path, b"second")?;
+        let mut previous = Vec::new();
+        reader.read_to_end(&mut previous)?;
+        assert_eq!(previous, b"first");
+        assert_eq!(std::fs::read(&path)?, b"second");
+        assert_eq!(std::fs::read_dir(dir.path())?.count(), 1);
+        Ok(())
+    }
+
+    #[test]
+    fn cold_and_warm_component_loads_use_the_same_cache_entry()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let dir = tempfile::tempdir()?;
+        let mut config = wasmtime::Config::new();
+        config.wasm_component_model(true);
+        let engine = wasmtime::Engine::new(&config).map_err(|error| error.to_string())?;
+        let bytes = ComponentBuilder::default().finish();
+        let compiled = std::sync::atomic::AtomicUsize::new(0);
+        let load = || {
+            super::cached_component(&engine, &bytes, dir.path(), || {
+                compiled.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                wasmtime::component::Component::new(&engine, &bytes)
+            })
+        };
+        let (a, b) = rayon::join(load, load);
+        let _first = a?;
+        let _second = b?;
+        let _warm = load()?;
+        assert_eq!(compiled.load(std::sync::atomic::Ordering::Relaxed), 1);
+        assert_eq!(std::fs::read_dir(dir.path())?.count(), 1);
+        Ok(())
+    }
+
+    #[test]
+    fn disabling_eager_verification_keeps_the_loaded_bytes_for_policy_checks() -> std::io::Result<()>
+    {
+        let path = std::path::Path::new("probe.wasm");
+        let (decision, metadata) =
+            super::inspect_signature(b"loaded file".to_vec(), path, false, |bytes| {
+                bytes == b"loaded file"
+            });
+        assert!(metadata.is_none());
+        let super::SignatureCheck::Deferred(check) = decision else {
+            return Err(std::io::Error::other("signature check was not deferred"));
+        };
+        assert!(check());
+        Ok(())
+    }
 
     /// A component that imports each named instance and, when `metadata` is set, exports
     /// `sculith:plugin/metadata@<metadata>`.
