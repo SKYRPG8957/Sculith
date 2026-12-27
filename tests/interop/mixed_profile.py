@@ -2,6 +2,7 @@
 
 import csv
 from pathlib import Path
+import re
 
 
 # Input times by edition are nested in player input time. Entity work starts
@@ -53,6 +54,67 @@ def read_detail(path, kind, anchor, world, first, last):
     return by_tick
 
 
+def read_arrow_groups(log, wave):
+    """Sum serial group timings within one spawn dispatch. Fallback can leave actors ungrouped."""
+    if not log.is_file():
+        return None
+    prefix = f'SCULITH_BENCH_ARROW_GROUP world={wave["world"]} command_block_tick={wave["command_block_tick"]} '
+    phases = dict.fromkeys(("reserve", "track", "encode", "deliver", "publish"), 0)
+    fields = re.compile(r"actors=(\d+) viewers=(\d+) fallback_viewers=(\d+) "
+                        + " ".join(rf"{name}_ns=(\d+)" for name in phases) + r"\b")
+    groups = actors = fallback = 0
+    with log.open(encoding="utf-8", errors="replace") as stream:
+        for line in iter(lambda: stream.readline(65536), ""):
+            if prefix not in line:
+                continue
+            match = fields.match(line.partition(prefix)[2])
+            if not match:
+                raise ValueError("malformed arrow group profile")
+            size, viewers, suffix, *times = map(int, match.groups())
+            actors += size
+            if size < 2 or actors > wave["child_count"] or suffix > viewers:
+                raise ValueError("inconsistent arrow group counts")
+            groups += 1
+            fallback += suffix
+            for name, time in zip(phases, times, strict=True):
+                phases[name] += time
+    if not groups:
+        return None
+    remaining = wave["dispatch_ns"] - sum(phases.values())
+    if remaining < 0:
+        raise ValueError("arrow group times exceed the enclosing dispatch")
+    return {"groups": groups, "actors": actors, "fallback_viewer_groups": fallback,
+            "phases_ms": {name: round(value / 1e6, 4) for name, value in phases.items()},
+            "remaining_dispatch_ms": round(remaining / 1e6, 4)}
+
+
+def read_cleanup(log, wave):
+    """Keep console coordination and the tagged cleanup command separate from tick durations."""
+    cleanup = wave.get("cleanup")
+    if not cleanup or not log.is_file():
+        return None
+    targets = None
+    with log.open("rb") as stream:
+        stream.seek(cleanup["log_offset"])
+        for line in iter(lambda: stream.readline(65536), b""):
+            if b"SCULITH_BENCH_KILL_TARGETS " in line:
+                row = re.search(rb"SCULITH_BENCH_KILL_TARGETS actors=(\d+) select_ns=(\d+) remove_ns=(\d+)\b", line)
+                if targets or not row or int(row[1]) != wave["live_arrow_count"]:
+                    raise ValueError("unexpected cleanup population or repeated target selection")
+                targets = int(row[2]), int(row[3])
+            elif b"SCULITH_BENCH_CONSOLE_KILL " in line:
+                row = re.search(rb"SCULITH_BENCH_CONSOLE_KILL wait_ns=(\d+) execute_ns=(\d+)\b", line)
+                if not row or not targets or int(row[2]) < sum(targets):
+                    raise ValueError("inconsistent cleanup command profile")
+                select, remove = targets
+                durations = dict(wait=int(row[1]), select=select, remove=remove,
+                                 other_dispatch=int(row[2]) - sum(targets))
+                return {key: round(ns / 1e6, 4) for key, ns in durations.items()}
+    if targets:
+        raise ValueError("missing cleanup completion")
+    return None
+
+
 def summarize(path, wave, metrics):
     with path.with_suffix(".ticks.tsv").open(encoding="utf-8") as source:
         header = source.readline().split()
@@ -73,4 +135,6 @@ def summarize(path, wave, metrics):
                 samples[wave["command_block_tick"]][label],
             )]
     return {"world": wave["world"], "ticks": count, "command_tick": wave["command_block_tick"],
-            "columns_ms": ["mean", "p95", "command_tick"], "details": result}
+            "columns_ms": ["mean", "p95", "command_tick"], "details": result,
+            "arrow_groups": read_arrow_groups(path.with_suffix(".server.log"), wave),
+            "cleanup_ms": read_cleanup(path.with_suffix(".server.log"), wave)}

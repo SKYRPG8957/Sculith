@@ -19,8 +19,9 @@ struct TargetsExecutor;
 
 impl CommandExecutor for TargetsExecutor {
     fn execute(&self, context: &CommandContext) -> CommandExecutorResult {
+        let start = crate::world::tick_phases::trace_entity_work().then(std::time::Instant::now);
         let targets = EntityArgumentType::get_entities(context, ARG_TARGETS)?;
-
+        let removal = start.map(|_| std::time::Instant::now());
         let target_count = targets.len();
         let kill_targets = || {
             for target in &targets {
@@ -37,6 +38,15 @@ impl CommandExecutor for TargetsExecutor {
             with_registry_reuse_scope(kill_targets);
         } else {
             kill_targets();
+        }
+
+        if let (Some(start), Some(removal)) = (start, removal) {
+            let remove_ns = removal.elapsed().as_nanos();
+            tracing::trace!(
+                target: "sculith::benchmark",
+                "SCULITH_BENCH_KILL_TARGETS actors={target_count} select_ns={} remove_ns={remove_ns}",
+                removal.duration_since(start).as_nanos(),
+            );
         }
 
         let msg = if target_count == 1 {

@@ -12,7 +12,7 @@ import unittest
 from unittest.mock import patch
 
 from benchmark_summary import mixed_row
-from mixed_profile import COLUMNS, diagnostic_outputs, read_detail, summarize
+from mixed_profile import COLUMNS, diagnostic_outputs, read_arrow_groups, read_cleanup, read_detail, summarize
 from mixed_series import cleanup_transition, command, failure_detail, main, schedule, validate, world_hash
 from world_ticks import WorldTick
 
@@ -78,6 +78,7 @@ class MixedSeriesTests(unittest.TestCase):
             metrics = {"first_tick": 2, "last_tick": 21, "completed_ticks": 20}
             wave = {"world": "arena", "command_block_tick": 7}
             result = summarize(path, wave, metrics)
+            self.assertIsNone(result["arrow_groups"])
             for key in ("java_input", "touch", "execution", "moved_players", "block_updates"):
                 self.assertEqual(result["details"][key], [11.5, 20.0, 7.0])
             player = path.with_suffix(".player.tsv")
@@ -89,6 +90,47 @@ class MixedSeriesTests(unittest.TestCase):
                 print("player", "arena", 2, *([0] * 13), sep="\t", file=stream)
             with self.assertRaisesRegex(ValueError, "repeated tick"):
                 summarize(path, wave, metrics)
+
+    def test_group_trace_keeps_only_spawn_world_and_tick(self):
+        wave = dict(world="arena", command_block_tick=7, child_count=32, dispatch_ns=21_000_000)
+        with tempfile.TemporaryDirectory() as folder:
+            log = Path(folder) / "diagnostic.server.log"
+            self.assertIsNone(read_arrow_groups(log, wave))
+            line = ("TRACE SCULITH_BENCH_ARROW_GROUP world=arena command_block_tick=7 "
+                    "actors=16 viewers=100 fallback_viewers=1 reserve_ns=1000000 track_ns=2000000 "
+                    "encode_ns=500000 deliver_ns=6000000 publish_ns=500000\n")
+            unrelated = line.replace("arena", "other") + line.replace("tick=7", "tick=70")
+            log.write_text(unrelated)
+            self.assertIsNone(read_arrow_groups(log, wave))
+            log.write_text(line + unrelated + line.replace("fallback_viewers=1", "fallback_viewers=0"))
+            result = read_arrow_groups(log, wave)
+            self.assertEqual((result["groups"], result["actors"], result["fallback_viewer_groups"]), (2, 32, 1))
+            self.assertEqual(result["phases_ms"], dict(reserve=2, track=4, encode=1, deliver=12, publish=1))
+            self.assertEqual(result["remaining_dispatch_ms"], 1)
+            log.write_text(line)
+            self.assertEqual(read_arrow_groups(log, wave)["actors"], 16)
+            for bad in (line * 3, line.replace("actors=16", "actors=x"),
+                        line.replace("fallback_viewers=1", "fallback_viewers=101"),
+                        line.replace("encode_ns=500000", "encode_ns=500000000")):
+                with self.subTest(bad=bad), self.assertRaises(ValueError):
+                    log.write_text(bad)
+                    read_arrow_groups(log, wave)
+
+    def test_cleanup_does_not_charge_world_wait_to_entity_removal(self):
+        with tempfile.TemporaryDirectory() as folder:
+            log = Path(folder) / "diagnostic.server.log"
+            earlier = b"TRACE SCULITH_BENCH_CONSOLE_KILL wait_ns=0 execute_ns=1\n"
+            kill = b"TRACE SCULITH_BENCH_KILL_TARGETS actors=2048 select_ns=2000000 remove_ns=71000000\n"
+            done = b"TRACE SCULITH_BENCH_CONSOLE_KILL wait_ns=5000000 execute_ns=74000000\n"
+            wave = dict(cleanup={"log_offset": len(earlier)}, live_arrow_count=2048)
+            log.write_bytes(earlier)
+            self.assertIsNone(read_cleanup(log, wave))
+            log.write_bytes(earlier + kill + b"Killed 2048 entities\n" + done)
+            self.assertEqual(read_cleanup(log, wave), dict(wait=5, select=2, remove=71, other_dispatch=1))
+            for bad in (kill, done, kill + kill + done, kill.replace(b"2048", b"1") + done, kill + earlier):
+                with self.subTest(bad=bad), self.assertRaises(ValueError):
+                    log.write_bytes(earlier + bad)
+                    read_cleanup(log, wave)
 
     def test_order_is_balanced_between_profiles(self):
         trials = list(schedule(6, 3))

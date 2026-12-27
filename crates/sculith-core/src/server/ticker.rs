@@ -66,7 +66,14 @@ pub(crate) struct ConsoleCommand {
 }
 
 impl ConsoleCommand {
-    fn execute(self, server: &Arc<Server>) {
+    fn execute(self, server: &Arc<Server>, worlds: &WorldScheduler) {
+        // Time the synchronization boundary separately from dispatch. Never
+        // include command arguments, player names or selectors in the trace.
+        let start = (crate::world::tick_phases::trace_entity_work()
+            && self.text.split_ascii_whitespace().next() == Some("kill"))
+        .then(Instant::now);
+        worlds.wait_idle();
+        let dispatch = start.map(|_| Instant::now());
         let mut event = ServerCommandEvent::new(self.text.clone());
         server.plugin_manager.fire_blocking(server, &mut event);
         if !event.cancelled {
@@ -75,6 +82,14 @@ impl ConsoleCommand {
                 .command_dispatcher
                 .load()
                 .handle_command(&CommandSender::Console.into_source(server), &self.text);
+        }
+        if let (Some(start), Some(dispatch)) = (start, dispatch) {
+            let execute_ns = dispatch.elapsed().as_nanos();
+            tracing::trace!(
+                target: "sculith::benchmark",
+                "SCULITH_BENCH_CONSOLE_KILL wait_ns={} execute_ns={execute_ns}",
+                dispatch.duration_since(start).as_nanos(),
+            );
         }
         if let Some(done) = self.done {
             let _ = done.send(());
@@ -274,8 +289,7 @@ fn run_console_commands(
         let Ok(command) = commands.try_recv() else {
             break;
         };
-        worlds.wait_idle();
-        command.execute(server);
+        command.execute(server, worlds);
     }
 }
 
@@ -344,8 +358,7 @@ fn wait_until_next_tick(
         if let Some(commands) = commands.as_deref_mut()
             && let Ok(command) = commands.try_recv()
         {
-            worlds.wait_idle();
-            command.execute(server);
+            command.execute(server, worlds);
             continue;
         }
 

@@ -8,6 +8,16 @@ use super::{
 };
 use crate::plugin::api::events::entity::entity_spawn::EntitySpawnEvent;
 use std::sync::RwLockWriteGuard;
+use std::time::Instant;
+
+fn phase_ns(clock: &mut Option<Instant>) -> u128 {
+    clock.as_mut().map_or(0, |previous| {
+        let now = Instant::now();
+        let elapsed = now.duration_since(*previous);
+        *previous = now;
+        elapsed.as_nanos()
+    })
+}
 
 /// Determine the required encodings once before taking any terrain or viewer locks.
 #[derive(Default)]
@@ -258,6 +268,7 @@ impl World {
         {
             return None;
         }
+        let mut clock = crate::world::tick_phases::trace_entity_work().then(Instant::now);
         let entities: Vec<_> = (0..count).map(|_| make()).collect();
         let mut registrations = Vec::with_capacity(count);
         for entity in &entities {
@@ -272,6 +283,7 @@ impl World {
             registrations.push(self.reserve_entity_registration(base.entity_uuid)?);
         }
 
+        let reserve_ns = phase_ns(&mut clock);
         let mut trackers = Vec::with_capacity(count);
         let mut fresh = true;
         for entity in &entities {
@@ -285,15 +297,18 @@ impl World {
             fresh &= new;
             trackers.push(tracker);
         }
-        let served = if fresh {
+        let track_ns = phase_ns(&mut clock);
+        let (served, encode_ns) = if fresh {
             let formats = ArrowRecipients::new(&players);
-            trackers
+            let group = trackers
                 .iter()
                 .map(|tracked| InitialArrow::prepare(tracked, &formats))
-                .collect::<Option<Vec<_>>>()
-                .map_or(0, |mut group| deliver(&mut group, self, server, &players))
+                .collect::<Option<Vec<_>>>();
+            let encode_ns = phase_ns(&mut clock);
+            let served = group.map_or(0, |mut group| deliver(&mut group, self, server, &players));
+            (served, encode_ns)
         } else {
-            0
+            (0, 0)
         };
         drop(native);
         if served != players.len() {
@@ -301,11 +316,24 @@ impl World {
                 tracker.update_players(&players[served..], self);
             }
         }
+        let deliver_ns = phase_ns(&mut clock);
         self.append_live_entities(&entities);
         for entity in &entities {
             self.finish_entity_registration(entity);
         }
         drop(registrations);
+        if let Some(start) = clock {
+            let publish_ns = start.elapsed().as_nanos();
+            tracing::trace!(
+                target: "sculith::benchmark",
+                "SCULITH_BENCH_ARROW_GROUP world={} command_block_tick={} actors={} viewers={} fallback_viewers={} reserve_ns={reserve_ns} track_ns={track_ns} encode_ns={encode_ns} deliver_ns={deliver_ns} publish_ns={publish_ns}",
+                self.uuid,
+                self.command_block_tick(),
+                count,
+                players.len(),
+                players.len() - served,
+            );
+        }
         Some(())
     }
 }
