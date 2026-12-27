@@ -88,12 +88,25 @@ def read_arrow_groups(log, wave):
             "remaining_dispatch_ms": round(remaining / 1e6, 4)}
 
 
-def read_cleanup(log, wave):
+def removal_phases(suffix, expected, duration):
+    # Tracker time includes both client queues. Subtract in nanoseconds before rounding.
+    row = re.fullmatch(rb"removed=(\d+) tracker_ns=(\d+) registry_ns=(\d+) java_ns=(\d+) bedrock_ns=(\d+)", suffix)
+    if not row:
+        raise ValueError("malformed entity removal detail")
+    actors, tracker, registry, java, bedrock = map(int, row.groups())
+    if actors != expected or java + bedrock > tracker or tracker + registry > duration:
+        raise ValueError("inconsistent entity removal detail")
+    costs = dict(java=java, bedrock=bedrock, tracker_other=tracker - java - bedrock,
+                 registry=registry, other=duration - tracker - registry)
+    return {key: round(ns / 1e6, 4) for key, ns in costs.items()}
+
+
+def read_cleanup(log, wave, *, removal=None):
     """Keep console coordination and the tagged cleanup command separate from tick durations."""
     cleanup = wave.get("cleanup")
     if not cleanup or not log.is_file():
         return None
-    targets = None
+    targets = detail = None
     with log.open("rb") as stream:
         stream.seek(cleanup["log_offset"])
         for line in iter(lambda: stream.readline(65536), b""):
@@ -102,10 +115,15 @@ def read_cleanup(log, wave):
                 if targets or not row or int(row[1]) != wave["live_arrow_count"]:
                     raise ValueError("unexpected cleanup population or repeated target selection")
                 targets = int(row[2]), int(row[3])
+                suffix = line[row.end():].strip()
+                if suffix:
+                    detail = removal_phases(suffix, wave["live_arrow_count"], targets[1])
             elif b"SCULITH_BENCH_CONSOLE_KILL " in line:
                 row = re.search(rb"SCULITH_BENCH_CONSOLE_KILL wait_ns=(\d+) execute_ns=(\d+)\b", line)
                 if not row or not targets or int(row[2]) < sum(targets):
                     raise ValueError("inconsistent cleanup command profile")
+                if removal is not None and detail is not None:
+                    removal.update(detail)
                 select, remove = targets
                 durations = dict(wait=int(row[1]), select=select, remove=remove,
                                  other_dispatch=int(row[2]) - sum(targets))
@@ -134,7 +152,10 @@ def summarize(path, wave, metrics):
                 sum(times) / count, times[(95 * count - 1) // 100],
                 samples[wave["command_block_tick"]][label],
             )]
+    log = path.with_suffix(".server.log")
+    removal = {}
+    cleanup = read_cleanup(log, wave, removal=removal)
     return {"world": wave["world"], "ticks": count, "command_tick": wave["command_block_tick"],
             "columns_ms": ["mean", "p95", "command_tick"], "details": result,
-            "arrow_groups": read_arrow_groups(path.with_suffix(".server.log"), wave),
-            "cleanup_ms": read_cleanup(path.with_suffix(".server.log"), wave)}
+            "arrow_groups": read_arrow_groups(log, wave), "cleanup_ms": cleanup,
+            "removal_ms": removal or None}

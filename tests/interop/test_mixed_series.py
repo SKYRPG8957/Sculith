@@ -132,6 +132,29 @@ class MixedSeriesTests(unittest.TestCase):
                     log.write_bytes(earlier + bad)
                     read_cleanup(log, wave)
 
+    def test_nested_send_costs_are_not_counted_twice(self):
+        with tempfile.TemporaryDirectory() as folder:
+            log = Path(folder) / "server.log"
+            wave = dict(cleanup={"log_offset": 0}, live_arrow_count=2048)
+            prefix = b"TRACE SCULITH_BENCH_KILL_TARGETS actors=2048 select_ns=2000000 remove_ns=71000000"
+            parts = b" removed=2048 tracker_ns=48000000 registry_ns=15000000 java_ns=8000000 bedrock_ns=35000000"
+            done = b"\nTRACE SCULITH_BENCH_CONSOLE_KILL wait_ns=5000000 execute_ns=74000000\n"
+            log.write_bytes(prefix + parts + done)
+            removal = {}
+            total = read_cleanup(log, wave, removal=removal)
+            self.assertEqual(total, dict(wait=5, select=2, remove=71, other_dispatch=1))
+            self.assertEqual(removal, dict(java=8, bedrock=35, tracker_other=5, registry=15, other=8))
+            self.assertEqual(sum(removal.values()), total["remove"])
+            for bad in (parts[:17], parts.replace(b"2048", b"2047"), parts + parts,
+                        parts.replace(b"35000000", b"42000000"), parts.replace(b"15000000", b"24000000")):
+                with self.subTest(bad=bad), self.assertRaises(ValueError):
+                    log.write_bytes(prefix + bad + done)
+                    read_cleanup(log, wave)
+            log.write_bytes(prefix + done)
+            legacy = {}
+            self.assertEqual(read_cleanup(log, wave, removal=legacy), total)
+            self.assertFalse(legacy)
+
     def test_order_is_balanced_between_profiles(self):
         trials = list(schedule(6, 3))
         self.assertEqual(len(trials), 27)

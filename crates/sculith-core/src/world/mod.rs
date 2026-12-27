@@ -6232,8 +6232,15 @@ impl World {
         }
 
         self.spawn_state.load().remove_entity(self, entity);
+        let start = tick_phases::RemovalPhases::start();
         self.entity_tracker.remove_entity(entity, self);
+        let split = start.map(|_| std::time::Instant::now());
         entity_index::remove_from_registry(self, base_entity.entity_uuid);
+        tick_phases::RemovalPhases::record(start, split, |totals, tracker, registry| {
+            totals.actors += 1;
+            totals.tracker += tracker;
+            totals.registry += registry;
+        });
         if let Some(mob) = entity.get_mob() {
             mob.get_mob_entity().finish_removal(mob);
         }

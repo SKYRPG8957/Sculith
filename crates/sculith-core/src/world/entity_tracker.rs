@@ -1957,6 +1957,7 @@ impl TrackedEntity {
         // edits detach its cache. Avoid building a fresh index for a lone actor.
         let shared =
             matches!(viewers.players, ViewerMap::Shared(_)) && viewers.cache.get().is_some();
+        let start = tick_phases::RemovalPhases::start();
         let server = Some(&world.server);
         if viewers.players.len() != bedrock_count as usize {
             let ids = [self.entity_id.into()];
@@ -1978,6 +1979,7 @@ impl TrackedEntity {
                 );
             }
         }
+        let split = start.map(|_| Instant::now());
         if bedrock_count != 0 {
             let packet = CRemoveActor::new(VarLong(i64::from(self.entity_id)));
             let retire = |client: &&Arc<BedrockClient>| {
@@ -2001,6 +2003,10 @@ impl TrackedEntity {
                 );
             }
         }
+        tick_phases::RemovalPhases::record(start, split, |totals, java, bedrock| {
+            totals.java += java;
+            totals.bedrock += bedrock;
+        });
     }
 
     fn try_regional_move_viewers(

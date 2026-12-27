@@ -457,6 +457,55 @@ pub(super) fn profile() -> Option<&'static Profile> {
     PROFILE.get()
 }
 
+// A synchronous /kill can release thousands of actors. Sum its work locally
+// instead of writing one trace per actor. No timer runs on a scored server.
+#[derive(Clone, Copy, Default)]
+pub struct RemovalPhases {
+    pub actors: usize,
+    pub tracker: Duration,
+    pub registry: Duration,
+    pub java: Duration,
+    pub bedrock: Duration,
+}
+
+thread_local! {
+    static REMOVALS: std::cell::Cell<Option<RemovalPhases>> = const { std::cell::Cell::new(None) };
+}
+
+impl RemovalPhases {
+    pub fn measure(run: impl FnOnce()) -> Self {
+        // A callback may run another command or unwind.
+        struct Restore(Option<RemovalPhases>);
+        impl Drop for Restore {
+            fn drop(&mut self) {
+                REMOVALS.set(self.0);
+            }
+        }
+        let _restore = Restore(REMOVALS.replace(Some(Self::default())));
+        run();
+        REMOVALS.take().unwrap_or_default()
+    }
+
+    pub(super) fn start() -> Option<Instant> {
+        profile()?;
+        REMOVALS.get().is_some().then(Instant::now)
+    }
+
+    pub(super) fn record(
+        start: Option<Instant>,
+        split: Option<Instant>,
+        accumulate: impl FnOnce(&mut Self, Duration, Duration),
+    ) {
+        if let Some((start, split)) = start.zip(split) {
+            let second = split.elapsed();
+            if let Some(mut totals) = REMOVALS.take() {
+                accumulate(&mut totals, split.duration_since(start), second);
+                REMOVALS.set(Some(totals));
+            }
+        }
+    }
+}
+
 /// High-volume diagnostics only. A scored run records the outer command
 /// time but does not enable the entity phase profile.
 pub fn trace_entity_work() -> bool {
@@ -490,6 +539,29 @@ mod tests {
     use std::fmt::Write as _;
 
     use super::*;
+
+    #[test]
+    fn nested_removal_traces_keep_distinct_totals() {
+        let record = |actors| {
+            let start = Instant::now();
+            let split = start + Duration::from_nanos(120);
+            RemovalPhases::record(Some(start), Some(split), |data, tracker, _| {
+                data.actors += actors;
+                data.tracker += tracker;
+            });
+        };
+        assert!(REMOVALS.get().is_none());
+        let outer = RemovalPhases::measure(|| {
+            record(2);
+            let inner = RemovalPhases::measure(|| record(13));
+            assert_eq!(inner.actors, 13);
+            assert_eq!(inner.tracker, Duration::from_nanos(120));
+            record(5);
+        });
+        assert_eq!(outer.actors, 7);
+        assert_eq!(outer.tracker, Duration::from_nanos(240));
+        assert!(REMOVALS.get().is_none());
+    }
 
     fn measured_world_tick(
         start: Instant,

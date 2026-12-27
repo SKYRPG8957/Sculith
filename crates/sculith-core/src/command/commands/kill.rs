@@ -28,25 +28,33 @@ impl CommandExecutor for TargetsExecutor {
                 target.kill(target.as_ref());
             }
         };
-        if target_count > 1
-            && context
-                .source
-                .server
-                .as_ref()
-                .is_some_and(|server| server.plugin_manager.try_without_native_code().is_some())
-        {
-            with_registry_reuse_scope(kill_targets);
-        } else {
-            kill_targets();
-        }
+        let run = || {
+            let reuse_registry = target_count > 1
+                && context.source.server.as_ref().is_some_and(|server| {
+                    server.plugin_manager.try_without_native_code().is_some()
+                });
+            if reuse_registry {
+                with_registry_reuse_scope(kill_targets);
+            } else {
+                kill_targets();
+            }
+        };
 
         if let (Some(start), Some(removal)) = (start, removal) {
+            let parts = crate::world::tick_phases::RemovalPhases::measure(run);
             let remove_ns = removal.elapsed().as_nanos();
             tracing::trace!(
                 target: "sculith::benchmark",
-                "SCULITH_BENCH_KILL_TARGETS actors={target_count} select_ns={} remove_ns={remove_ns}",
+                "SCULITH_BENCH_KILL_TARGETS actors={target_count} select_ns={} remove_ns={remove_ns} removed={} tracker_ns={} registry_ns={} java_ns={} bedrock_ns={}",
                 removal.duration_since(start).as_nanos(),
+                parts.actors,
+                parts.tracker.as_nanos(),
+                parts.registry.as_nanos(),
+                parts.java.as_nanos(),
+                parts.bedrock.as_nanos(),
             );
+        } else {
+            run();
         }
 
         let msg = if target_count == 1 {
