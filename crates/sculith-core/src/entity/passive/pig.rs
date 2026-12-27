@@ -3,6 +3,7 @@ use std::sync::{
     atomic::{AtomicU8, Ordering},
 };
 
+use rand::RngExt;
 use sculith_data::BlockState;
 use sculith_data::data_component_impl::EquipmentSlot;
 use sculith_data::item_stack::ItemStack;
@@ -48,12 +49,16 @@ impl PigEntity {
         let world = entity.world.load_full();
         let biome = world.get_biome(&entity.block_pos.load());
         let variant = PigVariant::select_for_biome(biome.registry_id);
+        Self::with_variant(entity, variant.id())
+    }
+
+    fn with_variant(entity: Entity, variant: u8) -> Arc<Self> {
         let mob_entity = MobEntity::new(entity);
         let pig = Self {
             mob_entity,
             ageable_data: crate::entity::ageable::AgeableData::default(),
             steering: ItemBasedSteering::default(),
-            variant: AtomicU8::new(variant.id()),
+            variant: AtomicU8::new(variant),
             sound_variant: AtomicU8::new(PigSoundVariant::Classic as u8),
         };
         let mob_arc = Arc::new(pig);
@@ -152,6 +157,25 @@ impl AgeableMob for PigEntity {
 }
 
 impl Animal for PigEntity {
+    fn get_breed_offspring(&self, partner: &dyn EntityBase) -> Arc<dyn EntityBase> {
+        let parent = if let Some(mate) = partner.cast_any().downcast_ref::<Self>()
+            && self.get_random().random::<bool>()
+        {
+            mate
+        } else {
+            self
+        };
+        let entity = self.get_entity();
+        Self::with_variant(
+            Entity::new(
+                entity.world.load_full(),
+                entity.pos.load(),
+                &EntityType::PIG,
+            ),
+            parent.variant.load(Ordering::Relaxed),
+        )
+    }
+
     fn play_eating_sound(&self) {
         self.make_sound(self.sound_variant().eat_sound(self.is_baby()));
     }
@@ -301,5 +325,63 @@ impl ItemSteerable for PigEntity {
 
     fn as_any(&self) -> &dyn std::any::Any {
         self
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{
+        Animal, Entity, EntityBase, EntityType, NbtCompound, Ordering, PigEntity, PigVariant,
+    };
+    use crate::entity::{ai::test_support::world, bedrock_actor_spawn_packet};
+    use sculith_protocol::{
+        bedrock::client::CAddActor,
+        serial::{PacketRead, PacketWrite},
+    };
+    use sculith_util::math::vector3::Vector3;
+
+    #[tokio::test]
+    async fn piglets_inherit_their_parents_climate_away_from_home()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let root = tempfile::tempdir()?;
+        let world = world(&root);
+        let make = || {
+            PigEntity::new(Entity::new(
+                world.clone(),
+                Vector3::new(0.5, 64.0, 0.5),
+                &EntityType::PIG,
+            ))
+        };
+        let first = make();
+        let second = make();
+        let (variant, property) = if first.variant.load(Ordering::Relaxed) == PigVariant::Cold.id()
+        {
+            (PigVariant::Warm, 1)
+        } else {
+            (PigVariant::Cold, 2)
+        };
+        first.set_variant(variant);
+        second.set_variant(variant);
+        let child = first.get_breed_offspring(second.as_ref());
+        let mut record = NbtCompound::new();
+        child.write_custom_nbt(&mut record);
+        assert_eq!(
+            record.get_string("variant"),
+            Some(first.variant_name().as_str())
+        );
+        let restored = make();
+        restored.read_custom_nbt(&record);
+        assert_eq!(restored.variant.load(Ordering::Relaxed), variant.id());
+        for latest in [true, false] {
+            let mut frame = Vec::new();
+            bedrock_actor_spawn_packet(restored.as_ref(), latest).write(&mut frame)?;
+            let packet = CAddActor::read(&mut frame.as_slice())?;
+            assert_eq!(
+                packet.synced_properties.int_entries_list.get(&0),
+                Some(&property)
+            );
+        }
+        world.level.shutdown().await;
+        Ok(())
     }
 }

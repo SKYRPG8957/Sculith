@@ -342,8 +342,9 @@ fn omit_unchanged_bedrock_bounds(
 }
 
 #[must_use]
-pub fn get_speed_up_seconds_when_feeding(ticks_until_adult: i32) -> i32 {
-    ((ticks_until_adult / 20) as f32 * 0.1) as i32
+pub const fn get_speed_up_seconds_when_feeding(ticks_until_adult: i32) -> i32 {
+    // Ten percent, rounded down to whole seconds, even for imported ages.
+    ticks_until_adult / 200
 }
 
 #[must_use]
