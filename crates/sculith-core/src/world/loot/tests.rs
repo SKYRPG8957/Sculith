@@ -1066,3 +1066,5 @@ fn time_check_and_predicate_reference_evaluation() {
 }
 
 mod enchant;
+
+mod components;

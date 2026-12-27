@@ -1,28 +1,30 @@
 use std::sync::{
-    Arc, Weak,
+    Arc, Mutex,
     atomic::{AtomicI32, Ordering},
 };
 
 use sculith_data::BlockState;
 use sculith_data::{
-    effect::StatusEffect,
-    entity::{EntityPose, EntityType},
-    potion::Effect,
-    sound::{Sound, SoundCategory},
+    damage::DamageType, effect::StatusEffect, entity::EntityPose, potion::Effect, sound::Sound,
 };
-use sculith_util::math::position::BlockPos;
+use sculith_nbt::compound::NbtCompound;
+use sculith_util::math::{boundingbox::BoundingBox, position::BlockPos};
 use sculith_util::{GameMode, math::vector3::Vector3};
 
 use crate::entity::{
     Entity, EntityBase,
     ai::goal::{
-        Controls, Goal, active_target::ActiveTargetGoal, look_around::RandomLookAroundGoal,
-        look_at_entity::LookAtEntityGoal, melee_attack::MeleeAttackGoal, swim::SwimGoal,
+        Controls, Goal, look_around::RandomLookAroundGoal, swim::SwimGoal,
         wander_around::WanderAroundGoal,
     },
     mob::{Mob, MobEntity},
 };
-use crate::world::World;
+use crate::world::{World, game_event::GameEventListener};
+
+mod behavior;
+mod presentation;
+mod senses;
+use senses::Senses;
 
 const EMERGE_DURATION: i32 = 134;
 const DARKNESS_DISPLAY_LIMIT: i32 = 200;
@@ -30,7 +32,35 @@ const DARKNESS_DURATION: i32 = 260;
 
 pub struct WardenEntity {
     pub mob_entity: MobEntity,
+    senses: Mutex<Senses>,
     emerge_ticks: Arc<AtomicI32>,
+}
+
+// Pose metadata alone does not select the Bedrock Warden animations. Change only
+// its phase bits, including for viewers who begin tracking halfway through a phase.
+fn sync_animation(entity: &Entity, charging: bool) {
+    use sculith_protocol::bedrock::client::set_actor_data::entity_data_flag as flag;
+    const EMERGE: i64 = 1 << (flag::EMERGING - 64);
+    const ROAR: i64 = 1 << (flag::ROARING - 64);
+    const SNIFF: i64 = 1 << (flag::SNIFFING - 64);
+    const BOOM: i64 = 1 << (flag::SONIC_BOOM - 64);
+    let phase = match entity.pose.load() {
+        EntityPose::Emerging => EMERGE,
+        EntityPose::Roaring => ROAR,
+        EntityPose::Sniffing => SNIFF,
+        _ if charging => BOOM,
+        _ => 0,
+    };
+    if entity
+        .bedrock_flags_two
+        .try_update(Ordering::Relaxed, Ordering::Relaxed, |old| {
+            let new = (old & !(EMERGE | ROAR | SNIFF | BOOM)) | phase;
+            (old != new).then_some(new)
+        })
+        .is_ok()
+    {
+        entity.send_bedrock_flags_two();
+    }
 }
 
 struct EmergeGoal {
@@ -51,6 +81,7 @@ impl Goal for EmergeGoal {
         if entity.pose.load() == EntityPose::Emerging {
             entity.set_pose(EntityPose::Standing);
         }
+        sync_animation(entity, false);
     }
 
     fn tick(&mut self, _mob: &dyn Mob) {
@@ -76,52 +107,33 @@ impl WardenEntity {
         let emerge_ticks = Arc::new(AtomicI32::new(0));
         let warden = Self {
             mob_entity,
+            senses: Mutex::default(),
             emerge_ticks: emerge_ticks.clone(),
         };
         let mob_arc = Arc::new(warden);
-        let mob_weak: Weak<dyn Mob> = {
-            let mob_arc: Arc<dyn Mob> = mob_arc.clone();
-            Arc::downgrade(&mob_arc)
-        };
-
-        {
-            let goal_selector = &mob_arc.mob_entity.goals_selector;
-
-            goal_selector.add_goal(0, Box::new(EmergeGoal { emerge_ticks }));
-            goal_selector.add_goal(0, Box::new(SwimGoal::default()));
-            goal_selector.add_goal(4, Box::new(MeleeAttackGoal::new(1.0, true)));
-            goal_selector.add_goal(5, Box::new(WanderAroundGoal::new(0.5)));
-            goal_selector.add_goal(
-                6,
-                LookAtEntityGoal::with_default(mob_weak.clone(), &EntityType::PLAYER, 8.0),
-            );
-            goal_selector.add_goal(7, Box::new(RandomLookAroundGoal::default()));
-
-            let target_selector = &mob_arc.mob_entity.target_selector;
-            target_selector.add_goal(
-                1,
-                ActiveTargetGoal::with_default(&mob_arc.mob_entity, &EntityType::PLAYER, true),
-            );
-        };
-
+        let selector = &mob_arc.mob_entity.goals_selector;
+        selector.add_goal(0, Box::new(EmergeGoal { emerge_ticks }));
+        selector.add_goal(0, Box::new(SwimGoal::default()));
+        selector.add_goal(1, Box::new(behavior::ListenAndFight));
+        selector.add_goal(5, Box::new(WanderAroundGoal::new(0.5)));
+        selector.add_goal(7, Box::new(RandomLookAroundGoal::default()));
         mob_arc
     }
 
     pub fn emerge(&self) {
         let entity = &self.mob_entity.living_entity.entity;
         entity.set_pose(EntityPose::Emerging);
+        sync_animation(entity, false);
         self.emerge_ticks.store(EMERGE_DURATION, Ordering::Relaxed);
-        entity.world.load().play_sound_fine(
-            Sound::EntityWardenAgitated,
-            SoundCategory::Hostile,
-            &entity.pos.load(),
-            5.0,
-            1.0,
-        );
+        self.warden_sound(Sound::EntityWardenEmerge, 5.0);
     }
 
     pub fn apply_darkness_around(world: &World, position: Vector3<f64>, radius: f64) {
-        for player in world.get_nearby_players(position, radius) {
+        let bounds = BoundingBox::new(position, position).expand_all(radius);
+        for player in world.get_players_at_box(&bounds) {
+            if player.position().squared_distance_to_vec(&position) > radius * radius {
+                continue;
+            }
             if !matches!(
                 player.gamemode.load(),
                 GameMode::Survival | GameMode::Adventure
@@ -150,6 +162,40 @@ impl WardenEntity {
 }
 
 impl Mob for WardenEntity {
+    fn for_each_game_event_listener(&self, visit: &mut dyn FnMut(&dyn GameEventListener)) {
+        visit(self);
+    }
+
+    fn can_attack(&self, target: &dyn EntityBase) -> bool {
+        self.valid_suspect(target)
+    }
+
+    fn custom_server_ai_step(&self, _caller: &dyn EntityBase) {
+        self.tick_behavior();
+    }
+
+    fn do_push(&self, entity: &Arc<dyn EntityBase>) {
+        self.touch(entity);
+    }
+
+    fn on_damage_with_context(
+        &self,
+        _damage_type: DamageType,
+        source: Option<&dyn EntityBase>,
+        cause: Option<&dyn EntityBase>,
+    ) -> bool {
+        self.retaliate(source, cause);
+        true
+    }
+
+    fn mob_read_nbt(&self, nbt: &NbtCompound) {
+        self.read_suspects(nbt);
+    }
+
+    fn mob_write_nbt(&self, nbt: &mut NbtCompound) {
+        self.write_suspects(nbt);
+    }
+
     fn mob_is_pushable(&self) -> bool {
         let pose = self.mob_entity.living_entity.entity.pose.load();
         pose != EntityPose::Digging
@@ -158,7 +204,7 @@ impl Mob for WardenEntity {
     }
 
     fn mob_play_step_sound(&self, _pos: &BlockPos, _state: &BlockState) {
-        self.play_entity_sound(Sound::EntityWardenStep, 10.0, 1.0);
+        self.warden_sound(Sound::EntityWardenStep, 10.0);
     }
 
     fn get_mob_entity(&self) -> &MobEntity {
@@ -173,3 +219,6 @@ impl Mob for WardenEntity {
             && world.is_space_empty(bounding_box)
     }
 }
+
+#[cfg(test)]
+mod tests;

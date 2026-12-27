@@ -85,6 +85,8 @@ mod packet_observers;
 mod packet_queue;
 mod play_ingress;
 pub(crate) mod rejoin_respawn;
+#[cfg(test)]
+mod smithing_tests;
 mod spawn_status;
 mod spawn_wakes;
 #[cfg(test)]
@@ -93,6 +95,8 @@ pub(crate) use play_ingress::tests::{
 };
 pub(crate) use spawn_wakes::{ActorDelivery, with_command_spawns};
 pub mod versions;
+#[cfg(test)]
+mod warden_wire;
 use self::level_chunk::CLevelChunk;
 use self::nethernet::NetherNetSession;
 use self::packet_queue::{PacketReceiver, PacketSender};

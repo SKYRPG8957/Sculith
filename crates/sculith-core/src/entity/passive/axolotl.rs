@@ -4,13 +4,23 @@ use std::sync::{
 };
 
 use rand::RngExt;
+use sculith_data::data_component::DataComponent;
+use sculith_data::data_component_impl::{
+    AxolotlVariantImpl, BucketEntityDataImpl, DataComponentImpl,
+};
 use sculith_data::entity::EntityType;
+use sculith_data::entity_variant::AxolotlVariant as RegistryVariant;
 use sculith_data::item::Item;
 use sculith_data::item_stack::ItemStack;
-use sculith_data::sound::{Sound, SoundCategory};
+use sculith_data::sound::Sound;
 use sculith_data::tag::{self, Taggable};
 use sculith_nbt::compound::NbtCompound;
+use sculith_protocol::bedrock::{
+    client::set_actor_data::{MetadataValue, SyncedActorDataList, entity_data_key},
+    network_item::bedrock_axolotl_variant,
+};
 use sculith_protocol::codec::var_int::VarInt;
+use sculith_util::Hand;
 
 use crate::entity::{
     Entity, EntityBase,
@@ -22,10 +32,12 @@ use crate::entity::{
         swim::SwimGoal, tempt::TemptGoal, try_find_water::TryFindWaterGoal,
         wander_around::WanderAroundGoal,
     },
+    bucketable::{Bucketable, bucket_mob_pickup_in_hand},
     mob::{Mob, MobEntity},
     passive::animal::Animal,
     player::Player,
 };
+use crate::item::items::bucket::aquatic::feed_axolotl;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 #[repr(i32)]
@@ -81,6 +93,14 @@ pub struct AxolotlEntity {
 }
 
 impl AxolotlEntity {
+    fn variant_component(&self) -> AxolotlVariantImpl {
+        AxolotlVariantImpl {
+            value: RegistryVariant::by_id(self.get_variant().id())
+                .name()
+                .into(),
+        }
+    }
+
     pub fn new(entity: Entity) -> Arc<Self> {
         let mob_entity = MobEntity::new(entity);
         let variant = AxolotlVariant::random_variant();
@@ -184,6 +204,16 @@ impl AxolotlEntity {
             sculith_data::tracked_data::axolotl::DATA_VARIANT,
             VarInt(variant.id()),
         );
+        entity.send_bedrock_actor_data(&self.bedrock_variant_data());
+    }
+
+    fn bedrock_variant_data(&self) -> SyncedActorDataList {
+        let mut data = SyncedActorDataList::new();
+        data.set(
+            entity_data_key::VARIANT,
+            MetadataValue::Int(bedrock_axolotl_variant(self.get_variant().id())),
+        );
+        data
     }
 
     #[must_use]
@@ -285,31 +315,95 @@ impl Mob for AxolotlEntity {
         );
     }
 
-    fn mob_interact(&self, player: &Arc<Player>, item_stack: &mut ItemStack) -> bool {
-        let item = item_stack.get_item();
+    fn mob_bedrock_spawn_metadata(&self) -> Option<SyncedActorDataList> {
+        let mut data = self
+            .mob_metadata()
+            .map(|meta| meta.to_bedrock_actor_data())
+            .unwrap_or_default();
+        data.merge(self.bedrock_variant_data());
+        Some(data)
+    }
 
-        if item == &Item::WATER_BUCKET {
-            let entity = self.get_entity();
-            let world = entity.world.load();
-            if let Some(server) = world.server.upgrade() {
-                let mut event = crate::plugin::api::events::player::player_bucket_entity::PlayerBucketEntityEvent {
-                    player: player.clone(),
-                    entity_id: entity.entity_id,
-                    bucket_item: "axolotl_bucket".to_string(),
-                    cancelled: false,
-                };
-                server.plugin_manager.fire_blocking(&server, &mut event);
-                if event.cancelled {
-                    return false;
-                }
-            }
-            item_stack.decrement_unless_creative(player.gamemode.load(), 1);
-            let pos = entity.pos.load();
-            world.play_sound(Sound::ItemBucketFillAxolotl, SoundCategory::Neutral, &pos);
-            entity.remove();
-            return true;
+    fn mob_set_variant_name(&self, name: &str) {
+        if let Some(variant) =
+            RegistryVariant::from_name(name.strip_prefix("minecraft:").unwrap_or(name))
+        {
+            self.set_variant(AxolotlVariant::from_id(variant.id()));
         }
+    }
 
+    fn mob_get_component(&self, component: DataComponent) -> Option<Box<dyn DataComponentImpl>> {
+        (component == DataComponent::AxolotlVariant)
+            .then(|| Box::new(self.variant_component()) as Box<dyn DataComponentImpl>)
+    }
+
+    fn as_bucketable(&self) -> Option<&dyn Bucketable> {
+        Some(self)
+    }
+
+    fn requires_custom_persistence(&self) -> bool {
+        self.is_from_bucket()
+    }
+
+    fn mob_interact_with_hand(
+        &self,
+        player: &Arc<Player>,
+        stack: &mut ItemStack,
+        hand: Hand,
+    ) -> Option<bool> {
+        if stack.item == &Item::TROPICAL_FISH_BUCKET {
+            return Some(feed_axolotl(self, player, stack, hand));
+        }
+        if hand == Hand::Left
+            && stack.item != &Item::WATER_BUCKET
+            && player.inventory.held_item().item == &Item::TROPICAL_FISH_BUCKET
+        {
+            // Java otherwise retries this offhand interaction with the main hand.
+            return Some(EntityBase::interact(self, player, stack));
+        }
+        bucket_mob_pickup_in_hand(player, stack, self, hand)
+    }
+
+    fn mob_interact(&self, player: &Arc<Player>, item_stack: &mut ItemStack) -> bool {
+        if item_stack.item == &Item::TROPICAL_FISH_BUCKET {
+            return feed_axolotl(self, player, item_stack, Hand::Right);
+        }
         self.animal_interact(player, item_stack)
+    }
+}
+
+impl Bucketable for AxolotlEntity {
+    fn is_from_bucket(&self) -> bool {
+        Self::is_from_bucket(self)
+    }
+
+    fn set_from_bucket(&self, from_bucket: bool) {
+        Self::set_from_bucket(self, from_bucket);
+    }
+
+    fn bucket_item(&self) -> &'static Item {
+        &Item::AXOLOTL_BUCKET
+    }
+
+    fn pickup_sound(&self) -> Sound {
+        Sound::ItemBucketFillAxolotl
+    }
+
+    fn save_to_bucket_tag(&self, bucket: &mut ItemStack) {
+        self.save_default_data_to_bucket_tag(bucket);
+        bucket.set_data_component(self.variant_component());
+        let mut nbt = bucket
+            .get_data_component::<BucketEntityDataImpl>()
+            .and_then(|data| data.nbt.clone())
+            .unwrap_or_default();
+        nbt.put_int("Age", self.get_age());
+        nbt.put_bool("AgeLocked", self.is_age_locked());
+        bucket.set_data_component(BucketEntityDataImpl { nbt: Some(nbt) });
+    }
+
+    fn load_from_bucket_tag(&self, nbt: &NbtCompound) {
+        self.load_default_data_from_bucket_tag(nbt);
+        self.set_age(nbt.get_int("Age").unwrap_or(0));
+        self.set_age_locked(nbt.get_bool("AgeLocked").unwrap_or(false));
     }
 }

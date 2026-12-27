@@ -1,5 +1,6 @@
 use crate::block::entities::{
     BlockEntity, block_entity_from_nbt,
+    brushable_block::BrushableBlockBlockEntity,
     campfire::CampfireBlockEntity,
     command_block::{CommandBlockEntity, PENDING_COMMANDS_TAG, REPEAT_COUNTDOWN_TAG},
 };
@@ -337,6 +338,7 @@ pub struct World {
     pub village_siege: village_siege::VillageSiege,
     /// Active raids in this world.
     pub raids: std::sync::Mutex<raid::Raids>,
+    raid_storage: raid::Storage,
     /// End Dragon fight manager (only present in `THE_END` dimension).
     pub dragon_fight: Option<std::sync::Mutex<dragon_fight::DragonFight>>,
     pub spawn_state: ArcCell<SpawnState>,
@@ -580,6 +582,15 @@ impl World {
         }
     }
 
+    fn allows_raids(dimension: &Dimension, server: Option<&Server>) -> bool {
+        dimension.can_start_raid
+            && server.is_none_or(|server| {
+                raid::RaiderType::VALUES
+                    .iter()
+                    .all(|kind| server.content.entity(kind.entity_type()))
+            })
+    }
+
     pub(crate) fn load_with_scoreboard(
         level: Arc<Level>,
         level_info: Arc<ArcCell<LevelData>>,
@@ -594,6 +605,9 @@ impl World {
         // Load portal POI from disk (PoiStorage::new automatically loads from disk if files exist)
         let portal_poi = portal::PortalPoiStorage::new(level.level_folder.poi_folder.clone());
         let poi_chunk_receiver = level.chunk_listener.add_global_chunk_listener();
+        let raids_enabled = Self::allows_raids(&dimension, server.upgrade().as_deref());
+        let (raid_storage, raids) =
+            raid::Storage::open(&level.level_folder.dim_folder, raids_enabled);
         let dragon_fight = Self::read_dragon_fight(&level, &dimension);
 
         let (custom_data_file, custom_data) =
@@ -656,7 +670,8 @@ impl World {
             phantom_spawner: phantom_spawner::PhantomSpawner::default(),
             cat_spawner: cat_spawner::CatSpawner::default(),
             village_siege: village_siege::VillageSiege::default(),
-            raids: std::sync::Mutex::new(raid::Raids::default()),
+            raids: std::sync::Mutex::new(raids),
+            raid_storage,
             dragon_fight,
             spawn_state: ArcCell::new(Arc::new(SpawnState::empty())),
             natural_spawn_chunk_cache: std::sync::Mutex::new(NaturalSpawnChunkCache::default()),
@@ -1123,7 +1138,7 @@ impl World {
         }
     }
 
-    fn block_entity_save_data(&self, block_entity: &dyn BlockEntity) -> NbtCompound {
+    pub(crate) fn block_entity_save_data(&self, block_entity: &dyn BlockEntity) -> NbtCompound {
         let mut nbt = NbtCompound::new();
         block_entity.write_internal(&mut nbt);
         if let Some(command) = block_entity.as_any().downcast_ref::<CommandBlockEntity>() {
@@ -6167,6 +6182,17 @@ impl World {
         reason: crate::plugin::api::events::entity::creature_spawn::CreatureSpawnReason,
         player: Option<Arc<Player>>,
     ) -> bool {
+        self.spawn_creature_if(entity, reason, player, || true)
+    }
+
+    /// Both spawn hooks must approve a release before the source is consumed.
+    pub(crate) fn spawn_creature_if(
+        self: &Arc<Self>,
+        entity: Arc<dyn EntityBase>,
+        reason: crate::plugin::api::events::entity::creature_spawn::CreatureSpawnReason,
+        player: Option<Arc<Player>>,
+        commit: impl FnOnce() -> bool,
+    ) -> bool {
         let base = entity.get_entity();
         if !self.allows_entity(base.entity_type) {
             return false;
@@ -6185,7 +6211,7 @@ impl World {
         if event.cancelled {
             return false;
         }
-        self.spawn_entity(entity)
+        self.spawn_entity_with_init(entity, commit, EntityBase::init_data_tracker)
     }
 
     #[expect(clippy::needless_pass_by_value)]
@@ -6356,6 +6382,9 @@ impl World {
             self.entity_tracker.remove_entity(entity.as_ref(), self);
             self.spawn_state.load().remove_entity(self, entity.as_ref());
             if let Some(mob) = entity.get_mob() {
+                if let Some(raider) = mob.as_raider() {
+                    self.raider_unloaded(raider);
+                }
                 mob.get_mob_entity().finish_removal(mob);
             }
         }
@@ -6588,7 +6617,7 @@ impl World {
         &self,
         position: &BlockPos,
         block_state_id: BlockStateId,
-        condition: impl Fn(&SyncChunk, BlockStateId) -> bool,
+        condition: impl FnOnce(&SyncChunk, BlockStateId) -> bool,
     ) -> Option<BlockStateId> {
         self.write_block_with_access_if(
             position,
@@ -6603,7 +6632,7 @@ impl World {
         position: &BlockPos,
         block_state_id: BlockStateId,
         access: BuildAccess,
-        condition: impl Fn(&SyncChunk, BlockStateId) -> bool,
+        condition: impl FnOnce(&SyncChunk, BlockStateId) -> bool,
     ) -> Option<BlockStateId> {
         let (chunk_coordinate, relative) = position.chunk_and_chunk_relative_position();
         self.level
@@ -7131,7 +7160,7 @@ impl World {
         Some(broken_state_id)
     }
 
-    fn broadcast_destroy_block_particles(
+    pub(crate) fn broadcast_destroy_block_particles(
         &self,
         position: &BlockPos,
         broken_state_id: BlockStateId,
@@ -7526,8 +7555,20 @@ impl World {
         stack: ItemStack,
         commit: impl FnOnce() -> bool,
     ) -> bool {
-        if stack.is_empty() {
+        let Some(item_entity) = self.prepare_block_drop(pos, stack) else {
             return false;
+        };
+        self.spawn_entity_with_init(item_entity, commit, EntityBase::init_data_tracker)
+    }
+
+    /// Approve an individual stack before committing a batch transfer.
+    pub(crate) fn prepare_block_drop(
+        self: &Arc<Self>,
+        pos: &BlockPos,
+        stack: ItemStack,
+    ) -> Option<Arc<ItemEntity>> {
+        if stack.is_empty() {
+            return None;
         }
 
         let spawn_pos = Self::block_drop_position(pos);
@@ -7543,11 +7584,10 @@ impl World {
                 .fire_blocking(&server, &mut item_event);
         }
         if item_event.cancelled {
-            return false;
+            return None;
         }
 
-        let item_entity = Arc::new(ItemEntity::new(entity, stack));
-        self.spawn_entity_with_init(item_entity, commit, EntityBase::init_data_tracker)
+        Some(Arc::new(ItemEntity::new(entity, stack)))
     }
 
     pub fn drop_stack_from_face(
@@ -8511,6 +8551,11 @@ impl World {
                 .and_then(|entities| entities.get(&pos).cloned());
             let Some(entity) = live.or_else(|| {
                 let entity = self.get_block_entity(&pos)?;
+                if let Some(brush) = entity.as_any().downcast_ref::<BrushableBlockBlockEntity>()
+                    && brush.progress().hits > 0
+                {
+                    self.schedule_block_tick(self.get_block(&pos), pos, 2, TickPriority::Normal);
+                }
                 self.update_block_entity(&entity);
                 Some(entity)
             }) else {
@@ -8569,7 +8614,12 @@ impl World {
 
         if let Some(nbt) = block_entity.chunk_data_nbt() {
             let bytes = sculith_nbt::Nbt::from(nbt.clone()).write_unnamed();
-            let mut full_nbt = nbt;
+            // Brush loot, progress and deadlines belong on disk, never in the wire tag.
+            let mut full_nbt = if block_entity.as_any().is::<BrushableBlockBlockEntity>() {
+                self.block_entity_save_data(block_entity.as_ref())
+            } else {
+                nbt
+            };
             full_nbt.put_string("id", block_entity.resource_location().to_string());
             full_nbt.put_int("x", block_pos.0.x);
             full_nbt.put_int("y", block_pos.0.y);
@@ -9219,11 +9269,15 @@ impl World {
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
             dragon_fight::Snapshot::from(&*state)
         });
+        let raids = raid::Snapshot::capture(self);
         let folder = self.level.level_folder.dim_folder.clone();
         tokio::task::spawn_blocking(move || {
-            // Keep both files ordered even when the caller drops the save future.
+            // Keep dimension files ordered even when the caller drops the save future.
             let board = scoreboard::persistence::write(&folder, &board)
                 .map_err(|err| format!("Failed to save scoreboard in {}: {err}", folder.display()));
+            let raids = raids
+                .and_then(|saved| saved.map_or(Ok(()), |state| state.write(&folder)))
+                .map_err(|err| format!("Failed to save raids in {}: {err}", folder.display()));
             if let Some(state) = fight {
                 state.write(&folder).map_err(|err| {
                     format!(
@@ -9233,6 +9287,7 @@ impl World {
                 })?;
             }
             board?;
+            raids?;
             Ok(writer)
         })
         .await
@@ -9302,7 +9357,7 @@ impl World {
                     if live {
                         self.server.upgrade().map_or_else(Vec::new, |server| {
                             data.iter()
-                                .filter(|entry| !server.content.can_restore(entry))
+                                .filter(|entry| !self.can_restore_actor(&server, entry))
                                 .cloned()
                                 .collect()
                         })

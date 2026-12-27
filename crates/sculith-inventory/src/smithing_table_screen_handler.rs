@@ -146,6 +146,9 @@ impl Slot for SmithingInputSlot {
 
     fn can_insert(&self, stack: &ItemStack) -> bool {
         let provider = self.recipe_provider.as_deref();
+        if provider.is_some_and(|p| !p.item_enabled(stack.item)) {
+            return false;
+        }
         match self.kind {
             SmithingInputSlotKind::Template => is_smithing_template_item(stack.item, provider),
             SmithingInputSlotKind::Base => is_smithing_base_item(stack.item, provider),
@@ -305,63 +308,66 @@ impl SmithingTableScreenHandler {
                 && self.input_inventory.get_stack(2).is_empty())
     }
 
-    pub fn update_output(&self) {
-        let template_stack = self.input_inventory.get_stack(0);
-        let base_stack = self.input_inventory.get_stack(1);
-        let addition_stack = self.input_inventory.get_stack(2);
-
-        let all_inputs_present =
-            !template_stack.is_empty() && !base_stack.is_empty() && !addition_stack.is_empty();
-        if !all_inputs_present {
-            self.output_inventory.set_stack(0, ItemStack::EMPTY.clone());
-            self.has_recipe_error.store(0, Ordering::Relaxed);
-            return;
+    #[must_use]
+    pub fn result_for(
+        &self,
+        template: &ItemStack,
+        base: &ItemStack,
+        addition: &ItemStack,
+    ) -> Option<ItemStack> {
+        let enabled = |stack: &ItemStack| {
+            !stack.is_empty()
+                && self
+                    .recipe_provider
+                    .as_ref()
+                    .is_none_or(|p| p.item_enabled(stack.item))
+        };
+        if ![template, base, addition].into_iter().all(enabled) {
+            return None;
+        }
+        if let Some(result) = self.find_transform_result(template, base, addition) {
+            return enabled(&result).then_some(result);
         }
 
-        if let Some(result) =
-            self.find_transform_result(&template_stack, &base_stack, &addition_stack)
-        {
-            let err = i32::from(result.is_empty());
-            self.output_inventory.set_stack(0, result);
-            self.has_recipe_error.store(err, Ordering::Relaxed);
-            return;
-        }
-
-        if let Some(pattern) = self.find_trim_pattern(&template_stack, &base_stack, &addition_stack)
-            && let Some(provides) = addition_stack.get_data_component::<ProvidesTrimMaterialImpl>()
-        {
-            let material = provides.material.as_ref();
-            let norm_mat = material.strip_prefix("minecraft:").unwrap_or(material);
-            let norm_pat = pattern.strip_prefix("minecraft:").unwrap_or(&pattern);
-            if let Some(trim) = base_stack.get_data_component::<TrimImpl>() {
-                let curr_mat = match &trim.material {
-                    NbtTag::String(s) => s.strip_prefix("minecraft:").unwrap_or(s.as_ref()),
-                    _ => "",
-                };
-                let curr_pat = match &trim.pattern {
-                    NbtTag::String(s) => s.strip_prefix("minecraft:").unwrap_or(s.as_ref()),
-                    _ => "",
-                };
-                if curr_mat == norm_mat && curr_pat == norm_pat {
-                    self.output_inventory.set_stack(0, ItemStack::EMPTY.clone());
-                    self.has_recipe_error.store(1, Ordering::Relaxed);
-                    return;
-                }
+        let pattern = self.find_trim_pattern(template, base, addition)?;
+        let material = addition
+            .get_data_component::<ProvidesTrimMaterialImpl>()?
+            .material
+            .as_ref();
+        let norm_mat = material.strip_prefix("minecraft:").unwrap_or(material);
+        let norm_pat = pattern.strip_prefix("minecraft:").unwrap_or(&pattern);
+        if let Some(trim) = base.get_data_component::<TrimImpl>() {
+            let curr_mat = match &trim.material {
+                NbtTag::String(s) => s.strip_prefix("minecraft:").unwrap_or(s.as_ref()),
+                _ => "",
+            };
+            let curr_pat = match &trim.pattern {
+                NbtTag::String(s) => s.strip_prefix("minecraft:").unwrap_or(s.as_ref()),
+                _ => "",
+            };
+            if curr_mat == norm_mat && curr_pat == norm_pat {
+                return None;
             }
-
-            let mut result = base_stack.copy_with_count(1);
-            result.set_data_component(TrimImpl {
-                material: NbtTag::String(material.to_string().into()),
-                pattern: NbtTag::String(pattern.into()),
-            });
-
-            self.output_inventory.set_stack(0, result);
-            self.has_recipe_error.store(0, Ordering::Relaxed);
-            return;
         }
+        let mut result = base.copy_with_count(1);
+        result.set_data_component(TrimImpl {
+            material: NbtTag::String(material.to_owned().into()),
+            pattern: NbtTag::String(pattern.into()),
+        });
+        Some(result)
+    }
 
-        self.output_inventory.set_stack(0, ItemStack::EMPTY.clone());
-        self.has_recipe_error.store(1, Ordering::Relaxed);
+    pub fn update_output(&self) {
+        let template = self.input_inventory.get_stack(0);
+        let base = self.input_inventory.get_stack(1);
+        let addition = self.input_inventory.get_stack(2);
+        let result = self.result_for(&template, &base, &addition);
+        let error =
+            result.is_none() && !template.is_empty() && !base.is_empty() && !addition.is_empty();
+        self.output_inventory
+            .set_stack(0, result.unwrap_or_else(|| ItemStack::EMPTY.clone()));
+        self.has_recipe_error
+            .store(i32::from(error), Ordering::Relaxed);
     }
 }
 
@@ -438,13 +444,16 @@ impl ScreenHandler for SmithingTableScreenHandler {
             stack.clone()
         });
         slot.mark_dirty();
-        self.update_output();
-
         if stack.item_count == clicked.item_count {
             return ItemStack::EMPTY.clone();
         }
 
-        slot.on_take_item(player, &stack);
+        if slot_index == 3 {
+            let taken = clicked.copy_with_count(clicked.item_count - stack.item_count);
+            slot.on_take_item(player, &taken);
+        } else {
+            slot.on_take_item(player, &stack);
+        }
         self.update_output();
 
         clicked
@@ -454,6 +463,17 @@ impl ScreenHandler for SmithingTableScreenHandler {
         self.default_on_closed(player);
         self.drop_inventory(player, self.input_inventory.clone());
     }
+}
+
+/// Apply rewards once, after either edition has committed its inventory changes.
+pub fn record_smithing(player: &dyn InventoryPlayer, stack: &ItemStack) {
+    player.increment_stat(
+        StatisticCategory::Crafted,
+        i32::from(stack.item.id),
+        i32::from(stack.item_count),
+    );
+    player.on_recipe_crafted(stack);
+    player.sync_container_world_event(WorldEvent::SoundSmithingTableUsed);
 }
 
 pub struct SmithingOutputSlot {
@@ -492,16 +512,10 @@ impl Slot for SmithingOutputSlot {
     }
 
     fn on_take_item(&self, player: &dyn InventoryPlayer, stack: &ItemStack) {
-        player.increment_stat(
-            StatisticCategory::Crafted,
-            stack.item.id as i32,
-            stack.item_count as i32,
-        );
-        player.on_recipe_crafted(stack);
         self.input_inventory.remove_stack_specific(0, 1);
         self.input_inventory.remove_stack_specific(1, 1);
         self.input_inventory.remove_stack_specific(2, 1);
-        player.sync_container_world_event(WorldEvent::SoundSmithingTableUsed);
+        record_smithing(player, stack);
         self.mark_dirty();
     }
 

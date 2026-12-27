@@ -65,26 +65,22 @@ impl JavaClient {
                 Some(hit_pos),
             )
         };
-        let (item_for_use, stack_for_use) = (item_in_hand.item, item_in_hand.clone());
+        let stack_for_use = item_in_hand.clone();
         let (use_yaw, use_pitch) = if self.version.load() >= JavaMinecraftVersion::V_1_21 {
             (use_item.yaw, use_item.pitch)
         } else {
             player.rotation()
         };
-        if !Self::should_continue_use_after_fish_event(server, player, hand, item_for_use)
-            || !snapshot.unchanged(player)
-        {
-            snapshot.correct(player);
-            return;
-        }
-
         server.plugin_manager.fire_blocking(server, &mut event);
         if event.cancelled || !snapshot.unchanged(player) {
             snapshot.correct(player);
             return;
         }
-        // Horns and rockets count the use only after a successful action.
-        if item_id != Item::GOAT_HORN.id && item_id != Item::FIREWORK_ROCKET.id {
+        // These items record a use only when the action succeeds.
+        if item_id != Item::GOAT_HORN.id
+            && item_id != Item::FIREWORK_ROCKET.id
+            && item_id != Item::FISHING_ROD.id
+        {
             player.increment_stat(StatisticCategory::Used, item_id as i32, 1);
         }
         Self::prepare_hand_item_for_use(player, hand, &mut item_in_hand);
@@ -124,29 +120,5 @@ impl JavaClient {
             }
         }
         player.try_equip_held_item(hand, held);
-    }
-
-    fn should_continue_use_after_fish_event(
-        server: &Arc<Server>,
-        player: &Arc<Player>,
-        hand: Hand,
-        item_for_use: &Item,
-    ) -> bool {
-        if item_for_use.id != Item::FISHING_ROD.id {
-            return true;
-        }
-
-        // TODO: Apply fishing rod durability on retrieval based on catch type.
-        let mut fish_event = PlayerFishEvent::new(
-            player.clone(),
-            None,
-            uuid::Uuid::nil(),
-            String::new(),
-            PlayerFishState::Fishing,
-            hand,
-            0,
-        );
-        server.plugin_manager.fire_blocking(server, &mut fish_event);
-        !fish_event.cancelled
     }
 }

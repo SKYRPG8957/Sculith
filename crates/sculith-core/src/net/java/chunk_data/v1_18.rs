@@ -1,4 +1,5 @@
 use super::util::write_compound_nbt;
+use crate::block::entities::brushable_block::BrushableBlockBlockEntity;
 use crate::block::entities::command_block::{PENDING_COMMANDS_TAG, REPEAT_COUNTDOWN_TAG};
 use crate::world::BLOCK_ENTITY_CUSTOM_DATA_TAG;
 use sculith_protocol::codec::bit_set::BitSet;
@@ -202,7 +203,14 @@ pub fn write_chunk_data(
         });
         write.write_var_int(&VarInt(id as i32))?;
 
-        let mut client_nbt = nbt.clone();
+        let mut client_nbt = if matches!(
+            nbt.get_string("id"),
+            Some(BrushableBlockBlockEntity::ID | "brushable_block")
+        ) {
+            BrushableBlockBlockEntity::public_nbt(nbt)
+        } else {
+            nbt.clone()
+        };
         client_nbt.child_tags.remove("id");
         client_nbt.child_tags.remove("x");
         client_nbt.child_tags.remove("y");

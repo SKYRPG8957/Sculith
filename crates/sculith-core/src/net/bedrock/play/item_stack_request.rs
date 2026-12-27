@@ -228,6 +228,12 @@ impl BedrockClient {
                 let mut updates = Vec::new();
                 let mut result = 0u8; // 0 = Success, 1 = Error
 
+                // A table opened while a different request was being processed
+                // must never reach the generic grid fallback (slot 0 is a template).
+                if screen_handler.as_any().is::<SmithingTableScreenHandler>() {
+                    responses.push(build_stack_response(request.request_id, 1, Vec::new()));
+                    continue;
+                }
                 if request
                     .actions
                     .iter()
@@ -1643,40 +1649,6 @@ fn record_specialized_container_input_updates(
                 );
             }
         }
-        WindowType::Smithing => {
-            let slot0 = screen_handler.get_behaviour().slots[0].get_cloned_stack();
-            let slot1 = screen_handler.get_behaviour().slots[1].get_cloned_stack();
-            let slot2 = screen_handler.get_behaviour().slots[2].get_cloned_stack();
-            for slot_id in [0, 1, 2] {
-                record_update(
-                    updates,
-                    FullContainerName {
-                        container_name: ContainerName::SmithingTableTemplate,
-                        dynamic_id: None,
-                    },
-                    slot_id,
-                    &slot0,
-                );
-                record_update(
-                    updates,
-                    FullContainerName {
-                        container_name: ContainerName::SmithingTableInput,
-                        dynamic_id: None,
-                    },
-                    slot_id,
-                    &slot1,
-                );
-                record_update(
-                    updates,
-                    FullContainerName {
-                        container_name: ContainerName::SmithingTableMaterial,
-                        dynamic_id: None,
-                    },
-                    slot_id,
-                    &slot2,
-                );
-            }
-        }
         WindowType::CartographyTable => {
             let slot0 = screen_handler.get_behaviour().slots[0].get_cloned_stack();
             let slot1 = screen_handler.get_behaviour().slots[1].get_cloned_stack();
@@ -1791,21 +1763,6 @@ fn refresh_specialized_screen_results(
                 loom.slots_changed();
                 let result_stack = loom.output_inventory.get_stack(0);
                 record_preview_update(updates, ContainerName::LoomResultPreview, 3, &result_stack);
-            }
-        }
-        WindowType::Smithing => {
-            if let Some(smithing) = screen_handler
-                .as_any_mut()
-                .downcast_mut::<SmithingTableScreenHandler>()
-            {
-                smithing.update_output();
-                let result_stack = smithing.output_inventory.get_stack(0);
-                record_preview_update(
-                    updates,
-                    ContainerName::SmithingTableResultPreview,
-                    3,
-                    &result_stack,
-                );
             }
         }
         WindowType::CartographyTable => {

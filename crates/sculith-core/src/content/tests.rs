@@ -673,3 +673,79 @@ fn raids_provide_the_full_wave_roster_without_enabling_unrelated_content() -> io
     assert!(!Content::parse(DISTRIBUTION, "villagers")?.entity(&EntityType::PILLAGER));
     Ok(())
 }
+
+#[test]
+fn fishing_and_barter_keep_the_enchanted_output_without_extra_mobs() -> io::Result<()> {
+    let fishing = Content::parse(DISTRIBUTION, "fishing")?;
+    let barter = Content::parse(DISTRIBUTION, "mob_piglin")?;
+    assert!(fishing.entity(&EntityType::FISHING_BOBBER));
+    assert!(!barter.entity(&EntityType::FISHING_BOBBER));
+    assert!(barter.entity(&EntityType::PIGLIN));
+    assert!(!fishing.entity(&EntityType::PIGLIN));
+    for pack in [&fishing, &barter] {
+        for item in [&Item::ENCHANTED_BOOK, &Item::BOOK, &Item::POTION] {
+            assert!(pack.item(item), "{}", item.registry_key);
+        }
+        assert!(!pack.item(&Item::VILLAGER_SPAWN_EGG));
+    }
+    Ok(())
+}
+
+#[test]
+fn excavation_keeps_the_brush_and_six_loot_sources_separate_from_armadillos() -> io::Result<()> {
+    let excavation = Content::parse(DISTRIBUTION, "archaeology")?;
+    let animals = Content::parse(DISTRIBUTION, "mob_armadillo")?;
+    for item in [
+        &Item::BRUSH,
+        &Item::COPPER_INGOT,
+        &Item::FEATHER,
+        &Item::STICK,
+        &Item::SUSPICIOUS_SAND,
+        &Item::SUSPICIOUS_GRAVEL,
+        &Item::SAND,
+        &Item::GRAVEL,
+        &Item::DECORATED_POT,
+        &Item::PRIZE_POTTERY_SHERD,
+        &Item::BREWER_POTTERY_SHERD,
+        &Item::BLADE_POTTERY_SHERD,
+        &Item::SNIFFER_EGG,
+        &Item::HOST_ARMOR_TRIM_SMITHING_TEMPLATE,
+        &Item::MUSIC_DISC_RELIC,
+    ] {
+        assert!(excavation.item(item), "{}", item.registry_key);
+    }
+    assert!(animals.item(&Item::BRUSH));
+    assert!(!animals.item(&Item::SUSPICIOUS_SAND));
+    assert!(!animals.item(&Item::SUSPICIOUS_GRAVEL));
+    assert!(!excavation.entity(&EntityType::ARMADILLO));
+    assert!(!excavation.entity(&EntityType::SNIFFER));
+    assert!(Content::parse(DISTRIBUTION, "archaeology,mob_sniffer")?.entity(&EntityType::SNIFFER));
+    Ok(())
+}
+
+#[test]
+fn warden_and_amphibian_inputs_stay_in_their_own_modules() -> io::Result<()> {
+    let deep = Content::parse(DISTRIBUTION, "mob_warden")?;
+    for item in [
+        &Item::SCULK_SHRIEKER,
+        &Item::SCULK_SENSOR,
+        &Item::SCULK_CATALYST,
+        &Item::WHITE_WOOL,
+    ] {
+        assert!(deep.item(item), "{}", item.registry_key);
+    }
+    let tadpole = Content::parse(DISTRIBUTION, "mob_tadpole")?;
+    assert!(tadpole.item(&Item::SLIME_BALL));
+    let axolotl = Content::parse(DISTRIBUTION, "mob_axolotl")?;
+    for item in [
+        &Item::AXOLOTL_BUCKET,
+        &Item::WATER_BUCKET,
+        &Item::TROPICAL_FISH_BUCKET,
+    ] {
+        assert!(axolotl.item(item), "{}", item.registry_key);
+    }
+    assert!(!deep.entity(&EntityType::AXOLOTL));
+    assert!(!axolotl.entity(&EntityType::WARDEN));
+    assert!(!tadpole.entity(&EntityType::WARDEN));
+    Ok(())
+}

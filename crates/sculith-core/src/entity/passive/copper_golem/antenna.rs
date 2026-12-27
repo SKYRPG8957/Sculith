@@ -13,10 +13,10 @@ use sculith_data::{game_event::GameEvent, statistic::StatisticCategory, world::W
 use sculith_util::{GameMode, Hand, math::vector3::Vector3};
 use std::sync::{Arc, PoisonError, atomic::Ordering};
 
-const WAXED: i64 = -2;
-const RESET: i64 = -1;
+pub(super) const WAXED: i64 = -2;
+pub(super) const RESET: i64 = -1;
 
-fn same(current: &ItemStack, before: &ItemStack) -> bool {
+pub(super) fn same(current: &ItemStack, before: &ItemStack) -> bool {
     current.uid == before.uid && current.are_equal(before)
 }
 

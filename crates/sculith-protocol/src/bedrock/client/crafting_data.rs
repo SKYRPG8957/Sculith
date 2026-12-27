@@ -1,3 +1,7 @@
+mod ingredients;
+mod selection;
+pub use selection::{RecipeSelection, smithing_recipe_matches};
+
 use crate::{
     bedrock::network_item::NetworkItemDescriptor,
     codec::{var_int::VarInt, var_uint::VarUInt},
@@ -355,6 +359,8 @@ impl PacketWrite for BedrockRecipe {
 /// Sent by the server to send all crafting and smelting recipes available in the world.
 #[packet(sculith_data::bedrock_packet::CRAFTING_DATA)]
 pub struct CCraftingData {
+    /// A copy of the active rows for a partial server content profile.
+    pub selection: Option<std::sync::Arc<RecipeSelection>>,
     /// Additional shaped and shapeless recipes (or incremental recipes when `clean_recipes` is false).
     pub recipes: Vec<BedrockRecipe>,
     /// Use the 1.26.63 block palette for outputs in the cached catalogue.
@@ -385,21 +391,33 @@ impl PacketWrite for CCraftingData {
             .collect::<Vec<_>>();
 
         if self.clean_recipes {
-            VarUInt(sculith_data::bedrock_recipe::SHAPED_COUNT + shaped.len() as u32)
-                .write(writer)?;
-            write_shaped_recipes(writer, self.legacy)?;
+            if let Some(active) = &self.selection {
+                active.shaped.write(writer, shaped.len())?;
+            } else {
+                VarUInt(sculith_data::bedrock_recipe::SHAPED_COUNT + shaped.len() as u32)
+                    .write(writer)?;
+                write_shaped_recipes(writer, self.legacy)?;
+            }
             for recipe in shaped {
                 recipe.write(writer)?;
             }
 
-            VarUInt(sculith_data::bedrock_recipe::SHAPELESS_COUNT + shapeless.len() as u32)
-                .write(writer)?;
-            writer.write_all(sculith_data::bedrock_recipe::SHAPELESS_RECIPES)?;
+            if let Some(active) = &self.selection {
+                active.shapeless.write(writer, shapeless.len())?;
+            } else {
+                VarUInt(sculith_data::bedrock_recipe::SHAPELESS_COUNT + shapeless.len() as u32)
+                    .write(writer)?;
+                writer.write_all(sculith_data::bedrock_recipe::SHAPELESS_RECIPES)?;
+            }
             for recipe in shapeless {
                 recipe.write(writer)?;
             }
 
-            write_recipe_tail(writer, &self.potion_mixes)?;
+            if let Some(active) = &self.selection {
+                active.write_tail(writer, &self.potion_mixes)?;
+            } else {
+                write_recipe_tail(writer, &self.potion_mixes)?;
+            }
         } else {
             VarUInt(shaped.len() as u32).write(writer)?;
             for recipe in shaped {
@@ -821,6 +839,7 @@ mod tests {
     fn crafting_result_uses_the_viewers_scaffolding_state() -> std::io::Result<()> {
         for (legacy, state) in [(true, 2_498_125_071u32), (false, 418_442_961)] {
             let packet = CCraftingData {
+                selection: None,
                 legacy,
                 recipes: Vec::new(),
                 potion_mixes: Vec::new(),
@@ -846,6 +865,7 @@ mod tests {
     fn extra_brewing_entries_keep_following_recipe_arrays_aligned() -> std::io::Result<()> {
         use super::BedrockPotionRecipe;
         let packet = CCraftingData {
+            selection: None,
             legacy: false,
             recipes: Vec::new(),
             potion_mixes: vec![BedrockPotionRecipe {
@@ -887,6 +907,7 @@ mod tests {
     fn full_bedrock_crafting_data_wire_payload_decodes_cleanly() {
         let dynamic_net_id = sculith_data::bedrock_recipe::NEXT_RECIPE_NETWORK_ID;
         let packet = CCraftingData {
+            selection: None,
             legacy: false,
             recipes: sample_dynamic_recipes(dynamic_net_id),
             potion_mixes: Vec::new(),

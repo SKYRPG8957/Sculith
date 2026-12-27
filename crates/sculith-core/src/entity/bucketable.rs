@@ -82,45 +82,20 @@ pub fn bucket_mob_pickup(
     stack: &mut ItemStack,
     mob: &dyn Bucketable,
 ) -> Option<bool> {
-    let entity = mob.get_entity();
-    if stack.item != &Item::WATER_BUCKET
-        || !entity.is_alive()
-        || mob.get_mob_entity().living_entity.is_dead_or_dying()
-    {
+    bucket_mob_pickup_in_hand(player, stack, mob, sculith_util::Hand::Right)
+}
+
+pub fn bucket_mob_pickup_in_hand(
+    player: &Arc<Player>,
+    stack: &mut ItemStack,
+    mob: &dyn Bucketable,
+    hand: sculith_util::Hand,
+) -> Option<bool> {
+    if stack.item != &Item::WATER_BUCKET {
         return None;
     }
-    let world = entity.world.load();
-    if let Some(server) = world.server.upgrade() {
-        let mut event =
-            crate::plugin::api::events::player::player_bucket_entity::PlayerBucketEntityEvent {
-                player: player.clone(),
-                entity_id: entity.entity_id,
-                bucket_item: mob.bucket_item().registry_key.to_string(),
-                cancelled: false,
-            };
-        server.plugin_manager.fire_blocking(&server, &mut event);
-        if event.cancelled {
-            return Some(true);
-        }
-    }
-    if !entity.is_silent() {
-        world.play_sound(
-            mob.pickup_sound(),
-            sculith_data::sound::SoundCategory::Neutral,
-            &entity.pos.load(),
-        );
-    }
-    let mut bucket = ItemStack::new(1, mob.bucket_item());
-    mob.save_to_bucket_tag(&mut bucket);
-    crate::item::items::bucket::give_filled_mob_bucket(stack, player, bucket);
-    let leashed = entity.is_leashed();
-    if leashed {
-        entity.unleash();
-        if !entity.is_leashed() {
-            world.drop_stack(&entity.block_pos.load(), ItemStack::new(1, &Item::LEAD));
-        }
-    }
-    entity.remove();
+    crate::item::items::bucket::aquatic::capture(player, stack, mob, hand);
+    // Do not retry an aborted capture against the hand now selected by a hook.
     Some(true)
 }
 

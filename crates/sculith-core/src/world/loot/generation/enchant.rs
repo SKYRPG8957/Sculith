@@ -76,24 +76,10 @@ fn add(stack: &mut ItemStack, (enchantment, level): Choice) {
     }
 }
 
-fn edit(stack: &mut Stack, operation: impl FnOnce(&mut ItemStack)) {
-    if stack.count <= 0 {
-        return;
-    }
-    let mut item = ItemStack::new(1, stack.item);
-    item.patch = std::mem::take(&mut stack.patch);
-    operation(&mut item);
-    if stack.item == &Item::BOOK && item.item == &Item::ENCHANTED_BOOK {
-        stack.count = 1;
-    }
-    stack.item = item.item;
-    stack.patch = item.patch;
-}
-
 // Unlike an enchanting roll, a table may explicitly combine normally
 // exclusive enchantments, replace a lower level, or remove a level with zero.
 pub(super) fn set(stack: &mut Stack, values: impl Iterator<Item = Choice>, additive: bool) {
-    edit(stack, |item| {
+    stack.edit(|item| {
         let mut values = values.peekable();
         if values.peek().is_none() {
             return;
@@ -143,7 +129,7 @@ pub(super) fn randomly(
     options: &LootEnchantOptions,
     only_compatible: bool,
 ) {
-    edit(stack, |item| {
+    stack.edit(|item| {
         let mut choices = candidates(item, options);
         if only_compatible && item.item != &Item::BOOK && item.item != &Item::ENCHANTED_BOOK {
             choices.retain(|candidate| candidate.can_enchant(item.item));
@@ -182,7 +168,7 @@ pub(super) fn with_levels(
     options: &LootEnchantOptions,
     levels: i32,
 ) {
-    edit(stack, |item| {
+    stack.edit(|item| {
         let Some(enchantable) = item.get_data_component::<EnchantableImpl>() else {
             return;
         };

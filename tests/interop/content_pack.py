@@ -89,6 +89,10 @@ def verify(server, folder):
     ice = check(server, folder, "winter")
     assert ice[2] == {"winter", "brewing", "mob_frostbite"}
     assert check(server, folder, "winter,guardians")[0] == ice[0] + 2
+    excavation = check(server, folder, "archaeology")
+    assert excavation[0] == base[0] and excavation[1] > base[1] and excavation[2] == {"archaeology"}
+    assert check(server, folder, "archaeology,mob_sniffer")[0] == base[0] + 1
+    assert check(server, folder, "fishing,mob_warden")[2] == {"fishing", "mob_warden"}
     machine = check(server, folder, "redstone")
     assert machine[0] == base[0] and machine[1] > base[1] and machine[2] == {"redstone"}
     assert check(server, folder, "redstone,mob_bee")[0] == base[0] + 1

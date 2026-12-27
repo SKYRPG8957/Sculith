@@ -3,8 +3,8 @@ use serde_json::Value;
 use super::{
     DynamicLootCondition as Condition, DynamicLootEntry as Entry,
     DynamicLootEntryKind as EntryKind, DynamicLootFunction as Function, DynamicLootPool as Pool,
-    DynamicLootTable as Table, LootBonusFormula, LootEnchantOptions, LootEntityTarget,
-    LootFunctionKind, LootNumberProvider, LootStewEffect,
+    DynamicLootTable as Table, LootBonusFormula, LootEntityTarget, LootFunctionKind,
+    LootItemModifier, LootNumberProvider, LootRegistryOptions, LootStewEffect,
 };
 
 const MAX_PREDICATE_DEPTH: usize = 128;
@@ -61,13 +61,13 @@ fn many(value: &Value) -> &[Value] {
 const MAX_OPTIONS: usize = 256;
 const MAX_NAME_BYTES: usize = 256;
 
-fn enchant_options(function: &Value) -> Option<LootEnchantOptions> {
+fn registry_options(function: &Value) -> Option<LootRegistryOptions> {
     let Some(value) = function.get("options") else {
-        return Some(LootEnchantOptions::All);
+        return Some(LootRegistryOptions::All);
     };
     if let Some(tag) = value.as_str().and_then(|name| name.strip_prefix('#')) {
         return (!tag.is_empty() && tag.len() <= MAX_NAME_BYTES)
-            .then(|| LootEnchantOptions::Tag(tag.to_owned().into()));
+            .then(|| LootRegistryOptions::Tag(tag.to_owned().into()));
     }
     let options = many(value);
     if options.len() > MAX_OPTIONS {
@@ -81,11 +81,11 @@ fn enchant_options(function: &Value) -> Option<LootEnchantOptions> {
                 .then(|| std::borrow::Cow::Owned(name.to_owned()))
         })
         .collect::<Option<Vec<_>>>()?;
-    Some(LootEnchantOptions::Names(names.into()))
+    Some(LootRegistryOptions::Names(names.into()))
 }
 
 // Keep untrusted providers within the integer sampler's span and work limits.
-fn enchant_levels(value: &Value, minimum: f64) -> Option<LootNumberProvider> {
+fn bounded_provider(value: &Value, minimum: f64) -> Option<LootNumberProvider> {
     let levels = provider(value)?;
     let valid = match levels {
         LootNumberProvider::Constant(level) => (minimum..=65535.0).contains(&level),
@@ -110,7 +110,7 @@ fn set_enchantments(function: &Value) -> Option<LootFunctionKind> {
             }
             Some((
                 std::borrow::Cow::Owned(name.clone()),
-                enchant_levels(value, -65535.0)?,
+                bounded_provider(value, -65535.0)?,
             ))
         })
         .collect::<Option<Vec<_>>>()?;
@@ -146,6 +146,39 @@ fn apply_bonus(function: &Value) -> Option<LootFunctionKind> {
     Some(LootFunctionKind::ApplyBonus(formula))
 }
 
+fn resource(value: &Value) -> Option<std::borrow::Cow<'static, str>> {
+    let name = value.as_str()?;
+    (!name.is_empty() && name.len() <= MAX_NAME_BYTES).then(|| name.to_owned().into())
+}
+
+fn item_modifier(function: &Value) -> Option<LootItemModifier> {
+    Some(match kind(function) {
+        "set_potion" => LootItemModifier::Potion(resource(function.get("id")?)?),
+        "set_ominous_bottle_amplifier" => LootItemModifier::OminousBottleAmplifier(
+            bounded_provider(function.get("amplifier")?, -65535.0)?,
+        ),
+        "set_damage" => LootItemModifier::Damage {
+            remaining: bounded_provider(function.get("damage")?, -65535.0)?,
+            add: function.get("add").map_or(Some(false), Value::as_bool)?,
+        },
+        "set_instrument" => {
+            function.get("options")?;
+            LootItemModifier::Instrument(registry_options(function)?)
+        }
+        "set_components" => {
+            let components = function.get("components")?;
+            let trim = components
+                .get("minecraft:trim")
+                .or_else(|| components.get("trim"))?;
+            LootItemModifier::Trim {
+                material: resource(trim.get("material")?)?,
+                pattern: resource(trim.get("pattern")?)?,
+            }
+        }
+        _ => return None,
+    })
+}
+
 fn function_kind(function: &Value) -> Option<LootFunctionKind> {
     Some(match kind(function) {
         "set_count" => {
@@ -159,11 +192,11 @@ fn function_kind(function: &Value) -> Option<LootFunctionKind> {
             }
         }
         "enchant_with_levels" => LootFunctionKind::EnchantWithLevels {
-            levels: enchant_levels(function.get("levels")?, 0.0)?,
-            options: enchant_options(function)?,
+            levels: bounded_provider(function.get("levels")?, 0.0)?,
+            options: registry_options(function)?,
         },
         "enchant_randomly" => LootFunctionKind::EnchantRandomly {
-            options: enchant_options(function)?,
+            options: registry_options(function)?,
             only_compatible: function
                 .get("only_compatible")
                 .map_or(Some(true), Value::as_bool)?,
@@ -200,7 +233,7 @@ fn function_kind(function: &Value) -> Option<LootFunctionKind> {
         }
         "explosion_decay" => LootFunctionKind::ExplosionDecay,
         "set_stew_effect" => LootFunctionKind::SetStewEffect(stew_effects(function)?.into()),
-        _ => return None,
+        _ => LootFunctionKind::ItemModifier(item_modifier(function)?),
     })
 }
 

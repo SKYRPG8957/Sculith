@@ -22,7 +22,7 @@ use std::sync::{PoisonError, atomic::AtomicU8};
 type Check = Result<(), Box<dyn std::error::Error>>;
 const POS: Vector3<f64> = Vector3::new(9.5, 100.0, 10.5);
 
-async fn run(
+pub(super) async fn run(
     modules: &str,
     check: impl FnOnce(&Arc<Server>, &Arc<World>, &[Arc<Player>; 2], &Arc<CopperGolemEntity>) -> Check,
 ) -> Check {

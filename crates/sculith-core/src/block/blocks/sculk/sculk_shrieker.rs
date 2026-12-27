@@ -244,3 +244,6 @@ impl BlockBehaviour for SculkShriekerBlock {
         }
     }
 }
+
+#[cfg(test)]
+mod tests;

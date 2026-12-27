@@ -9,7 +9,7 @@ use sculith_data::{
 use sculith_util::math::{boundingbox::BoundingBox, position::BlockPos, vector3::Vector3};
 use uuid::Uuid;
 
-use crate::entity::{Entity, EntityBase, mob::Mob};
+use crate::entity::{Entity, mob::Mob};
 use crate::world::World;
 
 #[derive(Clone, Copy)]
@@ -118,8 +118,8 @@ pub fn try_spawn_mob<T: Mob + 'static>(
         if !mob.check_spawn_obstruction(world) {
             continue;
         }
-        world.spawn_entity(mob.clone() as Arc<dyn EntityBase>);
-        return Some(mob);
+        // A veto rejects the summon itself. Do not retry it at another location.
+        return world.spawn_entity(mob.clone()).then_some(mob);
     }
 
     None

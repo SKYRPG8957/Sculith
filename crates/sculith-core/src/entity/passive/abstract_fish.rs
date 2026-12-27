@@ -276,9 +276,9 @@ macro_rules! fish_mob_hooks {
             &self,
             player: &std::sync::Arc<$crate::entity::player::Player>,
             stack: &mut sculith_data::item_stack::ItemStack,
-            _hand: sculith_util::Hand,
+            hand: sculith_util::Hand,
         ) -> Option<bool> {
-            $crate::entity::bucketable::bucket_mob_pickup(player, stack, self)
+            $crate::entity::bucketable::bucket_mob_pickup_in_hand(player, stack, self, hand)
         }
 
         fn before_mob_ai_step(&self) {

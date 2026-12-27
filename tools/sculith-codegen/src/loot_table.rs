@@ -6,7 +6,8 @@ use quote::{format_ident, quote};
 use sculith_util::loot_table::{
     DynamicLootCondition, DynamicLootEntry, DynamicLootEntryKind, DynamicLootFunction,
     DynamicLootPool, DynamicLootTable, LootBonusFormula, LootEnchantOptions, LootEntityTarget,
-    LootFunctionKind, LootNumberProvider, parser::parse_loot_table_with_predicates,
+    LootFunctionKind, LootItemModifier, LootNumberProvider,
+    parser::parse_loot_table_with_predicates,
 };
 use serde::Deserialize;
 use serde_json::Value;
@@ -88,6 +89,34 @@ fn enchant_options_tokens(options: &LootEnchantOptions) -> TokenStream {
                 quote! { std::borrow::Cow::Borrowed(#name) }
             });
             quote! { LootEnchantOptions::Names(std::borrow::Cow::Borrowed(&[#(#names),*])) }
+        }
+    }
+}
+
+fn modifier_tokens(modifier: &LootItemModifier) -> TokenStream {
+    match modifier {
+        LootItemModifier::Potion(name) => {
+            let name = name.as_ref();
+            quote! { LootItemModifier::Potion(std::borrow::Cow::Borrowed(#name)) }
+        }
+        LootItemModifier::Damage { remaining, add } => {
+            let remaining = number_tokens(*remaining);
+            quote! { LootItemModifier::Damage { remaining: #remaining, add: #add } }
+        }
+        LootItemModifier::OminousBottleAmplifier(amplifier) => {
+            let value = number_tokens(*amplifier);
+            quote! { LootItemModifier::OminousBottleAmplifier(#value) }
+        }
+        LootItemModifier::Instrument(options) => {
+            let options = enchant_options_tokens(options);
+            quote! { LootItemModifier::Instrument(#options) }
+        }
+        LootItemModifier::Trim { material, pattern } => {
+            let (material, pattern) = (material.as_ref(), pattern.as_ref());
+            quote! { LootItemModifier::Trim {
+                material: std::borrow::Cow::Borrowed(#material),
+                pattern: std::borrow::Cow::Borrowed(#pattern),
+            } }
         }
     }
 }
@@ -274,6 +303,10 @@ impl Generator {
                             quote! { (std::borrow::Cow::Borrowed(#name), #level) }
                         });
                         quote! { LootFunctionKind::SetEnchantments { levels: std::borrow::Cow::Borrowed(&[#(#levels),*]), add: #add } }
+                    }
+                    LootFunctionKind::ItemModifier(ref modifier) => {
+                        let tokens = modifier_tokens(modifier);
+                        quote! { LootFunctionKind::ItemModifier(#tokens) }
                     }
                     LootFunctionKind::FurnaceSmelt => quote! { LootFunctionKind::FurnaceSmelt },
                     LootFunctionKind::SetStewEffect(ref effects) => {

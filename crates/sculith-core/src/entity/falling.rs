@@ -1,4 +1,10 @@
-use sculith_data::Block;
+use crate::{
+    block::{
+        blocks::brushable_block::BrushableBlock,
+        entities::brushable_block::BrushableBlockBlockEntity,
+    },
+    world::game_event::GameEventContext,
+};
 use sculith_data::BlockState;
 use sculith_data::BlockStateId;
 use sculith_data::damage::DamageType;
@@ -6,9 +12,13 @@ use sculith_data::entity::EntityType;
 use sculith_data::item::Item;
 use sculith_data::item_stack::ItemStack;
 use sculith_data::tag::{self, Taggable};
+use sculith_data::{Block, game_event::GameEvent};
+use sculith_nbt::compound::NbtCompound;
 use sculith_protocol::bedrock::client::CUpdateBlock;
 use sculith_protocol::java::client::play::CBlockUpdate;
+use sculith_util::atomic_cell::AtomicCell;
 use sculith_util::math::position::BlockPos;
+use sculith_world::block::BlockStateCodec;
 use sculith_world::world::BlockFlags;
 use std::sync::{Arc, atomic::Ordering};
 
@@ -21,7 +31,7 @@ use crate::{
 
 pub struct FallingEntity {
     entity: Entity,
-    block_state_id: BlockStateId,
+    block_state_id: AtomicCell<BlockStateId>,
 }
 
 impl FallingEntity {
@@ -29,12 +39,16 @@ impl FallingEntity {
         entity.blocks_building = true;
         Self {
             entity,
-            block_state_id,
+            block_state_id: AtomicCell::new(block_state_id),
         }
     }
 
     /// Replaced the current Block and Spawns a new Falling one (synchronous)
     pub fn replace_spawn(world: &Arc<World>, position: BlockPos, block_state: BlockStateId) {
+        if BrushableBlock::supports(block_state.to_block()) {
+            Self::fall_without_loot(world, position, block_state);
+            return;
+        }
         // Replace the original block, TODO: use fluid state
         world.set_block_state(
             &position,
@@ -49,6 +63,71 @@ impl FallingEntity {
             .store(i32::from(block_state.as_u16()), Ordering::Relaxed);
         let entity = Arc::new(Self::new(entity, block_state));
         world.spawn_entity_non_save(entity);
+    }
+
+    // Suspicious blocks lose their buried item on falling. Only consume the source
+    // after the spawn hook, and keep a replacement installed by the callback.
+    fn fall_without_loot(world: &Arc<World>, source: BlockPos, state: BlockStateId) {
+        let Some(server) = world.server.upgrade() else {
+            return;
+        };
+        if !server.content.item(&Item::BRUSH)
+            || !Item::from_id(state.to_block().item_id)
+                .is_some_and(|item| server.content.item(item))
+        {
+            return;
+        }
+        let Some(actor) = world.get_block_entity(&source) else {
+            return;
+        };
+        let Some(brush) = actor.as_any().downcast_ref::<BrushableBlockBlockEntity>() else {
+            return;
+        };
+        let Some(_permit) = brush.reserve() else {
+            return;
+        };
+        let pos = source.0.to_f64().add_raw(0.5, 0.0, 0.5);
+        let entity = Entity::new(world.clone(), pos, &EntityType::FALLING_BLOCK);
+        entity
+            .data
+            .store(i32::from(state.as_u16()), Ordering::Relaxed);
+        world.spawn_entity_with_init(
+            Arc::new(Self::new(entity, state)),
+            || {
+                let (below, support) = world.get_block_and_state(&source.down());
+                FallingBlock::can_fall_through(support, below)
+                    && world
+                        .get_block_entity(&source)
+                        .is_some_and(|current| Arc::ptr_eq(&current, &actor))
+                    && world
+                        .set_block_state_if(
+                            &source,
+                            BlockStateId::AIR,
+                            BlockFlags::NOTIFY_ALL,
+                            |old| old == state,
+                        )
+                        .is_some()
+            },
+            EntityBase::init_data_tracker,
+        );
+    }
+
+    fn shatter(&self, world: &World, caller: &dyn EntityBase, state: BlockStateId) {
+        let center = self.entity.bounding_box.load().get_center();
+        self.entity.remove();
+        world.broadcast_destroy_block_particles(
+            &BlockPos::floored_v(center),
+            state,
+            BlockStateId::AIR,
+            None,
+        );
+        world.emit_game_event_with_context(
+            GameEvent::BlockDestroy.name(),
+            center,
+            &GameEventContext {
+                source_entity: Some(caller),
+            },
+        );
     }
 }
 
@@ -73,8 +152,12 @@ impl EntityBase for FallingEntity {
             let (current_block, current_state) = world.get_block_and_state(&landing_pos);
             // Vanilla waits until a piston has finished moving a block through the landing cell.
             if current_block != &Block::MOVING_PISTON {
-                let mut state_id = self.block_state_id;
+                let mut state_id = self.block_state_id.load();
                 let block = Block::from_state_id(state_id);
+                if BrushableBlock::supports(block) {
+                    self.shatter(&world, caller, state_id);
+                    return;
+                }
                 let (below_block, below_state) = world.get_block_and_state(&landing_pos.down());
                 let may_replace = can_replace_with_other_block(current_block, current_state);
                 let would_continue_falling =
@@ -118,6 +201,27 @@ impl EntityBase for FallingEntity {
         entity.velocity.store(velo.multiply(0.98, 0.98, 0.98));
     }
 
+    fn write_custom_nbt(&self, nbt: &mut NbtCompound) {
+        let state = self.block_state_id.load();
+        if BrushableBlock::supports(state.to_block()) {
+            nbt.put_compound("BlockState", BlockStateCodec::state_to_nbt(state));
+            nbt.put_bool("CancelDrop", true);
+        }
+    }
+
+    fn read_custom_nbt(&self, nbt: &NbtCompound) {
+        if let Some(state) = nbt
+            .get_compound("BlockState")
+            .and_then(BlockStateCodec::state_from_nbt)
+            && BrushableBlock::supports(state.to_block())
+        {
+            self.block_state_id.store(state);
+            self.entity
+                .data
+                .store(i32::from(state.as_u16()), Ordering::Relaxed);
+        }
+    }
+
     fn init_data_tracker(&self) {
         self.entity.set_synced_data(
             sculith_data::tracked_data::falling_block::START_POS,
@@ -145,7 +249,7 @@ impl EntityBase for FallingEntity {
     ) -> Option<sculith_protocol::bedrock::client::set_actor_data::SyncedActorDataList> {
         let mut meta =
             sculith_protocol::bedrock::client::set_actor_data::SyncedActorDataList::new();
-        let runtime_id = BlockState::to_be_network_id(self.block_state_id);
+        let runtime_id = BlockState::to_be_network_id(self.block_state_id.load());
         meta.set(
             sculith_protocol::bedrock::client::set_actor_data::entity_data_key::VARIANT,
             sculith_protocol::bedrock::client::set_actor_data::MetadataValue::Int(
@@ -163,3 +267,6 @@ impl EntityBase for FallingEntity {
         self
     }
 }
+
+#[cfg(test)]
+mod tests;

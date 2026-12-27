@@ -160792,7 +160792,7 @@ impl JavaToBedrockItemMapping {
     #[must_use]
     pub fn from_bedrock(bedrock_id: i16, bedrock_data: u32) -> Option<&'static Self> {
         match (bedrock_id, bedrock_data) {
-            (423, 0) => Some(&Self::ABANDONED_CAMP_MAP),
+            (423, 0) => Some(&Self::FILLED_MAP),
             (382, 0) => Some(&Self::ACACIA_BOAT),
             (-140, 0) => Some(&Self::ACACIA_BUTTON),
             (657, 0) => Some(&Self::ACACIA_CHEST_BOAT),
@@ -161238,7 +161238,7 @@ impl JavaToBedrockItemMapping {
             (-585, 8) => Some(&Self::DEAD_TUBE_CORAL),
             (-853, 0) => Some(&Self::DEAD_TUBE_CORAL_BLOCK),
             (-134, 0) => Some(&Self::DEAD_TUBE_CORAL_FAN),
-            (323, 0) => Some(&Self::DEBUG_STICK),
+            (323, 0) => Some(&Self::STICK),
             (-551, 0) => Some(&Self::DECORATED_POT),
             (-378, 0) => Some(&Self::DEEPSLATE),
             (-392, 0) => Some(&Self::DEEPSLATE_BRICK_SLAB),
@@ -161365,7 +161365,7 @@ impl JavaToBedrockItemMapping {
             (-468, 0) => Some(&Self::FROGSPAWN),
             (791, 0) => Some(&Self::FROSTBITE_SPAWN_EGG),
             (61, 0) => Some(&Self::FURNACE),
-            (536, 0) => Some(&Self::FURNACE_MINECART),
+            (536, 0) => Some(&Self::HOPPER_MINECART),
             (458, 0) => Some(&Self::GHAST_SPAWN_EGG),
             (428, 0) => Some(&Self::GHAST_TEAR),
             (-281, 0) => Some(&Self::GILDED_BLACKSTONE),
@@ -162457,7 +162457,7 @@ impl JavaToBedrockItemMapping {
             (482, 0) => Some(&Self::ZOMBIE_VILLAGER_SPAWN_EGG),
             (452, 0) => Some(&Self::ZOMBIFIED_PIGLIN_SPAWN_EGG),
             _ => match bedrock_id {
-                423 => Some(&Self::ABANDONED_CAMP_MAP),
+                423 => Some(&Self::FILLED_MAP),
                 382 => Some(&Self::ACACIA_BOAT),
                 -140 => Some(&Self::ACACIA_BUTTON),
                 657 => Some(&Self::ACACIA_CHEST_BOAT),
@@ -162897,7 +162897,7 @@ impl JavaToBedrockItemMapping {
                 -585 => Some(&Self::DEAD_TUBE_CORAL),
                 -853 => Some(&Self::DEAD_TUBE_CORAL_BLOCK),
                 -134 => Some(&Self::DEAD_TUBE_CORAL_FAN),
-                323 => Some(&Self::DEBUG_STICK),
+                323 => Some(&Self::STICK),
                 -551 => Some(&Self::DECORATED_POT),
                 -378 => Some(&Self::DEEPSLATE),
                 -392 => Some(&Self::DEEPSLATE_BRICK_SLAB),
@@ -163024,7 +163024,7 @@ impl JavaToBedrockItemMapping {
                 -468 => Some(&Self::FROGSPAWN),
                 791 => Some(&Self::FROSTBITE_SPAWN_EGG),
                 61 => Some(&Self::FURNACE),
-                536 => Some(&Self::FURNACE_MINECART),
+                536 => Some(&Self::HOPPER_MINECART),
                 458 => Some(&Self::GHAST_SPAWN_EGG),
                 428 => Some(&Self::GHAST_TEAR),
                 -281 => Some(&Self::GILDED_BLACKSTONE),

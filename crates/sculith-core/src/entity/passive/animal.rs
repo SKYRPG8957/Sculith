@@ -10,11 +10,45 @@ use sculith_inventory::crafting::crafting_inventory::CraftingInventory;
 use sculith_inventory::crafting::crafting_screen_handler::match_crafting_recipe;
 use sculith_inventory::crafting::recipe_provider::RecipeProvider;
 
-use crate::entity::{EntityBase, mob::Mob, player::Player, r#type::from_type};
+use crate::entity::{
+    EntityBase,
+    ageable::AgeableMob,
+    mob::{Mob, MobEntity},
+    player::Player,
+    r#type::from_type,
+};
 use crate::world::World;
 use rand::RngExt;
 use sculith_protocol::bedrock::server::actor_event::ActorEventID;
 use sculith_util::math::vector3::Vector3;
+
+pub(crate) fn finish_love(mob_entity: &MobEntity, player: &Player, ticks: i32) {
+    mob_entity.set_love_ticks(ticks, Some(player.gameprofile.id));
+    let entity = &mob_entity.living_entity.entity;
+    entity.world.load().send_entity_status(
+        entity,
+        sculith_data::entity::EntityStatus::InLoveHearts,
+        ActorEventID::InLoveHearts,
+    );
+}
+
+pub(crate) fn grow_after_feeding(mob_entity: &MobEntity, ageable: &dyn AgeableMob) {
+    ageable.age_up(
+        crate::entity::ageable::get_speed_up_seconds_when_feeding(
+            ageable.get_age().saturating_neg(),
+        ),
+        true,
+    );
+
+    let entity = &mob_entity.living_entity.entity;
+    entity.world.load().spawn_particle(
+        entity.pos.load() + Vector3::new(0.0, f64::from(entity.height()), 0.0),
+        Vector3::new(0.5, 0.5, 0.5),
+        1.0,
+        7,
+        Particle::HappyVillager,
+    );
+}
 
 pub trait Animal: Mob {
     fn is_food(&self, item_stack: &ItemStack) -> bool;
@@ -58,14 +92,7 @@ pub trait Animal: Mob {
         let Some(ticks) = self.approve_love(Some(player.entity_id()), 600) else {
             return false;
         };
-        let mob_entity = self.get_mob_entity();
-        mob_entity.set_love_ticks(ticks, Some(player.gameprofile.id));
-        let entity = &mob_entity.living_entity.entity;
-        entity.world.load().send_entity_status(
-            entity,
-            sculith_data::entity::EntityStatus::InLoveHearts,
-            ActorEventID::InLoveHearts,
-        );
+        finish_love(self.get_mob_entity(), player, ticks);
         true
     }
 
@@ -126,21 +153,7 @@ pub trait Animal: Mob {
                 && ageable.can_age_up()
             {
                 item_stack.decrement_unless_creative(player.gamemode.load(), 1);
-                ageable.age_up(
-                    crate::entity::ageable::get_speed_up_seconds_when_feeding(
-                        ageable.get_age().saturating_neg(),
-                    ),
-                    true,
-                );
-
-                let entity = &mob_entity.living_entity.entity;
-                entity.world.load().spawn_particle(
-                    entity.pos.load() + Vector3::new(0.0, f64::from(entity.height()), 0.0),
-                    Vector3::new(0.5, 0.5, 0.5),
-                    1.0,
-                    7,
-                    Particle::HappyVillager,
-                );
+                grow_after_feeding(mob_entity, ageable);
                 self.play_eating_sound();
                 return true;
             }

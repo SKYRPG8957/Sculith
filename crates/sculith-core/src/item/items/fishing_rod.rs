@@ -1,24 +1,164 @@
-use std::any::Any;
-use std::sync::Arc;
-use std::sync::atomic::Ordering;
+use std::{
+    any::Any,
+    sync::{
+        Arc,
+        atomic::Ordering::{AcqRel, Acquire},
+    },
+};
 
-use crate::entity::Entity;
-use crate::entity::player::Player;
-use crate::entity::projectile::fishing_bobber::FishingBobberEntity;
-use crate::item::{ItemBehaviour, ItemMetadata};
-use sculith_data::data_component_impl::EquipmentSlot;
-use sculith_data::entity::EntityType;
-use sculith_data::item::Item;
-use sculith_data::sound::{Sound, SoundCategory};
-use sculith_data::statistic::StatisticCategory;
-use sculith_util::Hand;
-use sculith_util::math::vector3::Vector3;
+use crate::{
+    enchantment::helper::EnchantmentHelper,
+    entity::{
+        Entity, EntityBase,
+        player::{ItemUseSnapshot, Player},
+        projectile::fishing_bobber::FishingBobberEntity,
+    },
+    item::{ItemBehaviour, ItemMetadata},
+    plugin::player::fish::PlayerFishState,
+    world::game_event::GameEventContext,
+};
+use sculith_data::{
+    data_component_impl::EquipmentSlot,
+    entity::EntityType,
+    game_event::GameEvent,
+    item::Item,
+    sound::{Sound, SoundCategory},
+    statistic::StatisticCategory,
+};
+use sculith_util::{Hand, math::vector3::Vector3};
 
 pub struct FishingRodItem;
 
 impl ItemMetadata for FishingRodItem {
     fn ids() -> Box<[u16]> {
         Box::new([Item::FISHING_ROD.id])
+    }
+}
+
+impl FishingRodItem {
+    const CASTING: i32 = -2;
+
+    fn cast(
+        player: &Arc<Player>,
+        snapshot: &ItemUseSnapshot,
+        yaw: f32,
+        pitch: f32,
+        hand: Hand,
+    ) -> bool {
+        let world = snapshot.world();
+        let rod = &snapshot.stack;
+        let lure = (EnchantmentHelper::modify_fishing_time_reduction(rod, 0.0) * 20.0) as i32;
+        let luck = EnchantmentHelper::modify_fishing_luck_bonus(rod, 0.0);
+        let (sin, cos) = (-yaw.to_radians()).sin_cos();
+        let direction = Vector3::new(
+            f64::from(sin),
+            f64::from((-pitch.clamp(-89.9, 89.9).to_radians().tan()).clamp(-5.0, 5.0)),
+            f64::from(cos),
+        );
+        let pos = player
+            .eye_position()
+            .add_raw(direction.x * 0.3, 0.0, direction.z * 0.3);
+        let entity = Entity::new(world.clone(), pos, &EntityType::FISHING_BOBBER);
+        let scale = 0.6 / direction.length() + 0.5;
+        let spread =
+            || 0.010_336_5f64.mul_add(rand::random::<f64>() - rand::random::<f64>(), scale);
+        entity.set_velocity(direction.multiply(spread(), spread(), spread()));
+        let hook = FishingBobberEntity::cast(entity, player, hand, lure, luck);
+        let id = hook.entity.entity_id;
+        let valid = || {
+            player.can_tick_in(world)
+                && player.living_entity.is_alive()
+                && snapshot.unchanged(player)
+                && player.position().squared_distance_to_vec(&pos) <= 32.0 * 32.0
+                && world
+                    .get_player_by_uuid(player.gameprofile.id)
+                    .is_some_and(|live| Arc::ptr_eq(&live, player))
+        };
+        if hook
+            .fish_event(player, PlayerFishState::Fishing, hand, None, 0)
+            .is_none()
+            || !valid()
+        {
+            return false;
+        }
+        world.spawn_entity_with_init(
+            Arc::new(hook),
+            || {
+                valid()
+                    && player
+                        .fishing_bobber
+                        .compare_exchange(Self::CASTING, id, AcqRel, Acquire)
+                        .is_ok()
+            },
+            EntityBase::init_data_tracker,
+        )
+    }
+
+    fn use_rod(player: &Arc<Player>, snapshot: &ItemUseSnapshot, yaw: f32, pitch: f32, hand: Hand) {
+        let world = snapshot.world();
+        let line = &player.fishing_bobber;
+        let previous = line.load(Acquire);
+        if previous == Self::CASTING {
+            return;
+        }
+        let (sound, volume, event) = if previous != -1
+            && let Some(actor) = world.get_entity_by_id(previous)
+            && let Some(hook) = actor.cast_any().downcast_ref::<FishingBobberEntity>()
+            && hook.owner.matches(player.get_entity())
+            && !hook.entity.is_removed()
+        {
+            let Some(damage) = hook.reel(player, snapshot, hand) else {
+                snapshot.correct(player);
+                return;
+            };
+            if damage > 0 && snapshot.unchanged(player) {
+                let slot = if hand == Hand::Left {
+                    EquipmentSlot::OFF_HAND
+                } else {
+                    EquipmentSlot::MAIN_HAND
+                };
+                player.damage_item_in_slot(&slot, damage);
+            }
+            (
+                Sound::EntityFishingBobberRetrieve,
+                1.0,
+                GameEvent::ItemInteractFinish,
+            )
+        } else {
+            // Claim the line before firing callbacks. A stale id after a transfer
+            // can be replaced, but never remove an unrelated actor by that id.
+            if line
+                .compare_exchange(previous, Self::CASTING, AcqRel, Acquire)
+                .is_err()
+            {
+                return;
+            }
+            if !Self::cast(player, snapshot, yaw, pitch, hand) {
+                let _ = line.compare_exchange(Self::CASTING, -1, AcqRel, Acquire);
+                snapshot.correct(player);
+                return;
+            }
+            player.increment_stat(StatisticCategory::Used, i32::from(Item::FISHING_ROD.id), 1);
+            (
+                Sound::EntityFishingBobberThrow,
+                0.5,
+                GameEvent::ItemInteractStart,
+            )
+        };
+        world.play_sound_fine(
+            sound,
+            SoundCategory::Neutral,
+            &player.position(),
+            volume,
+            0.4 / rand::random::<f32>().mul_add(0.4, 0.8),
+        );
+        world.emit_game_event_with_context(
+            event.name(),
+            player.position(),
+            &GameEventContext {
+                source_entity: Some(player.as_ref()),
+            },
+        );
     }
 }
 
@@ -29,89 +169,27 @@ impl ItemBehaviour for FishingRodItem {
     }
 
     fn normal_use_with_hand(&self, item: &Item, player: &Player, yaw: f32, pitch: f32, hand: Hand) {
-        let world = player.world();
-        let bobber_id = player.fishing_bobber.load(Ordering::Relaxed);
-        let rod = player.inventory().get_stack_in_hand(hand);
-
-        if bobber_id == -1 {
-            // Cast
-            world.play_sound_fine(
-                Sound::EntityFishingBobberThrow,
-                SoundCategory::Neutral,
-                &player.position(),
-                0.5,
-                0.4 / (rand::random::<f32>() * 0.4 + 0.8),
-            );
-
-            let time_reduction =
-                (crate::enchantment::helper::EnchantmentHelper::modify_fishing_time_reduction(
-                    &rod, 0.0,
-                ) * 20.0) as i32;
-            let player_pos = player.position();
-            let y_angle = -yaw.to_radians() - std::f32::consts::PI;
-            let x_angle = -pitch.to_radians();
-            let y_cos = y_angle.cos();
-            let y_sin = y_angle.sin();
-            let x_cos = -x_angle.cos();
-            let x_sin = x_angle.sin();
-            let spawn_pos = Vector3::new(
-                player_pos.x - f64::from(y_sin) * 0.3,
-                player.eye_position().y,
-                player_pos.z - f64::from(y_cos) * 0.3,
-            );
-            let bobber_entity = Entity::new(world.clone(), spawn_pos, &EntityType::FISHING_BOBBER);
-            let bobber = FishingBobberEntity::new_with_rod(bobber_entity, player, time_reduction);
-            bobber.entity.pos.store(spawn_pos);
-
-            let dir = Vector3::new(
-                f64::from(-y_sin),
-                f64::from((-(x_sin / x_cos)).clamp(-5.0, 5.0)),
-                f64::from(-y_cos),
-            );
-            let dist = dir.length();
-            let triangle = || 0.5 + 0.010_336_5 * (rand::random::<f64>() - rand::random::<f64>());
-            let velocity = dir.multiply(
-                0.6 / dist + triangle(),
-                0.6 / dist + triangle(),
-                0.6 / dist + triangle(),
-            );
-            bobber.entity.velocity.store(velocity);
-
-            player
-                .fishing_bobber
-                .store(bobber.entity.entity_id, Ordering::Relaxed);
-
-            let bobber_arc: Arc<FishingBobberEntity> = Arc::new(bobber);
-            world.spawn_entity(bobber_arc);
-
-            player.increment_stat(StatisticCategory::Used, i32::from(item.id), 1);
-        } else {
-            // Reel in
-            let mut dmg = 0;
-            if let Some(bobber_base) = world.get_entity_by_id(bobber_id) {
-                if let Some(bobber) = bobber_base.cast_any().downcast_ref::<FishingBobberEntity>() {
-                    dmg = bobber.reel_in(player, &rod);
-                }
-                bobber_base.get_entity().remove();
-            }
-            player.fishing_bobber.store(-1, Ordering::Relaxed);
-
-            if dmg > 0 {
-                let slot = if hand == Hand::Left {
-                    EquipmentSlot::OFF_HAND
-                } else {
-                    EquipmentSlot::MAIN_HAND
-                };
-                player.damage_item_in_slot(&slot, dmg);
-            }
-
-            world.play_sound_fine(
-                Sound::EntityFishingBobberRetrieve,
-                SoundCategory::Neutral,
-                &player.position(),
-                1.0,
-                0.4 / (rand::random::<f32>() * 0.4 + 0.8),
-            );
+        let snapshot = ItemUseSnapshot::new(player, hand);
+        let world = snapshot.world();
+        // A module may include rods in its own trade list without enabling fishing.
+        if item.id != Item::FISHING_ROD.id
+            || !yaw.is_finite()
+            || !pitch.is_finite()
+            || snapshot.stack.is_empty()
+            || snapshot.stack.item.id != item.id
+            || player.is_spectator()
+            || !player.can_tick_in(world)
+            || !player.living_entity.is_alive()
+            || !world.server.upgrade().is_some_and(|server| {
+                server.content.item(item) && server.content.entity(&EntityType::FISHING_BOBBER)
+            })
+        {
+            return;
+        }
+        if let Some(owner) = world.get_player_by_uuid(player.gameprofile.id)
+            && std::ptr::eq(owner.as_ref(), player)
+        {
+            Self::use_rod(&owner, &snapshot, yaw, pitch, hand);
         }
     }
 

@@ -2153,16 +2153,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "65cd87c9a6d60536580b316ad985726104730a5151c99845f2490428ef91240a"
 
 [[package]]
-name = "libloading"
-version = "0.9.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "754ca22de805bb5744484a5b151a9e1a8e837d5dc232c2d7d8c2e3492edc8b60"
-dependencies = [
- "cfg-if",
- "windows-link",
-]
-
-[[package]]
 name = "libdeflate-sys"
 version = "1.26.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2178,6 +2168,16 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "0cbb8285d2e2bd4b8d4155840ae81929354b4ba0d7b3c272c84761ffa2141e1f"
 dependencies = [
  "libdeflate-sys",
+]
+
+[[package]]
+name = "libloading"
+version = "0.9.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "754ca22de805bb5744484a5b151a9e1a8e837d5dc232c2d7d8c2e3492edc8b60"
+dependencies = [
+ "cfg-if",
+ "windows-link",
 ]
 
 [[package]]
@@ -2945,482 +2945,6 @@ dependencies = [
  "proc-macro2",
  "quote",
  "syn 3.0.10",
-]
-
-[[package]]
-name = "sculith-api-macros"
-version = "0.2.5"
-dependencies = [
- "proc-macro-error2",
- "proc-macro2",
- "quote",
- "syn 3.0.10",
-]
-
-[[package]]
-name = "sculith-auth"
-version = "0.2.5"
-dependencies = [
- "base64 0.23.1",
- "crypto-bigint",
- "ecdsa",
- "md5",
- "p384",
- "reqwest",
- "rsa",
- "rustls",
- "serde",
- "serde_json",
- "sha2 0.11.1",
- "thiserror 2.0.21",
- "uuid",
- "webpki-root-certs",
-]
-
-[[package]]
-name = "sculith-codecs"
-version = "0.2.5"
-dependencies = [
- "serde_json",
- "tracing",
-]
-
-[[package]]
-name = "sculith-codegen"
-version = "0.2.5"
-dependencies = [
- "base64 0.23.1",
- "flate2",
- "heck",
- "indexmap",
- "md5",
- "proc-macro2",
- "sculith-nbt",
- "sculith-util",
- "quote",
- "rayon",
- "semver",
- "serde",
- "serde_json",
- "serde_repr",
- "syn 3.0.10",
- "uuid",
- "wit-encoder",
-]
-
-[[package]]
-name = "sculith-command"
-version = "0.2.5"
-dependencies = [
- "sculith-codecs",
- "sculith-data",
- "sculith-nbt",
- "sculith-protocol",
- "sculith-util",
- "rustc-hash",
- "serde_json",
- "tracing",
- "uuid",
-]
-
-[[package]]
-name = "sculith-core"
-version = "0.2.5"
-dependencies = [
- "aes 0.9.4",
- "async-trait",
- "axum",
- "base64 0.23.1",
- "bitflags 2.13.2",
- "bytes",
- "colored",
- "crossbeam",
- "data-encoding",
- "ed25519-dalek",
- "flate2",
- "futures",
- "hex",
- "hmac 0.13.0",
- "indexmap",
- "libc",
- "libloading",
- "notify",
- "png",
- "ring",
- "sculith-auth",
- "sculith-command",
- "sculith-config",
- "sculith-data",
- "sculith-gametest",
- "sculith-inventory",
- "sculith-macros",
- "sculith-nbt",
- "sculith-protocol",
- "sculith-util",
- "sculith-world",
- "rand 0.10.3",
- "rayon",
- "reqwest",
- "rsa",
- "rtc",
- "rtc-ice",
- "rustc-hash",
- "rustls",
- "rustyline",
- "sculith-packs",
- "serde",
- "serde_json",
- "serde_repr",
- "sha1 0.11.0",
- "sha2 0.11.1",
- "socket2",
- "subtle",
- "sysinfo",
- "tempfile",
- "thiserror 2.0.21",
- "time",
- "tokio",
- "tokio-util",
- "tracing",
- "tracing-subscriber",
- "uuid",
- "webrtc",
- "xxhash-rust",
-]
-
-[[package]]
-name = "sculith-data"
-version = "0.2.5"
-dependencies = [
- "crc32c",
- "criterion",
- "flate2",
- "phf",
- "sculith-nbt",
- "sculith-util",
- "rand 0.10.3",
- "reqwest",
- "rustls",
- "serde",
- "serde_json",
- "zip",
-]
-
-[[package]]
-name = "sculith-fuzzer"
-version = "0.2.5"
-dependencies = [
- "clap",
- "colored",
- "rand 0.10.3",
- "tokio",
-]
-
-[[package]]
-name = "sculith-gametest"
-version = "0.2.5"
-dependencies = [
- "async-trait",
- "sculith-data",
- "sculith-macros",
- "sculith-nbt",
- "sculith-util",
- "sculith-world",
- "serde",
- "serde_json",
- "thiserror 2.0.21",
- "tokio",
-]
-
-[[package]]
-name = "sculith-inventory"
-version = "0.2.5"
-dependencies = [
- "sculith-data",
- "sculith-nbt",
- "sculith-protocol",
- "sculith-util",
- "rand 0.10.3",
- "rustc-hash",
- "thiserror 2.0.21",
- "tracing",
-]
-
-[[package]]
-name = "sculith-macros"
-version = "0.2.5"
-dependencies = [
- "heck",
- "proc-macro-error2",
- "proc-macro2",
- "quote",
- "syn 3.0.10",
-]
-
-[[package]]
-name = "sculith-nbt"
-version = "0.2.5"
-dependencies = [
- "bytes",
- "criterion",
- "flate2",
- "sculith-codecs",
- "tempfile",
- "thiserror 2.0.21",
- "tracing",
- "uuid",
-]
-
-[[package]]
-name = "sculith-plugin-api"
-version = "0.2.5"
-dependencies = [
- "postcard",
- "serde_json",
- "tracing",
- "tracing-serde-structured",
- "wit-bindgen 0.63.0",
-]
-
-[[package]]
-name = "sculith-plugin-runtime"
-version = "0.2.5"
-dependencies = [
- "futures",
- "thiserror 2.0.21",
- "tokio",
- "tracing",
- "wasm-encoder 0.263.0",
- "wasmtime",
-]
-
-[[package]]
-name = "sculith-plugin-utils"
-version = "0.2.5"
-dependencies = [
- "ed25519-dalek",
- "hex",
- "sculith-plugin-api",
- "reqwest",
- "rustls",
- "serde",
- "serde_json",
- "sha2 0.11.1",
- "tempfile",
- "thiserror 2.0.21",
- "tracing",
- "webpki-root-certs",
-]
-
-[[package]]
-name = "sculith-protocol"
-version = "0.2.5"
-dependencies = [
- "aes 0.9.4",
- "base64 0.23.1",
- "bitflags 2.13.2",
- "bytes",
- "cfb8",
- "flate2",
- "hybrid-array",
- "libdeflater",
- "sculith-data",
- "sculith-macros",
- "sculith-nbt",
- "sculith-util",
- "serde",
- "serde_json",
- "thiserror 2.0.21",
- "tokio",
- "uuid",
- "zlib-rs",
-]
-
-[[package]]
-name = "sculith-scheduler"
-version = "0.2.5"
-dependencies = [
- "futures",
- "thiserror 2.0.21",
- "tokio",
- "tracing",
-]
-
-[[package]]
-name = "sculith-tester"
-version = "0.2.5"
-dependencies = [
- "bytes",
- "sculith-config",
- "sculith-core",
- "sculith-data",
- "sculith-gametest",
- "sculith-protocol",
- "sculith-util",
- "rayon",
- "rustls",
- "serde_json",
- "tempfile",
- "tokio",
- "tokio-util",
- "uuid",
-]
-
-[[package]]
-name = "sculith-util"
-version = "0.2.5"
-dependencies = [
- "bytes",
- "colored",
- "criterion",
- "crossbeam",
- "hashbrown 0.17.1",
- "lock_api",
- "md5",
- "num-traits",
- "proc-macro2",
- "sculith-codecs",
- "sculith-nbt",
- "quote",
- "serde",
- "serde_json",
- "syn 3.0.10",
- "thiserror 2.0.21",
- "uuid",
-]
-
-[[package]]
-name = "sculith-wasm-host"
-version = "0.2.5"
-dependencies = [
- "rayon",
- "sculith-core",
- "sculith-plugin-runtime",
- "sculith-wasm-host-common",
- "sculith-wasm-host-v0_1",
- "sculith-wasm-host-v0_2",
- "tempfile",
- "tokio",
- "tracing",
- "wasm-encoder 0.263.0",
- "wasmtime",
- "wasmtime-wasi",
- "wasmtime-wasi-http",
-]
-
-[[package]]
-name = "sculith-wasm-host-common"
-version = "0.2.5"
-dependencies = [
- "ed25519-dalek",
- "hex",
- "hyper",
- "postcard",
- "sculith-auth",
- "sculith-core",
- "sculith-data",
- "sculith-inventory",
- "sculith-plugin-runtime",
- "sculith-util",
- "sculith-world",
- "serde",
- "serde_json",
- "thiserror 2.0.21",
- "tokio",
- "tracing",
- "tracing-serde-structured",
- "wasm-encoder 0.263.0",
- "wasmparser 0.263.0",
- "wasmtime",
- "wasmtime-wasi",
- "wasmtime-wasi-http",
-]
-
-[[package]]
-name = "sculith-wasm-host-v0_1"
-version = "0.2.5"
-dependencies = [
- "bytes",
- "sculith-config",
- "sculith-core",
- "sculith-data",
- "sculith-inventory",
- "sculith-macros",
- "sculith-nbt",
- "sculith-protocol",
- "sculith-util",
- "sculith-wasm-host-common",
- "sculith-world",
- "rand 0.10.3",
- "serde_json",
- "sysinfo",
- "time",
- "tokio",
- "tracing",
- "uuid",
- "wasmtime",
-]
-
-[[package]]
-name = "sculith-wasm-host-v0_2"
-version = "0.2.5"
-dependencies = [
- "bytes",
- "sculith-config",
- "sculith-core",
- "sculith-data",
- "sculith-inventory",
- "sculith-macros",
- "sculith-nbt",
- "sculith-protocol",
- "sculith-util",
- "sculith-wasm-host-common",
- "sculith-world",
- "rand 0.10.3",
- "serde_json",
- "sysinfo",
- "time",
- "tokio",
- "tracing",
- "uuid",
- "wasmtime",
-]
-
-[[package]]
-name = "sculith-world"
-version = "0.2.5"
-dependencies = [
- "bitflags 2.13.2",
- "bytes",
- "criterion",
- "crossbeam",
- "flate2",
- "futures",
- "leveldb",
- "lz4-java-wrc",
- "md5",
- "miniz_oxide 0.9.1",
- "sculith-config",
- "sculith-data",
- "sculith-nbt",
- "sculith-util",
- "rand 0.10.3",
- "rayon",
- "rustc-hash",
- "ruzstd",
- "serde",
- "serde_json",
- "sha2 0.11.1",
- "slotmap",
- "tempfile",
- "thiserror 2.0.21",
- "tokio",
- "tokio-util",
- "tracing",
- "uuid",
- "xxhash-rust",
- "zip",
- "zstd",
 ]
 
 [[package]]
@@ -4192,14 +3716,14 @@ name = "sculith"
 version = "0.2.5"
 dependencies = [
  "console-subscriber",
+ "rayon",
+ "rustls",
  "sculith-config",
  "sculith-core",
  "sculith-data",
  "sculith-util",
  "sculith-wasm-host",
  "sculith-world",
- "rayon",
- "rustls",
  "tempfile",
  "tokio",
  "toml",
@@ -4208,15 +3732,200 @@ dependencies = [
 ]
 
 [[package]]
+name = "sculith-api-macros"
+version = "0.2.5"
+dependencies = [
+ "proc-macro-error2",
+ "proc-macro2",
+ "quote",
+ "syn 3.0.10",
+]
+
+[[package]]
+name = "sculith-auth"
+version = "0.2.5"
+dependencies = [
+ "base64 0.23.1",
+ "crypto-bigint",
+ "ecdsa",
+ "md5",
+ "p384",
+ "reqwest",
+ "rsa",
+ "rustls",
+ "serde",
+ "serde_json",
+ "sha2 0.11.1",
+ "thiserror 2.0.21",
+ "uuid",
+ "webpki-root-certs",
+]
+
+[[package]]
+name = "sculith-codecs"
+version = "0.2.5"
+dependencies = [
+ "serde_json",
+ "tracing",
+]
+
+[[package]]
+name = "sculith-codegen"
+version = "0.2.5"
+dependencies = [
+ "base64 0.23.1",
+ "flate2",
+ "heck",
+ "indexmap",
+ "md5",
+ "proc-macro2",
+ "quote",
+ "rayon",
+ "sculith-nbt",
+ "sculith-util",
+ "semver",
+ "serde",
+ "serde_json",
+ "serde_repr",
+ "syn 3.0.10",
+ "uuid",
+ "wit-encoder",
+]
+
+[[package]]
+name = "sculith-command"
+version = "0.2.5"
+dependencies = [
+ "rustc-hash",
+ "sculith-codecs",
+ "sculith-data",
+ "sculith-nbt",
+ "sculith-protocol",
+ "sculith-util",
+ "serde_json",
+ "tracing",
+ "uuid",
+]
+
+[[package]]
 name = "sculith-config"
 version = "0.2.5"
 dependencies = [
- "sculith-util",
  "rand 0.10.3",
+ "sculith-util",
  "serde",
  "toml",
  "tracing",
  "uuid",
+]
+
+[[package]]
+name = "sculith-core"
+version = "0.2.5"
+dependencies = [
+ "aes 0.9.4",
+ "async-trait",
+ "axum",
+ "base64 0.23.1",
+ "bitflags 2.13.2",
+ "bytes",
+ "colored",
+ "crossbeam",
+ "data-encoding",
+ "ed25519-dalek",
+ "flate2",
+ "futures",
+ "hex",
+ "hmac 0.13.0",
+ "indexmap",
+ "libc",
+ "libloading",
+ "notify",
+ "png",
+ "rand 0.10.3",
+ "rayon",
+ "reqwest",
+ "ring",
+ "rsa",
+ "rtc",
+ "rtc-ice",
+ "rustc-hash",
+ "rustls",
+ "rustyline",
+ "sculith-auth",
+ "sculith-command",
+ "sculith-config",
+ "sculith-data",
+ "sculith-gametest",
+ "sculith-inventory",
+ "sculith-macros",
+ "sculith-nbt",
+ "sculith-packs",
+ "sculith-protocol",
+ "sculith-util",
+ "sculith-world",
+ "serde",
+ "serde_json",
+ "serde_repr",
+ "sha1 0.11.0",
+ "sha2 0.11.1",
+ "socket2",
+ "subtle",
+ "sysinfo",
+ "tempfile",
+ "thiserror 2.0.21",
+ "time",
+ "tokio",
+ "tokio-util",
+ "tracing",
+ "tracing-subscriber",
+ "uuid",
+ "webrtc",
+ "xxhash-rust",
+]
+
+[[package]]
+name = "sculith-data"
+version = "0.2.5"
+dependencies = [
+ "crc32c",
+ "criterion",
+ "flate2",
+ "phf",
+ "rand 0.10.3",
+ "reqwest",
+ "rustls",
+ "sculith-nbt",
+ "sculith-util",
+ "serde",
+ "serde_json",
+ "zip",
+]
+
+[[package]]
+name = "sculith-fuzzer"
+version = "0.2.5"
+dependencies = [
+ "clap",
+ "colored",
+ "rand 0.10.3",
+ "tokio",
+]
+
+[[package]]
+name = "sculith-gametest"
+version = "0.2.5"
+dependencies = [
+ "async-trait",
+ "sculith-data",
+ "sculith-macros",
+ "sculith-nbt",
+ "sculith-util",
+ "sculith-world",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+ "tokio",
 ]
 
 [[package]]
@@ -4230,6 +3939,45 @@ dependencies = [
  "sculith-util",
  "sculith-world",
  "serde_json",
+]
+
+[[package]]
+name = "sculith-inventory"
+version = "0.2.5"
+dependencies = [
+ "rand 0.10.3",
+ "rustc-hash",
+ "sculith-data",
+ "sculith-nbt",
+ "sculith-protocol",
+ "sculith-util",
+ "thiserror 2.0.21",
+ "tracing",
+]
+
+[[package]]
+name = "sculith-macros"
+version = "0.2.5"
+dependencies = [
+ "heck",
+ "proc-macro-error2",
+ "proc-macro2",
+ "quote",
+ "syn 3.0.10",
+]
+
+[[package]]
+name = "sculith-nbt"
+version = "0.2.5"
+dependencies = [
+ "bytes",
+ "criterion",
+ "flate2",
+ "sculith-codecs",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tracing",
+ "uuid",
 ]
 
 [[package]]
@@ -4252,6 +4000,258 @@ dependencies = [
  "tempfile",
  "uuid",
  "zip",
+]
+
+[[package]]
+name = "sculith-plugin-api"
+version = "0.2.5"
+dependencies = [
+ "postcard",
+ "serde_json",
+ "tracing",
+ "tracing-serde-structured",
+ "wit-bindgen 0.63.0",
+]
+
+[[package]]
+name = "sculith-plugin-runtime"
+version = "0.2.5"
+dependencies = [
+ "futures",
+ "thiserror 2.0.21",
+ "tokio",
+ "tracing",
+ "wasm-encoder 0.263.0",
+ "wasmtime",
+]
+
+[[package]]
+name = "sculith-plugin-utils"
+version = "0.2.5"
+dependencies = [
+ "ed25519-dalek",
+ "hex",
+ "reqwest",
+ "rustls",
+ "sculith-plugin-api",
+ "serde",
+ "serde_json",
+ "sha2 0.11.1",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tracing",
+ "webpki-root-certs",
+]
+
+[[package]]
+name = "sculith-protocol"
+version = "0.2.5"
+dependencies = [
+ "aes 0.9.4",
+ "base64 0.23.1",
+ "bitflags 2.13.2",
+ "bytes",
+ "cfb8",
+ "flate2",
+ "hybrid-array",
+ "libdeflater",
+ "sculith-data",
+ "sculith-macros",
+ "sculith-nbt",
+ "sculith-util",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+ "tokio",
+ "uuid",
+ "zlib-rs",
+]
+
+[[package]]
+name = "sculith-scheduler"
+version = "0.2.5"
+dependencies = [
+ "futures",
+ "thiserror 2.0.21",
+ "tokio",
+ "tracing",
+]
+
+[[package]]
+name = "sculith-tester"
+version = "0.2.5"
+dependencies = [
+ "bytes",
+ "rayon",
+ "rustls",
+ "sculith-config",
+ "sculith-core",
+ "sculith-data",
+ "sculith-gametest",
+ "sculith-protocol",
+ "sculith-util",
+ "serde_json",
+ "tempfile",
+ "tokio",
+ "tokio-util",
+ "uuid",
+]
+
+[[package]]
+name = "sculith-util"
+version = "0.2.5"
+dependencies = [
+ "bytes",
+ "colored",
+ "criterion",
+ "crossbeam",
+ "hashbrown 0.17.1",
+ "lock_api",
+ "md5",
+ "num-traits",
+ "proc-macro2",
+ "quote",
+ "sculith-codecs",
+ "sculith-nbt",
+ "serde",
+ "serde_json",
+ "syn 3.0.10",
+ "thiserror 2.0.21",
+ "uuid",
+]
+
+[[package]]
+name = "sculith-wasm-host"
+version = "0.2.5"
+dependencies = [
+ "rayon",
+ "sculith-core",
+ "sculith-plugin-runtime",
+ "sculith-wasm-host-common",
+ "sculith-wasm-host-v0_1",
+ "sculith-wasm-host-v0_2",
+ "tempfile",
+ "tokio",
+ "tracing",
+ "wasm-encoder 0.263.0",
+ "wasmtime",
+ "wasmtime-wasi",
+ "wasmtime-wasi-http",
+]
+
+[[package]]
+name = "sculith-wasm-host-common"
+version = "0.2.5"
+dependencies = [
+ "ed25519-dalek",
+ "hex",
+ "hyper",
+ "postcard",
+ "sculith-auth",
+ "sculith-core",
+ "sculith-data",
+ "sculith-inventory",
+ "sculith-plugin-runtime",
+ "sculith-util",
+ "sculith-world",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+ "tokio",
+ "tracing",
+ "tracing-serde-structured",
+ "wasm-encoder 0.263.0",
+ "wasmparser 0.263.0",
+ "wasmtime",
+ "wasmtime-wasi",
+ "wasmtime-wasi-http",
+]
+
+[[package]]
+name = "sculith-wasm-host-v0_1"
+version = "0.2.5"
+dependencies = [
+ "bytes",
+ "rand 0.10.3",
+ "sculith-config",
+ "sculith-core",
+ "sculith-data",
+ "sculith-inventory",
+ "sculith-macros",
+ "sculith-nbt",
+ "sculith-protocol",
+ "sculith-util",
+ "sculith-wasm-host-common",
+ "sculith-world",
+ "serde_json",
+ "sysinfo",
+ "time",
+ "tokio",
+ "tracing",
+ "uuid",
+ "wasmtime",
+]
+
+[[package]]
+name = "sculith-wasm-host-v0_2"
+version = "0.2.5"
+dependencies = [
+ "bytes",
+ "rand 0.10.3",
+ "sculith-config",
+ "sculith-core",
+ "sculith-data",
+ "sculith-inventory",
+ "sculith-macros",
+ "sculith-nbt",
+ "sculith-protocol",
+ "sculith-util",
+ "sculith-wasm-host-common",
+ "sculith-world",
+ "serde_json",
+ "sysinfo",
+ "time",
+ "tokio",
+ "tracing",
+ "uuid",
+ "wasmtime",
+]
+
+[[package]]
+name = "sculith-world"
+version = "0.2.5"
+dependencies = [
+ "bitflags 2.13.2",
+ "bytes",
+ "criterion",
+ "crossbeam",
+ "flate2",
+ "futures",
+ "leveldb",
+ "lz4-java-wrc",
+ "md5",
+ "miniz_oxide 0.9.1",
+ "rand 0.10.3",
+ "rayon",
+ "rustc-hash",
+ "ruzstd",
+ "sculith-config",
+ "sculith-data",
+ "sculith-nbt",
+ "sculith-util",
+ "serde",
+ "serde_json",
+ "sha2 0.11.1",
+ "slotmap",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tokio",
+ "tokio-util",
+ "tracing",
+ "uuid",
+ "xxhash-rust",
+ "zip",
+ "zstd",
 ]
 
 [[package]]

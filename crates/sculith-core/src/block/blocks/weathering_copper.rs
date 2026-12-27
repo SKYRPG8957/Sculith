@@ -871,6 +871,105 @@ impl ChangeOverTimeBlock<WeatherState> for CopperGolemStatueBlock {
 impl WeatheringCopper for CopperGolemStatueBlock {}
 
 impl CopperGolemStatueBlock {
+    fn revive(args: &mut UseWithItemArgs<'_>) -> BlockActionResult {
+        let state_id = args.world.get_block_state_id(args.position);
+        let props = CopperGolemStatueLikeProperties::from_state_id(state_id);
+        if Block::from_state_id(state_id) != args.block
+            || !args.world.allows_entity(&EntityType::COPPER_GOLEM)
+        {
+            return BlockActionResult::Fail;
+        }
+        let Some(statue) = args.world.get_block_entity(args.position) else {
+            return BlockActionResult::Fail;
+        };
+        let Some(data) = statue
+            .as_any()
+            .downcast_ref::<CopperGolemStatueBlockEntity>()
+        else {
+            return BlockActionResult::Fail;
+        };
+        let name = || {
+            data.custom_name
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .clone()
+        };
+        let custom_name = name();
+        let spawn_pos = Vector3::new(
+            f64::from(args.position.0.x) + 0.5,
+            f64::from(args.position.0.y),
+            f64::from(args.position.0.z) + 0.5,
+        );
+        let golem = from_type(
+            &EntityType::COPPER_GOLEM,
+            spawn_pos,
+            args.world,
+            Uuid::new_v4(),
+        );
+        let entity = golem.get_entity();
+        entity.set_rotation(Self::horizontal_facing_to_yaw(props.facing), 0.0);
+        if let Some(name) = &custom_name {
+            entity.set_custom_name(TextComponent::text(name.clone()));
+        }
+        let hand = if *args.equipment_slot
+            == sculith_data::data_component_impl::EquipmentSlot::MAIN_HAND
+        {
+            sculith_util::Hand::Right
+        } else {
+            sculith_util::Hand::Left
+        };
+        let new_state = if props.waterlogged {
+            Block::WATER.default_state.id
+        } else {
+            Block::AIR.default_state.id
+        };
+        if !args.world.spawn_entity_with_init(
+            golem,
+            || {
+                // A spawn listener may have replaced the tool, statue or world.
+                let current = args.player.inventory.get_stack_in_hand(hand);
+                if current.uid != args.item_stack.uid
+                    || !current.are_equal(args.item_stack)
+                    || !Arc::ptr_eq(args.world, &args.player.world())
+                    || !args
+                        .world
+                        .get_block_entity(args.position)
+                        .is_some_and(|be| Arc::ptr_eq(&be, &statue))
+                    || custom_name != name()
+                {
+                    return false;
+                }
+                args.world
+                    .write_block_state_if(args.position, new_state, |_, state| state == state_id)
+                    .is_some()
+            },
+            EntityBase::init_data_tracker,
+        ) {
+            return BlockActionResult::Fail;
+        }
+        args.world
+            .on_block_state_set(args.position, state_id, new_state, BlockFlags::NOTIFY_ALL);
+
+        args.world.play_sound(
+            Sound::BlockCopperBreak,
+            SoundCategory::Blocks,
+            &args.position.to_f64(),
+        );
+        args.world.play_sound(
+            Sound::ItemAxeScrape,
+            SoundCategory::Blocks,
+            &args.position.to_f64(),
+        );
+        args.world
+            .sync_world_event(WorldEvent::ParticlesScrape, *args.position, 0);
+
+        if args.player.gamemode.load() != GameMode::Creative {
+            let _ = args.item_stack.damage_item(1);
+        }
+
+        BlockActionResult::Success
+    }
+
     const fn next_pose(pose: CopperGolemPose) -> CopperGolemPose {
         match pose {
             CopperGolemPose::Standing => CopperGolemPose::Sitting,
@@ -934,64 +1033,10 @@ impl BlockBehaviour for CopperGolemStatueBlock {
         args.state_id
     }
 
-    fn use_with_item(&self, args: UseWithItemArgs<'_>) -> BlockActionResult {
+    fn use_with_item(&self, mut args: UseWithItemArgs<'_>) -> BlockActionResult {
         if args.item_stack.item.has_tag(&tag::Item::MINECRAFT_AXES) {
             if args.block == &Block::COPPER_GOLEM_STATUE {
-                let state_id = args.world.get_block_state_id(args.position);
-                let props = CopperGolemStatueLikeProperties::from_state_id(state_id);
-                let custom_name = args.world.get_block_entity(args.position).and_then(|be| {
-                    be.as_any()
-                        .downcast_ref::<CopperGolemStatueBlockEntity>()
-                        .and_then(|statue| {
-                            statue
-                                .custom_name
-                                .lock()
-                                .unwrap_or_else(std::sync::PoisonError::into_inner)
-                                .clone()
-                        })
-                });
-
-                args.world.set_block_state(
-                    args.position,
-                    Block::AIR.default_state.id,
-                    BlockFlags::NOTIFY_ALL,
-                );
-
-                let spawn_pos = Vector3::new(
-                    f64::from(args.position.0.x) + 0.5,
-                    f64::from(args.position.0.y),
-                    f64::from(args.position.0.z) + 0.5,
-                );
-                let golem = from_type(
-                    &EntityType::COPPER_GOLEM,
-                    spawn_pos,
-                    args.world,
-                    Uuid::new_v4(),
-                );
-                let entity = golem.get_entity();
-                entity.set_rotation(Self::horizontal_facing_to_yaw(props.facing), 0.0);
-                if let Some(name) = custom_name {
-                    entity.set_custom_name(TextComponent::text(name));
-                }
-                args.world.spawn_entity(golem);
-
-                args.world.play_sound(
-                    Sound::BlockCopperBreak,
-                    SoundCategory::Blocks,
-                    &args.position.to_f64(),
-                );
-                args.world.play_sound(
-                    Sound::ItemAxeScrape,
-                    SoundCategory::Blocks,
-                    &args.position.to_f64(),
-                );
-                args.world
-                    .sync_world_event(WorldEvent::ParticlesScrape, *args.position, 0);
-
-                if args.player.gamemode.load() != GameMode::Creative {
-                    let _ = args.item_stack.damage_item(1);
-                }
-                return BlockActionResult::Success;
+                return Self::revive(&mut args);
             }
             return BlockActionResult::Pass;
         }

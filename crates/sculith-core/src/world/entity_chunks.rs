@@ -223,6 +223,10 @@ fn store_entity_records(
 }
 
 impl World {
+    pub(super) fn can_restore_actor(&self, server: &Server, record: &NbtCompound) -> bool {
+        server.content.can_restore(record) && !self.raid_storage.parks(record)
+    }
+
     /// A live chunk owns only the records the current pack could instantiate.
     /// Keep unavailable trees verbatim on unload, explicit save and checkpoint.
     pub(super) fn retain_parked(&self, records: &mut Vec<NbtCompound>) {
@@ -230,7 +234,7 @@ impl World {
             records.clear();
             return;
         };
-        records.retain(|record| !server.content.can_restore(record));
+        records.retain(|record| !self.can_restore_actor(&server, record));
     }
 
     pub(super) fn reserve_entity_registration(&self, uuid: Uuid) -> Option<EntityRegistration<'_>> {
@@ -459,7 +463,7 @@ impl World {
         if let Some(server) = self.server.upgrade()
             && records
                 .iter()
-                .any(|record| !server.content.can_restore(record))
+                .any(|record| !self.can_restore_actor(&server, record))
         {
             return false;
         }
@@ -732,7 +736,7 @@ impl World {
                         let Some(server) = self.server.upgrade() else {
                             return std::mem::take(&mut *data);
                         };
-                        data.extract_if(.., |record| server.content.can_restore(record))
+                        data.extract_if(.., |record| self.can_restore_actor(&server, record))
                             .collect()
                     })
                 })

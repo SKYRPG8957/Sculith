@@ -1,3 +1,6 @@
+mod smithing;
+pub use smithing::SMITHING_INPUTS;
+
 use std::{
     borrow::Cow,
     io::Cursor,
@@ -27,6 +30,7 @@ use sculith_inventory::{
     player::{player_inventory::PlayerInventory, player_screen_handler::PlayerScreenHandler},
     screen_handler::{ClickType, InventoryPlayer, ScreenHandler},
     slot::Slot,
+    smithing_table_screen_handler::{SmithingTableScreenHandler, record_smithing},
 };
 use sculith_protocol::{
     RawPacket,
@@ -86,6 +90,7 @@ enum Target {
     Created,
 }
 
+// Bind every request in the batch to the same storage or smithing screen.
 pub(super) struct StorageContext {
     screen: Weak<Mutex<dyn ScreenHandler>>,
     world: Weak<World>,
@@ -99,12 +104,13 @@ impl StorageContext {
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .clone();
-        let storage = screen
+        let handler = screen
             .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .as_any()
-            .is::<GenericContainerScreenHandler>();
-        storage.then(|| Self {
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let planned = handler.as_any().is::<GenericContainerScreenHandler>()
+            || handler.as_any().is::<SmithingTableScreenHandler>();
+        drop(handler);
+        planned.then(|| Self {
             screen: Arc::downgrade(&screen),
             world: Arc::downgrade(&player.world()),
             position: player.open_container_pos.load(),
@@ -205,6 +211,7 @@ struct InventoryPlan {
     mode: GameMode,
     creative: bool,
     craft: Option<ManualCraft>,
+    smithing: Option<ItemStack>,
     cursor_placement: bool,
     clicked_slot: Option<usize>,
     click: Option<InventoryClickEvent>,
@@ -797,6 +804,7 @@ impl InventoryPlan {
                 .as_ref()
                 .map_or_else(|| ItemStack::EMPTY.clone(), |c| c.output.clone()),
             craft,
+            smithing: None,
             cursor_placement: false,
             click: None,
             screen: Arc::downgrade(&screen),
@@ -811,16 +819,33 @@ impl InventoryPlan {
             drops: Vec::new(),
             destroyed: Vec::new(),
         };
-        plan.apply(player, &*handler, actions)?;
-        if let Some(craft) = &plan.craft
-            && (!plan.created.is_empty() || craft.remaining_inputs.iter().any(|&count| count != 0))
+        plan.resolve(player, &*handler, actions)?;
+        Ok(Some(plan))
+    }
+
+    fn resolve(
+        &mut self,
+        player: &Arc<Player>,
+        handler: &dyn ScreenHandler,
+        actions: &[Action],
+    ) -> Result<(), ()> {
+        if let Some(table) = handler
+            .as_any()
+            .downcast_ref::<SmithingTableScreenHandler>()
+        {
+            self.apply_smithing(player, table, actions)?;
+        } else {
+            self.apply(player, handler, actions)?;
+        }
+        if let Some(craft) = &self.craft
+            && (!self.created.is_empty() || craft.remaining_inputs.iter().any(|&count| count != 0))
         {
             return Err(());
         }
-        if !creative && !request.actions.is_empty() {
-            plan.click = Some(plan.click_event(player, &*handler)?);
+        if !self.creative && (!actions.is_empty() || self.craft.is_some()) {
+            self.click = Some(self.click_event(player, handler)?);
         }
-        Ok(Some(plan))
+        Ok(())
     }
 
     fn click_event(
@@ -986,8 +1011,17 @@ impl InventoryPlan {
             return Err(());
         }
         let name = info.container_name.container_name;
+        if let Some(index) = smithing::input_index(info)
+            && handler.as_any().is::<SmithingTableScreenHandler>()
+            && self.smithing.is_none()
+            && !self.creative
+        {
+            return Ok(Target::Slot(index));
+        }
         match name {
-            ContainerName::CreatedOutput if self.creative || self.craft.is_some() => {
+            ContainerName::CreatedOutput
+                if self.creative || self.craft.is_some() || self.smithing.is_some() =>
+            {
                 return Ok(Target::Created);
             }
             ContainerName::Cursor if info.slot_id == 0 => return Ok(Target::Cursor),
@@ -1110,6 +1144,11 @@ impl InventoryPlan {
                     return false;
                 }
             }
+            if let Some(output) = &self.smithing
+                && !player.allow_smithing(&server, output)
+            {
+                return false;
+            }
             // Destroy has no CraftCreative action, but still sets a creative slot.
             for target in &self.destroyed {
                 let slot = match *target {
@@ -1144,6 +1183,35 @@ impl InventoryPlan {
         true
     }
 
+    fn slots_current(&self, handler: &dyn ScreenHandler) -> bool {
+        let smithing = handler
+            .as_any()
+            .downcast_ref::<SmithingTableScreenHandler>();
+        if let Some(result) = &self.smithing
+            && !smithing
+                .and_then(|table| {
+                    table.result_for(&self.before[0], &self.before[1], &self.before[2])
+                })
+                .is_some_and(|current| current.are_equal(result))
+        {
+            return false;
+        }
+        for (index, before) in self.before.iter().enumerate() {
+            let recipe_input = (smithing.is_some() && index < 4)
+                || self
+                    .craft
+                    .as_ref()
+                    .is_some_and(|c| (1..=c.grid.len()).contains(&index));
+            if (recipe_input || !same_stack(before, &self.after[index]))
+                && (!Arc::ptr_eq(&self.slots[index], &handler.get_behaviour().slots[index])
+                    || !same_stack(before, &self.slots[index].get_cloned_stack()))
+            {
+                return false;
+            }
+        }
+        true
+    }
+
     fn commit(&self, player: &Arc<Player>, checkpoint_required: bool) -> InventoryCommit {
         let current = player
             .current_screen_handler
@@ -1165,17 +1233,8 @@ impl InventoryPlan {
         {
             return InventoryCommit::Rejected;
         }
-        for (index, before) in self.before.iter().enumerate() {
-            let recipe_input = self
-                .craft
-                .as_ref()
-                .is_some_and(|c| (1..=c.grid.len()).contains(&index));
-            if (recipe_input || !same_stack(before, &self.after[index]))
-                && (!Arc::ptr_eq(&self.slots[index], &handler.get_behaviour().slots[index])
-                    || !same_stack(before, &self.slots[index].get_cloned_stack()))
-            {
-                return InventoryCommit::Rejected;
-            }
+        if !self.slots_current(&*handler) {
+            return InventoryCommit::Rejected;
         }
         let cursor_changed = !same_stack(&self.cursor_before, &self.cursor_after);
         if cursor_changed && !Arc::ptr_eq(&self.cursor, &handler.get_behaviour().cursor_stack) {
@@ -1220,6 +1279,13 @@ impl InventoryPlan {
                 self.slots[index].set_stack(after.clone());
                 handler.set_received_stack(index, after.clone());
             }
+        }
+        if let Some(table) = handler
+            .as_any()
+            .downcast_ref::<SmithingTableScreenHandler>()
+            && (0..3).any(|i| !same_stack(&self.before[i], &self.after[i]))
+        {
+            table.update_output();
         }
         if let Some(cursor) = &mut cursor {
             **cursor = self.cursor_after.clone();
@@ -1273,7 +1339,20 @@ impl InventoryPlan {
         let outcome = if self.authorize(player, dragging)
             && (retry_until.is_none() || can_resume_storage_request(player))
         {
-            self.commit(player, false)
+            if self.smithing.is_some()
+                && let [output] = self.drops.as_slice()
+            {
+                if player.try_drop_smithing(output, || {
+                    self.commit(player, false) == InventoryCommit::Applied
+                }) {
+                    self.drops.clear();
+                    InventoryCommit::Applied
+                } else {
+                    InventoryCommit::Rejected
+                }
+            } else {
+                self.commit(player, false)
+            }
         } else {
             InventoryCommit::Rejected
         };
@@ -1306,6 +1385,9 @@ impl InventoryPlan {
                 i32::from(craft.output.item_count),
             );
             player.on_recipe_crafted(&craft.output);
+        }
+        if let Some(output) = &self.smithing {
+            record_smithing(player.as_ref(), output);
         }
         for stack in self.drops {
             player.drop_item(stack);
@@ -1806,7 +1888,7 @@ impl BedrockClient {
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .clone();
-        let (cursor, storage) = {
+        let (cursor, storage, smithing) = {
             let handler = current
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
@@ -1827,7 +1909,11 @@ impl BedrockClient {
                             .collect(),
                     )
                 });
-            (behaviour.cursor_stack.clone(), storage)
+            let smithing = handler
+                .as_any()
+                .is::<SmithingTableScreenHandler>()
+                .then(|| std::array::from_fn::<_, 3, _>(|i| behaviour.slots[i].get_cloned_stack()));
+            (behaviour.cursor_stack.clone(), storage, smithing)
         };
         let cursor = cursor
             .lock()
@@ -1850,6 +1936,15 @@ impl BedrockClient {
                 ContainerName::LevelEntity,
                 slots,
             ));
+        }
+        if let Some(inputs) = smithing {
+            for ((name, slot), stack) in SMITHING_INPUTS.into_iter().zip(inputs) {
+                super::send_bedrock_inventory_slot(
+                    self,
+                    (CURSOR_SLOT.0, name, u32::from(slot)),
+                    &stack,
+                );
+            }
         }
         super::send_bedrock_cursor_stack(self, &cursor);
         for (target, stack) in equipment {

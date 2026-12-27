@@ -11,7 +11,7 @@ use sculith_data::{
     statistic::StatisticCategory,
 };
 use sculith_inventory::player::player_inventory::PlayerInventory;
-use sculith_util::{GameMode, Hand};
+use sculith_util::{GameMode, Hand, math::position::BlockPos};
 
 use crate::{
     entity::{
@@ -148,27 +148,28 @@ fn deliver(
             let check = ItemUseSnapshot::new(player, hand.unwrap_or(Hand::Right));
             let mut after = stack.clone();
             after.decrement(1);
-            let dropped = world.try_drop_stack(&player.position().to_block_pos(), milk, || {
-                if !check.unchanged(player)
-                    || usize::from(inventory.get_selected_slot()) != selected
-                    || !Arc::ptr_eq(check.world(), world)
-                    || player.gamemode.load() != mode
-                    || !adult_in(target, world)
-                    || world
-                        .get_player_by_uuid(player.gameprofile.id)
-                        .is_none_or(|p| !std::ptr::eq(p.as_ref(), player))
-                {
-                    return false;
-                }
-                hand.is_none_or(|hand| {
-                    let index = if hand == Hand::Right {
-                        selected
-                    } else {
-                        PlayerInventory::OFF_HAND_SLOT
-                    };
-                    inventory.replace_slot_if_unchanged(index, stack, after.clone())
-                })
-            });
+            let dropped =
+                world.try_drop_stack(&BlockPos::floored_v(player.position()), milk, || {
+                    if !check.unchanged(player)
+                        || usize::from(inventory.get_selected_slot()) != selected
+                        || !Arc::ptr_eq(check.world(), world)
+                        || player.gamemode.load() != mode
+                        || !adult_in(target, world)
+                        || world
+                            .get_player_by_uuid(player.gameprofile.id)
+                            .is_none_or(|p| !std::ptr::eq(p.as_ref(), player))
+                    {
+                        return false;
+                    }
+                    hand.is_none_or(|hand| {
+                        let index = if hand == Hand::Right {
+                            selected
+                        } else {
+                            PlayerInventory::OFF_HAND_SLOT
+                        };
+                        inventory.replace_slot_if_unchanged(index, stack, after.clone())
+                    })
+                });
             if dropped {
                 *stack = after;
             }

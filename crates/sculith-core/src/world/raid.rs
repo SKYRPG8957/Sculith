@@ -18,7 +18,11 @@ use crate::entity::r#type::from_type;
 use crate::world::World;
 use crate::world::bossbar::{Bossbar, BossbarColor, BossbarDivisions};
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+mod persistence;
+pub(super) use persistence::{Snapshot, Storage};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum RaidStatus {
     Ongoing,
     Victory,
@@ -520,6 +524,39 @@ impl Raid {
         }
     }
 
+    // The dimension can start ticking long before any entity chunks activate.
+    // A pending or unrelated mob is not evidence that a saved wave was beaten.
+    fn can_resume(&mut self, world: &World) -> bool {
+        if !world
+            .level
+            .get_entity_chunk_sync(&self.center.chunk_position())
+            .is_some_and(|chunk| chunk.live.load(std::sync::atomic::Ordering::Relaxed))
+        {
+            return false;
+        }
+        for (&wave, members) in &self.group_raider_map {
+            for &id in members {
+                let matched = world.get_entity_by_uuid(id).is_some_and(|entity| {
+                    !entity.get_entity().is_removed()
+                        && entity
+                            .get_mob()
+                            .and_then(|mob| mob.as_raider())
+                            .is_some_and(|raider| {
+                                raider.get_raider_data().raid_id.load() == Some(self.id)
+                                    && raider.get_wave() == wave
+                            })
+                });
+                if !matched {
+                    // A damaged chunk may never yield its actor. Retain the
+                    // normal 40-minute timeout, but never award a phantom kill.
+                    self.ticks_active += 20;
+                    return self.ticks_active >= 48_000;
+                }
+            }
+        }
+        true
+    }
+
     pub fn update_living_raiders(&mut self, world: &World) {
         let center_f64 = self.center.to_f64();
         let entities = world.entities.load();
@@ -736,6 +773,27 @@ struct RaiderDeath {
 }
 
 impl World {
+    pub(super) fn raider_unloaded(&self, raider: &dyn Raider) {
+        let Some(id) = raider.get_raider_data().raid_id.load() else {
+            return;
+        };
+        let uuid = raider.get_entity().entity_uuid;
+        let wave = raider.get_wave();
+        let mut raids = self
+            .raids
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if raids.get(id).is_some_and(|raid| {
+            raid.status == RaidStatus::Ongoing
+                && raid
+                    .group_raider_map
+                    .get(&wave)
+                    .is_some_and(|group| group.contains(&uuid))
+        }) {
+            raids.resuming.insert(id);
+        }
+    }
+
     pub(crate) fn raider_died(&self, raider: &dyn Raider, cause: Option<&dyn EntityBase>) {
         let Some(id) = raider.get_raider_data().raid_id.swap(None) else {
             return;
@@ -775,6 +833,7 @@ pub struct Raids {
     pub next_id: i32,
     pub tick_counter: u64,
     deferred_deaths: Option<Vec<RaiderDeath>>,
+    resuming: HashSet<i32>,
 }
 
 impl Raids {
@@ -787,6 +846,10 @@ impl Raids {
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
             if slot.deferred_deaths.is_some() {
+                return;
+            }
+            if slot.raid_map.is_empty() {
+                slot.tick_counter += 1;
                 return;
             }
             let pending = Self {
@@ -858,7 +921,8 @@ impl Raids {
     }
 
     pub(crate) fn enabled(world: &World) -> bool {
-        world.dimension.can_start_raid
+        matches!(world.raid_storage, Storage::Active)
+            && world.dimension.can_start_raid
             && world.level_info.load().difficulty != Difficulty::Peaceful
             && RaiderType::VALUES
                 .iter()
@@ -903,6 +967,15 @@ impl Raids {
 
         let mut stopped_ids = Vec::new();
         for (&id, raid) in &mut self.raid_map {
+            if self.resuming.contains(&id) {
+                if !raid.is_stopped()
+                    && world.level_info.load().difficulty != Difficulty::Peaceful
+                    && (!self.tick_counter.is_multiple_of(20) || !raid.can_resume(world))
+                {
+                    continue;
+                }
+                self.resuming.remove(&id);
+            }
             raid.tick(world);
             if raid.is_stopped() {
                 stopped_ids.push(id);
@@ -924,3 +997,6 @@ impl Raids {
 
 #[cfg(test)]
 mod rewards;
+
+#[cfg(test)]
+mod save_tests;

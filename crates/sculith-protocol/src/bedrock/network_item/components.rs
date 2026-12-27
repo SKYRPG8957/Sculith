@@ -60,6 +60,7 @@ fn potion_aux(stack: &ItemStack, bedrock_id: i16, legacy: bool) -> Option<u32> {
 
 pub(super) fn item_nbt(stack: &ItemStack, legacy: bool) -> Nbt {
     let mut data = NbtCompound::new();
+    super::bucket::write_bucket(stack, &mut data);
     if let Some(projectile) = charged_item(stack, legacy) {
         data.put_compound("chargedItem", projectile);
     }

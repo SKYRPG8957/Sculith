@@ -233,13 +233,22 @@ impl PiglinAi {
         conditions.test(&world, Some(piglin), target)
     }
 
+    fn throw_target(piglin: &PiglinEntity) -> Vector3<f64> {
+        piglin.nearest_visible_player().map_or_else(
+            || Self::random_nearby_pos(piglin),
+            |player| player.get_entity().pos.load(),
+        )
+    }
+
     pub fn throw_items(piglin: &PiglinEntity, items: Vec<ItemStack>) {
-        match piglin.nearest_visible_player() {
-            Some(player) => {
-                Self::throw_items_toward_pos(piglin, items, player.get_entity().pos.load());
-            }
-            None => Self::throw_items_toward_random_pos(piglin, items),
-        }
+        Self::throw_items_toward_pos(piglin, items, Self::throw_target(piglin));
+    }
+
+    pub(super) fn prepare_barter(
+        piglin: &PiglinEntity,
+        items: Vec<ItemStack>,
+    ) -> Vec<Arc<ItemEntity>> {
+        Self::prepare_throws(piglin, items, Self::throw_target(piglin)).collect()
     }
 
     pub fn throw_items_toward_random_pos(piglin: &PiglinEntity, items: Vec<ItemStack>) {
@@ -252,9 +261,19 @@ impl PiglinAi {
         }
         let living = &piglin.mob_entity.living_entity;
         living.swing_off_hand();
+        let world = living.entity.world.load();
+        for item in Self::prepare_throws(piglin, items, target) {
+            world.spawn_entity(item);
+        }
+    }
 
-        let entity = &living.entity;
-        let world = entity.world.load();
+    fn prepare_throws(
+        piglin: &PiglinEntity,
+        items: Vec<ItemStack>,
+        target: Vector3<f64>,
+    ) -> impl Iterator<Item = Arc<ItemEntity>> {
+        let entity = &piglin.mob_entity.living_entity.entity;
+        let world = entity.world.load_full();
         let pos = entity.pos.load();
         let hand_pos = Vector3::new(
             pos.x,
@@ -269,18 +288,17 @@ impl PiglinAi {
             direction.z * Self::THROW_SPEED,
         );
 
-        for item in items {
-            if item.is_empty() {
-                continue;
-            }
-            let item_entity = ItemEntity::new_with_velocity(
-                Entity::new(world.clone(), hand_pos, &EntityType::ITEM),
-                item,
-                velocity,
-                ItemEntity::DEFAULT_PICKUP_DELAY,
-            );
-            world.spawn_entity(Arc::new(item_entity));
-        }
+        items
+            .into_iter()
+            .filter(|item| !item.is_empty())
+            .map(move |item| {
+                Arc::new(ItemEntity::new_with_velocity(
+                    Entity::new(world.clone(), hand_pos, &EntityType::ITEM),
+                    item,
+                    velocity,
+                    ItemEntity::DEFAULT_PICKUP_DELAY,
+                ))
+            })
     }
 
     fn random_nearby_pos(piglin: &PiglinEntity) -> Vector3<f64> {

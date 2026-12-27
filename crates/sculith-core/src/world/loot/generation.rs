@@ -1,5 +1,6 @@
 use std::collections::HashSet;
 
+mod components;
 mod enchant;
 
 use super::{
@@ -211,6 +212,22 @@ struct Stack {
     item: &'static Item,
     count: i32,
     patch: Vec<(DataComponent, Option<Box<dyn DataComponentImpl>>)>,
+}
+
+impl Stack {
+    fn edit(&mut self, operation: impl FnOnce(&mut ItemStack)) {
+        if self.count <= 0 {
+            return;
+        }
+        let mut item = ItemStack::new(1, self.item);
+        item.patch = std::mem::take(&mut self.patch);
+        operation(&mut item);
+        if self.item == &Item::BOOK && item.item == &Item::ENCHANTED_BOOK {
+            self.count = 1;
+        }
+        self.item = item.item;
+        self.patch = item.patch;
+    }
 }
 
 pub(super) fn generate(
@@ -562,10 +579,7 @@ impl Generator<'_, '_> {
         let Some(effect) = StatusEffect::from_minecraft_name(&entry.effect) else {
             return;
         };
-        let mut template = ItemStack::new(1, stack.item);
-        template.patch = std::mem::take(&mut stack.patch);
-        add_stew_effect(&mut template, effect, duration);
-        stack.patch = template.patch;
+        stack.edit(|item| add_stew_effect(item, effect, duration));
     }
 
     fn emit(&mut self, mut stack: Stack, functions: &[Functions<'_>], output: &mut Vec<Stack>) {
@@ -591,6 +605,9 @@ impl Generator<'_, '_> {
                             Some((enchantment, self.number_int(*level)))
                         });
                         enchant::set(&mut stack, values, *add);
+                    }
+                    LootFunctionKind::ItemModifier(modifier) => {
+                        stack.edit(|item| self.apply_modifier(item, modifier));
                     }
                     LootFunctionKind::SetCount { count, add } => {
                         let count = self.number_int(*count);
@@ -631,16 +648,9 @@ impl Generator<'_, '_> {
                         let min = min.map(|value| self.number_int(value));
                         let max = max.map(|value| self.number_int(value));
                         stack.count = match (min, max) {
-                            (Some(min), Some(max)) => {
-                                if count < min {
-                                    min
-                                } else {
-                                    count.min(max)
-                                }
-                            }
-                            (Some(min), None) => count.max(min),
-                            (None, Some(max)) => count.min(max),
-                            (None, None) => count,
+                            (Some(min), _) if count < min => min,
+                            (_, Some(max)) => count.min(max),
+                            _ => count,
                         };
                     }
                     LootFunctionKind::ExplosionDecay => {

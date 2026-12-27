@@ -4,6 +4,9 @@ mod antenna_tests;
 mod sorting;
 #[cfg(test)]
 mod sorting_tests;
+mod weathering;
+#[cfg(test)]
+mod weathering_tests;
 
 use std::sync::{
     Arc, Weak,
@@ -154,6 +157,7 @@ pub struct CopperGolemEntity {
     pub weather_state: AtomicI32,
     pub state: AtomicI32,
     pub next_weathering_tick: AtomicI64,
+    last_lightning: sculith_util::atomic_cell::AtomicCell<Option<uuid::Uuid>>,
     last_bedrock_properties: AtomicI32,
 }
 
@@ -164,7 +168,8 @@ impl CopperGolemEntity {
             mob_entity,
             weather_state: AtomicI32::new(WeatherState::Unaffected.id()),
             state: AtomicI32::new(CopperGolemState::Idle.id()),
-            next_weathering_tick: AtomicI64::new(-1),
+            next_weathering_tick: AtomicI64::new(antenna::RESET),
+            last_lightning: sculith_util::atomic_cell::AtomicCell::new(None),
             last_bedrock_properties: AtomicI32::new(0),
         };
         let mob_arc = Arc::new(golem);
@@ -279,7 +284,14 @@ impl Mob for CopperGolemEntity {
 
     fn mob_read_nbt(&self, nbt: &NbtCompound) {
         if let Some(next) = nbt.get_long("next_weather_age") {
-            self.next_weathering_tick.store(next, Ordering::Relaxed);
+            self.next_weathering_tick.store(
+                if next < antenna::WAXED {
+                    antenna::RESET
+                } else {
+                    next
+                },
+                Ordering::Relaxed,
+            );
         }
         if let Some(state) = nbt.get_int("weather_state") {
             self.set_weather_state(WeatherState::from_id(state));
@@ -295,10 +307,18 @@ impl Mob for CopperGolemEntity {
         caller: &dyn EntityBase,
         lightning: &crate::entity::lightning::LightningBoltEntity,
     ) {
-        self.set_weather_state(WeatherState::Unaffected);
         self.mob_entity
             .living_entity
             .on_lightning_strike(caller, lightning);
+        let bolt = Some(lightning.get_entity().entity_uuid);
+        if self.last_lightning.swap(bolt) != bolt {
+            let stage = self.get_weather_state();
+            if stage != WeatherState::Unaffected {
+                self.next_weathering_tick
+                    .store(antenna::RESET, Ordering::Release);
+                self.set_weather_state(stage.previous());
+            }
+        }
     }
 
     fn mob_bedrock_spawn_properties(&self) -> PropertySyncData {
@@ -314,6 +334,10 @@ impl Mob for CopperGolemEntity {
     }
 
     fn post_tick(&self) {
+        self.age_copper();
+        if self.get_entity().is_removed() {
+            return;
+        }
         // Equipment transfers can change the flower independently of the AI goal.
         // Read it after the inventory locks have been released.
         let properties = self.get_state().id()

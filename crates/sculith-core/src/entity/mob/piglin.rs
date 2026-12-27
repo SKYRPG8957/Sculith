@@ -40,6 +40,9 @@ use crate::entity::{
     },
 };
 use crate::world::World;
+use sculith_util::Hand;
+
+mod barter;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PiglinActivity {
@@ -66,6 +69,7 @@ pub struct PiglinEntity {
     pub disable_walk_to_admire_timer: AtomicI32,
     pub time_trying_to_reach_item: AtomicI32,
     pub admiring_item: Mutex<Option<ItemStack>>,
+    barter: barter::Barter,
     pub nearest_wanted_item: Mutex<Option<Weak<dyn EntityBase>>>,
     pub nearest_visible_player: Mutex<Option<Weak<Player>>>,
     pub near_repellent: AtomicBool,
@@ -97,6 +101,7 @@ impl PiglinEntity {
             disable_walk_to_admire_timer: AtomicI32::new(0),
             time_trying_to_reach_item: AtomicI32::new(-1),
             admiring_item: Mutex::new(None),
+            barter: barter::Barter::default(),
             nearest_wanted_item: Mutex::new(None),
             nearest_visible_player: Mutex::new(None),
             near_repellent: AtomicBool::new(false),
@@ -399,6 +404,7 @@ impl PiglinEntity {
                 .entity
                 .spawn_at_location(self.off_hand_item());
         }
+        self.barter.clear();
         let keep_loaded = !PiglinAi::is_barter_currency(&item);
         *self
             .admiring_item
@@ -705,6 +711,17 @@ impl PiglinEntity {
     }
 
     pub fn stop_holding_off_hand_item(&self, bartering_enabled: bool) {
+        let Some(_reservation) = self.barter.reserve() else {
+            return;
+        };
+        if bartering_enabled && self.is_adult() {
+            let held = self.off_hand_item();
+            if PiglinAi::is_barter_currency(&held) {
+                self.settle_barter(&held);
+                return;
+            }
+        }
+        self.barter.clear();
         let item = self
             .mob_entity
             .set_item_slot(&EquipmentSlot::OFF_HAND, ItemStack::EMPTY.clone());
@@ -714,25 +731,7 @@ impl PiglinEntity {
             .take();
 
         if self.is_adult() {
-            let is_barter = PiglinAi::is_barter_currency(&item);
-            if bartering_enabled && is_barter {
-                let outcomes = PiglinAi::get_barter_response_items(self);
-                let entity = &self.mob_entity.living_entity.entity;
-
-                let mut event =
-                    crate::plugin::api::events::entity::piglin_barter::PiglinBarterEvent::new(
-                        entity.entity_id,
-                        item,
-                        outcomes,
-                    );
-                if let Some(server) = entity.world.load().server.upgrade() {
-                    server.plugin_manager.fire_blocking(&server, &mut event);
-                }
-
-                if !event.cancelled {
-                    PiglinAi::throw_items(self, event.outcome);
-                }
-            } else if !is_barter
+            if !PiglinAi::is_barter_currency(&item)
                 && mob_equipment::equip_item_if_possible(self, item.clone()).is_empty()
             {
                 self.put_in_inventory(item);
@@ -958,6 +957,7 @@ impl Mob for PiglinEntity {
 
     fn mob_write_nbt(&self, nbt: &mut NbtCompound) {
         self.write_brain_memories(nbt);
+        self.barter.write(nbt, &self.off_hand_item());
         if self.is_immune_to_zombification() {
             nbt.put_bool("IsImmuneToZombification", true);
         }
@@ -999,6 +999,7 @@ impl Mob for PiglinEntity {
 
     fn mob_read_nbt(&self, nbt: &NbtCompound) {
         self.read_brain_memories(nbt);
+        self.barter.read(nbt, &self.off_hand_item());
         if let Some(immune) = nbt.get_bool("IsImmuneToZombification") {
             self.set_immune_to_zombification(immune);
         }
@@ -1033,11 +1034,30 @@ impl Mob for PiglinEntity {
         }
     }
 
+    fn mob_interact_with_hand(
+        &self,
+        player: &Arc<Player>,
+        stack: &mut ItemStack,
+        hand: Hand,
+    ) -> Option<bool> {
+        if !PiglinAi::is_barter_currency(stack) {
+            // None would make an empty Java offhand click spend main-hand gold.
+            return (hand == Hand::Left
+                && PiglinAi::is_barter_currency(&player.inventory.held_item()))
+            .then(|| {
+                self.mob_entity
+                    .mob_interact(player, stack, self.can_be_leashed())
+            });
+        }
+        let accepted = self.offer_gold(player, stack, Some(hand));
+        // Never overwrite a stack or a selected slot changed by a hook.
+        *stack = player.inventory.get_stack_in_hand(hand);
+        Some(accepted)
+    }
+
     fn mob_interact(&self, player: &Arc<Player>, item_stack: &mut ItemStack) -> bool {
-        if PiglinAi::can_admire(self, item_stack) {
-            let taken = item_stack.split_unless_creative(player.gamemode.load(), 1);
-            self.start_admiring(taken);
-            return true;
+        if PiglinAi::is_barter_currency(item_stack) {
+            return self.offer_gold(player, item_stack, None);
         }
         self.mob_entity
             .mob_interact(player, item_stack, self.can_be_leashed())
@@ -1107,6 +1127,9 @@ impl Mob for PiglinEntity {
     }
 
     fn pick_up_item(&self, item: &ItemEntity) {
+        let Some(_reservation) = self.barter.reserve() else {
+            return;
+        };
         self.stop_walking();
         let count = {
             let stack = item
@@ -1217,3 +1240,6 @@ impl CrossbowAttackMob for PiglinEntity {
         self.is_charging_crossbow()
     }
 }
+
+#[cfg(test)]
+mod barter_tests;

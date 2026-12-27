@@ -190,8 +190,12 @@ impl BedrockClient {
                     }
 
                     // Cast or reel if the targeted block does not handle the interaction.
-                    if held_item.item.id == Item::FISHING_ROD.id {
-                        server.item_registry.on_use(before_use, player, Hand::Right);
+                    if before_use.item.id == Item::FISHING_ROD.id {
+                        if snapshot.unchanged(player) {
+                            server.item_registry.on_use(before_use, player, Hand::Right);
+                        } else {
+                            snapshot.correct_block_use(player, &placement, None);
+                        }
                         return;
                     }
 
@@ -296,10 +300,11 @@ impl BedrockClient {
                         return;
                     }
 
-                    // Horns and rockets count the use only after a successful action.
+                    // These items record a use only when the action succeeds.
                     if !held.is_empty()
                         && held.item.id != Item::GOAT_HORN.id
                         && held.item.id != Item::FIREWORK_ROCKET.id
+                        && held.item.id != Item::FISHING_ROD.id
                     {
                         player.increment_stat(
                             sculith_data::statistic::StatisticCategory::Used,

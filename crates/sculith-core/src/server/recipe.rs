@@ -1,4 +1,5 @@
-use std::sync::{Arc, RwLock};
+use sculith_protocol::bedrock::client::RecipeSelection;
+use std::sync::{Arc, OnceLock, RwLock};
 
 use sculith_inventory::crafting::recipe_provider::RecipeProvider;
 pub use sculith_protocol::codec::recipe::DynamicRecipe;
@@ -15,6 +16,7 @@ pub(crate) fn command_recipe_id(recipe: &DynamicRecipe) -> Option<&str> {
 
 pub struct RecipeManager {
     content: Option<Arc<crate::content::Content>>,
+    bedrock: [OnceLock<Option<Arc<RecipeSelection>>>; 2],
     dynamic_recipes: RwLock<Vec<DynamicRecipe>>,
 }
 
@@ -37,8 +39,25 @@ impl RecipeManager {
     pub const fn new() -> Self {
         Self {
             content: None,
+            bedrock: [const { OnceLock::new() }; 2],
             dynamic_recipes: RwLock::new(Vec::new()),
         }
+    }
+
+    pub(crate) fn bedrock_selection(&self, legacy: bool) -> Option<Arc<RecipeSelection>> {
+        let profile = self.content.as_ref()?;
+        self.bedrock[usize::from(legacy)]
+            .get_or_init(|| {
+                match RecipeSelection::for_items(legacy, |item| profile.item(item)) {
+                    Ok(active) => active.map(Arc::new),
+                    Err(error) => {
+                        // Never fall back to the unrestricted catalogue on a decode error.
+                        tracing::error!(%error,legacy,"Could not read bundled Bedrock recipes");
+                        Some(Arc::new(RecipeSelection::default()))
+                    }
+                }
+            })
+            .clone()
     }
 
     pub fn add_recipe(&self, recipe: DynamicRecipe) {
@@ -106,3 +125,6 @@ impl RecipeProvider for RecipeManager {
             .clone()
     }
 }
+
+#[cfg(test)]
+mod bedrock_tests;

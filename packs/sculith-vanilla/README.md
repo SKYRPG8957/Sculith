@@ -53,10 +53,16 @@ For the full pack, install the matching file and leave `vanilla-modules=auto`.
 | Beekeeping | `mob_bee` | Bees, nests, hives, bottles, shears, campfires and honey products |
 | Automation | `redstone` | Pistons, slime and honey blocks, power sources, hoppers, crafters and storage |
 | Golems | `mob_copper_golem,mob_iron_golem,mob_snow_golem` | Each golem and its building materials. Copper golems also use copper chests and regular chests |
+| Archaeology | `archaeology` | Brush, suspicious sand and gravel, pottery sherds and excavation loot |
+| Equipment upgrades | `smithing` | Smithing table, templates, trim materials, armour and netherite upgrades |
+| Fishing | `fishing` | Rod, bobber, fish, junk and open-water treasure |
+| Axolotls | `mob_axolotl` | Axolotls, tropical fish and buckets for feeding, capture and release |
+| Bartering | `mob_piglin` | Piglins, gold ingots and barter rewards |
+| The deep dark | `mob_warden` | Warden, sculk sensors, shrieker, catalyst, sculk and wool |
 | Wither | `mob_wither` | Soul sand, soul soil, wither skeleton skulls, its projectiles, the nether star and beacon ingredients |
 
 For both kinds of item frame, include `decorations`. Other groups include
-`archery`, `boats`, `brewing`, `explosives`, `fishing` and `minecarts`.
+`archery`, `boats`, `brewing`, `explosives` and `minecarts`.
 Two summonable mobs without eggs are available as `mob_giant` and `mob_illusioner`.
 Use `--check` for the resolved list. Each module in the [pack file](sculith-vanilla.scpack)
 lists its content and any `requires` dependencies. Modules select content across
@@ -116,7 +122,7 @@ The catalogue covers 163 entity types and 1,686 item IDs in the current engine, 
 돼지를 타고 조종하려면 `mob_pig`, 소의 젖을 짜려면 `mob_cow`를 켜세요.
 농사와 축산을 함께 쓰려면 한 줄에 `vanilla-modules=farming,livestock`을 적으세요.
 
-활과 쇠뇌는 `archery`, 배와 광산 수레는 `boats`와 `minecarts`, 낚시는 `fishing`,
+활과 쇠뇌는 `archery`, 배와 광산 수레는 `boats`와 `minecarts`,
 양조는 `brewing`, 장식은 `decorations`, 폭발물은 `explosives`에 묶여 있습니다.
 
 | 즐길 콘텐츠 | 모듈 | 함께 켜지는 항목 |
@@ -127,6 +133,12 @@ The catalogue covers 163 entity types and 1,686 item IDs in the current engine, 
 | 양봉 | `mob_bee` | 벌, 벌집, 벌통, 유리병, 가위, 모닥불과 꿀 관련 아이템 |
 | 자동화 | `redstone` | 피스톤, 슬라임 블록, 꿀 블록, 전원, 호퍼, 자동 제작기와 보관함 |
 | 골렘 | `mob_copper_golem,mob_iron_golem,mob_snow_golem` | 각 골렘과 조립 재료. 구리 골렘을 고르면 구리 상자와 일반 상자도 함께 켜집니다 |
+| 고고학 | `archaeology` | 솔, 수상한 모래와 자갈, 도자기 조각과 발굴 전리품 |
+| 장비 강화 | `smithing` | 대장장이 작업대, 형판, 장식 재료, 갑옷과 네더라이트 강화 |
+| 낚시 | `fishing` | 낚싯대, 찌, 물고기, 쓰레기와 탁 트인 물에서 낚는 보물 |
+| 아홀로틀 | `mob_axolotl` | 아홀로틀, 열대어와 먹이 주기·포획·방생에 쓰는 양동이 |
+| 물물교환 | `mob_piglin` | 피글린, 금괴와 교환 보상 |
+| 깊은 어둠 | `mob_warden` | 워든, 스컬크 감지체, 비명체, 촉매, 스컬크와 양털 |
 | 위더 | `mob_wither` | 영혼 모래, 영혼 흙, 위더 스켈레톤 해골, 위더 투사체, 네더의 별과 신호기 재료 |
 
 두 종류의 아이템 액자를 모두 쓰려면 `decorations`를 추가하세요. 모듈을 켜도 구조물 생성 설정은 그대로 유지됩니다.

@@ -1,4 +1,8 @@
-use sculith_data::game_event::GameEvent;
+use sculith_data::{
+    BlockDirection,
+    game_event::GameEvent,
+    tag::{self, Taggable},
+};
 use sculith_util::math::{
     boundingbox::BoundingBox,
     position::{BlockPos, chunk_section_from_pos},
@@ -25,6 +29,38 @@ pub trait GameEventListener {
         context: &GameEventContext<'_>,
         source_position: Vector3<f64>,
     ) -> bool;
+}
+
+/// Common source rules. The listener chooses which events it hears.
+pub(crate) fn vibration_source_allowed(event: GameEvent, context: &GameEventContext<'_>) -> bool {
+    let Some(source) = context.source_entity else {
+        return true;
+    };
+    let ignored_while_sneaking = tag::GameEvent::MINECRAFT_IGNORE_VIBRATIONS_SNEAKING
+        .0
+        .contains(&event.name());
+    !source.is_spectator()
+        && (!source.is_stepping_carefully() || !ignored_while_sneaking)
+        && !source.dampens_vibrations()
+}
+
+pub(crate) fn vibration_occluded(
+    world: &World,
+    origin: Vector3<f64>,
+    destination: Vector3<f64>,
+) -> bool {
+    let from = BlockPos::floored_v(origin).to_centered_f64();
+    let to = BlockPos::floored_v(destination).to_centered_f64();
+    BlockDirection::all().iter().all(|direction| {
+        let nudged_source = from + direction.to_offset().to_f64() * f64::from(1.0e-5f32);
+        sculith_world::clip::traverse_blocks(nudged_source, to, |pos| {
+            world
+                .get_block(pos)
+                .has_tag(&tag::Block::MINECRAFT_OCCLUDES_VIBRATION_SIGNALS)
+                .then_some(())
+        })
+        .is_some()
+    })
 }
 
 fn notified_sections(center: BlockPos, radius: i32) -> (Vector3<i32>, Vector3<i32>) {

@@ -14222,6 +14222,11 @@ impl EntityType {
     #[must_use]
     pub const fn bedrock_age_geometry(&self) -> Option<BedrockAgeGeometry> {
         match self.id {
+            7u16 => Some(BedrockAgeGeometry {
+                width: 0.75f32,
+                height: 0.42f32,
+                baby_scale: 0.5f32,
+            }),
             26u16 => Some(BedrockAgeGeometry {
                 width: 0.6f32,
                 height: 0.8f32,

@@ -95,17 +95,36 @@ pub struct LootStewEffect {
     pub duration: LootNumberProvider,
 }
 
-/// An absent options field means all registered enchantments. A supplied
+/// An absent options field means all registered entries. A supplied
 /// tag or list that resolves to nothing must never broaden to that default.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub enum LootEnchantOptions {
+pub enum LootRegistryOptions {
     All,
     Tag(Cow<'static, str>),
     Names(Cow<'static, [Cow<'static, str>]>),
 }
 
+/// Enchantment selectors use the same syntax as other registry selectors.
+pub type LootEnchantOptions = LootRegistryOptions;
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum LootItemModifier {
+    Potion(Cow<'static, str>),
+    Damage {
+        remaining: LootNumberProvider,
+        add: bool,
+    },
+    OminousBottleAmplifier(LootNumberProvider),
+    Instrument(LootRegistryOptions),
+    Trim {
+        material: Cow<'static, str>,
+        pattern: Cow<'static, str>,
+    },
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub enum LootFunctionKind {
+    ItemModifier(LootItemModifier),
     EnchantWithLevels {
         levels: LootNumberProvider,
         options: LootEnchantOptions,

@@ -53,7 +53,13 @@ pub fn crafting_data(manager: &crate::server::RecipeManager, legacy: bool) -> CC
         winter::potions(manager)
     };
     append_dynamic(manager, &mut recipes);
+    let selection = manager.bedrock_selection(legacy);
+    if let Some(active) = &selection {
+        // Assign IDs before selection so requests keep their original meaning.
+        recipes.retain(|recipe| active.allows(recipe));
+    }
     CCraftingData {
+        selection,
         legacy,
         recipes,
         potion_mixes,
@@ -91,6 +97,11 @@ pub fn stonecutter_output_for_recipe_id(
 ) -> Option<(i16, u32)> {
     let static_recipes = sculith_data::bedrock_recipe::STONECUTTER_RECIPES;
     if let Ok(index) = static_recipes.binary_search_by_key(&recipe_id, |entry| entry.network_id) {
+        if let Some(active) = recipe_manager.and_then(|manager| manager.bedrock_selection(legacy))
+            && !active.allows_stonecutter(recipe_id)
+        {
+            return None;
+        }
         let entry = static_recipes[index];
         return Some((entry.output_item_id, entry.output_aux_value));
     }
@@ -107,6 +118,9 @@ pub fn stonecutter_output_for_recipe_id(
         }
         let mut recipes = Vec::new();
         append_dynamic(manager, &mut recipes);
+        if let Some(active) = manager.bedrock_selection(legacy) {
+            recipes.retain(|recipe| active.allows(recipe));
+        }
         for recipe in recipes {
             if let BedrockRecipe::Shapeless(shapeless) = recipe
                 && shapeless.block == "stonecutter"

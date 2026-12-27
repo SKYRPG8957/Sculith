@@ -13,8 +13,12 @@ use crate::{
     serial::{PacketRead, PacketWrite},
 };
 
+mod bucket;
+#[cfg(test)]
+mod bucket_tests;
 mod components;
 
+pub use bucket::bedrock_axolotl_variant;
 pub use components::{goat_horn_from_aux, potion_contents_from_bedrock};
 
 // Empty NBT, followed by two empty block filter lists.

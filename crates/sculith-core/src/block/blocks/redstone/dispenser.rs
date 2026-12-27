@@ -43,7 +43,7 @@ use crate::item::ItemMetadata;
 use crate::item::items::boat::BoatItem;
 use crate::item::items::bone_meal::BoneMealItem;
 use crate::item::items::bucket::{
-    FilledBucketItem, dispense_filled_bucket_at, try_pickup_fluid_at,
+    BucketOutcome, FilledBucketItem, dispense_filled_bucket_at, is_mob_bucket, try_pickup_fluid_at,
 };
 use crate::item::items::honeycomb::try_wax_block;
 use crate::item::items::ignite::ignition::Ignition;
@@ -119,6 +119,70 @@ struct DispenseContext<'a> {
     world: &'a Arc<World>,
     position: &'a BlockPos,
     facing: Facing,
+    bucket_slot: Option<usize>,
+}
+
+/// A scheduled release reads a snapshot before callbacks but only debits
+/// the same stack in the same block entity on the successful world write.
+pub(crate) struct BucketSlot<'a> {
+    world: &'a World,
+    dispenser: &'a DispenserBlockEntity,
+    facing: Facing,
+    index: usize,
+    expected: &'a ItemStack,
+}
+
+impl BucketSlot<'_> {
+    fn matches(&self, current: &ItemStack) -> bool {
+        current.uid == self.expected.uid && current.are_equal(self.expected)
+    }
+
+    pub(crate) fn current(&self) -> bool {
+        let pos = &self.dispenser.position;
+        let (block, state) = self.world.get_block_and_state(pos);
+        block.id == Block::DISPENSER.id
+            && DispenserLikeProperties::from_state_id(state.id).facing == self.facing
+            && self.world.get_block_entity(pos).is_some_and(|owner| {
+                owner
+                    .as_any()
+                    .downcast_ref::<DispenserBlockEntity>()
+                    .is_some_and(|live| std::ptr::eq(live, self.dispenser))
+            })
+            && self.matches(&self.dispenser.get_stack(self.index))
+    }
+
+    pub(crate) fn empty(&self) -> bool {
+        self.take(Some(ItemStack::new(1, &Item::BUCKET)))
+    }
+
+    fn eject(&self) -> bool {
+        self.current() && self.take(None)
+    }
+
+    // The chunk palette can be locked here. Do not query the world or wait.
+    fn take(&self, remainder: Option<ItemStack>) -> bool {
+        let Ok(mut slots) = self.dispenser.items.try_write() else {
+            return false;
+        };
+        if !self.matches(&slots[self.index]) {
+            return false;
+        }
+        if let Some(bucket) = remainder {
+            if slots[self.index].item_count == 1 {
+                slots[self.index] = bucket;
+            } else {
+                let Some(spare) = slots.iter().position(ItemStack::is_empty) else {
+                    return false;
+                };
+                slots[spare] = bucket;
+                slots[self.index].decrement(1);
+            }
+        } else {
+            slots[self.index].decrement(1);
+        }
+        self.dispenser.mark_dirty();
+        true
+    }
 }
 
 fn triangle<R: Rng>(rng: &mut R, min: f64, max: f64) -> f64 {
@@ -272,9 +336,12 @@ impl BlockBehaviour for DispenserBlock {
                     world: args.world,
                     position: args.position,
                     facing: props.facing,
+                    bucket_slot: is_mob_bucket(item.item).then_some(slot_index),
                 };
                 Self::dispense(&ctx, dispenser, &mut item);
-                dispenser.set_stack(slot_index, item);
+                if ctx.bucket_slot.is_none() {
+                    dispenser.set_stack(slot_index, item);
+                }
             } else {
                 args.world
                     .sync_world_event(WorldEvent::SoundDispenserFail, *args.position, 0);
@@ -876,16 +943,45 @@ impl DispenserBlock {
         dispenser: &DispenserBlockEntity,
         item: &mut ItemStack,
     ) {
-        if dispense_filled_bucket_at(
+        let slot = ctx.bucket_slot.map(|index| BucketSlot {
+            world: ctx.world,
+            dispenser,
+            facing: ctx.facing,
+            index,
+            expected: item,
+        });
+        match dispense_filled_bucket_at(
             ctx.world,
             *ctx.position,
             ctx.facing.to_block_direction(),
             item,
+            slot.as_ref(),
         ) {
-            Self::consume_with_remainder(ctx, dispenser, item, ItemStack::new(1, &Item::BUCKET));
-            Self::play_dispense_effects(ctx, WorldEvent::SoundDispenserDispense);
-        } else {
-            Self::drop_item(ctx, item);
+            BucketOutcome::Placed(_) => {
+                if slot.is_none() {
+                    Self::consume_with_remainder(
+                        ctx,
+                        dispenser,
+                        item,
+                        ItemStack::new(1, &Item::BUCKET),
+                    );
+                }
+                Self::play_dispense_effects(ctx, WorldEvent::SoundDispenserDispense);
+            }
+            BucketOutcome::Blocked => {
+                if Self::eject_item_if(ctx, item.copy_with_count(1), || {
+                    slot.as_ref().is_none_or(BucketSlot::eject)
+                }) {
+                    if slot.is_none() {
+                        item.decrement(1);
+                    }
+                    Self::play_dispense_effects(ctx, WorldEvent::SoundDispenserDispense);
+                }
+            }
+            BucketOutcome::Denied => {
+                ctx.world
+                    .sync_world_event(WorldEvent::SoundDispenserFail, *ctx.position, 0);
+            }
         }
     }
 
@@ -1434,6 +1530,14 @@ impl DispenserBlock {
     }
 
     fn eject_item(ctx: &DispenseContext<'_>, stack: ItemStack) {
+        Self::eject_item_if(ctx, stack, || true);
+    }
+
+    fn eject_item_if(
+        ctx: &DispenseContext<'_>,
+        stack: ItemStack,
+        commit: impl FnOnce() -> bool,
+    ) -> bool {
         let facing = to_normal(ctx.facing);
         let mut position = ctx.position.to_centered_f64().add(&(facing * 0.7));
 
@@ -1452,12 +1556,16 @@ impl DispenserBlock {
         );
 
         let item_entity = Arc::new(ItemEntity::new_with_velocity(entity, stack, velocity, 40));
-        ctx.world.spawn_entity(item_entity);
+        ctx.world
+            .spawn_entity_with_init(item_entity, commit, EntityBase::init_data_tracker)
     }
 }
 
 #[cfg(test)]
-mod tests {
+mod bucket_tests;
+
+#[cfg(test)]
+pub(crate) mod tests {
     use super::*;
     use crate::entity::ai::test_support::world;
     use crate::entity::passive::abstract_horse::AbstractHorse;
@@ -1467,7 +1575,7 @@ mod tests {
 
     type TestResult = Result<(), Box<dyn std::error::Error>>;
 
-    fn fire_dispenser(
+    pub fn fire_dispenser(
         world: &Arc<World>,
         pos: BlockPos,
         facing: Facing,
@@ -1480,6 +1588,7 @@ mod tests {
             world,
             position: &pos,
             facing,
+            bucket_slot: None,
         };
         DispenserBlock::dispense(&ctx, &dispenser, &mut dispensed);
         dispenser.set_stack(0, dispensed);
@@ -1679,6 +1788,13 @@ mod tests {
         let world = world(&folder);
         let dispenser_pos = BlockPos::new(20, 64, 0);
         let target_pos = BlockPos::new(20, 64, 1);
+        // A bucket can only commit its spawn while the target chunk is loaded.
+        let chunk = dispenser_pos.chunk_and_chunk_relative_position().0;
+        world
+            .level
+            .loaded_chunks
+            .entry(chunk)
+            .or_insert_with(|| sculith_world::chunk::ChunkData::empty_sync(chunk.x, chunk.y));
 
         // Tamed donkey receives chest from dispenser
         let donkey = DonkeyEntity::new(Entity::new(

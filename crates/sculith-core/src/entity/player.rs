@@ -11,6 +11,7 @@ mod picking;
 pub(crate) mod respawn;
 pub(crate) use respawn::bedrock_dimension_id;
 mod shoulders;
+mod smithing;
 pub mod statistics;
 pub(crate) mod world_transfer;
 
@@ -290,6 +291,7 @@ use sculith_inventory::screen_handler::{
     ScreenHandlerListener, SharedScreenHandler,
 };
 use sculith_inventory::slot::Slot;
+use sculith_inventory::smithing_table_screen_handler::SmithingTableScreenHandler;
 use sculith_inventory::sync_handler::SyncHandler;
 use sculith_macros::send_cancellable;
 use sculith_nbt::compound::NbtCompound;
@@ -568,11 +570,10 @@ const fn bedrock_container_slot(
             3 => Some((ContainerName::LoomResultPreview, 3)),
             _ => None,
         },
+        // Bedrock predicts the result from CraftingData. Slot 50 exists only
+        // during the request, never as a fourth stored item in the UI.
         Some(WindowType::Smithing) => match slot_idx {
-            0 => Some((ContainerName::SmithingTableTemplate, 0)),
-            1 => Some((ContainerName::SmithingTableInput, 1)),
-            2 => Some((ContainerName::SmithingTableMaterial, 2)),
-            3 => Some((ContainerName::SmithingTableResultPreview, 3)),
+            0..=2 => Some(crate::net::bedrock::play::player_inventory::SMITHING_INPUTS[slot_idx]),
             _ => None,
         },
         Some(WindowType::Merchant) => match slot_idx {
@@ -612,6 +613,15 @@ const fn bedrock_mount_slot(
     }
 }
 
+const fn bedrock_slot_window(window: u32, window_type: Option<WindowType>) -> u32 {
+    match window_type {
+        Some(WindowType::Smithing) => {
+            sculith_protocol::bedrock::server::inventory_transaction::WINDOW_ID_UI as u32
+        }
+        _ => window,
+    }
+}
+
 fn bedrock_container_type(window_type: Option<WindowType>, block: Option<&'static Block>) -> u8 {
     match window_type {
         Some(WindowType::Crafting) => 1,
@@ -635,7 +645,7 @@ fn bedrock_container_type(window_type: Option<WindowType>, block: Option<&'stati
         Some(WindowType::Smoker) => 28,
         Some(WindowType::Stonecutter) => 29,
         Some(WindowType::CartographyTable) => 30,
-        Some(WindowType::Smithing) => 34,
+        Some(WindowType::Smithing) => 33,
         Some(WindowType::Crafter3x3) => 36,
         _ => 0,
     }
@@ -2442,7 +2452,7 @@ impl Player {
         )
     }
 
-    fn damage_inventory_slot(
+    pub(crate) fn damage_inventory_slot(
         &self,
         slot: &EquipmentSlot,
         slot_index: usize,
@@ -6781,6 +6791,12 @@ impl Player {
     }
 
     pub fn drop_item(&self, item_stack: ItemStack) {
+        self.record_drop(&item_stack);
+        let entity = self.prepare_drop(item_stack);
+        self.world().spawn_entity(entity);
+    }
+
+    fn record_drop(&self, item_stack: &ItemStack) {
         self.increment_stat(
             statistics::StatisticCategory::Dropped,
             item_stack.item.id as i32,
@@ -6790,6 +6806,9 @@ impl Player {
             statistics::CustomStatistic::Drop,
             item_stack.item_count as i32,
         );
+    }
+
+    fn prepare_drop(&self, item_stack: ItemStack) -> Arc<ItemEntity> {
         let item_pos = self.living_entity.entity.pos.load()
             + Vector3::new(0.0, self.living_entity.entity.get_eye_height() - 0.3, 0.0);
         let entity = Entity::new(self.world(), item_pos, &EntityType::ITEM);
@@ -6810,11 +6829,9 @@ impl Player {
             (yaw_cos * pitch_cos).mul_add(0.3, horizontal_offset.sin() * l),
         );
 
-        // TODO: Merge stacks together
-        let item_entity = Arc::new(ItemEntity::new_with_velocity(
+        Arc::new(ItemEntity::new_with_velocity(
             entity, item_stack, velocity, 40,
-        ));
-        self.world().spawn_entity(item_entity);
+        ))
     }
 
     pub fn drop_held_item(&self, drop_stack: bool) {
@@ -7314,6 +7331,13 @@ impl Player {
         let Some(position) = self.open_container_pos.load() else {
             return true;
         };
+        if handler.as_any().is::<SmithingTableScreenHandler>() {
+            return self.can_interact_with_block_at(&position, 4.0)
+                && self
+                    .world()
+                    .get_block_state_if_loaded(&position)
+                    .is_some_and(|state| Block::from_state_id(state.id) == &Block::SMITHING_TABLE);
+        }
         let Some(inventory) = handler
             .as_any()
             .downcast_ref::<GenericContainerScreenHandler>()
@@ -7759,6 +7783,7 @@ impl Player {
             clicked_item,
             cursor_item,
             window_type,
+            smithing_click,
         ) = {
             let screen_handler_arc = self
                 .current_screen_handler
@@ -7786,6 +7811,11 @@ impl Player {
             );
 
             let window_type = screen_handler.window_type();
+            let smithing_click = if packet.slot == 3 {
+                smithing::OutputClick::capture(self, &screen_handler_arc, &*screen_handler)
+            } else {
+                None
+            };
 
             (
                 sync_id,
@@ -7795,6 +7825,7 @@ impl Player {
                 clicked_item,
                 cursor_item,
                 window_type,
+                smithing_click,
             )
         };
 
@@ -7936,6 +7967,7 @@ impl Player {
         }
 
         if slot == 0
+            && window_type != Some(WindowType::Smithing)
             && let Some(ref stack) = clicked_item
             && !stack.is_empty()
         {
@@ -7967,29 +7999,10 @@ impl Player {
             && slot == 3
             && let Some(ref stack) = clicked_item
             && !stack.is_empty()
+            && !self.allow_smithing(server, stack)
         {
-            let mut smith_event =
-                crate::plugin::api::events::inventory::smith_item::SmithItemEvent::new(
-                    self.clone(),
-                    stack.item.registry_key.to_string(),
-                );
-            let mut prep_smith =
-                crate::plugin::api::events::inventory::prepare_smithing::PrepareSmithingEvent::new(
-                    self.clone(),
-                    Some(stack.item.registry_key.to_string()),
-                );
-            if let Some(server) = self.world().server.upgrade() {
-                server
-                    .plugin_manager
-                    .fire_blocking(&server, &mut smith_event);
-                server
-                    .plugin_manager
-                    .fire_blocking(&server, &mut prep_smith);
-            }
-            if smith_event.cancelled {
-                cancel_screen();
-                return;
-            }
+            cancel_screen();
+            return;
         }
 
         if (window_type == Some(WindowType::Furnace)
@@ -8058,6 +8071,15 @@ impl Player {
             }
         }
 
+        if packet.mode == SlotActionType::Throw
+            && let Some(click) = &smithing_click
+            && click.single_output()
+        {
+            click.drop_result(self, server);
+            cancel_screen();
+            return;
+        }
+
         let screen_handler_arc = self
             .current_screen_handler
             .lock()
@@ -8066,6 +8088,19 @@ impl Player {
         let mut screen_handler = screen_handler_arc
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
+
+        if smithing_click
+            .is_some_and(|snapshot| !snapshot.current(self, &screen_handler_arc, &*screen_handler))
+        {
+            if let Some(table) = screen_handler
+                .as_any()
+                .downcast_ref::<SmithingTableScreenHandler>()
+            {
+                table.update_output();
+            }
+            screen_handler.sync_state();
+            return;
+        }
 
         let not_in_sync = packet.revision.0
             != (screen_handler
@@ -9971,7 +10006,7 @@ impl InventoryPlayer for Player {
                         );
                         if let Some((container_name, slot_id)) = bedrock_slot {
                             let bedrock_packet = CInventorySlot {
-                                container_id: VarUInt(window_id),
+                                container_id: VarUInt(bedrock_slot_window(window_id, window_type)),
                                 slot: VarUInt(u32::from(slot_id)),
                                 full_container_name: Some(FullContainerName {
                                     container_name,
@@ -10033,7 +10068,11 @@ impl InventoryPlayer for Player {
                                     |equip_slot| bedrock_mount_slot(equip_slot, slot_idx),
                                 )
                                 .map(|(container_name, slot_id)| {
-                                    (window_id as u32, container_name, slot_id)
+                                    (
+                                        bedrock_slot_window(window_id as u32, window_type),
+                                        container_name,
+                                        slot_id,
+                                    )
                                 })
                         } else {
                             let inv_slot = slot_idx - container_slots;

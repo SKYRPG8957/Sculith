@@ -39,7 +39,19 @@ def drops(table):
         elif isinstance(node, dict):
             kind = node.get("type")
             if kind == "minecraft:item":
-                result.add(key(node["name"]))
+                name = key(node["name"])
+                result.add(name)
+                # A successful enchantment converts a book before the content
+                # filter sees it. Keep either outcome in the selected module.
+                modifiers = node.get("modifier", node.get("functions", []))
+                if isinstance(modifiers, dict):
+                    modifiers = [modifiers]
+                if name == "book" and any(
+                    key(f.get("type", f.get("function", ""))) in
+                    {"enchant_with_levels", "enchant_randomly", "set_enchantments"}
+                    for f in modifiers
+                ):
+                    result.add("enchanted_book")
             elif kind == "minecraft:tag":
                 result.update(tag(key(node["items"].removeprefix("#"))))
             # Named tables need a lookup. Inline tables are visited below.
@@ -156,6 +168,11 @@ def mob_module(name, items, cooked):
     available.update(TOOLS.get(name, "").split())
     if name in {"iron_golem", "snow_golem", "copper_golem"}:
         available.update({"pumpkin", "jack_o_lantern", "shears"})
+    if name == "warden":
+        available.update({"sculk_shrieker", "sculk_sensor", "sculk_vein", "sculk",
+                          "calibrated_sculk_sensor", "white_wool", "stone_hoe"})
+    if name == "tadpole":
+        available.add("slime_ball")
     if name == "copper_golem":
         available.update(i for i in items if i.endswith(("copper_golem_statue", "copper_chest")))
         available.update({
@@ -225,6 +242,20 @@ def machinery(items):
     return sorted(parts)
 
 
+def smithing_items(items):
+    available = tag("trim_materials") | tag("trimmable_armor") | {
+        "smithing_table", "netherite_ingot", "netherite_upgrade_smithing_template",
+        "ancient_debris", "netherite_scrap", "diamond", "netherrack", "gold_ingot",
+    }
+    active = set(available)
+    active.update(name for name in items if name.endswith("_armor_trim_smithing_template"))
+    for path in sorted((DATA / "recipe").glob("netherite_*.json")):
+        recipe = source("recipe", path.stem)
+        if recipe["type"] == "minecraft:smithing_transform":
+            active.update((key(recipe["base"]), key(recipe["result"]["id"])))
+    return sorted(active)
+
+
 def gameplay_modules(items):
     cooked = {}
     for file in (DATA / "recipe").glob("cooked_*.json"):
@@ -250,6 +281,12 @@ def gameplay_modules(items):
                    "wooden_hoe", "stone_hoe", "iron_hoe", "cocoa_beans", "jungle_log",
                    "torchflower", "pitcher_plant", "shears", "moss_block", "kelp",
                }))
+    excavation = {"brush", "copper_ingot", "stick", "feather", "sand", "gravel",
+                  "suspicious_sand", "suspicious_gravel", "brick", "decorated_pot"}
+    for table in sorted((DATA / "loot_table" / "archaeology").glob("*.json")):
+        excavation.update(drops("archaeology/" + table.stem))
+    yield dict(id="smithing", items=smithing_items(items))
+    yield dict(id="archaeology", items=sorted(excavation))
     yield dict(id="fishing", entities=["fishing_bobber"],
                items=sorted(drops("gameplay/fishing") | {"fishing_rod", "water_bucket", "bucket"}))
     for name, endings in (("boats", ("_boat", "_raft")), ("minecarts", ("minecart",))):

@@ -1,26 +1,37 @@
-use crate::entity::projectile::owner::ProjectileOwner;
-use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, AtomicI32, Ordering};
-
-use crate::entity::experience_orb::ExperienceOrbEntity;
-use crate::entity::item::ItemEntity;
-use crate::entity::projectile::{
-    ProjectileHit, get_hit_result_on_move_vector, hit_target_or_deflect_self,
+use std::sync::{
+    Arc,
+    atomic::{AtomicBool, AtomicI32, AtomicI64, Ordering::Relaxed},
 };
-use crate::world::loot::{LootContextParameters, LootTableHandle, generate_loot_from_handle};
+
 use crate::{
-    entity::{Entity, EntityBase, living::LivingEntity, player::Player},
+    entity::{
+        Entity, EntityBase,
+        living::LivingEntity,
+        player::Player,
+        projectile::{
+            ProjectileHit, get_hit_result_on_move_vector, hit_target_or_deflect_self,
+            owner::ProjectileOwner,
+        },
+    },
     server::Server,
+    world::World,
 };
 use rand::RngExt;
-use sculith_data::attributes::Attributes;
-use sculith_data::entity::{EntityStatus, EntityType};
-use sculith_data::item_stack::ItemStack;
-use sculith_data::sound::{Sound, SoundCategory};
-use sculith_data::tag::Taggable;
-use sculith_protocol::bedrock::server::ActorEventID;
-use sculith_util::math::vector3::Vector3;
+use sculith_data::{
+    entity::EntityType, fluid::Fluid, item::Item, tracked_data::fishing_bobber as tracked,
+};
+use sculith_protocol::bedrock::client::set_actor_data::{
+    MetadataValue, SyncedActorDataList, entity_data_key,
+};
+use sculith_util::{
+    Hand,
+    atomic_cell::AtomicCell,
+    math::{position::BlockPos, vector3::Vector3},
+};
 use sculith_world::clip::ClipBlock;
+
+mod retrieve;
+mod water;
 
 pub struct FishingBobberEntity {
     pub entity: Entity,
@@ -30,10 +41,19 @@ pub struct FishingBobberEntity {
     pub has_hit: AtomicBool,
     pub wait_countdown: AtomicI32,
     pub bite_countdown: AtomicI32,
+    hand: Hand,
+    luck: f32,
+    lure_ticks: i32,
+    approaching: AtomicI32,
+    fish_angle: AtomicCell<f32>,
+    open_water: AtomicBool,
+    bobbing: AtomicBool,
+    grounded_ticks: AtomicI32,
+    bite_seed: AtomicI64,
+    retrieving: AtomicBool,
 }
 
 impl FishingBobberEntity {
-    const WATER_INERTIA: f64 = 0.8;
     const AIR_INERTIA: f64 = 0.92;
     const GRAVITY: f64 = 0.03;
 
@@ -45,186 +65,129 @@ impl FishingBobberEntity {
         let mut owner_pos = owner.living_entity.entity.pos.load();
         owner_pos.y += owner.living_entity.entity.get_eye_height() - 0.1;
         entity.set_pos(owner_pos);
+        Self::cast(entity, owner, Hand::Right, time_reduction, 0.0)
+    }
 
-        let wait_ticks = (rand::rng().random_range(100..=600) - time_reduction).max(0);
-
+    pub(crate) fn cast(
+        entity: Entity,
+        owner: &Player,
+        hand: Hand,
+        lure_ticks: i32,
+        luck: f32,
+    ) -> Self {
+        entity.data.store(owner.entity_id(), Relaxed);
+        let lure_ticks = lure_ticks.max(0);
         Self {
             entity,
-            owner: ProjectileOwner::new(Some(&owner.living_entity.entity)),
+            owner: ProjectileOwner::new(Some(owner.get_entity())),
             hooked_entity_id: AtomicI32::new(0),
             in_ground: AtomicBool::new(false),
             has_hit: AtomicBool::new(false),
-            wait_countdown: AtomicI32::new(wait_ticks),
+            wait_countdown: AtomicI32::new(rand::rng().random_range(100..=600) - lure_ticks),
             bite_countdown: AtomicI32::new(0),
+            hand,
+            luck,
+            lure_ticks,
+            approaching: AtomicI32::new(0),
+            fish_angle: AtomicCell::new(0.0),
+            open_water: AtomicBool::new(true),
+            bobbing: AtomicBool::new(false),
+            grounded_ticks: AtomicI32::new(0),
+            bite_seed: AtomicI64::new(0),
+            retrieving: AtomicBool::new(false),
         }
     }
 
-    pub fn reel_in(&self, player: &Player, rod: &ItemStack) -> i32 {
-        let world = self.entity.world.load();
-        let hooked_id = self.hooked_entity_id.load(Ordering::Relaxed);
-        let mut dmg = 0;
+    fn discard(&self, player: Option<&Player>) {
+        if let Some(player) = player {
+            // A new cast may already have claimed this player after a world change.
+            let _ =
+                player
+                    .fishing_bobber
+                    .compare_exchange(self.entity.entity_id, -1, Relaxed, Relaxed);
+        }
+        if !self.entity.is_removed() {
+            self.entity.remove();
+        }
+    }
 
-        if hooked_id != 0
-            && let Some(hooked) = world.get_entity_by_id(hooked_id)
+    fn owner_in_range(&self, player: &Player, world: &World) -> bool {
+        player.fishing_bobber.load(Relaxed) == self.entity.entity_id
+            && self.owner.matches(player.get_entity())
+            && player.can_tick_in(world)
+            && player.living_entity.is_alive()
+            && !player.is_spectator()
+            && player
+                .position()
+                .squared_distance_to_vec(&self.entity.pos.load())
+                <= 32.0 * 32.0
+    }
+
+    fn follow_hooked(&self, world: &World) -> bool {
+        let id = self.hooked_entity_id.load(Relaxed);
+        if id == 0 {
+            return false;
+        }
+        if let Some(target) = world.get_entity_by_id(id)
+            && !target.get_entity().is_removed()
         {
-            let player_pos = player.get_entity().pos.load();
-            let bobber_pos = self.entity.pos.load();
-            let delta = player_pos - bobber_pos;
-            let motion =
-                delta
-                    .multiply(0.1, 0.1, 0.1)
-                    .add_raw(0.0, delta.length().sqrt() * 0.08, 0.0);
-            hooked.get_entity().add_velocity(motion);
-            world.send_entity_status(
-                &self.entity,
-                EntityStatus::FishingRodReelIn,
-                ActorEventID::FishhookHookTime,
-            );
-            dmg = if hooked.get_entity().entity_type == &EntityType::ITEM {
-                3
-            } else {
-                5
-            };
-        } else if self.bite_countdown.load(Ordering::Relaxed) > 0 {
-            let luck =
-                crate::enchantment::helper::EnchantmentHelper::modify_fishing_luck_bonus(rod, 0.0)
-                    + player.living_entity.get_attribute_value(&Attributes::LUCK) as f32;
-            let bobber_pos = self.entity.pos.load();
-            let player_pos = player.get_entity().pos.load();
-            let params = LootContextParameters {
-                position: Some(bobber_pos),
-                tool: Some(rod.clone()),
-                this_entity: Some(self),
-                world: Some(&world),
-                luck,
-                ..Default::default()
-            };
-            let handle = world
-                .server
-                .upgrade()
-                .and_then(|s| {
-                    s.datapack_manager
-                        .get_loot_table("minecraft:gameplay/fishing")
-                })
-                .unwrap_or(LootTableHandle::Static(
-                    &sculith_data::loot_table::GAMEPLAY_FISHING,
-                ));
-            let items = generate_loot_from_handle(&handle, 0, &params);
-            let delta = player_pos - bobber_pos;
-            let vy = delta.y * 0.1 + delta.length().sqrt() * 0.08;
-
-            for item_stack in items {
-                if item_stack.is_empty() {
-                    continue;
-                }
-                if item_stack
-                    .item
-                    .has_tag(&sculith_data::tag::Item::MINECRAFT_FISHES)
-                {
-                    player.increment_stat(
-                        sculith_data::statistic::StatisticCategory::Custom,
-                        sculith_data::statistic::CustomStatistic::FishCaught as i32,
-                        1,
-                    );
-                }
-                player.trigger_advancement(
-                    crate::entity::player::advancement::trigger::AdvancementTrigger::FishedItem {
-                        item_id: format!("minecraft:{}", item_stack.item.registry_key),
-                    },
-                );
-                let item_entity = ItemEntity::new_with_velocity(
-                    Entity::new(world.clone(), bobber_pos, &EntityType::ITEM),
-                    item_stack,
-                    Vector3::new(delta.x * 0.1, vy, delta.z * 0.1),
-                    0,
-                );
-                world.spawn_entity(Arc::new(item_entity));
-            }
-
-            let xp_amount = rand::rng().random_range(1..=6);
-            ExperienceOrbEntity::spawn(&world, player_pos.add_raw(0.0, 0.5, 0.5), xp_amount);
-            dmg = 1;
+            let actor = target.get_entity();
+            let mut point = actor.pos.load();
+            point.y += actor.get_eye_height() * 0.8;
+            self.entity.set_pos(point);
+            return true;
         }
-
-        if self.in_ground.load(Ordering::Relaxed) {
-            dmg = dmg.max(2);
-        }
-
-        dmg
+        self.set_hooked_entity(None);
+        false
     }
 
     pub fn process_tick(&self, caller: &dyn EntityBase, server: &Server) {
-        let entity = self.get_entity();
-        let world = entity.world.load();
+        let entity = &self.entity;
+        let world = entity.world.load_full();
+        let player = self.owner.get_player(&world);
+        let Some(owner) = player.as_ref().filter(|owner| {
+            self.owner_in_range(owner, &world)
+                && Hand::all().into_iter().any(|hand| {
+                    owner.inventory().get_stack_in_hand(hand).item.id == Item::FISHING_ROD.id
+                })
+        }) else {
+            self.discard(player.as_deref());
+            return;
+        };
+        // The base tick updates fluid contact and the previous position.
+        entity.tick(caller, server);
+        if entity.is_removed() || !Arc::ptr_eq(&world, &entity.world.load()) {
+            self.discard(Some(owner));
+            return;
+        }
         self.owner.tick(entity);
-
-        if self.in_ground.load(Ordering::Relaxed) {
+        if self.follow_hooked(&world) {
             return;
         }
 
-        let hooked_id = self.hooked_entity_id.load(Ordering::Relaxed);
-        if hooked_id != 0 {
-            if let Some(hooked) = world.get_entity_by_id(hooked_id) {
-                if hooked.get_entity().removed.load(Ordering::Relaxed) {
-                    self.hooked_entity_id.store(0, Ordering::Relaxed);
-                } else {
-                    let mut hooked_pos = hooked.get_entity().pos.load();
-                    hooked_pos.y += hooked.get_entity().get_eye_height() * 0.8;
-                    entity.set_pos(hooked_pos);
-                    return;
-                }
-            } else {
-                self.hooked_entity_id.store(0, Ordering::Relaxed);
+        let point = entity.pos.load();
+        let pos = BlockPos::containing(point.x, point.y, point.z);
+        if let Some(state) = world.get_block_state_id_if_loaded(&pos) {
+            let (fluid, water) = World::fluid_state_from_block_state(state);
+            if fluid.matches_type(&Fluid::WATER) {
+                self.in_ground.store(false, Relaxed);
+                self.grounded_ticks.store(0, Relaxed);
+                let surface =
+                    f64::from(pos.0.y) + f64::from(world.get_fluid_height(&pos, fluid, &water));
+                self.bob(caller, owner, &world, &pos, surface);
+                return;
             }
         }
-
-        let mut velocity = entity.velocity.load();
-
-        if entity.touching_water.load(Ordering::Relaxed) {
-            velocity.y += 0.02; // Buoyancy
-
-            let bite = self.bite_countdown.load(Ordering::Relaxed);
-            if bite > 0 {
-                self.bite_countdown.store(bite - 1, Ordering::Relaxed);
-                if bite % 5 == 0 {
-                    world.spawn_particle(
-                        entity.pos.load(),
-                        Vector3::new(0.1f32, 0.1f32, 0.1f32),
-                        0.0,
-                        5,
-                        sculith_data::particle::Particle::Bubble,
-                    );
-                }
-            } else {
-                let wait = self.wait_countdown.load(Ordering::Relaxed);
-                if wait > 0 {
-                    self.wait_countdown.store(wait - 1, Ordering::Relaxed);
-                } else {
-                    // Start bite
-                    self.bite_countdown.store(40, Ordering::Relaxed);
-                    self.wait_countdown
-                        .store(rand::random::<i32>().abs() % 600 + 100, Ordering::Relaxed);
-
-                    world.play_sound(
-                        Sound::EntityFishingBobberSplash,
-                        SoundCategory::Neutral,
-                        &entity.pos.load(),
-                    );
-                }
+        if self.bobbing.swap(false, Relaxed) {
+            self.reset_wait();
+        }
+        if self.in_ground.load(Relaxed) {
+            if self.grounded_ticks.fetch_add(1, Relaxed) >= 1199 {
+                self.discard(Some(owner));
             }
-        } else {
-            velocity.y -= Self::GRAVITY;
+            return;
         }
 
-        let inertia = if entity.touching_water.load(Ordering::Relaxed) {
-            Self::WATER_INERTIA
-        } else {
-            Self::AIR_INERTIA
-        };
-        velocity = velocity.multiply(inertia, inertia, inertia);
-        entity.velocity.store(velocity);
-
-        // Hits are checked along the path first, then the move handles block collision.
         let hit = get_hit_result_on_move_vector(
             caller,
             |other| {
@@ -237,26 +200,28 @@ impl FishingBobberEntity {
         if let Some(hit) = hit {
             hit_target_or_deflect_self(caller, hit, server);
         }
-        if self.hooked_entity_id.load(Ordering::Relaxed) != 0 {
+        if entity.is_removed() || self.hooked_entity_id.load(Relaxed) != 0 {
             return;
         }
-
-        entity.move_entity(caller, entity.velocity.load());
-        if entity.on_ground.load(Ordering::Relaxed)
-            || entity.horizontal_collision.load(Ordering::Relaxed)
-        {
-            self.in_ground.store(true, Ordering::Relaxed);
-            entity.velocity.store(Vector3::new(0.0, 0.0, 0.0));
+        let mut velocity = entity.velocity.load();
+        velocity.y -= Self::GRAVITY;
+        entity.move_entity(caller, velocity);
+        if entity.on_ground.load(Relaxed) || entity.horizontal_collision.load(Relaxed) {
+            self.in_ground.store(true, Relaxed);
+            entity.velocity.store(Vector3::default());
+        } else {
+            entity.velocity.store(velocity * Self::AIR_INERTIA);
         }
     }
 
-    fn set_hooked_entity(&self, hooked: &Entity) {
-        self.hooked_entity_id
-            .store(hooked.entity_id, Ordering::Relaxed);
-        self.entity.set_synced_data(
-            sculith_data::tracked_data::fishing_bobber::HOOKED_ENTITY,
-            hooked.entity_id + 1,
-        );
+    fn set_hooked_entity(&self, target: Option<&Entity>) {
+        let id = target.map_or(0, |actor| actor.entity_id);
+        self.hooked_entity_id.store(id, Relaxed);
+        self.entity
+            .set_synced_data(tracked::HOOKED_ENTITY, if id == 0 { 0 } else { id + 1 });
+        let mut data = SyncedActorDataList::new();
+        data.set(entity_data_key::TARGET, MetadataValue::Int64(i64::from(id)));
+        self.entity.send_bedrock_actor_data(&data);
     }
 }
 
@@ -269,19 +234,18 @@ impl EntityBase for FishingBobberEntity {
         Some(&self.owner)
     }
 
-    fn entity_bedrock_spawn_metadata(
-        &self,
-    ) -> Option<sculith_protocol::bedrock::client::set_actor_data::SyncedActorDataList> {
-        let mut meta =
-            sculith_protocol::bedrock::client::set_actor_data::SyncedActorDataList::new();
+    fn entity_bedrock_spawn_metadata(&self) -> Option<SyncedActorDataList> {
+        let mut meta = SyncedActorDataList::new();
         meta.set(
-            sculith_protocol::bedrock::client::set_actor_data::entity_data_key::OWNER,
-            sculith_protocol::bedrock::client::set_actor_data::MetadataValue::Int64(i64::from(
-                self.owner
-                    .get(&self.entity.world.load())
-                    .map_or(0, |owner| owner.get_entity().entity_id),
-            )),
+            entity_data_key::OWNER,
+            MetadataValue::Int64(i64::from(self.entity.data.load(Relaxed))),
         );
+        meta.set(
+            entity_data_key::TARGET,
+            MetadataValue::Int64(i64::from(self.hooked_entity_id.load(Relaxed))),
+        );
+        meta.set(entity_data_key::WIDTH, MetadataValue::Float(0.5));
+        meta.set(entity_data_key::HEIGHT, MetadataValue::Float(0.5));
         Some(meta)
     }
 
@@ -296,10 +260,13 @@ impl EntityBase for FishingBobberEntity {
     fn cast_any(&self) -> &dyn std::any::Any {
         self
     }
+
     fn on_hit(&self, hit: ProjectileHit) {
-        self.has_hit.store(true, Ordering::Relaxed);
+        self.has_hit.store(true, Relaxed);
         match hit {
-            ProjectileHit::Entity { entity, .. } => self.set_hooked_entity(entity.get_entity()),
+            ProjectileHit::Entity { entity, .. } => {
+                self.set_hooked_entity(Some(entity.get_entity()));
+            }
             ProjectileHit::Block { hit_pos, .. } => {
                 let entity = &self.entity;
                 let distance = (hit_pos - entity.pos.load()).length();
@@ -313,3 +280,6 @@ impl EntityBase for FishingBobberEntity {
         self.process_tick(caller, server);
     }
 }
+
+#[cfg(test)]
+mod tests;

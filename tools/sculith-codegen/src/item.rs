@@ -2407,8 +2407,19 @@ pub fn build() -> TokenStream {
     let mut bedrock_id_fallback_arms = TokenStream::new();
     let mut seen_bedrock_ids = std::collections::HashSet::new();
 
+    // A Bedrock ID can also represent Java-only items. An untagged stack of
+    // sticks must remain sticks even when debug_stick sorts before stick.
+    let canonical: BTreeMap<_, _> = be_item_remaps
+        .iter()
+        .filter(|(name, entry)| entry.identifier.strip_prefix("minecraft:") == Some(name.as_str()))
+        .map(|(name, entry)| ((entry.identifier.as_str(), entry.data), name.as_str()))
+        .collect();
     for (java_name, mapping) in &be_item_remaps {
-        let java_const_ident = format_ident!("{}", java_name.to_shouty_snake_case());
+        let name = canonical
+            .get(&(mapping.identifier.as_str(), mapping.data))
+            .copied()
+            .unwrap_or(java_name.as_str());
+        let java_const_ident = format_ident!("{}", name.to_shouty_snake_case());
         let bedrock_id = *bedrock_id_by_key
             .get(&mapping.identifier)
             .unwrap_or_else(|| {
