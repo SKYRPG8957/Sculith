@@ -12,6 +12,18 @@ Each run used 75 Bedrock and 25 Java protocol clients with up to 2,048 arrows. A
 | [`a86ae8d4e`](https://github.com/SKYRPG8957/Sculith/actions/runs/50828741883/job/156870152593) | 9/27 | 0/9 | 15/36 | 36/36 |
 | [`f4b158491`](https://github.com/SKYRPG8957/Sculith/actions/runs/51928346208/job/160551445651) | 12/27 | 1/9 | 20/36 | 36/36 |
 | [`035cbb707`](https://github.com/SKYRPG8957/Sculith/actions/runs/51946053774/job/160607174421) | 12/27 | 0/9 | 17/36 | 36/36 |
+| [`36fed7859`](https://github.com/SKYRPG8957/Sculith/actions/runs/52040062910/job/160906639034) | 13/27 | 3/9 | 20/36 | 36/36 |
+
+All 27 runs of `36fed7859` produced valid samples. The highest rolling P95 was 23.05 ms.
+16 intervals missed the 20 TPS budget by up to 3.663 ms. The lowest result was 19.99923 TPS,
+which rounds to 20.0 on the in-game display. The arrow spawn tick took 55.84 ms at the median
+and 95.57 ms at the maximum. It exceeded 50 ms in 16 runs. Five runs met both criteria in the
+table and kept that single tick within 50 ms.
+
+In three 100-player Bedrock movement runs, Sculith met 20 TPS three times and Dragonfly twice.
+Median input-to-peer P95 was 21.72 ms for Sculith and 47.56 ms for Dragonfly. Median worst
+rolling tick P95 was 12.84 ms and 1.84 ms respectively. The corresponding median P95 gaps
+between received movements were 59.28 ms and 54.46 ms. These protocol clients did not measure frame rate.
 
 The `035cbb707` run reached a worst rolling P95 of 23.93 ms. In 19 intervals the elapsed time
 exceeded the 20 TPS budget by up to 11.670 ms. The spawn tick took over 50 ms in 24 of 27 trials
