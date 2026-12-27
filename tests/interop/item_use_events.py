@@ -41,11 +41,21 @@ def check(server, java_port, native_port, root, probe):
                         break
                 assert {i: value for i, value in client.contents.items() if value} == original, client.contents
                 barrier(client, 721)
+                # Java's first barrier precedes use_item. There is no post-use inventory ACK.
+                first_ns = time.time_ns()
                 client.send(PACKETS["serverbound"]["play"]["use_item"],
                             varint(0) + varint(1) + struct.pack(">ff", 0, -90))
                 if prefix == "Eat":
+                    sent_ns = time.time_ns()
                     time.sleep(2.5)
-                barrier(client, 722, correction=mode != "Allow")
+                    query_ns = time.time_ns()
+                try:
+                    barrier(client, 722, correction=mode != "Allow")
+                finally:
+                    if prefix == "Eat":
+                        with (root / f"{name}.log").open("a") as log:
+                            log.write(f"FOOD_CLOCK edition=java mode={mode.lower()} first=barrier_721 "
+                                      f"first_ns={first_ns} sent_ns={sent_ns} query_ns={query_ns}\n")
                 expected = {}
                 if mode == "Deny":
                     expected = original

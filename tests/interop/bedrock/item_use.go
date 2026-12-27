@@ -61,9 +61,11 @@ func checkItemUseEvents(c *inventoryClient, option string) error {
 	if err := c.Flush(); err != nil {
 		return err
 	}
+	sentNS := time.Now().UnixNano()
 	if err := p.response(true, counts, 0, false); err != nil {
 		return err
 	}
+	firstNS := time.Now().UnixNano()
 	if food {
 		// Golden apples are always edible and finish after 32 server ticks.
 		time.Sleep(2500 * time.Millisecond)
@@ -72,13 +74,19 @@ func checkItemUseEvents(c *inventoryClient, option string) error {
 		}
 	}
 	p.id -= 2
-	if err := c.WritePacket(&packet.InventoryTransaction{LegacyRequestID: p.id,
+	query := &packet.InventoryTransaction{LegacyRequestID: p.id,
 		LegacySetItemSlots: []protocol.LegacySetItemSlot{{ContainerID: protocol.ContainerArmor, Slots: []byte{0}}},
-		TransactionData:    &protocol.NormalTransactionData{}}); err != nil {
+		TransactionData:    &protocol.NormalTransactionData{}}
+	queryNS := time.Now().UnixNano()
+	if err := c.WritePacket(query); err != nil {
 		return err
 	}
 	if err := c.Flush(); err != nil {
 		return err
+	}
+	if food {
+		fmt.Printf("FOOD_CLOCK edition=bedrock mode=%s first=inventory_response first_ns=%d sent_ns=%d query_ns=%d\n",
+			strings.TrimPrefix(option, "--eat-"), firstNS, sentNS, queryNS)
 	}
 	if err := p.response(true, counts, 0, false); err != nil {
 		return err
