@@ -19,6 +19,8 @@ import (
 	"sync/atomic"
 	"time"
 
+	"sculith-interop/internal/loginprofile"
+
 	"github.com/df-mc/dragonfly/server/world"
 	"github.com/df-mc/go-nethernet"
 	"github.com/df-mc/go-nethernet/endpoint"
@@ -69,6 +71,7 @@ type playerResult struct {
 	RosterAdds                   int
 	HealMS                       float64
 	SpawnMS                      float64
+	LoginVersion                 string
 	PeerMoves                    int
 	Survived                     bool
 	Echo, Motion, Blocks         []float64
@@ -173,12 +176,13 @@ func (r *run) client(i int) {
 	d.IdentityData.DisplayName = fmt.Sprintf("Load%03d", i)
 	ctx, cancel := context.WithDeadline(context.Background(), r.start.Add(r.spawn))
 	defer cancel()
-	c, err := d.DialContext(ctx, name, "http://"+r.address)
+	c, err := loginprofile.DialContext(ctx, d, name, "http://"+r.address)
 	if err != nil {
 		result.Error = err.Error()
 		return
 	}
 	defer c.Close()
+	result.LoginVersion = c.ClientData().GameVersion
 	c.SetReadDeadline(r.start.Add(r.spawn))
 	if err = c.DoSpawn(); err != nil {
 		result.Error = err.Error()
@@ -531,7 +535,7 @@ func dialSingle(address, name string, threshold *atomic.Int32) (*minecraft.Conn,
 	d.IdentityData.Identity = uuid.NewSHA1(uuid.NameSpaceDNS, []byte(name)).String()
 	ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
 	defer cancel()
-	c, err := d.DialContext(ctx, "arena", "http://"+address)
+	c, err := loginprofile.DialContext(ctx, d, "arena", "http://"+address)
 	if err != nil {
 		return nil, err
 	}
@@ -809,7 +813,11 @@ func main() {
 	var worst motionGap
 	var worstViewer int
 	var minPeerMoves int
+	var loginVersion string
 	for i, p := range r.results {
+		if loginVersion == "" {
+			loginVersion = p.LoginVersion
+		}
 		if i == 0 || p.PeerMoves < minPeerMoves {
 			minPeerMoves = p.PeerMoves
 		}
@@ -914,6 +922,7 @@ func main() {
 		report["server_corrections"] = fixes
 	}
 	report["bedrock_protocol"] = protocol.CurrentProtocol
+	report["bedrock_game_version"] = loginVersion
 	report["minimum_peer_motion_changes"] = minPeerMoves
 	report["roster_add_entries_seen"] = adds
 	if worst.DurationMS > 0 {

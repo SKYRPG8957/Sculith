@@ -14,6 +14,7 @@ import (
 	"sync"
 	"time"
 
+	"sculith-interop/internal/loginprofile"
 	"sculith-interop/internal/wireorder"
 
 	"github.com/df-mc/go-nethernet"
@@ -256,7 +257,7 @@ func dialTravel(address string, cache, west bool) (*travelClient, error) {
 	d.IdentityData.Identity = uuid.NewSHA1(uuid.NameSpaceDNS, []byte(d.IdentityData.DisplayName)).String()
 	ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
 	defer cancel()
-	c, err := d.DialContext(ctx, "travel", "http://"+address)
+	c, err := loginprofile.DialContext(ctx, d, "travel", "http://"+address)
 	if err != nil {
 		return nil, err
 	}

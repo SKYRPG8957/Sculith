@@ -15,6 +15,8 @@ import (
 	"log/slog"
 	"os"
 	"time"
+
+	"sculith-interop/internal/loginprofile"
 )
 
 func run() error {
@@ -168,7 +170,7 @@ func run() error {
 	if tracking {
 		fmt.Fprintf(os.Stderr, "TRACK Bedrock=%d %s DialContext\n", protocol.CurrentProtocol, os.Args[2])
 	}
-	c, err := d.DialContext(ctx, "local-evaluation", os.Args[1])
+	c, err := loginprofile.DialContext(ctx, d, "local-evaluation", os.Args[1])
 	if err != nil {
 		return fmt.Errorf("dial: %w", err)
 	}

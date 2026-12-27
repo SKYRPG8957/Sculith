@@ -10,6 +10,8 @@ import (
 	"strconv"
 	"time"
 
+	"sculith-interop/internal/loginprofile"
+
 	"github.com/df-mc/go-nethernet"
 	"github.com/google/uuid"
 	"github.com/pion/webrtc/v4"
@@ -234,7 +236,7 @@ func run() error {
 	d.IdentityData.Identity = uuid.NewString()
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
-	c, err := d.DialContext(ctx, "plugin-loopback", fmt.Sprintf("http://127.0.0.1:%d", port))
+	c, err := loginprofile.DialContext(ctx, d, "plugin-loopback", fmt.Sprintf("http://127.0.0.1:%d", port))
 	if err != nil {
 		return err
 	}
