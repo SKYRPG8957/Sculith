@@ -1384,6 +1384,14 @@ impl TrackedEntity {
         item: Option<&ItemEntity>,
         version: JavaMinecraftVersion,
     ) -> Option<SharedJavaPackets> {
+        Self::encode_restored_java_frames(actor, item, version).map(Into::into)
+    }
+
+    fn encode_restored_java_frames(
+        actor: &dyn EntityBase,
+        item: Option<&ItemEntity>,
+        version: JavaMinecraftVersion,
+    ) -> Option<Vec<Bytes>> {
         let base = actor.get_entity();
         let mut packets = vec![
             JavaClient::serialize_packet_for_version(&base.create_spawn_packet(), version).ok()?,
@@ -1410,7 +1418,7 @@ impl TrackedEntity {
         if let Some(packet) = Self::non_default_java_metadata(base, version) {
             packets.push(JavaClient::serialize_packet_for_version(&packet, version).ok()?);
         }
-        Some(packets.into())
+        Some(packets)
     }
 
     fn encode_restored_bedrock_actor(
@@ -3673,7 +3681,7 @@ impl EntityTracker {
         };
 
         let mut java_packet = None;
-        let mut bedrock_packet = None;
+        let mut send_bedrock = BedrockClient::regional_player_move(bedrock_move);
         viewers.publish_movement(|viewer| {
             let Some(_chunk) = try_ready_regional_viewer(viewer, world, chunk) else {
                 return false;
@@ -3710,11 +3718,8 @@ impl EntityTracker {
                     }
                     queued
                 }
-                ClientPlatform::Bedrock(client) if client.is_current_protocol() => bedrock_packet
-                    .get_or_insert_with(|| client.serialize_packet(bedrock_move))
-                    .as_ref()
-                    .is_ok_and(|data| client.try_enqueue_packet_data_unobserved(data.clone())),
-                _ => false,
+                ClientPlatform::Bedrock(client) => send_bedrock(client),
+                ClientPlatform::Java(_) => false,
             }
         })
     }

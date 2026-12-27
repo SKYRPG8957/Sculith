@@ -33,7 +33,7 @@ use sculith_protocol::{
         },
         network_stack_latency::NetworkStackLatency,
         packet_decoder::BedrockBatchDecoder,
-        packet_encoder::BedrockBatchEncoder,
+        packet_encoder::{BedrockBatchEncoder, is_canonical_actor_removal},
         server::{
             actor_event::SActorEvent, actor_pick_request::SActorPickRequest, animate::SAnimate,
             block_actor_data::SBlockActorData, block_pick_request::SBlockPickRequest,
@@ -850,7 +850,7 @@ impl BedrockClient {
         // Broadcasts already share the complete header and payload across viewers.
         // A single pack chunk can reuse its separately cached compressed frame below.
         let single_framed = matches!(group, [packet] if is_level_chunk(packet)
-            || is_actor_spawn(&packet.data));
+            || is_actor_spawn(&packet.data) || is_canonical_actor_removal(&packet.data));
         if (group.len() < 2 && !single_framed)
             || !writer
                 .try_write_framed_game_packets(
@@ -1638,8 +1638,12 @@ impl BedrockClient {
     }
 
     pub(crate) fn is_current_protocol(&self) -> bool {
+        self.current_protocol().is_some()
+    }
+
+    fn current_protocol(&self) -> Option<u32> {
         let protocol = self.protocol_version.load(Ordering::Relaxed);
-        protocol == 0 || sculith_world::is_native_bedrock_protocol(protocol)
+        (protocol == 0 || sculith_world::is_native_bedrock_protocol(protocol)).then_some(protocol)
     }
 
     pub(crate) fn scoreboard_hud(&self) -> &std::sync::OnceLock<std::sync::Mutex<Hud>> {
@@ -2194,6 +2198,34 @@ impl BedrockClient {
     /// clients, while still running version translation for legacy clients.
     pub fn try_enqueue_packet_data_unobserved(&self, packet_data: Bytes) -> bool {
         self.try_enqueue_packet_data_inner(packet_data, false)
+    }
+
+    /// One regional pose, after the caller has ruled out play packet observers.
+    /// Both supported layouts use the same `MovePlayer` wire format.
+    pub(crate) fn regional_player_move(
+        movement: &sculith_protocol::bedrock::client::CMovePlayer,
+    ) -> impl FnMut(&Self) -> bool {
+        use sculith_world::{BEDROCK_26_63_PROTOCOL, BEDROCK_26_70_PROTOCOL};
+
+        let mut frame = None;
+        move |client| {
+            let Some(protocol) = client.current_protocol() else {
+                return false;
+            };
+            let Ok(data) = frame.get_or_insert_with(|| client.serialize_packet(movement)) else {
+                return false;
+            };
+            if !matches!(protocol, BEDROCK_26_63_PROTOCOL | BEDROCK_26_70_PROTOCOL)
+                || client.player.load().is_none()
+            {
+                // An unbound connection can still have connection-level packet hooks.
+                return client.try_enqueue_packet_data_unobserved(data.clone());
+            }
+            let Some(bytes) = client.reserve_bytes(data.len()) else {
+                return false;
+            };
+            client.queue_outgoing(OutgoingPacket::normal(data.clone()), bytes)
+        }
     }
 
     pub(crate) fn belongs_to_server(&self, server: &Server) -> bool {
@@ -3704,6 +3736,79 @@ mod tests {
             assert!(!ordinary_pose(&packet, Some(300)));
             assert!(!ordinary_pose(&packet, None));
         }
+        Ok(())
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn regional_player_move_shares_only_bound_native_poses()
+    -> Result<(), Box<dyn std::error::Error>> {
+        use crate::plugin::{BoxFuture, EventHandler, EventPriority};
+        use sculith_protocol::{bedrock::client::CMovePlayer, codec::var_ulong::VarULong};
+
+        struct CancelUnboundMove;
+        impl EventHandler<BedrockConnectionPacketSentEvent> for CancelUnboundMove {
+            fn handle_blocking<'a>(
+                &'a self,
+                _: &'a Arc<Server>,
+                event: &'a mut BedrockConnectionPacketSentEvent,
+            ) -> BoxFuture<'a, ()> {
+                Box::pin(async move {
+                    if event.packet_id == CMovePlayer::PACKET_ID {
+                        event.cancelled = true;
+                    }
+                })
+            }
+        }
+
+        let root = tempfile::tempdir()?;
+        let (server, world, player, client) = play_input_session(&root).await;
+        server
+            .plugin_manager
+            .register(Arc::new(CancelUnboundMove), EventPriority::Normal, true);
+        let mut receiver = client
+            .outgoing_packet_queue_recv
+            .lock()
+            .await
+            .take()
+            .ok_or("missing Bedrock queue")?;
+        while receiver.try_recv().is_ok() {}
+        let baseline = client.pending_bytes.load(Ordering::Acquire);
+        let mut movement = player.bedrock_move_packet(CMovePlayer::MODE_NORMAL, true, 0);
+        movement.player_runtime_id = VarULong(300);
+        let raw = client.serialize_packet(&movement)?;
+        let mut publish = BedrockClient::regional_player_move(&movement);
+        client.set_player(player.clone());
+        let mut previous: Option<Bytes> = None;
+        for protocol in [2225, 2259] {
+            client.protocol_version.store(protocol, Ordering::Relaxed);
+            assert!(publish(&client));
+            let packet = receiver.try_recv()?;
+            assert_eq!(packet.data, client.encode_native_frame(raw.clone()));
+            assert!(ordinary_pose(&packet, Some(12)));
+            assert!(!ordinary_pose(&packet, Some(300)));
+            if let Some(first) = &previous {
+                assert_eq!(first.as_ptr(), packet.data.as_ptr());
+            } else {
+                previous = Some(packet.data);
+            }
+        }
+        let reserved = baseline + 2 * raw.len();
+        assert_eq!(client.pending_bytes.load(Ordering::Acquire), reserved);
+        client.protocol_version.store(1, Ordering::Relaxed);
+        assert!(!publish(&client));
+        assert!(receiver.try_recv().is_err());
+        client.protocol_version.store(2259, Ordering::Relaxed);
+        client.clear_player();
+        // The connection observer cancels even after the shared frame is cached.
+        assert!(publish(&client));
+        assert!(receiver.try_recv().is_err());
+        assert_eq!(client.pending_bytes.load(Ordering::Acquire), reserved);
+        client.set_player(player);
+        receiver.close();
+        assert!(!publish(&client));
+        assert_eq!(client.pending_bytes.load(Ordering::Acquire), reserved);
+        client.clear_player();
+        world.level.shutdown().await;
         Ok(())
     }
 

@@ -142,11 +142,15 @@ pub(crate) struct SharedJavaPackets {
 }
 
 impl SharedJavaPackets {
-    /// Preserve each actor's packet order and share the result across native viewers.
-    pub(crate) fn concatenate<'a>(groups: impl Iterator<Item = Option<&'a Self>>) -> Option<Self> {
-        let mut frames = Vec::with_capacity(groups.size_hint().0);
+    /// Move complete actors in wire order and share only the finished group.
+    pub(crate) fn concatenate(
+        mut groups: impl Iterator<Item = Option<Vec<Bytes>>>,
+    ) -> Option<Self> {
+        let mut frames = groups.next()??;
+        // Co-located arrows usually have the same number of metadata packets.
+        frames.reserve(groups.size_hint().0 * frames.len());
         for group in groups {
-            frames.extend(group?.frames.iter().cloned());
+            frames.extend(group?);
         }
         Some(frames.into())
     }
@@ -2105,21 +2109,113 @@ mod tests {
         Ok(())
     }
 
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn grouped_arrow_frames_match_both_java_protocols_across_a_closed_writer()
+    -> Result<(), Box<dyn std::error::Error>> {
+        use sculith_data::entity::EntityType;
+        use sculith_util::version::JavaMinecraftVersion::{V_26_3, V_26_4};
+
+        let folder = tempfile::tempdir()?;
+        let server = packet_test_server(&folder).await?;
+        let world = server.get_world_from_dimension(&Dimension::OVERWORLD);
+        let position = Vector3::new(10.5, 100.0, 10.5);
+        let mut viewers = Vec::new();
+        for id in 1..=16 {
+            let (viewer, mut queue) = packet_test_viewer(&server, &world, id)?;
+            let client = viewer.client.java().ok_or("missing viewer")?;
+            client.set_player(viewer.clone());
+            client
+                .version
+                .store(if id.is_multiple_of(2) { V_26_4 } else { V_26_3 });
+            viewer.initial_spawn_complete.store(true, Ordering::Relaxed);
+            viewer.set_client_loaded(true);
+            viewer.get_entity().set_pos(position);
+            viewer
+                .chunk_sender
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .mark_sent_out_of_band(Vector2::new(0, 0));
+            drop(packet_test_frames(&mut queue));
+            let pending = client.pending_bytes.load(Ordering::Relaxed);
+            viewers.push((viewer, queue, pending));
+        }
+        world.players.store(Arc::new(
+            viewers.iter().map(|(p, _, _)| p.clone()).collect(),
+        ));
+        // Fail an enqueue after both formats have been shared. Only the remaining
+        // viewers should need ordinary pairing, and none should see a partial group.
+        let blocked = viewers.len() / 2;
+        viewers[blocked].1.close();
+        let start = world.entities.load().len();
+        world
+            .try_spawn_arrow_group(&server, 3, || {
+                let actor = crate::entity::r#type::from_type(
+                    &EntityType::ARROW,
+                    position,
+                    &world,
+                    uuid::Uuid::new_v4(),
+                );
+                actor.get_entity().set_has_no_gravity(true);
+                actor
+            })
+            .ok_or("arrow group was not used")?;
+        let actors = world.entities.load_full();
+        assert_eq!(actors.len(), start + 3);
+        let mut shared = JavaByVersion::<Option<Arc<[Bytes]>>>::default();
+        for (i, (viewer, mut queue, pending)) in viewers.into_iter().enumerate() {
+            let client = viewer.client.java().ok_or("missing viewer")?;
+            let reserved = client.pending_bytes.load(Ordering::Relaxed) - pending;
+            if i == blocked {
+                assert!(client.is_closed());
+                assert!(queue.is_empty());
+                assert_eq!(reserved, 0);
+                client.clear_player();
+                continue;
+            }
+            let actual = if i < blocked {
+                assert_eq!(queue.len(), 1);
+                let OutgoingPacket::Shared(frames) = queue.try_recv()? else {
+                    return Err("expected one shared arrow group".into());
+                };
+                let cache = shared.get_mut(client.version.load());
+                assert!(Arc::ptr_eq(
+                    cache.get_or_insert_with(|| frames.clone()),
+                    &frames
+                ));
+                frames.to_vec()
+            } else {
+                packet_test_frames(&mut queue)
+            };
+            assert_eq!(reserved, actual.iter().map(Bytes::len).sum::<usize>());
+            for actor in &actors[start..] {
+                let tracker = world
+                    .entity_tracker
+                    .get_tracked_entity(actor.get_entity().entity_id)
+                    .ok_or("missing tracker")?;
+                assert!(tracker.is_seen_by(&viewer.gameprofile.id));
+                tracker.add_pairing(&viewer);
+            }
+            assert_eq!(actual, packet_test_frames(&mut queue));
+            client.clear_player();
+        }
+        world.players.store(Arc::default());
+        server.shutdown().await;
+        Ok(())
+    }
+
     #[test]
     fn initial_actor_group_keeps_metadata_adjacent_and_rejects_missing_frames()
     -> Result<(), Box<dyn std::error::Error>> {
-        let first =
-            SharedJavaPackets::from([Bytes::from_static(&[1]), Bytes::from_static(&[2, 3])]);
-        let next = SharedJavaPackets::from([Bytes::from_static(&[4])]);
-        let all = SharedJavaPackets::concatenate([Some(&first), Some(&next)].into_iter())
+        let first = vec![Bytes::from_static(&[1]), Bytes::from_static(&[2, 3])];
+        let next = vec![Bytes::from_static(&[4])];
+        let incomplete = [Some(first.clone()), None, Some(next.clone())];
+        assert!(SharedJavaPackets::concatenate(incomplete.into_iter()).is_none());
+        let expected =
+            SharedJavaPackets::from([first[0].clone(), first[1].clone(), next[0].clone()]);
+        let all = SharedJavaPackets::concatenate([Some(first), Some(next)].into_iter())
             .ok_or("missing group")?;
         assert_eq!(all.byte_len, 4);
-        assert!(
-            all.frames
-                .iter()
-                .eq(first.frames.iter().chain(next.frames.iter()))
-        );
-        assert!(SharedJavaPackets::concatenate([Some(&first), None].into_iter()).is_none());
+        assert_eq!(all, expected);
         Ok(())
     }
 

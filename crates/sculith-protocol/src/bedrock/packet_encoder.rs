@@ -12,7 +12,7 @@ use flate2::{Compression, write::DeflateEncoder};
 use libdeflater::{CompressionLvl, Compressor};
 use sculith_data::bedrock_packet::{
     BIOME_DEFINITION_LIST, CLIENT_CACHE_MISS_RESPONSE, CRAFTING_DATA, CREATIVE_CONTENT,
-    ITEM_REGISTRY, JIGSAW_STRUCTURE_DATA, LEVEL_CHUNK, PLAYER_LIST, VOXEL_SHAPES,
+    ITEM_REGISTRY, JIGSAW_STRUCTURE_DATA, LEVEL_CHUNK, PLAYER_LIST, REMOVE_ACTOR, VOXEL_SHAPES,
 };
 use zlib_rs::{Deflate, DeflateConfig, DeflateFlush, Status, compress_bound};
 
@@ -25,6 +25,7 @@ use crate::{
 
 // Match the history window to the largest batch retained in the thread-local workspace.
 const BATCH_WINDOW_BITS: i32 = 14;
+const SMALL_BATCH_MIN_SIZE: usize = 256;
 const SMALL_BATCH_MAX_SIZE: usize = 8 * 1024;
 const MAX_SHARED_TERRAIN_FRAME: usize = 64 * 1024;
 const MIN_SHARED_FRAME: usize = 8193;
@@ -39,6 +40,30 @@ fn canonical_frame_header(packet: &[u8]) -> Option<i32> {
     }
 }
 
+/// A main-client removal contains only the one-byte header and a single
+/// zigzag-encoded `VarLong`. Custom payloads and subclient headers keep their original path.
+#[inline]
+#[must_use]
+pub fn is_canonical_actor_removal(frame: &[u8]) -> bool {
+    use crate::codec::var_long::VarLong;
+
+    let [id, continued @ .., last] = frame else {
+        return false;
+    };
+    if i32::from(*id) != REMOVE_ACTOR {
+        return false;
+    }
+    // Only bit 63 remains for the tenth byte. Shorter multi-byte values
+    // end with a nonzero high group, and no byte before it may terminate.
+    let valid_end = match frame.len() - 1 {
+        1 => *last < 0x80,
+        n if n < VarLong::MAX_SIZE.get() => (1..=0x7f).contains(last),
+        n if n == VarLong::MAX_SIZE.get() => *last == 1,
+        _ => false,
+    };
+    valid_end && continued.iter().all(|&byte| byte >= 0x80)
+}
+
 const fn shares_world_batch(header: i32) -> bool {
     use sculith_data::bedrock_packet::{
         ADD_ACTOR, MOVE_ACTOR_DELTA, MOVE_PLAYER, SET_ACTOR_MOTION, UPDATE_BLOCK,
@@ -49,6 +74,7 @@ const fn shares_world_batch(header: i32) -> bool {
         LEVEL_CHUNK
             | CLIENT_CACHE_MISS_RESPONSE
             | ADD_ACTOR
+            | REMOVE_ACTOR
             | MOVE_PLAYER
             | MOVE_ACTOR_DELTA
             | SET_ACTOR_MOTION
@@ -165,17 +191,28 @@ impl BedrockBatchEncoder {
         let mut size = 0;
         let mut world_frames = true;
         let mut roster_frames = true;
+        let mut has_removals = false;
         for packet in packets.clone() {
             // A canonical 14-bit header occupies one byte, or two with a nonzero high part.
             let Some(header) = canonical_frame_header(packet) else {
                 return Ok(false);
             };
             world_frames &= shares_world_batch(header);
+            has_removals |= header == REMOVE_ACTOR;
             roster_frames &= header == PLAYER_LIST;
             let len = u32::try_from(packet.len()).map_err(|_| {
                 Error::new(ErrorKind::InvalidInput, "Bedrock game packet is too long")
             })?;
             size += packet.len() + VarUInt(len).written_size();
+        }
+        // Only small deflated batches share world frames. Do not parse
+        // removal IDs when the batch cannot enter that cache.
+        if world_frames && has_removals {
+            world_frames = (SMALL_BATCH_MIN_SIZE..=SMALL_BATCH_MAX_SIZE).contains(&size)
+                && packets.clone().all(|packet| {
+                    packet.first() != Some(&(REMOVE_ACTOR as u8))
+                        || is_canonical_actor_removal(packet)
+                });
         }
         let kind = if world_frames {
             BatchKind::World
@@ -333,7 +370,7 @@ impl BedrockBatchEncoder {
         }
         // Raw DEFLATE streams must restart for every game batch. Reuse the
         // compressor workspace and coalesce small writes from a busy crowd.
-        let small = level > 0 && (256..=SMALL_BATCH_MAX_SIZE).contains(&size);
+        let small = level > 0 && (SMALL_BATCH_MIN_SIZE..=SMALL_BATCH_MAX_SIZE).contains(&size);
         thread_local! {
             #[cfg(not(target_family = "wasm"))]
             static SMALL_DEFLATER: Cell<Option<BatchDeflater>> = const { Cell::new(None) };
@@ -893,6 +930,7 @@ mod batch_tests {
         .write_packet(&mut motion)?;
         let mut batch = [motion.as_slice(); 24];
         batch[7] = update.as_slice();
+        batch[13] = &[REMOVE_ACTOR as u8, 2];
         assert!(
             batch
                 .iter()
@@ -1097,6 +1135,106 @@ mod batch_tests {
                 encoder
                     .try_write_framed_game_packets(frames.iter().map(Vec::as_slice), &mut actual)?
             );
+            assert_eq!(actual, expected);
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn removal_batches_share_only_identical_ordered_actor_ids() -> Result<(), Error> {
+        use crate::{
+            BClientPacket, bedrock::client::remove_actor::CRemoveActor, codec::var_long::VarLong,
+        };
+
+        assert!(shares_world_batch(REMOVE_ACTOR));
+        assert!(!shares_world_batch(REMOVE_ACTOR | (1 << 10)));
+        assert!(!shares_world_batch(REMOVE_ACTOR | (1 << 12)));
+        let removal = |id| -> Result<Vec<u8>, Error> {
+            let mut frame = vec![REMOVE_ACTOR as u8];
+            CRemoveActor::new(VarLong(id)).write_packet(&mut frame)?;
+            Ok(frame)
+        };
+        // These 64 signed IDs each occupy two bytes. With the packet header
+        // and length prefix this lands exactly on the 256-byte threshold.
+        let mut frames = (64..128).map(removal).collect::<Result<Vec<_>, _>>()?;
+        for pass in 0..4 {
+            match pass {
+                2 => frames.swap(0, 1),
+                3 => frames[7] = removal(-128)?,
+                _ => {}
+            }
+            let packets: Vec<_> = frames
+                .iter()
+                .map(|f| (REMOVE_ACTOR as u16, &f[1..]))
+                .collect();
+            for (prefixed, threshold) in [(true, 256), (true, 257), (false, 256)] {
+                let mut encoder = BedrockBatchEncoder::new();
+                encoder.set_prefixed_compression(prefixed);
+                encoder.set_compression((threshold, 4));
+                let mut expected = Vec::new();
+                encoder.write_game_packets(
+                    &packets,
+                    SubClient::Main,
+                    SubClient::Main,
+                    &mut expected,
+                )?;
+                let mut actual = Vec::new();
+                assert!(encoder.try_write_framed_game_packets(
+                    frames.iter().map(Vec::as_slice),
+                    &mut actual
+                )?);
+                assert_eq!(actual, expected);
+                if prefixed {
+                    assert_eq!(actual[1], if threshold == 256 { 0 } else { 0xff });
+                }
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn single_removal_requires_one_canonical_actor_id() -> Result<(), Error> {
+        use crate::{
+            BClientPacket, bedrock::client::remove_actor::CRemoveActor, codec::var_long::VarLong,
+        };
+
+        let id = REMOVE_ACTOR as u8;
+        for invalid in [
+            &[][..],
+            &[id],
+            &[id, 0x80],
+            &[id, 0x80, 0],
+            &[id, 0, 1],
+            &[id | 0x80, 0, 2],
+            &[id | 0x80, 8, 2],
+            &[id | 0x80, 32, 2],
+            &[id, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 2],
+            &[
+                id, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 1,
+            ],
+        ] {
+            assert!(!is_canonical_actor_removal(invalid));
+        }
+        for actor in [0, 63, 64, -64, -65, i64::MIN, i64::MAX] {
+            let mut frame = vec![id];
+            CRemoveActor::new(VarLong(actor)).write_packet(&mut frame)?;
+            assert!(is_canonical_actor_removal(&frame));
+            let mut encoder = BedrockBatchEncoder::new();
+            encoder.set_compression((256, 4));
+            let mut actual = Vec::new();
+            assert!(
+                encoder.try_write_framed_game_packets(
+                    std::iter::once(frame.as_slice()),
+                    &mut actual
+                )?
+            );
+            let mut expected = Vec::new();
+            encoder.write_game_packets(
+                &[(u16::from(id), &frame[1..])],
+                SubClient::Main,
+                SubClient::Main,
+                &mut expected,
+            )?;
             assert_eq!(actual, expected);
         }
         Ok(())

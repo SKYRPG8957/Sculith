@@ -48,7 +48,7 @@ pub(super) struct InitialArrow<'a> {
     tracker: &'a TrackedEntity,
     base: &'a Entity,
     viewers: RwLockWriteGuard<'a, Viewers>,
-    java: JavaByVersion<Option<SharedJavaPackets>>,
+    java: JavaByVersion<Option<Vec<Bytes>>>,
     bedrock: Option<Bytes>,
 }
 
@@ -63,7 +63,7 @@ impl<'a> InitialArrow<'a> {
         let mut java = JavaByVersion::default();
         for &version in formats.java.values().into_iter().flatten() {
             *java.get_mut(version) =
-                TrackedEntity::encode_restored_java_actor(actor, None, version);
+                TrackedEntity::encode_restored_java_frames(actor, None, version);
         }
         let bedrock = formats
             .bedrock
@@ -120,18 +120,19 @@ impl SpawnPackets {
         let queued = match player.client.as_ref() {
             ClientPlatform::Java(client) => {
                 let version = client.version.load();
-                let packets = if let [arrow] = arrows {
-                    arrow.java.get(version).as_ref()
-                } else {
-                    let cached = self.java.get_mut(version);
-                    if cached.is_none() {
-                        *cached = SharedJavaPackets::concatenate(
-                            arrows.iter().map(|a| a.java.get(version).as_ref()),
-                        );
-                    }
-                    cached.as_ref()
-                };
-                packets.is_some_and(|packets| client.try_enqueue_shared_packets(packets))
+                let cached = self.java.get_mut(version);
+                if cached.is_none() {
+                    // Delivery stops on failure. Ordinary pairing rebuilds
+                    // the remaining viewers' frames from their trackers.
+                    *cached = SharedJavaPackets::concatenate(
+                        arrows
+                            .iter_mut()
+                            .map(|arrow| arrow.java.get_mut(version).take()),
+                    );
+                }
+                cached
+                    .as_ref()
+                    .is_some_and(|packets| client.try_enqueue_shared_packets(packets))
             }
             ClientPlatform::Bedrock(client) => {
                 let cached = &mut self.bedrock[usize::from(client.uses_26_70_layout())];
