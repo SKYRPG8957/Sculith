@@ -747,6 +747,27 @@ pub fn spawn_for_chunk(
     spawn_list: &Vec<&'static MobCategory>,
     is_thundering: bool,
 ) {
+    spawn_for_chunk_with(
+        world,
+        chunk_pos,
+        chunk,
+        spawn_state,
+        spawn_list,
+        is_thundering,
+        rng,
+    );
+}
+
+// The factory keeps the group RNG lazy until an origin passes its checks.
+fn spawn_for_chunk_with<R: rand::Rng>(
+    world: &Arc<World>,
+    chunk_pos: Vector2<i32>,
+    chunk: &ChunkData,
+    spawn_state: &SpawnState,
+    spawn_list: &[&'static MobCategory],
+    is_thundering: bool,
+    mut rng: impl FnMut() -> R,
+) {
     if spawn_list.is_empty() {
         return;
     }

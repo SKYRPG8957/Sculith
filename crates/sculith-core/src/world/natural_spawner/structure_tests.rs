@@ -1,11 +1,15 @@
 use super::*;
 use crate::data::VanillaData;
+use crate::entity::Entity;
 use crate::entity::mob::spawn::RANDOM_SPAWN_BONUS_ID;
+use crate::net::java::{JavaClient, pending::PendingConnection};
+use crate::net::{ClientPlatform, GameProfile, PacketRateLimiter, PlayerConfig};
 use crate::plugin::entity::creature_spawn::CreatureSpawnEvent;
 use crate::plugin::entity::entity_spawn::EntitySpawnEvent;
 use crate::plugin::{BoxFuture, EventHandler, EventPriority};
 use crate::server::Server;
 use crate::world::{WorldPortal, spawn_list_for_tick};
+use rand::{SeedableRng, rngs::StdRng};
 use sculith_config::{AdvancedConfiguration, BasicConfiguration, TelemetryConfig};
 use sculith_data::attributes::Attributes;
 use sculith_data::structures::{StructureKeys, StructureSet};
@@ -17,6 +21,22 @@ use std::convert::Infallible;
 use tempfile::TempDir;
 
 type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
+
+// Seed-zero columns in the structure starts fixture.
+const FORTRESS: Vector2<i32> = Vector2::new(-95, 1);
+const MONUMENT: Vector2<i32> = Vector2::new(-71, -15);
+
+fn outpost(world: &World) -> TestResult<Vector2<i32>> {
+    let (tower, _) = find_nearest_structure_start(
+        BlockPos::new(0, 0, 0),
+        &StructureSet::PILLAGER_OUTPOSTS,
+        &[StructureKeys::PillagerOutpost],
+        8,
+        &world.level.world_gen(),
+    )
+    .ok_or("no seed-zero outpost within eight placement regions")?;
+    Ok(tower.chunk_position())
+}
 
 async fn open(directory: &TempDir) -> TestResult<Arc<Server>> {
     let basic = BasicConfiguration {
@@ -94,11 +114,7 @@ fn spawn_site(
     Err(format!("no natural {name} site in column at {west}, {north}").into())
 }
 
-async fn generate(
-    world: &Arc<World>,
-    column: Vector2<i32>,
-    kind: &'static EntityType,
-) -> TestResult<BlockPos> {
+fn lit_column(world: &Arc<World>, column: Vector2<i32>) -> TestResult<Arc<ChunkData>> {
     // Generate terrain, structure blocks and lighting. Skip the separate
     // generation-time mob pass to isolate natural spawns (including guardians).
     let mut chunk = generate_single_chunk(
@@ -117,6 +133,15 @@ async fn generate(
         return Err("expected full chunk".into());
     };
     world.level.loaded_chunks.insert(column, chunk.clone());
+    Ok(chunk)
+}
+
+async fn generate(
+    world: &Arc<World>,
+    column: Vector2<i32>,
+    kind: &'static EntityType,
+) -> TestResult<BlockPos> {
+    let chunk = lit_column(world, column)?;
     let site = spawn_site(world, &chunk, kind)?;
     world.level.write_chunks(vec![(column, chunk)]).await;
     Ok(site)
@@ -292,6 +317,197 @@ fn check_vetoes(server: &Server, world: &Arc<World>, bridge: BlockPos) {
     assert_eq!(monster_count(world), 0);
 }
 
+fn survival_player(
+    server: &Arc<Server>,
+    world: &Arc<World>,
+    column: Vector2<i32>,
+) -> TestResult<Arc<Player>> {
+    let (stream, _peer) = tokio::io::duplex(4096);
+    let (read, write) = tokio::io::split(stream);
+    let pending = PendingConnection::from_transport(
+        Box::new(read),
+        Box::new(write),
+        "127.0.0.1:0".parse()?,
+        1,
+        PacketRateLimiter::new(false, 0.0, 0.0),
+        Arc::downgrade(server),
+    );
+    let profile = GameProfile {
+        id: Uuid::new_v4(),
+        name: "Explorer".into(),
+        properties: ArcCell::default(),
+        profile_actions: None,
+    };
+    let client = JavaClient::from_pending(pending, profile.clone(), PlayerConfig::default());
+    let player = Arc::new(Player::new(
+        Arc::new(ClientPlatform::Java(client)),
+        profile,
+        PlayerConfig::default(),
+        world,
+        GameMode::Survival,
+    ));
+    player.initial_spawn_complete.store(true, Relaxed);
+    player.set_client_loaded(true);
+    // The entire column is outside the 24-block exclusion and inside simulation.
+    let x = f64::from((column.x << 4) + 48);
+    let z = f64::from((column.y << 4) + 8);
+    player.get_entity().set_pos(Vector3::new(x, 64.0, z));
+    world.players.store(Arc::new(vec![player.clone()]));
+    world.update_active_chunks();
+    Ok(player)
+}
+
+// Replay only the first candidate after a normal pass. Later candidates can
+// depend on unrelated mobs' light checks or open-water guardian rolls.
+fn is_first_candidate(world: &World, chunk: &ChunkData, seed: u64, base: &Entity) -> bool {
+    let kind = base.entity_type;
+    let pos = base.block_pos.load();
+    let column = Vector2::new(chunk.x, chunk.z);
+    let origin_seed = StdRng::seed_from_u64(seed).random();
+    let mut origins = Xoroshiro::from_seed(origin_seed);
+    let origin = sample_origin(world.min_y, column, chunk, &mut origins);
+    let mut group = StdRng::seed_from_u64(seed + 1);
+    if group.random::<f32>() == 0.0 {
+        return false;
+    }
+    let mut offset = || group.random_range(0..6) - group.random_range(0..6);
+    let first = BlockPos::new(origin.0.x + offset(), origin.0.y, origin.0.z + offset());
+    if pos != first || pos == origin || pos.chunk_position() != column {
+        return false;
+    }
+    let Some(table) = chunk.structure_spawners_at(pos, MobCategory::MONSTER.id) else {
+        return false;
+    };
+    let Some(selected) = table.choose(&mut group) else {
+        return false;
+    };
+    if selected.r#type.strip_prefix("minecraft:") != Some(kind.resource_name) {
+        return false;
+    }
+
+    if kind == &EntityType::GUARDIAN {
+        let covered = (pos.0.y + 1..world.sea_level).any(|y| {
+            let block = world.get_block_state(&BlockPos::new(pos.0.x, y, pos.0.z));
+            !block.is_liquid() && block.opacity > 0
+        });
+        if !covered {
+            return false;
+        }
+        assert!(world.get_fluid(&pos).has_tag(&MINECRAFT_WATER));
+        assert!(world.get_fluid(&pos.down()).has_tag(&MINECRAFT_WATER));
+    } else if kind == &EntityType::PILLAGER {
+        assert!(world.get_block_light_level(&pos).is_some_and(|n| n <= 8));
+        assert!(is_valid_spawn_floor(world.get_block_state(&pos.down()), kind));
+    } else {
+        if world.get_block(&pos.down()) != &Block::NETHER_BRICKS {
+            return false;
+        }
+        if kind == &EntityType::WITHER_SKELETON {
+            assert_eq!(world.get_sky_light_level(&pos), 0);
+            assert!(world.get_max_local_raw_brightness(&pos) <= 7);
+        }
+    }
+    assert!(world.is_space_empty(base.bounding_box.load()));
+    assert!(world.entity_tracker.has_entity_with_id(base.entity_id));
+    true
+}
+
+fn sample_monsters(
+    server: &Arc<Server>,
+    world: &Arc<World>,
+    column: Vector2<i32>,
+    expected: &[&'static EntityType],
+) -> TestResult {
+    assert_eq!(world.level.seed.0, 0);
+    let chunk = lit_column(world, column)?;
+    let player = survival_player(server, world, column)?;
+    let state = world.spawn_state.load_full();
+    let monsters = &MobCategory::MONSTER;
+    let categories = spawn_list_for_tick(world, &state, false, true);
+    assert_eq!(categories, [monsters]);
+    assert_eq!(state.spawnable_chunk_count, MAGIC_NUMBER);
+    {
+        let active = world.active_chunks.read().map_err(|_| "active chunks")?;
+        assert!(active.contains(&column));
+    }
+    assert!(state.can_spawn_for_category_local(world, monsters, column));
+    let check_counts = |count| {
+        let local = state
+            .local_mob_cap_calculator
+            .player_mob_counts
+            .get(&player.entity_id())
+            .map_or(0, |counts| counts.0[monsters.id].load(Relaxed));
+        assert_eq!(local, count);
+        assert_eq!(state.ticking_monsters.load(Relaxed), count);
+        assert_eq!(monster_count(world), count);
+    };
+    check_counts(0);
+    let mut missing = expected.to_vec();
+    // Each pass gets fresh origin and group streams. Removing its actors
+    // keeps a random earlier group from consuming the next pass's sites.
+    for pass in 0..131_072 {
+        let seed = pass * 2;
+        let mut stream = seed;
+        spawn_for_chunk_with(world, column, &chunk, &state, &categories, false, || {
+            let random = StdRng::seed_from_u64(stream);
+            stream += 1;
+            random
+        });
+        let live = world.entities.load_full();
+        let Some(first) = live.first() else {
+            continue;
+        };
+        let base = first.get_entity();
+        let kind = base.entity_type;
+        if missing.contains(&kind) && is_first_candidate(world, &chunk, seed, base) {
+            let charges = state.monster_charges.lock().map_err(|_| "charges")?;
+            assert!(charges.contains_key(&base.entity_id));
+            let count = i32::try_from(charges.len())?;
+            drop(charges);
+            assert!((1..=monsters.max).contains(&count));
+            check_counts(count);
+            missing.retain(|candidate| *candidate != kind);
+        }
+        for actor in live.iter() {
+            world.remove_entity(actor.as_ref());
+        }
+        check_counts(0);
+        if missing.is_empty() {
+            break;
+        }
+    }
+    world.players.store(Arc::default());
+    world.update_active_chunks();
+    let empty = world.spawn_state.load();
+    assert!(!empty.can_spawn_for_category_local(world, monsters, column));
+    assert!(!empty.can_spawn_for_category_global(monsters));
+    player.client.java().ok_or("missing Java client")?.close();
+    if let Some(kind) = missing.first() {
+        return Err(format!("no sampled {} in {column:?}", kind.resource_name).into());
+    }
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn survival_roster_samples_seed_zero_structure_monsters() -> TestResult {
+    let directory = tempfile::tempdir()?;
+    crate::content::install_for_test(&directory)?;
+    let server = open(&directory).await?;
+    let overworld = server.get_world_from_dimension(&Dimension::OVERWORLD);
+    let nether = server.get_world_from_dimension(&Dimension::THE_NETHER);
+    sample_monsters(
+        &server,
+        &nether,
+        FORTRESS,
+        &[&EntityType::BLAZE, &EntityType::WITHER_SKELETON],
+    )?;
+    sample_monsters(&server, &overworld, MONUMENT, &[&EntityType::GUARDIAN])?;
+    let tower = outpost(&overworld)?;
+    sample_monsters(&server, &overworld, tower, &[&EntityType::PILLAGER])?;
+    server.shutdown().await;
+    Ok(())
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn full_pack_structure_clusters_survive_reopening_seed_zero() -> TestResult {
     let directory = tempfile::tempdir()?;
@@ -299,20 +515,10 @@ async fn full_pack_structure_clusters_survive_reopening_seed_zero() -> TestResul
     let server = open(&directory).await?;
     let overworld = server.get_world_from_dimension(&Dimension::OVERWORLD);
     let nether = server.get_world_from_dimension(&Dimension::THE_NETHER);
-    let (tower, _) = find_nearest_structure_start(
-        BlockPos::new(0, 0, 0),
-        &StructureSet::PILLAGER_OUTPOSTS,
-        &[StructureKeys::PillagerOutpost],
-        8,
-        &overworld.level.world_gen(),
-    )
-    .ok_or("no seed-zero outpost within eight placement regions")?;
-    // The bridge and the monument are in the seed-zero structure starts fixture.
-    let fortress = Vector2::new(-95, 1);
-    let monument = Vector2::new(-71, -15);
-    let bridge = generate(&nether, fortress, &EntityType::WITHER_SKELETON).await?;
-    let ocean = generate(&overworld, monument, &EntityType::GUARDIAN).await?;
-    let post = generate(&overworld, tower.chunk_position(), &EntityType::PILLAGER).await?;
+    let tower = outpost(&overworld)?;
+    let bridge = generate(&nether, FORTRESS, &EntityType::WITHER_SKELETON).await?;
+    let ocean = generate(&overworld, MONUMENT, &EntityType::GUARDIAN).await?;
+    let post = generate(&overworld, tower, &EntityType::PILLAGER).await?;
     check_spawn(&nether, bridge, &EntityType::BLAZE)?;
     check_spawn(&nether, bridge, &EntityType::WITHER_SKELETON)?;
     check_spawn(&overworld, ocean, &EntityType::GUARDIAN)?;
