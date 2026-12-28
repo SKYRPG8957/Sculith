@@ -1082,6 +1082,12 @@ impl BlockRegistry {
             player,
         );
 
+        world.emit_player_block_event(
+            sculith_data::game_event::GameEvent::BlockPlace,
+            final_block_pos,
+            placed_block,
+            player,
+        );
         player.trigger_advancement(
             crate::entity::player::advancement::trigger::AdvancementTrigger::PlacedBlock {
                 block_id: format!("minecraft:{}", placed_block.name),

@@ -346,6 +346,7 @@ impl LivingEntity {
                 let step = if distances.is_some_and(|(walked, _)| walked > entity.next_step.load())
                 {
                     if entity.is_swimming()
+                        || world.sensor_may_hear(BlockPos::floored_v(position))
                         || floor
                             .to_block()
                             .has_tag(&tag::Block::MINECRAFT_CRYSTAL_SOUND_BLOCKS)

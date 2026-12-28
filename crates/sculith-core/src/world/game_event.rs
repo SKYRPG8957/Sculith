@@ -1,17 +1,20 @@
 use sculith_data::{
-    BlockDirection,
+    Block, BlockDirection,
     game_event::GameEvent,
     tag::{self, Taggable},
 };
 use sculith_util::math::{
     boundingbox::BoundingBox,
     position::{BlockPos, chunk_section_from_pos},
+    vector2::Vector2,
     vector3::Vector3,
 };
+use sculith_util::shard_map::TryResult;
 use sculith_world::generation::section_coords::section_to_block;
 
 use super::{World, entity_islands};
-use crate::entity::EntityBase;
+use crate::block::entities::{BlockEntity, sculk_sensor::sensor_listener};
+use crate::entity::{EntityBase, player::Player};
 
 pub struct GameEventContext<'a> {
     pub source_entity: Option<&'a dyn EntityBase>,
@@ -89,13 +92,93 @@ pub fn notified_area(position: Vector3<f64>, radius: i32) -> BoundingBox {
     )
 }
 
+// The longest sensor range is 16 blocks, including across chunk boundaries.
+fn sensor_chunks(center: BlockPos) -> impl Iterator<Item = Vector2<i32>> {
+    let chunk = center.chunk_position();
+    (-1..=1).flat_map(move |x| (-1..=1).map(move |z| Vector2::new(chunk.x + x, chunk.y + z)))
+}
+
+fn sensor_in_range(center: &BlockPos, pos: &BlockPos, entity: &dyn BlockEntity) -> bool {
+    if center.0.y.abs_diff(pos.0.y) > 16 {
+        return false;
+    }
+    let distance = center.squared_distance(pos);
+    distance <= 16 * 16
+        && sensor_listener(entity).is_some_and(|listener| {
+            let radius = listener.listener_radius();
+            distance <= radius * radius
+        })
+}
+
 impl World {
+    pub(crate) fn emit_player_block_event(
+        &self,
+        event: GameEvent,
+        pos: BlockPos,
+        block: &Block,
+        player: &Player,
+    ) {
+        // For a break the affected state has already been removed from the world.
+        if !block.has_tag(&tag::Block::MINECRAFT_DAMPENS_VIBRATIONS) {
+            self.emit_game_event_with_context(
+                event.name(),
+                pos.to_centered_f64(),
+                &GameEventContext {
+                    source_entity: Some(player),
+                },
+            );
+        }
+    }
+
+    /// Regional commits may elide a game event only if no sensor could hear it.
+    pub(crate) fn sensor_may_hear(&self, center: BlockPos) -> bool {
+        sensor_chunks(center).any(|chunk| {
+            let shard = self.block_entities.try_get(&chunk);
+            match shard {
+                TryResult::Present(entries) => entries
+                    .iter()
+                    .any(|(pos, entity)| sensor_in_range(&center, pos, entity.as_ref())),
+                TryResult::Absent => false,
+                TryResult::Locked => true,
+            }
+        })
+    }
+
+    fn post_sensor_event(
+        &self,
+        event: GameEvent,
+        position: Vector3<f64>,
+        context: &GameEventContext<'_>,
+    ) {
+        if event.vibration_frequency() == 0 {
+            return;
+        }
+        let center = BlockPos::floored_v(position);
+        let mut sensors = Vec::new();
+        for chunk in sensor_chunks(center) {
+            if let Some(entries) = self.block_entities.get(&chunk) {
+                for (pos, entity) in entries.iter() {
+                    if sensor_in_range(&center, pos, entity.as_ref()) {
+                        sensors.push(entity.clone());
+                    }
+                }
+            }
+        }
+        // Calibration and wool occlusion read terrain. Release the block entity shards first.
+        for entity in sensors {
+            if let Some(listener) = sensor_listener(entity.as_ref()) {
+                listener.handle_game_event(self, event, context, position);
+            }
+        }
+    }
+
     pub(super) fn post_game_event(
         &self,
         event: GameEvent,
         position: Vector3<f64>,
         context: &GameEventContext<'_>,
     ) {
+        self.post_sensor_event(event, position, context);
         let radius = event.notification_radius();
         let center = BlockPos::floored_v(position);
         let (section_min, section_max) = notified_sections(center, radius);

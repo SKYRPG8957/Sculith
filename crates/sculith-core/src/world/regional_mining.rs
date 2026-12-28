@@ -3,7 +3,7 @@ use std::sync::{Arc, atomic::Ordering::Relaxed};
 use rustc_hash::FxHashMap;
 use sculith_data::{
     BlockDirection, BlockStateId, Enchantment, biome::Biome, entity::EntityType, fluid::Fluid,
-    item_stack::ItemStack, statistic::StatisticCategory,
+    game_event::GameEvent, item_stack::ItemStack, statistic::StatisticCategory,
 };
 use sculith_inventory::Inventory;
 use sculith_util::math::{int_provider::IntProvider, position::BlockPos, vector2::Vector2};
@@ -32,6 +32,7 @@ use crate::{
                 player_item_damage::PlayerItemDamageEvent,
                 player_statistic_increment::PlayerStatisticIncrementEvent,
             },
+            world::generic_game::GenericGameEvent,
         },
         block::block_break::BlockBreakEvent,
         server::packet::{BedrockConnectionPacketSentEvent, PacketSentEvent},
@@ -87,6 +88,7 @@ fn mining_break_unobserved(server: &Server) -> bool {
     let plugins = &server.plugin_manager;
     !plugins.has_handlers::<BlockBreakEvent>()
         && !plugins.has_handlers::<BlockPhysicsEvent>()
+        && !plugins.has_handlers::<GenericGameEvent>()
         && !plugins.has_handlers::<EntityExhaustionEvent>()
         && !plugins.has_handlers::<PlayerStatisticIncrementEvent>()
 }
@@ -105,6 +107,7 @@ impl World {
     ) -> Option<()> {
         let block = state.to_block();
         if !mining_break_unobserved(server)
+            || self.block_toggle_has_listeners(position, GameEvent::BlockDestroy)
             || self.is_in_spawn_protection(player, &position)
             || !self.is_in_build_limit(position)
             || !self.is_plain_regional_block(state)
@@ -149,6 +152,7 @@ impl World {
                     },
                     |read| {
                         mining_break_unobserved(server)
+                            && !self.block_toggle_has_listeners(position, GameEvent::BlockDestroy)
                             && BlockDirection::all().into_iter().all(|direction| {
                                 let neighbor = position.offset(direction.to_offset());
                                 self.is_in_build_limit(neighbor)

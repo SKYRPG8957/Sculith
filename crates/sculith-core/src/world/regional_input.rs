@@ -605,7 +605,11 @@ impl World {
                     if !owns() {
                         return None;
                     }
-                    let chunk = BlockPos::floored_v(position).chunk_position();
+                    let origin = BlockPos::floored_v(position);
+                    if self.sensor_may_hear(origin) {
+                        return Some(false);
+                    }
+                    let chunk = origin.chunk_position();
                     if self.players.load().iter().any(|nearby| {
                         nearby
                             .client

@@ -27,6 +27,7 @@ use crate::{
         api::events::{
             block::block_physics::BlockPhysicsEvent,
             player::player_statistic_increment::PlayerStatisticIncrementEvent,
+            world::generic_game::GenericGameEvent,
         },
         block::{block_can_build::BlockCanBuildEvent, block_place::BlockPlaceEvent},
         player::player_interact_event::PlayerInteractEvent,
@@ -48,6 +49,9 @@ fn regional_activation_unobserved(server: &Server) -> bool {
 
 impl World {
     pub(crate) fn block_toggle_has_listeners(&self, position: BlockPos, event: GameEvent) -> bool {
+        if self.sensor_may_hear(position) {
+            return true;
+        }
         let area = super::game_event::notified_area(
             position.to_centered_f64(),
             event.notification_radius(),
@@ -352,6 +356,8 @@ impl World {
                 && !plugins.has_handlers::<BlockPlaceEvent>()
                 && !plugins.has_handlers::<BlockPhysicsEvent>()
                 && !plugins.has_handlers::<PlayerStatisticIncrementEvent>()
+                && !plugins.has_handlers::<GenericGameEvent>()
+                && !self.block_toggle_has_listeners(target, GameEvent::BlockPlace)
         };
         if !unobserved()
             || !owns(clicked.chunk_position())
