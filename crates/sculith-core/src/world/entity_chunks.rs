@@ -186,8 +186,13 @@ fn init_loaded_actor(entity: &dyn EntityBase) {
         Some(mob) => mob.mob_init_data_tracker(),
         None => entity.init_data_tracker(),
     }
-    // The previous incarnation's residual velocity is stale.
-    entity.get_entity().velocity.store(Vector3::default());
+    // Drops must not repeat their launch animation, but projectiles need
+    // their saved direction. Motion components are bounded during NBT load.
+    let base = entity.get_entity();
+    let projectile = entity.get_projectile_owner().is_some();
+    if !projectile || !base.velocity.load().length_squared().is_finite() {
+        base.velocity.store(Vector3::default());
+    }
 }
 
 pub(super) fn save_chunk_entities(
@@ -1453,6 +1458,76 @@ mod tests {
         assert_eq!(record.get_short("Age"), Some(6_000));
         assert_eq!(record.get_short("Value"), Some(17));
         world.level.shutdown().await;
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn reactivated_shot_keeps_its_course_without_relaunching_drops()
+    -> Result<(), Box<dyn std::error::Error>> {
+        use crate::entity::projectile::dragon_fireball::DragonFireballEntity;
+        use crate::net::bedrock::mixed_content_session;
+
+        let dir = tempfile::tempdir()?;
+        crate::content::install_for_test(&dir)?;
+        let (server, world, [_, java], client) = mixed_content_session(&dir, "all").await;
+        let pos = Vector2::new(10, 0);
+        world.level.loaded_chunks.insert(
+            pos,
+            sculith_world::chunk::ChunkData::empty_sync(pos.x, pos.y),
+        );
+        world.level.get_entity_chunk(pos).await;
+        let activate = || {
+            world.level.mark_chunks_as_newly_watched(&[pos]);
+            world.queue_entity_chunk_changes([pos]);
+            world.apply_entity_chunk_changes();
+        };
+        activate();
+
+        let start = Vector3::new(168.5, 90.0, 8.5);
+        let owner = Entity::new(world.clone(), start, &EntityType::ENDER_DRAGON);
+        let shot = Arc::new(DragonFireballEntity::new_shot(
+            Entity::new(world.clone(), start, &EntityType::DRAGON_FIREBALL),
+            &owner,
+            Vector3::new(3.0, -1.0, 0.0),
+        ));
+        let item_pos = start.add_raw(0.0, -5.0, 0.0);
+        let item = Arc::new(ItemEntity::new(
+            Entity::new(world.clone(), item_pos, &EntityType::ITEM),
+            ItemStack::new(1, &Item::STONE),
+        ));
+        assert!(world.spawn_entity(shot.clone()));
+        assert!(world.spawn_entity(item.clone()));
+        shot.tick(shot.as_ref(), &server);
+        let flight = shot.get_entity().velocity.load();
+        let saved = shot.get_entity().pos.load();
+        assert!(saved.x > start.x && saved.y < start.y);
+        assert!(item.get_entity().velocity.load().y > 0.0);
+
+        world.queue_entity_chunk_changes(world.level.mark_chunks_as_not_watched([pos]));
+        world.apply_entity_chunk_changes();
+        assert!(shot.get_entity().is_removed());
+        assert!(item.get_entity().is_removed());
+        world.level.get_entity_chunk(pos).await;
+        activate();
+        let restored = world
+            .get_entity_by_uuid(shot.get_entity().entity_uuid)
+            .ok_or("shot")?;
+        let ground = world
+            .get_entity_by_uuid(item.get_entity().entity_uuid)
+            .ok_or("item")?;
+        assert_eq!(ground.get_entity().velocity.load(), Vector3::default());
+        let shooter = restored.get_projectile_owner().ok_or("owner")?;
+        assert!(shooter.matches(&owner));
+        assert_eq!(restored.get_entity().velocity.load(), flight);
+        assert_eq!(restored.get_entity().pos.load(), saved);
+        restored.tick(restored.as_ref(), &server);
+        let next = restored.get_entity().pos.load();
+        assert!(next.x > saved.x && next.y < saved.y);
+
+        world.players.store(Arc::default());
+        java.client.java().ok_or("Java session")?.close();
+        client.close().await;
+        server.shutdown().await;
+        Ok(())
     }
 
     #[tokio::test]
