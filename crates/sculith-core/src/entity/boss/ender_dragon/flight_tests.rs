@@ -1,0 +1,273 @@
+use super::{EnderDragonEntity, EnderDragonPhase, Vector3Ext, death_tests::end};
+use crate::{
+    entity::{
+        Entity, EntityBase, area_effect_cloud::AreaEffectCloudEntity, bedrock_actor_spawn_packet,
+        decoration::end_crystal::EndCrystalEntity, player::Player,
+    },
+    net::{
+        ClientPlatform, GameProfile, PacketRateLimiter, PlayerConfig,
+        java::{JavaClient, pending::PendingConnection},
+    },
+    server::Server,
+    world::World,
+};
+use sculith_data::{Block, damage::DamageType, entity::EntityType};
+use sculith_protocol::bedrock::client::set_actor_data::{
+    MetadataValue, entity_data_flag, entity_data_key,
+};
+use sculith_util::{
+    Difficulty, GameMode,
+    math::{position::BlockPos, vector3::Vector3},
+    version::JavaMinecraftVersion,
+};
+use sculith_world::world::BlockFlags;
+use std::sync::{Arc, atomic::Ordering::Relaxed};
+
+type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
+
+const CENTER: BlockPos = BlockPos::new(4, 65, 0);
+const PERCH: Vector3<f64> = Vector3::new(4.5, 69.0, 0.5);
+
+fn spawn(world: &Arc<World>, pos: Vector3<f64>) -> TestResult<Arc<EnderDragonEntity>> {
+    let entity = Entity::new(world.clone(), pos, &EntityType::ENDER_DRAGON);
+    let dragon = EnderDragonEntity::new(entity);
+    assert!(world.spawn_entity(dragon.clone()));
+    let mut fight = world
+        .dragon_fight
+        .as_ref()
+        .ok_or("missing fight")?
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    fight.needs_state_scanning = false;
+    fight.dragon_killed = false;
+    fight.dragon_uuid = Some(dragon.get_entity().entity_uuid);
+    fight.exit_portal_location = Some(CENTER);
+    fight.spawn_exit_portal(world, false);
+    dragon.set_fight_origin(CENTER);
+    Ok(dragon)
+}
+
+fn join(server: &Arc<Server>, world: &Arc<World>, pos: Vector3<f64>) -> TestResult<Arc<Player>> {
+    let (stream, _peer) = tokio::io::duplex(4096);
+    let (read, write) = tokio::io::split(stream);
+    let pending = PendingConnection::from_transport(
+        Box::new(read),
+        Box::new(write),
+        "127.0.0.1:0".parse()?,
+        2,
+        PacketRateLimiter::new(false, 0.0, 0.0),
+        Arc::downgrade(server),
+    );
+    let profile = GameProfile {
+        id: uuid::Uuid::new_v4(),
+        name: "DragonTarget".into(),
+        properties: sculith_util::arc_cell::ArcCell::default(),
+        profile_actions: None,
+    };
+    let client = JavaClient::from_pending(pending, profile.clone(), PlayerConfig::default());
+    let player = Arc::new(Player::new(
+        Arc::new(ClientPlatform::Java(client)),
+        profile,
+        PlayerConfig::default(),
+        world,
+        GameMode::Survival,
+    ));
+    player.initial_spawn_complete.store(true, Relaxed);
+    player.set_client_loaded(true);
+    player.get_entity().set_pos(pos);
+    world.set_difficulty(Difficulty::Normal);
+    world.players.store(Arc::new(vec![player.clone()]));
+    Ok(player)
+}
+
+fn actor(world: &World, kind: &EntityType) -> Option<Arc<dyn EntityBase>> {
+    world
+        .entities
+        .load()
+        .iter()
+        .find(|actor| actor.get_entity().entity_type == kind && !actor.get_entity().is_removed())
+        .cloned()
+}
+
+fn check_clients(dragon: &EnderDragonEntity, phase: u8, sitting: bool) -> TestResult {
+    for version in [JavaMinecraftVersion::V_26_3, JavaMinecraftVersion::V_26_4] {
+        let metadata = dragon
+            .get_entity()
+            .synched_data
+            .get_non_default_values_for_version(&version)
+            .ok_or("missing phase metadata")?;
+        assert!(metadata.windows(3).any(|entry| entry == [16, 1, phase]));
+    }
+    for current in [false, true] {
+        let packet = bedrock_actor_spawn_packet(dragon, current);
+        let flags = packet.actor_data.0.get(&entity_data_key::FLAGS);
+        let Some(MetadataValue::Int64(bits)) = flags else {
+            return Err("missing Bedrock actor flags".into());
+        };
+        assert_eq!(*bits & (1i64 << entity_data_flag::SITTING) != 0, sitting);
+    }
+    Ok(())
+}
+
+fn advance(dragon: &EnderDragonEntity, server: &Server, ticks: usize) {
+    for _ in 0..ticks {
+        dragon.tick(dragon, server);
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn flying_across_the_arena_lands_on_the_pillar_and_takes_off_again() -> TestResult {
+    let dir = tempfile::tempdir()?;
+    let (server, world) = end(&dir).await?;
+    let dragon = spawn(&world, Vector3::new(-35.5, 89.0, 0.5))?;
+    let entity = dragon.get_entity();
+    entity.velocity.store(Vector3::new(0.0, 0.0, -1.0));
+    dragon.set_phase(EnderDragonPhase::LandingApproach);
+    check_clients(&dragon, 2, false)?;
+    let mut descended = false;
+    for _ in 0..1400 {
+        advance(&dragon, &server, 1);
+        descended |= dragon.current_phase() == EnderDragonPhase::Landing;
+        if dragon.current_phase() == EnderDragonPhase::SitScanning {
+            break;
+        }
+    }
+    assert!(descended);
+    assert_eq!(dragon.current_phase(), EnderDragonPhase::SitScanning);
+    check_clients(&dragon, 6, true)?;
+    let landed = entity.pos.load();
+    assert!(landed.distance_squared(PERCH) < 1.0);
+    advance(&dragon, &server, 98);
+    assert_eq!(entity.pos.load(), landed);
+    assert_eq!(dragon.current_phase(), EnderDragonPhase::SitScanning);
+    advance(&dragon, &server, 1);
+    assert_eq!(dragon.current_phase(), EnderDragonPhase::TakingOff);
+    check_clients(&dragon, 4, false)?;
+    for _ in 0..100 {
+        advance(&dragon, &server, 1);
+        if dragon.current_phase() == EnderDragonPhase::Circling {
+            break;
+        }
+    }
+    assert_eq!(dragon.current_phase(), EnderDragonPhase::Circling);
+    assert!(entity.pos.load().distance_squared(PERCH) >= 100.0);
+    server.shutdown().await;
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn perched_dragon_scans_roars_then_breathes_on_the_ground_until_driven_off() -> TestResult {
+    let dir = tempfile::tempdir()?;
+    let (server, world) = end(&dir).await?;
+    let dragon = spawn(&world, PERCH)?;
+    let player = join(&server, &world, Vector3::new(4.5, 65.0, -8.5))?;
+    world.set_block_state(
+        &BlockPos::new(4, 64, -9),
+        Block::END_STONE.default_state.id,
+        BlockFlags::NOTIFY_LISTENERS,
+    );
+    dragon.set_phase(EnderDragonPhase::Landing);
+    advance(&dragon, &server, 25);
+    assert_eq!(dragon.current_phase(), EnderDragonPhase::SitScanning);
+    advance(&dragon, &server, 1);
+    assert_eq!(dragon.current_phase(), EnderDragonPhase::SitAttacking);
+    check_clients(&dragon, 7, true)?;
+    advance(&dragon, &server, 40);
+    assert_eq!(dragon.current_phase(), EnderDragonPhase::SitBreathing);
+    check_clients(&dragon, 5, true)?;
+    advance(&dragon, &server, 8);
+    assert!(actor(&world, &EntityType::AREA_EFFECT_CLOUD).is_none());
+    advance(&dragon, &server, 1);
+    let cloud = actor(&world, &EntityType::AREA_EFFECT_CLOUD).ok_or("missing breath")?;
+    assert_eq!(cloud.get_entity().pos.load(), player.get_entity().pos.load());
+    let breath = cloud
+        .cast_any()
+        .downcast_ref::<AreaEffectCloudEntity>()
+        .ok_or("wrong cloud type")?;
+    assert!(breath.owner.matches(dragon.get_entity()));
+    let before = player.living_entity.health.load();
+    for _ in 0..19 {
+        cloud.tick(cloud.as_ref(), &server);
+    }
+    assert_eq!(player.living_entity.health.load(), before);
+    cloud.tick(cloud.as_ref(), &server);
+    assert!(player.living_entity.health.load() < before);
+
+    assert!(dragon.damage_with_context(
+        dragon.as_ref(),
+        51.0,
+        DamageType::GENERIC,
+        None,
+        Some(player.as_ref()),
+        Some(player.as_ref()),
+    ));
+    assert_eq!(dragon.current_phase(), EnderDragonPhase::TakingOff);
+    assert!(cloud.get_entity().is_removed());
+    world.players.store(Arc::default());
+    player.client.java().ok_or("no Java session")?.close();
+    server.shutdown().await;
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn crystal_attacker_must_be_visible_before_a_strafe_can_fire() -> TestResult {
+    let dir = tempfile::tempdir()?;
+    let (server, world) = end(&dir).await?;
+    let player = join(&server, &world, Vector3::new(4.5, 75.0, 1.5))?;
+    let dragon = spawn(&world, Vector3::new(4.5, 75.0, 15.5))?;
+    let crystal = Arc::new(EndCrystalEntity::new(Entity::new(
+        world.clone(),
+        Vector3::new(12.5, 80.0, 4.5),
+        &EntityType::END_CRYSTAL,
+    )));
+    assert!(world.spawn_entity(crystal.clone()));
+    assert!(crystal.damage_with_context(
+        crystal.as_ref(),
+        1.0,
+        DamageType::EXPLOSION,
+        None,
+        Some(player.as_ref()),
+        Some(player.as_ref()),
+    ));
+    assert_eq!(dragon.current_phase(), EnderDragonPhase::Strafing);
+    check_clients(&dragon, 1, false)?;
+    let wall = |block: &Block| {
+        for y in 75..=84 {
+            world.set_block_state(
+                &BlockPos::new(4, y, 7),
+                block.default_state.id,
+                BlockFlags::NOTIFY_LISTENERS,
+            );
+        }
+    };
+    wall(&Block::OBSIDIAN);
+    advance(&dragon, &server, 5);
+    wall(&Block::AIR);
+    advance(&dragon, &server, 4);
+    assert!(actor(&world, &EntityType::DRAGON_FIREBALL).is_none());
+    advance(&dragon, &server, 1);
+    assert_eq!(dragon.current_phase(), EnderDragonPhase::Circling);
+    let shot = actor(&world, &EntityType::DRAGON_FIREBALL).ok_or("missing fireball")?;
+    let owner = shot.get_projectile_owner().ok_or("missing shooter")?;
+    assert!(owner.matches(dragon.get_entity()));
+    assert!(shot.get_entity().pos.load().y > 74.0);
+    assert!(shot.get_entity().velocity.load().z < 0.0);
+    for _ in 0..20 {
+        shot.tick(shot.as_ref(), &server);
+        if shot.get_entity().is_removed() {
+            break;
+        }
+    }
+    assert!(shot.get_entity().is_removed());
+    assert!(actor(&world, &EntityType::AREA_EFFECT_CLOUD).is_some());
+
+    dragon.start_strafe(&player);
+    player.gamemode.store(GameMode::Spectator);
+    advance(&dragon, &server, 1);
+    assert_eq!(dragon.current_phase(), EnderDragonPhase::Circling);
+    assert!(actor(&world, &EntityType::DRAGON_FIREBALL).is_none());
+    world.players.store(Arc::default());
+    player.client.java().ok_or("no Java session")?.close();
+    server.shutdown().await;
+    Ok(())
+}

@@ -1,6 +1,5 @@
 use super::EnderDragonPhase;
 use crate::entity::boss::ender_dragon::{EnderDragonEntity, NODE_Y, Vector3Ext};
-use sculith_util::math::vector3::Vector3;
 
 pub struct TakingOffPhase;
 
@@ -10,24 +9,18 @@ impl super::Phase for TakingOffPhase {
     }
 
     fn tick(&self, dragon: &EnderDragonEntity) {
-        let origin = {
-            let guard = dragon
-                .fight_origin
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
-            guard.0
-        };
-        let target = Vector3::new(origin.x as f64, NODE_Y as f64, origin.z as f64);
+        let podium = dragon.podium();
         let pos = dragon.mob_entity.living_entity.entity.pos.load();
-
-        if pos.distance_squared(target) < 16.0 {
+        if pos.distance_squared(podium) >= 100.0 {
             dragon.set_phase(EnderDragonPhase::Circling);
-            return;
+        } else if dragon.flight_target().is_none() {
+            let mut outbound = podium + dragon.forward() * 40.0;
+            outbound.y = f64::from(NODE_Y);
+            let to = dragon.find_closest_node_to(outbound);
+            dragon.route_to(dragon.find_closest_node(), to);
+            if !dragon.advance_path() {
+                dragon.set_flight_target(Some(outbound));
+            }
         }
-
-        *dragon
-            .target_location
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(target);
     }
 }

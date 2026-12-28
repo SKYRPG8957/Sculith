@@ -1,13 +1,12 @@
 use super::EnderDragonPhase;
-use crate::entity::EntityBase;
 use crate::entity::{
-    Entity,
-    boss::ender_dragon::{EnderDragonEntity, Vector3Ext, find_path},
+    Entity, EntityBase,
+    boss::ender_dragon::{ARENA_RADIUS, EnderDragonEntity, NODE_REACH_SQ, Vector3Ext},
     projectile::dragon_fireball::DragonFireballEntity,
 };
 use sculith_data::{entity::EntityType, world::WorldEvent};
 use sculith_util::math::vector3::Vector3;
-use std::sync::{Arc, atomic::Ordering};
+use std::sync::Arc;
 
 pub struct StrafingPhase;
 
@@ -21,193 +20,96 @@ impl super::Phase for StrafingPhase {
             .fireball_charge
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner) = 0;
-        *dragon
-            .target_location
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner) = None;
     }
 
-    #[expect(clippy::too_many_lines)]
     fn tick(&self, dragon: &EnderDragonEntity) {
-        let target_id = *dragon
+        let target = *dragon
             .target_player
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        let world = dragon.mob_entity.living_entity.entity.world.load();
-        let pos = dragon.mob_entity.living_entity.entity.pos.load();
-
-        let player_target = target_id.and_then(|id| {
-            world
-                .players
-                .load()
-                .iter()
-                .find(|p| p.gameprofile.id == id)
-                .cloned()
-        });
-
-        let Some(player) = player_target else {
+        let entity = dragon.get_entity();
+        let world = entity.world.load();
+        let player = target
+            .and_then(|id| world.get_player_by_uuid(id))
+            .filter(|player| dragon.mob_entity.living_entity.can_attack(player.as_ref()));
+        let Some(player) = player else {
             dragon.set_phase(EnderDragonPhase::Circling);
             return;
         };
 
-        let player_pos = player.get_entity().pos.load();
-        let mut path = dragon
-            .path
+        let target = player.get_entity();
+        let pos = target.pos.load();
+        let distance = pos.distance_squared(entity.pos.load());
+        if distance > ARENA_RADIUS * ARENA_RADIUS {
+            dragon.set_phase(EnderDragonPhase::Circling);
+            return;
+        }
+        Self::navigate(dragon, pos, distance);
+
+        let visible = distance < 4096.0 && entity.has_line_of_sight(target);
+        let mut charge = dragon
+            .fireball_charge
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        let mut target_location = dragon
-            .target_location
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-
-        if path.is_empty() {
-            let d2 = player_pos.x - pos.x;
-            let d3 = player_pos.z - pos.z;
-            let d4 = d2.hypot(d3);
-            let d5 = (0.4 + d4 / 80.0 - 1.0).clamp(0.0, 10.0);
-            *target_location = Some(Vector3::new(player_pos.x, player_pos.y + d5, player_pos.z));
+        if !visible {
+            *charge = (*charge - 1).max(0);
+            return;
         }
+        *charge += 1;
+        let delta = pos - entity.pos.load();
+        let aim = Vector3::new(delta.x, 0.0, delta.z).normalize();
+        let angle = dragon.forward().dot(&aim).clamp(-1.0, 1.0).acos();
+        if *charge >= 5 && angle.to_degrees() + 0.5 < 10.0 {
+            *charge = 0;
+            drop(charge);
+            Self::shoot(dragon, target);
+            dragon.set_phase(EnderDragonPhase::Circling);
+        }
+    }
+}
 
-        let d11 = target_location
-            .map(|loc| pos.distance_squared(loc))
-            .unwrap_or(0.0);
-        if !(100.0..=22500.0).contains(&d11)
-            || dragon
-                .mob_entity
-                .living_entity
-                .entity
-                .horizontal_collision
-                .load(Ordering::Relaxed)
-        {
-            if path.is_empty() {
-                drop(path);
-                let i = dragon.find_closest_node();
-                let j = dragon.find_closest_node_to(player_pos);
-
-                let mut path_lock = dragon
-                    .path
-                    .lock()
-                    .unwrap_or_else(std::sync::PoisonError::into_inner);
-                let nodes = dragon
-                    .nodes
-                    .lock()
-                    .unwrap_or_else(std::sync::PoisonError::into_inner);
-                *path_lock = find_path(&nodes, i, j, None);
-                drop(nodes);
-                path = path_lock;
+impl StrafingPhase {
+    fn navigate(dragon: &EnderDragonEntity, player: Vector3<f64>, distance: f64) {
+        if dragon.flight_target().is_none() {
+            let to = dragon.find_closest_node_to(player);
+            dragon.route_to(dragon.find_closest_node(), to);
+        }
+        if dragon.needs_new_target() {
+            if dragon.advance_path() {
+                return;
             }
-
-            if let Some(next_node_idx) = path.first().copied() {
-                path.remove(0);
-                let nodes = dragon
-                    .nodes
-                    .lock()
-                    .unwrap_or_else(std::sync::PoisonError::into_inner);
-                if let Some(node) = nodes[next_node_idx] {
-                    let mut y_target = node.y + rand::random_range(0.0..20.0);
-                    while y_target < node.y {
-                        y_target = node.y + rand::random_range(0.0..20.0);
-                    }
-                    *target_location = Some(Vector3::new(node.x, y_target, node.z));
-                }
+            if distance < NODE_REACH_SQ {
+                // A missed pass needs room to turn back into the firing cone.
+                dragon.start_orbit(dragon.crystal_count());
+                return;
             }
         }
-        drop(path);
-        drop(target_location);
-
-        let dragon_entity = &dragon.mob_entity.living_entity.entity;
-        if player_pos.distance_squared(pos) < 4096.0 {
-            if dragon_entity.has_line_of_sight(player.get_entity()) {
-                let mut charge = dragon
-                    .fireball_charge
-                    .lock()
-                    .unwrap_or_else(std::sync::PoisonError::into_inner);
-                *charge += 1;
-
-                let aim_diff = Vector3::new(player_pos.x - pos.x, 0.0, player_pos.z - pos.z);
-                let aim = if aim_diff.length_squared() > 1e-6 {
-                    aim_diff.normalize()
-                } else {
-                    Vector3::new(0.0, 0.0, 0.0)
-                };
-
-                let yaw = dragon_entity.yaw.load();
-                let dir = Vector3::new(
-                    f64::from((yaw * (std::f32::consts::PI / 180.0)).sin()),
-                    0.0,
-                    f64::from(-(yaw * (std::f32::consts::PI / 180.0)).cos()),
-                );
-                let dir_norm = if dir.length_squared() > 1e-6 {
-                    dir.normalize()
-                } else {
-                    Vector3::new(0.0, 0.0, 0.0)
-                };
-
-                let dot = dir_norm.dot(&aim).clamp(-1.0, 1.0);
-                let angle_degs = dot.acos().to_degrees() + 0.5;
-
-                if *charge >= 5 && (0.0..10.0).contains(&angle_degs) {
-                    *charge = 0;
-                    drop(charge);
-
-                    let view_vec = dragon_entity.rotation();
-                    let head = &dragon.parts[0].entity;
-                    let head_pos = head.pos.load();
-                    let starting_pos = Vector3::new(
-                        head_pos.x - f64::from(view_vec.x),
-                        head_pos.y + f64::from(head.height()) * 0.5 + 0.5,
-                        head_pos.z - f64::from(view_vec.z),
-                    );
-                    let target_center_y =
-                        player_pos.y + f64::from(player.get_entity().height()) * 0.5;
-                    let direction = Vector3::new(
-                        player_pos.x - starting_pos.x,
-                        target_center_y - starting_pos.y,
-                        player_pos.z - starting_pos.z,
-                    );
-
-                    if !dragon_entity.is_silent() {
-                        world.sync_world_event(
-                            WorldEvent::SoundDragonFireball,
-                            dragon_entity.block_pos.load(),
-                            0,
-                        );
-                    }
-
-                    let fireball_entity =
-                        Entity::new(world.clone(), starting_pos, &EntityType::DRAGON_FIREBALL);
-                    fireball_entity.set_rotation(0.0, 0.0);
-                    let fireball = Arc::new(DragonFireballEntity::new_shot(
-                        fireball_entity,
-                        dragon_entity,
-                        direction,
-                    ));
-                    world.spawn_entity(fireball);
-
-                    dragon
-                        .path
-                        .lock()
-                        .unwrap_or_else(std::sync::PoisonError::into_inner)
-                        .clear();
-                    dragon.set_phase(EnderDragonPhase::Circling);
-                }
-            } else {
-                let mut charge = dragon
-                    .fireball_charge
-                    .lock()
-                    .unwrap_or_else(std::sync::PoisonError::into_inner);
-                if *charge > 0 {
-                    *charge -= 1;
-                }
-            }
-        } else {
-            let mut charge = dragon
-                .fireball_charge
+        if distance >= NODE_REACH_SQ
+            && dragon
+                .path
                 .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
-            if *charge > 0 {
-                *charge -= 1;
-            }
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .is_empty()
+        {
+            let horizontal = (player - dragon.get_entity().pos.load()).horizontal_length();
+            let y = player.y + (0.4 + horizontal / 80.0 - 1.0).min(10.0);
+            dragon.set_flight_target(Some(Vector3::new(player.x, y, player.z)));
+        }
+    }
+
+    fn shoot(dragon: &EnderDragonEntity, target: &Entity) {
+        let entity = dragon.get_entity();
+        let world = entity.world.load();
+        // The dragon faces backwards relative to a normal mob's view vector.
+        // Its head is one block tall, even though the part shares the actor type.
+        let mut start = dragon.parts[0].entity.pos.load() + dragon.forward();
+        start.y += 1.0;
+        let mut aim = target.pos.load() - start;
+        aim.y += f64::from(target.height()) * 0.5;
+        let projectile = Entity::new(world.clone(), start, &EntityType::DRAGON_FIREBALL);
+        let shot = DragonFireballEntity::new_shot(projectile, entity, aim);
+        if world.spawn_entity(Arc::new(shot)) && !entity.is_silent() {
+            world.sync_world_event(WorldEvent::SoundDragonFireball, entity.block_pos.load(), 0);
         }
     }
 }

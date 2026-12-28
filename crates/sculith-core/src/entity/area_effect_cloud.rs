@@ -127,24 +127,50 @@ impl AreaEffectCloudEntity {
     /// Creates a Dragon's Breath cloud matching `DragonFireball.onHit`:
     /// radius grows from `3.0` to `7.0` over `600` ticks and applies Instant Damage II.
     pub fn create_dragon_breath(entity: Entity, owner: Option<&Entity>) -> Arc<dyn EntityBase> {
+        let radius_per_tick = (Self::DRAGON_BREATH_END_RADIUS - Self::DRAGON_BREATH_RADIUS)
+            / Self::DRAGON_BREATH_DURATION as f32;
+        Self::dragon_breath(
+            entity,
+            owner,
+            Self::DRAGON_BREATH_RADIUS,
+            Self::DRAGON_BREATH_DURATION,
+            radius_per_tick,
+            1,
+        )
+    }
+
+    /// A perched dragon breathes a stationary cloud with Instant Damage I.
+    pub(crate) fn create_perched_dragon_breath(
+        entity: Entity,
+        owner: &Entity,
+    ) -> Arc<dyn EntityBase> {
+        Self::dragon_breath(entity, Some(owner), 5.0, 200, 0.0, 0)
+    }
+
+    fn dragon_breath(
+        entity: Entity,
+        owner: Option<&Entity>,
+        radius: f32,
+        duration: i32,
+        radius_per_tick: f32,
+        amplifier: u8,
+    ) -> Arc<dyn EntityBase> {
         entity
             .no_physics
             .store(true, std::sync::atomic::Ordering::Relaxed);
-        let radius_per_tick = (Self::DRAGON_BREATH_END_RADIUS - Self::DRAGON_BREATH_RADIUS)
-            / Self::DRAGON_BREATH_DURATION as f32;
         Arc::new(Self {
             entity,
             item_stack: Mutex::new(ItemStack::new(0, &sculith_data::item::Item::DRAGON_BREATH)),
             effects: Mutex::new(vec![(
                 &StatusEffect::INSTANT_DAMAGE,
                 1,
-                1,
+                amplifier,
                 false,
                 true,
                 true,
             )]),
-            radius: Mutex::new(Self::DRAGON_BREATH_RADIUS),
-            duration: Mutex::new(Self::DRAGON_BREATH_DURATION),
+            radius: Mutex::new(radius),
+            duration: Mutex::new(duration),
             age: Mutex::new(0),
             reapplication_delay: Mutex::new(20),
             reapplication_map: Mutex::new(HashMap::new()),

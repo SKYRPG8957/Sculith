@@ -83,8 +83,8 @@ impl super::Phase for DyingPhase {
             dragon.steer_toward(pos, goal, 3.0, 0.1);
         } else {
             entity.velocity.store(Vector3::new(0.0, 0.1, 0.0));
+            entity.move_entity(dragon, entity.velocity.load());
         }
-        entity.move_entity(dragon, entity.velocity.load());
 
         if death_time == 1 {
             world.play_sound(Sound::EntityEnderDragonDeath, SoundCategory::Hostile, &pos);

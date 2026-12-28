@@ -19,7 +19,7 @@ const CENTER: BlockPos = BlockPos::new(0, 65, 0);
 const EXIT: BlockPos = BlockPos::new(1, 65, 0);
 const EGG: BlockPos = BlockPos::new(0, 69, 0);
 
-async fn end(directory: &tempfile::TempDir) -> TestResult<(Arc<Server>, Arc<World>)> {
+pub(super) async fn end(directory: &tempfile::TempDir) -> TestResult<(Arc<Server>, Arc<World>)> {
     crate::content::install_for_test(directory)?;
     let basic = BasicConfiguration {
         default_level_name: directory
@@ -57,7 +57,11 @@ async fn end(directory: &tempfile::TempDir) -> TestResult<(Arc<Server>, Arc<Worl
                 .level
                 .loaded_chunks
                 .entry(Vector2::new(x, z))
-                .or_insert_with(|| ChunkData::empty_sync(x, z));
+                .or_insert_with(|| {
+                    let mut chunk = ChunkData::empty(x, z);
+                    chunk.section.min_y = world.min_y;
+                    Arc::new(chunk)
+                });
         }
     }
     Ok((server, world))

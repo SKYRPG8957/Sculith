@@ -1,7 +1,6 @@
 use super::EnderDragonPhase;
-use crate::entity::EntityBase;
-use crate::entity::boss::ender_dragon::{EnderDragonEntity, NODE_Y, Vector3Ext};
-use sculith_util::math::vector3::Vector3;
+use crate::entity::boss::ender_dragon::EnderDragonEntity;
+use std::sync::atomic::Ordering;
 
 pub struct ChargingPhase;
 
@@ -11,40 +10,16 @@ impl super::Phase for ChargingPhase {
     }
 
     fn tick(&self, dragon: &EnderDragonEntity) {
-        let target_id = {
-            let guard = dragon
-                .target_player
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
-            *guard
-        };
-        let world = dragon.mob_entity.living_entity.entity.world.load();
-        let pos = dragon.mob_entity.living_entity.entity.pos.load();
-
-        let target_pos = if let Some(id) = target_id
-            && let Some(player) = world.players.load().iter().find(|p| p.gameprofile.id == id)
-        {
-            player.get_entity().pos.load()
-        } else {
-            let origin = {
-                let guard = dragon
-                    .fight_origin
-                    .lock()
-                    .unwrap_or_else(std::sync::PoisonError::into_inner);
-                guard.0
-            };
-            Vector3::new(origin.x as f64, NODE_Y as f64 - 20.0, origin.z as f64)
-        };
-
-        if pos.distance_squared(target_pos) < 25.0 {
-            dragon.set_phase(EnderDragonPhase::Hovering);
+        if dragon.flight_target().is_none() {
+            dragon.set_phase(EnderDragonPhase::Circling);
             return;
         }
-
-        *dragon
-            .target_location
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(target_pos);
+        // Continue past the target for ten ticks before resuming the patrol.
+        if (dragon.phase_ticks.load(Ordering::Relaxed) > 0 || dragon.needs_new_target())
+            && dragon.phase_ticks.fetch_add(1, Ordering::Relaxed) >= 10
+        {
+            dragon.set_phase(EnderDragonPhase::Circling);
+        }
     }
 
     fn get_fly_speed(&self) -> f32 {

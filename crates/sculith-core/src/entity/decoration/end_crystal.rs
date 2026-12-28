@@ -1,7 +1,9 @@
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use crate::entity::{Entity, EntityBase, living::LivingEntity};
+use crate::entity::{
+    Entity, EntityBase, boss::ender_dragon::EnderDragonEntity, living::LivingEntity,
+};
 use crate::world::{Explosion, ExplosionInteraction};
 use sculith_data::{
     damage::DamageType,
@@ -86,7 +88,7 @@ impl EntityBase for EndCrystalEntity {
         _amount: f32,
         damage_type: DamageType,
         _position: Option<Vector3<f64>>,
-        _source: Option<&dyn EntityBase>,
+        source: Option<&dyn EntityBase>,
         cause: Option<&dyn EntityBase>,
     ) -> bool {
         if self.entity.is_removed() || self.is_invulnerable() {
@@ -113,6 +115,16 @@ impl EntityBase for EndCrystalEntity {
             && let Ok(mut fight) = fight_mutex.lock()
         {
             fight.on_crystal_destroyed(&world, self.entity.entity_uuid);
+            let dragon_id = fight.dragon_uuid();
+            drop(fight);
+
+            if let Some(id) = dragon_id
+                && let Some(actor) = world.get_entity_by_uuid(id)
+                && let Some(dragon) = actor.cast_any().downcast_ref::<EnderDragonEntity>()
+            {
+                let attacker = cause.or(source).and_then(EntityBase::get_player);
+                dragon.on_crystal_destroyed(self.entity.pos.load(), attacker);
+            }
         }
 
         true

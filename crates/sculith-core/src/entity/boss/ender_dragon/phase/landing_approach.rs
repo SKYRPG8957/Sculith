@@ -1,5 +1,6 @@
 use super::EnderDragonPhase;
-use crate::entity::boss::ender_dragon::{EnderDragonEntity, Vector3Ext};
+use crate::entity::EntityBase;
+use crate::entity::boss::ender_dragon::{ARENA_RADIUS, EnderDragonEntity, NODE_Y};
 use sculith_util::math::vector3::Vector3;
 
 pub struct LandingApproachPhase;
@@ -10,24 +11,25 @@ impl super::Phase for LandingApproachPhase {
     }
 
     fn tick(&self, dragon: &EnderDragonEntity) {
-        let origin = {
-            let guard = dragon
-                .fight_origin
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
-            guard.0
-        };
-        let target = Vector3::new(origin.x as f64, origin.y as f64, origin.z as f64);
-        let pos = dragon.mob_entity.living_entity.entity.pos.load();
-
-        if pos.distance_squared(target) < 1.0 {
-            dragon.set_phase(EnderDragonPhase::Landing);
+        if !dragon.needs_new_target() {
             return;
         }
+        if dragon.flight_target().is_none() {
+            let podium = dragon.podium();
+            // Approach from the far side so the dragon faces the player when it lands.
+            let mut approach = podium + Vector3::new(40.0, 0.0, 0.0);
+            if let Some(player) = dragon.nearest_player(podium, ARENA_RADIUS, |_| true) {
+                let delta = podium - player.get_entity().pos.load();
+                let away = Vector3::new(delta.x, 0.0, delta.z).normalize();
+                approach = podium + away * 40.0;
+                approach.y = f64::from(NODE_Y);
+            }
+            let to = dragon.find_closest_node_to(approach);
+            dragon.route_to(dragon.find_closest_node(), to);
+        }
 
-        *dragon
-            .target_location
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(target);
+        if !dragon.advance_path() {
+            dragon.set_phase(EnderDragonPhase::Landing);
+        }
     }
 }

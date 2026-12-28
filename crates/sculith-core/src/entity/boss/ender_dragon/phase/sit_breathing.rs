@@ -2,8 +2,9 @@ use super::EnderDragonPhase;
 use crate::entity::{
     Entity, area_effect_cloud::AreaEffectCloudEntity, boss::ender_dragon::EnderDragonEntity,
 };
-use sculith_data::entity::EntityType;
-use sculith_util::math::vector3::Vector3;
+use sculith_data::{block_properties::is_air, entity::EntityType};
+use sculith_util::math::{position::BlockPos, vector3::Vector3};
+use std::sync::atomic::Ordering;
 
 pub struct SitBreathingPhase;
 
@@ -13,65 +14,53 @@ impl super::Phase for SitBreathingPhase {
     }
 
     fn begin(&self, dragon: &EnderDragonEntity) {
-        *dragon
-            .target_location
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner) = None;
+        dragon.flame_count.fetch_add(1, Ordering::Relaxed);
     }
 
     fn tick(&self, dragon: &EnderDragonEntity) {
-        let mut timer = dragon
-            .breathing_timer
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        *timer += 1;
-
-        if *timer > 100 {
-            *timer = 0;
-            drop(timer);
-            dragon.set_phase(EnderDragonPhase::SitAttacking);
-            return;
+        let ticks = dragon.phase_ticks.fetch_add(1, Ordering::Relaxed) + 1;
+        if ticks == 10 {
+            Self::breathe(dragon);
+        } else if ticks >= 200 {
+            let phase = if dragon.flame_count.load(Ordering::Relaxed) >= 4 {
+                EnderDragonPhase::TakingOff
+            } else {
+                EnderDragonPhase::SitScanning
+            };
+            dragon.set_phase(phase);
         }
-        drop(timer);
+    }
+}
 
-        let timer_val = *dragon
-            .breathing_timer
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        if timer_val == 1 {
-            let entity = &dragon.mob_entity.living_entity.entity;
-            let pos = entity.pos.load();
-            let yaw = entity.yaw.load().to_radians() as f64;
-            let world = entity.world.load();
+impl SitBreathingPhase {
+    fn breathe(dragon: &EnderDragonEntity) {
+        let entity = &dragon.mob_entity.living_entity.entity;
+        let world = entity.world.load();
+        let head = dragon.parts[0].entity.pos.load();
+        let offset = head - entity.pos.load();
+        let forward = Vector3::new(offset.x, 0.0, offset.z).normalize();
+        let mut pos = head + forward * 2.5;
+        pos.y += 0.5;
 
-            // Spawn the lingering cloud at the dragon's head position
-            let offset = Vector3::new(-yaw.sin() * 2.0, 0.5, yaw.cos() * 2.0);
-            let cloud_pos = pos.add(&offset);
+        // Find the surface beneath the mouth, including under an overhang.
+        // Over the void keep the cloud at mouth height.
+        let mut block = BlockPos::floored_v(pos);
+        while let Some(state) = world.get_block_state_id_if_loaded(&block) {
+            if !is_air(state) {
+                pos.y = f64::from(block.0.y + 1);
+                break;
+            }
+            block = block.down();
+        }
 
-            let cloud_entity =
-                Entity::new(world.clone(), cloud_pos, &EntityType::AREA_EFFECT_CLOUD);
-            let cloud = AreaEffectCloudEntity::create(
-                cloud_entity,
-                sculith_data::item_stack::ItemStack::new(
-                    0,
-                    &sculith_data::item::Item::DRAGON_BREATH,
-                ),
-                vec![(
-                    &sculith_data::effect::StatusEffect::INSTANT_DAMAGE,
-                    1,
-                    0,
-                    false,
-                    true,
-                    true,
-                )],
-                600,  // duration
-                3.0,  // radius
-                20,   // reapplication delay
-                20,   // wait time
-                0.5,  // radius on use
-                -100, // duration on use
-            );
-            world.spawn_entity(cloud);
+        let base = Entity::new(world.clone(), pos, &EntityType::AREA_EFFECT_CLOUD);
+        let id = base.entity_uuid;
+        let cloud = AreaEffectCloudEntity::create_perched_dragon_breath(base, entity);
+        if world.spawn_entity(cloud) {
+            *dragon
+                .breath_cloud
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(id);
         }
     }
 }
