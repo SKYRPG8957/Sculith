@@ -259,8 +259,21 @@ impl AnvilChunkData {
         })
     }
 
-    /// The record as vanilla stores it in the region: length, compression byte, data and
-    /// padding up to a whole sector.
+    /// External chunk bytes live in a separate `.mcc` file. Its region entry
+    /// still reserves a sector with a flagged compression byte.
+    fn to_external_stub(&self) -> Vec<u8> {
+        let mut stub = Vec::with_capacity(SECTOR_BYTES);
+        stub.put_u32(1);
+        stub.put_u8(
+            self.compression
+                .map_or(Compression::NO_COMPRESSION_ID, |c| c as u8)
+                | EXTERNAL_STREAM_FLAG,
+        );
+        stub.resize(SECTOR_BYTES, 0);
+        stub
+    }
+
+    /// A length, compression byte and inline payload padded to a whole sector.
     fn to_record(&self) -> Vec<u8> {
         let mut record = Vec::with_capacity(self.padded_size());
         record.put_u32((self.compressed_data.len() + 1) as u32);
@@ -396,6 +409,17 @@ impl FreeRuns {
         }
         runs.sort_unstable();
         Self { runs, end }
+    }
+
+    fn allocate_anvil(&mut self, count: u32) -> io::Result<u32> {
+        let offset = self.allocate(count)?;
+        if offset > 0x00ff_ffff {
+            return Err(io::Error::new(
+                io::ErrorKind::FileTooLarge,
+                "Anvil sector offset exceeds 24 bits",
+            ));
+        }
+        Ok(offset)
     }
 
     /// Takes the lowest of the smallest runs that fit `count` sectors, or appends after the last
@@ -624,37 +648,25 @@ impl AnvilRegion {
         let mut staged: Vec<_> = self.staged.iter().collect();
         staged.sort_unstable_by_key(|(index, _)| **index);
         for (&index, chunk) in staged {
-            let (record, count) = if chunk.sector_count() >= EXTERNAL_CHUNK_THRESHOLD {
+            let sectors = chunk.sector_count();
+            let external = sectors >= EXTERNAL_CHUNK_THRESHOLD;
+            let count = if external { 1 } else { sectors };
+            let offset = free_runs.allocate_anvil(count)?;
+            let record = if external {
                 let path = self.external_path(index);
                 write_file_atomically(&path, &chunk.compressed_data, sync)?;
                 if !sync {
                     self.unsynced_external.insert(index);
                 }
                 stale_external.retain(|pending| pending != &path);
-                let mut stub = Vec::with_capacity(SECTOR_BYTES);
-                stub.put_u32(1);
-                stub.put_u8(
-                    chunk
-                        .compression
-                        .map_or(Compression::NO_COMPRESSION_ID, |c| c as u8)
-                        | EXTERNAL_STREAM_FLAG,
-                );
-                stub.resize(SECTOR_BYTES, 0);
-                (stub, 1)
+                chunk.to_external_stub()
             } else {
                 if self.is_external_stub(locations[index])? {
                     stale_external.push(self.external_path(index));
                 }
-                (chunk.to_record(), chunk.sector_count())
+                chunk.to_record()
             };
 
-            let offset = free_runs.allocate(count)?;
-            if offset > 0x00ff_ffff {
-                return Err(io::Error::new(
-                    io::ErrorKind::FileTooLarge,
-                    "Anvil sector offset exceeds 24 bits",
-                ));
-            }
             used_sectors.set(offset, count, true);
             if locations[index] != 0 {
                 freed.push(locations[index]);
@@ -1220,6 +1232,9 @@ mod tests {
         assert_eq!(runs.allocate(52)?, 8);
         assert_eq!(runs.allocate(1)?, 70);
         assert_eq!(bitmap.end(), 70);
+        let mut tail = super::FreeRuns::from_ranges(0x00ff_ffff, Vec::new());
+        assert_eq!(tail.allocate_anvil(1)?, 0x00ff_ffff);
+        assert!(tail.allocate_anvil(1).is_err());
         Ok(())
     }
 
