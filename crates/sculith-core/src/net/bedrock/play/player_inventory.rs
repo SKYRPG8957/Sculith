@@ -19,6 +19,7 @@ use sculith_data::{
     statistic::StatisticCategory,
 };
 use sculith_inventory::{
+    beacon_screen_handler::BeaconScreenHandler,
     cartography_table_screen_handler::{CartographyTableScreenHandler, record_cartography},
     container_click::SLOT_INDEX_OUTSIDE,
     crafting::{
@@ -31,7 +32,7 @@ use sculith_inventory::{
     generic_container_screen_handler::GenericContainerScreenHandler,
     inventory::Inventory,
     player::{player_inventory::PlayerInventory, player_screen_handler::PlayerScreenHandler},
-    screen_handler::{ClickType, InventoryPlayer, ScreenHandler},
+    screen_handler::{ClickType, InventoryPlayer, ScreenHandler, SharedScreenHandler},
     slot::Slot,
     smithing_table_screen_handler::{SmithingTableScreenHandler, record_smithing},
 };
@@ -79,7 +80,8 @@ use crate::{
 use super::{
     CURSOR_SLOT, inventory_content_packet,
     item_stack_request::{
-        SlotUpdate, build_stack_response, map_bedrock_container_slot, record_update,
+        BEACON_PAYMENT_SLOT, SlotUpdate, build_stack_response, map_bedrock_container_slot,
+        record_update,
     },
 };
 
@@ -111,6 +113,7 @@ impl StorageContext {
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         let planned = handler.as_any().is::<GenericContainerScreenHandler>()
+            || handler.as_any().is::<BeaconScreenHandler>()
             || handler.as_any().is::<SmithingTableScreenHandler>()
             || handler.as_any().is::<CartographyTableScreenHandler>();
         drop(handler);
@@ -119,6 +122,17 @@ impl StorageContext {
             world: Arc::downgrade(&player.world()),
             position: player.open_container_pos.load(),
         })
+    }
+
+    pub(super) fn matches(
+        &self,
+        screen: &SharedScreenHandler,
+        world: &World,
+        position: Option<BlockPos>,
+    ) -> bool {
+        std::ptr::addr_eq(Arc::as_ptr(screen), self.screen.as_ptr())
+            && std::ptr::eq(world, self.world.as_ptr())
+            && position == self.position
     }
 }
 
@@ -771,11 +785,7 @@ impl InventoryPlan {
             .clone();
         let world = player.world();
         let open_container_pos = player.open_container_pos.load();
-        if storage.is_some_and(|context| {
-            !std::ptr::addr_eq(Arc::as_ptr(&screen), context.screen.as_ptr())
-                || !std::ptr::eq(world.as_ref(), context.world.as_ptr())
-                || open_container_pos != context.position
-        }) {
+        if storage.is_some_and(|context| !context.matches(&screen, &world, open_container_pos)) {
             return Err(());
         }
         let handler = screen
@@ -1026,10 +1036,9 @@ impl InventoryPlan {
         let destination_stack = self.get(to);
         // BDS retains a whole stack's network ID on an empty UI slot. A split
         // still gets a new ID so that two independent inputs cannot alias.
-        let dest = if handler.as_any().is::<CartographyTableScreenHandler>()
-            && count == source_stack.item_count
-            && destination_stack.is_empty()
-        {
+        let keep_id = handler.as_any().is::<CartographyTableScreenHandler>()
+            || handler.as_any().is::<BeaconScreenHandler>();
+        let dest = if keep_id && count == source_stack.item_count && destination_stack.is_empty() {
             source_stack.clone()
         } else {
             merge_stacks(&source_stack, destination_stack, count).ok_or(())?
@@ -1050,10 +1059,11 @@ impl InventoryPlan {
         info: &SlotInfo,
     ) -> Result<Target, ()> {
         let target = self.address(player, handler, info)?;
-        if handler.as_any().is::<CartographyTableScreenHandler>()
-            && target != Target::Created
-            && !matches_stack_id(info, &self.get(target))
-        {
+        // A positive ID refers to an acknowledged stack. Negative IDs can refer
+        // to the client's own pending transfers into the beacon or cursor.
+        let check_id = handler.as_any().is::<CartographyTableScreenHandler>()
+            || (handler.as_any().is::<BeaconScreenHandler>() && info.stack_id > 0);
+        if check_id && target != Target::Created && !matches_stack_id(info, &self.get(target)) {
             return Err(());
         }
         Ok(target)
@@ -1068,6 +1078,14 @@ impl InventoryPlan {
             return Err(());
         }
         let name = info.container_name.container_name;
+        if name == ContainerName::BeaconPayment
+            && !self.creative
+            && handler.as_any().is::<BeaconScreenHandler>()
+        {
+            return map_bedrock_container_slot(handler, name, info.slot_id)
+                .map(Target::Slot)
+                .ok_or(());
+        }
         if let Some(index) = cartography::input_index(info)
             && handler.as_any().is::<CartographyTableScreenHandler>()
             && self.cartography.is_none()
@@ -2046,6 +2064,8 @@ impl BedrockClient {
                 });
             let inputs = if handler.as_any().is::<SmithingTableScreenHandler>() {
                 &SMITHING_INPUTS[..]
+            } else if handler.as_any().is::<BeaconScreenHandler>() {
+                &[(ContainerName::BeaconPayment, BEACON_PAYMENT_SLOT)]
             } else if let Some(table) = handler
                 .as_any()
                 .downcast_ref::<CartographyTableScreenHandler>()

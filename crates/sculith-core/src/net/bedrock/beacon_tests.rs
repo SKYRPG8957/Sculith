@@ -1,3 +1,5 @@
+mod payment;
+
 use super::{BedrockClient, mixed_content_session, split_raw_packet};
 use crate::{
     entity::{EntityBase, player::Player},
