@@ -8858,6 +8858,19 @@ impl EntityBase for Player {
         f64::from(self.living_entity.entity.entity_type.eye_height)
     }
 
+    fn feet_from_bedrock_pos(&self, wire: Vector3<f64>) -> Vector3<f64> {
+        let offset = self.bedrock_y_offset();
+        let mut feet = wire.add_raw(0.0, -offset, 0.0);
+        // Subtracting the eye offset after an f32 round trip can put a player a few
+        // millionths above the floor and shorten a fall from an exact teleport.
+        // Recover whole heights only when they encode to the identical wire value.
+        let block_y = feet.y.round();
+        if f64::from((block_y + offset) as f32) == wire.y {
+            feet.y = block_y;
+        }
+        feet
+    }
+
     fn send_bedrock_spawn_packet(&self, client: &crate::net::bedrock::BedrockClient) {
         client.ensure_listed(self);
         let mut add_player = self.bedrock_add_player(!client.uses_26_70_layout());

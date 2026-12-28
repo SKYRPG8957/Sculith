@@ -4973,6 +4973,107 @@ pub(super) mod tests {
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn mixed_survival_falls_from_teleports_count_the_same_distance()
+    -> Result<(), Box<dyn std::error::Error>> {
+        use sculith_data::packet::CURRENT_MC_VERSION;
+        use sculith_protocol::java::server::play::{
+            FLAG_ON_GROUND, SConfirmTeleport, SPlayerPosition,
+        };
+
+        let directory = tempfile::tempdir()?;
+        crate::content::install_for_test(&directory)?;
+        let (server, world, [bedrock, java], client) =
+            mixed_content_session(&directory, "all").await;
+        let java_client = java.client.java().ok_or("missing Java client")?;
+        java_client.version.store(CURRENT_MC_VERSION);
+        seed_walk_floor(&world, 9..=12);
+
+        // An adjacent representable wire height must stay distinct from the floor.
+        let mut above = bedrock.bedrock_pos().to_f32_lossy();
+        above.y = above.y.next_up();
+        assert!(bedrock.feet_from_bedrock_pos(above.to_f64()).y > 100.0);
+
+        let ground = [InputData::VerticalCollision];
+        let mut tick = 0;
+        let mut send_input = |wire, flags: &[InputData], velocity| {
+            tick += 1;
+            let mut payload = auth_input_header(wire, tick, 0.0, flags, [0.0, velocity, 0.0]);
+            // Empty action, vehicle and control fields.
+            payload.extend([0; 33]);
+            client.enqueue_play_input(
+                &bedrock,
+                RawPacket {
+                    id: SPlayerAuthInput::PACKET_ID,
+                    payload: payload.into(),
+                },
+            );
+            client.drain_world_input(&bedrock, None, Some(&world), 1);
+        };
+
+        for (height, damage) in [
+            (3.0, 0.0),
+            (3.999_99, 0.0),
+            (4.0, 1.0),
+            (10.0, 7.0),
+            (22.0, 19.0),
+        ] {
+            let mut y = 100.0 + height;
+            for (player, x) in [(&bedrock, 9.5), (&java, 12.5)] {
+                player.living_entity.set_health(20.0);
+                player.living_entity.hurt_cooldown.store(0, Relaxed);
+                player.request_teleport(Vector3::new(x, y, 8.5), 0.0, 0.0);
+            }
+            java_client.handle_confirm_teleport(
+                &java,
+                &SConfirmTeleport {
+                    teleport_id: VarInt(java.teleport_id_count.load(Relaxed)),
+                    position: java.position(),
+                    yaw: 0.0,
+                    pitch: 0.0,
+                },
+            );
+            send_input(
+                client.teleport_sent_pos.load(),
+                &[InputData::HandledTeleport],
+                0.0,
+            );
+
+            let mut speed = 0.0;
+            while y > 100.0 {
+                speed = (speed + 0.08) * f64::from(0.98f32);
+                y = (y - speed).max(100.0);
+                let landed = y == 100.0;
+                let wire = Vector3::new(9.5, y + bedrock.bedrock_y_offset(), 8.5).to_f32_lossy();
+                send_input(
+                    wire,
+                    if landed { &ground } else { &[] },
+                    if landed { -0.08 } else { -speed as f32 },
+                );
+                java_client.handle_position(
+                    &java,
+                    &server,
+                    &SPlayerPosition {
+                        position: Vector3::new(12.5, y, 8.5),
+                        collision: if landed { FLAG_ON_GROUND } else { 0 },
+                    },
+                );
+            }
+            for player in [&bedrock, &java] {
+                let living = &player.living_entity;
+                assert!(player.get_entity().on_ground.load(Relaxed));
+                assert_eq!(living.fall_distance.load(), 0.0);
+                assert_eq!(living.health.load(), 20.0 - damage, "fall of {height}");
+                assert_eq!(player.position().y, 100.0);
+            }
+        }
+        world.players.store(Arc::default());
+        java_client.close();
+        client.close().await;
+        world.level.shutdown().await;
+        Ok(())
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn mixed_players_share_java_reach_and_actor_picking()
     -> Result<(), Box<dyn std::error::Error>> {
         use sculith_data::attributes::Attributes;
