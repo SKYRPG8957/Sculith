@@ -247,9 +247,6 @@ impl EntityBase for EnderDragonPart {
         } else {
             amount.mul_add(0.25, amount.min(1.0))
         };
-        if damage < 0.01 {
-            return false;
-        }
         actor.damage_with_context(actor.as_ref(), damage, damage_type, position, source, cause)
     }
 
@@ -1096,6 +1093,10 @@ impl Mob for EnderDragonEntity {
             if let Some(projectile) = source {
                 projectile.set_on_fire_for(1.0);
             }
+            return Some(false);
+        }
+        // Zero-damage snowballs still reach the perched deflection above.
+        if amount < 0.01 {
             return Some(false);
         }
         // An unowned arrow hits a flying dragon but cannot take health.

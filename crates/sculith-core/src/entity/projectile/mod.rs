@@ -511,7 +511,10 @@ impl HurtingProjectile {
             caller,
             |other| {
                 self.can_hit_entity(&world, other)
-                    && !other.get_entity().no_physics.load(Ordering::Relaxed)
+                    // The no-physics parent only indexes the dragon. The
+                    // segment below must still enter a physical body part.
+                    && (!other.get_entity().no_physics.load(Ordering::Relaxed)
+                        || other.cast_any().is::<EnderDragonEntity>())
                     && can_hit(other)
             },
             ClipBlock::Collider,

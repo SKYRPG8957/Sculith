@@ -494,15 +494,16 @@ async fn flying_across_the_arena_lands_on_the_pillar_and_takes_off_again() -> Te
 
 fn check_perched_projectiles(dragon: &EnderDragonEntity, player: &Player) {
     let world = dragon.get_entity().world.load_full();
-    for (kind, damage) in [
-        (&EntityType::SNOWBALL, DamageType::THROWN),
-        (&EntityType::TRIDENT, DamageType::TRIDENT),
-        (&EntityType::WIND_CHARGE, DamageType::WIND_CHARGE),
+    let head = &dragon.parts[0];
+    for (kind, damage, amount) in [
+        (&EntityType::SNOWBALL, DamageType::THROWN, 0.0),
+        (&EntityType::TRIDENT, DamageType::TRIDENT, 8.0),
+        (&EntityType::WIND_CHARGE, DamageType::WIND_CHARGE, 1.0),
     ] {
         let shot = crate::entity::r#type::from_type(kind, PERCH, &world, uuid::Uuid::new_v4());
-        assert!(!dragon.damage_with_context(
-            dragon,
-            51.0,
+        assert!(!head.damage_with_context(
+            head.as_ref(),
+            amount,
             damage,
             None,
             Some(shot.as_ref()),
@@ -943,6 +944,44 @@ async fn only_the_linked_end_crystal_heals_and_hurts_the_dragon() -> TestResult 
     ));
     assert_eq!(living.health.load(), 111.0);
     assert_eq!(step(20), 111.0);
+    server.shutdown().await;
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn wind_charges_and_snowballs_reach_the_perched_head_in_flight() -> TestResult {
+    use crate::entity::projectile::{
+        ThrownItemEntity, owner::ProjectileOwner, snowball::SnowballEntity,
+        wind_charge::WindChargeEntity,
+    };
+
+    let dir = tempfile::tempdir()?;
+    let (server, world) = end(&dir).await?;
+    let dragon = spawn(&world, PERCH)?;
+    dragon.get_entity().set_rotation(0.0, 0.0);
+    dragon.set_phase(EnderDragonPhase::SitScanning);
+    dragon.tick_parts();
+    let center = dragon.parts[0].entity.bounding_box.load().get_center();
+    let from = center.add_raw(0.0, 0.0, -3.0);
+    let health = &dragon.mob_entity.living_entity.health;
+    let before = health.load();
+    let snowball = SnowballEntity::new(Entity::new(world.clone(), from, &EntityType::SNOWBALL));
+    let charge = WindChargeEntity::new_normal(ThrownItemEntity {
+        entity: Entity::new(world.clone(), from, &EntityType::WIND_CHARGE),
+        owner: ProjectileOwner::none(),
+        gravity: 0.0,
+    });
+    let shots: [Arc<dyn EntityBase>; 2] = [Arc::new(snowball), Arc::new(charge)];
+    for shot in shots {
+        let entity = shot.get_entity();
+        entity.set_velocity(Vector3::new(0.0, 0.0, 5.0));
+        assert!(world.spawn_entity(shot.clone()));
+        shot.tick(shot.as_ref(), &server);
+        assert_eq!(entity.fire_ticks.load(Relaxed), 20);
+        assert!(entity.is_removed());
+        assert_eq!(health.load(), before);
+        assert_eq!(dragon.current_phase(), EnderDragonPhase::SitScanning);
+    }
     server.shutdown().await;
     Ok(())
 }
