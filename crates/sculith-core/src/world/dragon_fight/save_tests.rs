@@ -149,3 +149,51 @@ async fn end_progress_never_replaces_a_damaged_record_with_a_new_fight() -> Test
     assert_eq!(fs::read(file)?, broken);
     Ok(())
 }
+
+#[tokio::test]
+async fn stale_dragon_hint_finds_the_saved_uuid_without_activating_other_actors() -> TestResult {
+    use super::{ActiveDragon, chunks::DragonChunks};
+    use sculith_data::entity::EntityType;
+    use sculith_nbt::compound::NbtCompound;
+    use sculith_util::math::{vector2::Vector2, vector3::Vector3};
+    use std::time::Duration;
+
+    let root = tempfile::tempdir()?;
+    let world = world_in_dimension(&root, Dimension::THE_END.clone());
+    let target = Uuid::new_v4();
+    let other = Uuid::new_v4();
+    for (x, id) in [(0, other), (1, target)] {
+        let dragon = crate::entity::r#type::from_type(
+            &EntityType::ENDER_DRAGON,
+            Vector3::new(f64::from(x) * 16.0 + 0.5, 90.0, 0.5),
+            &world,
+            id,
+        );
+        let mut record = NbtCompound::new();
+        dragon.write_nbt(&mut record);
+        let chunk = world.level.get_entity_chunk(Vector2::new(x, 0)).await;
+        chunk.data.lock().map_err(|_| "data")?.push(record);
+    }
+    let active = ActiveDragon {
+        uuid: target,
+        center: Vector2::new(0, 0),
+    };
+    let mut chunks = DragonChunks::with_hint(Some(Vector2::new(-1, 0)));
+    assert!(chunks.restoring(&world, &active));
+    tokio::time::timeout(Duration::from_secs(10), async {
+        while chunks.restoring(&world, &active) {
+            world.apply_entity_chunk_changes();
+            tokio::task::yield_now().await;
+        }
+    })
+    .await?;
+    assert_eq!(chunks.last, Some(Vector2::new(1, 0)));
+    assert!(world.get_entity_by_uuid(target).is_some());
+    assert!(world.get_entity_by_uuid(other).is_none());
+    assert!(!world.level.is_chunk_watched(&active.center));
+    assert!(!world.level.is_chunk_watched(&Vector2::new(-1, 0)));
+    chunks.suspend();
+    world.apply_entity_chunk_changes();
+    world.level.shutdown().await;
+    Ok(())
+}

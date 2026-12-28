@@ -116,6 +116,84 @@ fn advance(dragon: &EnderDragonEntity, server: &Server, ticks: usize) {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn short_view_fight_reopens_the_same_dragon_and_releases_its_chunk() -> TestResult {
+    use crate::world::dragon_fight::DragonFight;
+    use sculith_util::math::vector2::Vector2;
+    use sculith_world::chunk::ChunkData;
+    use std::time::Duration;
+
+    let dir = tempfile::tempdir()?;
+    let remote = Vector2::new(-5, 0);
+    let start = Vector3::new(-72.5, 90.0, 6.5);
+    let platform = Vector3::new(100.5, 65.0, 0.5);
+    let id = {
+        let (server, world) = end(&dir).await?;
+        let player = join(&server, &world, platform)?;
+        world.level.get_entity_chunk(remote).await;
+        world.level.mark_chunks_as_newly_watched(&[remote]);
+        world.queue_entity_chunk_changes([remote]);
+        world.apply_entity_chunk_changes();
+        let dragon = spawn(&world, start)?;
+        let id = dragon.get_entity().entity_uuid;
+        dragon.mob_entity.living_entity.set_health(117.0);
+        let fight = world.dragon_fight.as_ref().ok_or("fight")?;
+        fight.lock().map_err(|_| "lock")?.skip_arena_loaded_check();
+        DragonFight::tick(fight, &world);
+
+        // The last terrain viewer departs while the fight is still active.
+        world.queue_entity_chunk_changes(world.level.mark_chunks_as_not_watched([remote]));
+        world.apply_entity_chunk_changes();
+        assert!(world.get_entity_by_uuid(id).is_some());
+        world.players.store(Arc::default());
+        DragonFight::tick(fight, &world);
+        assert!(!world.level.is_chunk_watched(&remote));
+        world.apply_entity_chunk_changes();
+        assert!(world.get_entity_by_uuid(id).is_none());
+        player.client.java().ok_or("no Java session")?.close();
+        server.shutdown().await;
+        id
+    };
+
+    let (server, world) = end(&dir).await?;
+    let player = join(&server, &world, platform)?;
+    let mut chunk = ChunkData::empty(remote.x, remote.y);
+    chunk.section.min_y = world.min_y;
+    world.level.loaded_chunks.insert(remote, Arc::new(chunk));
+    let fight = world.dragon_fight.as_ref().ok_or("fight")?;
+    {
+        let mut state = fight.lock().map_err(|_| "lock")?;
+        assert_eq!(state.dragon_uuid(), Some(id));
+        state.skip_arena_loaded_check();
+    }
+    assert!(world.get_entity_by_uuid(id).is_none());
+    assert!(!world.level.is_chunk_watched(&remote));
+    DragonFight::tick(fight, &world);
+    assert!(world.level.is_chunk_watched(&remote));
+    let restored = tokio::time::timeout(Duration::from_secs(10), async {
+        loop {
+            world.apply_entity_chunk_changes();
+            if let Some(actor) = world.get_entity_by_uuid(id) {
+                break actor;
+            }
+            tokio::task::yield_now().await;
+        }
+    })
+    .await?;
+    assert_eq!(restored.get_entity().pos.load(), start);
+    let living = restored.get_living_entity().ok_or("restored dragon")?;
+    assert_eq!(living.health.load(), 117.0);
+    world.tick(&server);
+    assert_ne!(restored.get_entity().pos.load(), start);
+
+    world.players.store(Arc::default());
+    DragonFight::tick(fight, &world);
+    assert!(!world.level.is_chunk_watched(&remote));
+    player.client.java().ok_or("no Java session")?.close();
+    server.shutdown().await;
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn restored_dragon_and_its_attacks_tick_beyond_simulation_distance() -> TestResult {
     use crate::entity::projectile::dragon_fireball::DragonFireballEntity;
     use crate::entity::r#type::load_entity_from_nbt;

@@ -78,6 +78,7 @@ pub struct DragonFight {
     pub gateways: Vec<i32>,
     pending_gateway: bool,
     arena: Option<super::end_chunks::EndChunks>,
+    dragon_chunks: chunks::DragonChunks,
     pub respawn_crystals: Vec<Uuid>,
 
     // ── Transient counters & testing flags ────────────────────────────────────
@@ -107,6 +108,19 @@ impl ActiveDragon {
             .as_ref()?
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let active = Self::for_fight(world, &fight)?;
+        drop(fight);
+        let dragon = world.get_entity_by_uuid(active.uuid)?;
+        let base = dragon.get_entity();
+        let chunk = base.chunk_pos.load();
+        (base.entity_type == &EntityType::ENDER_DRAGON
+            && !base.is_removed()
+            && active.covers(chunk)
+            && world.level.is_chunk_loaded(&chunk))
+        .then_some(active)
+    }
+
+    fn for_fight(world: &World, fight: &DragonFight) -> Option<Self> {
         let uuid = fight.dragon_uuid?;
         if fight.dragon_killed
             || fight.respawn_stage.is_some()
@@ -120,17 +134,10 @@ impl ActiveDragon {
         {
             return None;
         }
-        let center = fight.origin.chunk_position();
-        drop(fight);
-        let dragon = world.get_entity_by_uuid(uuid)?;
-        let base = dragon.get_entity();
-        let active = Self { uuid, center };
-        let chunk = base.chunk_pos.load();
-        (base.entity_type == &EntityType::ENDER_DRAGON
-            && !base.is_removed()
-            && active.covers(chunk)
-            && world.level.is_chunk_loaded(&chunk))
-        .then_some(active)
+        Some(Self {
+            uuid,
+            center: fight.origin.chunk_position(),
+        })
     }
 
     const fn covers(&self, chunk: Vector2<i32>) -> bool {
@@ -159,6 +166,7 @@ impl ActiveDragon {
     }
 }
 
+mod chunks;
 mod persistence;
 pub(super) use persistence::Snapshot;
 
@@ -193,6 +201,7 @@ impl DragonFight {
             gateways,
             pending_gateway: false,
             arena: None,
+            dragon_chunks: chunks::DragonChunks::default(),
             respawn_crystals: Vec::new(),
             skip_arena_loaded_check: false,
             alive_crystals: 0,
@@ -219,6 +228,7 @@ impl DragonFight {
 
     pub fn init(&mut self, seed: u64, origin: BlockPos) {
         self.arena = None;
+        self.dragon_chunks = chunks::DragonChunks::default();
         self.origin = origin;
         if self.needs_state_scanning && self.gateways.len() == GATEWAY_COUNT {
             self.gateways = Self::gateway_order(seed);
@@ -267,6 +277,7 @@ impl DragonFight {
 
         if !world.allows_entity(&EntityType::ENDER_DRAGON) {
             fight.arena = None;
+            fight.dragon_chunks.suspend();
             return;
         }
         // 1. Update boss-bar recipients every 20 ticks
@@ -283,6 +294,7 @@ impl DragonFight {
                 && world.players.load().is_empty())
         {
             fight.arena = None;
+            fight.dragon_chunks.suspend();
             return;
         }
 
@@ -297,6 +309,19 @@ impl DragonFight {
         }
         if !fight.is_arena_loaded(world) {
             return;
+        }
+
+        if let Some(active) = ActiveDragon::for_fight(world, &fight) {
+            if fight.dragon_chunks.restoring(world, &active) {
+                return;
+            }
+        } else {
+            fight.dragon_chunks.suspend();
+            // Spectators and stale boss-bar recipients must not age out a
+            // parked dragon before a participant can restore it.
+            if fight.dragon_uuid.is_some() && !fight.dragon_killed {
+                return;
+            }
         }
 
         // 2. One-time state scan on the first populated tick
@@ -583,6 +608,7 @@ impl DragonFight {
         world.spawn_entity_non_save(dragon);
         world.get_entity_by_uuid(uuid)?;
         self.dragon_uuid = Some(uuid);
+        self.dragon_chunks.last = Some(self.origin.chunk_position());
         self.dragon_killed = false;
         info!("Spawned ender dragon {:?}.", uuid);
         Some(uuid)
@@ -655,6 +681,7 @@ impl DragonFight {
         self.previously_killed = true;
         self.dragon_killed = true;
         self.dragon_uuid = None;
+        self.dragon_chunks = chunks::DragonChunks::default();
     }
 
     pub fn update_crystal_count(&mut self, world: &Arc<World>) {

@@ -1,6 +1,7 @@
 //! Only the fight's persistent fields belong to a dimension. Boss bar recipients,
 //! entity observations and arena loading checks are rebuilt on the new server.
 use super::{BlockPos, DragonFight, DragonRespawnStage, GATEWAY_COUNT};
+use sculith_util::math::vector2::Vector2;
 use sculith_world::chunk::io::write_file_atomically;
 use serde::{Deserialize, Serialize};
 use std::{
@@ -24,6 +25,8 @@ pub(in crate::world) struct Snapshot {
     respawn_stage: Option<DragonRespawnStage>,
     respawn_time: i32,
     dragon_uuid: Option<Uuid>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    dragon_chunk: Option<[i32; 2]>,
     exit_portal_location: Option<[i32; 3]>,
     origin: [i32; 3],
     gateways: Vec<i32>,
@@ -50,6 +53,7 @@ impl From<&DragonFight> for Snapshot {
             respawn_stage: fight.respawn_stage,
             respawn_time: fight.respawn_time,
             dragon_uuid: fight.dragon_uuid,
+            dragon_chunk: fight.dragon_chunks.last.map(|p| [p.x, p.y]),
             exit_portal_location: fight.exit_portal_location.map(coords),
             origin: coords(fight.origin),
             gateways: fight.gateways.clone(),
@@ -134,7 +138,9 @@ impl Snapshot {
         let s: Self = serde_json::from_slice(&bytes)
             .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
         s.validate()?;
+        let hint = s.dragon_chunk.map(|[x, z]| Vector2::new(x, z));
         Ok(DragonFight {
+            dragon_chunks: super::chunks::DragonChunks::with_hint(hint),
             needs_state_scanning: s.needs_state_scanning,
             dragon_killed: s.dragon_killed,
             previously_killed: s.previously_killed,
