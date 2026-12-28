@@ -4,6 +4,7 @@ use crate::chunk_system::generation_cache::Cache;
 use crate::generation::height_limit::HeightLimitView;
 use crate::generation::proto_chunk::GenerationCache;
 use crate::lighting::storage::{get_block_light, get_sky_light, set_block_light, set_sky_light};
+use crate::lighting::{SkyShape, sky_filter};
 use sculith_config::lighting::LightingEngineConfig;
 use sculith_data::{BlockDirection, BlockState, BlockStateId};
 use sculith_util::HeightMap;
@@ -13,7 +14,24 @@ use std::collections::VecDeque;
 
 use crate::ProtoChunk;
 
+const fn cached_filter() -> impl FnMut(BlockStateId) -> (u8, SkyShape) {
+    let mut last_id = BlockStateId::AIR;
+    let mut last = (0, SkyShape::Open);
+    move |id: BlockStateId| {
+        if id == BlockStateId::AIR {
+            return (0, SkyShape::Open);
+        }
+        if id != last_id {
+            last_id = id;
+            last = sky_filter(id.to_state());
+        }
+        last
+    }
+}
+
 pub trait LightProvider {
+    const SKY: bool = false;
+
     fn get_light(cache: &Cache, pos: BlockPos) -> u8;
     fn set_light(cache: &mut Cache, pos: BlockPos, level: u8);
     fn get_light_proto(
@@ -79,6 +97,8 @@ impl LightProvider for BlockLightProvider {
 
 pub struct SkyLightProvider;
 impl LightProvider for SkyLightProvider {
+    const SKY: bool = true;
+
     #[inline]
     fn get_light(cache: &Cache, pos: BlockPos) -> u8 {
         get_sky_light(cache, pos)
@@ -298,8 +318,7 @@ impl<P: LightProvider> LightPropagator<P> {
         self.visited
             .ensure_capacity(min_x, min_y, min_z, size_x, size_y, size_z);
 
-        let mut last_id = BlockStateId::AIR;
-        let mut last_op = 0u8;
+        let mut filter = cached_filter();
 
         while let Some(entry) = self.queue.pop_front() {
             let pos = entry.pos;
@@ -348,7 +367,7 @@ impl<P: LightProvider> LightPropagator<P> {
                     current_light - 1
                 };
 
-                let (opacity, neighbor_light) = match &cache.chunks[chunk_idx] {
+                let (state_id, neighbor_light) = match &cache.chunks[chunk_idx] {
                     Chunk::Proto(c) => {
                         let light = P::get_light_proto(c, section_idx, local_x, local_y, local_z);
                         if light >= max_possible {
@@ -357,21 +376,7 @@ impl<P: LightProvider> LightPropagator<P> {
                         let local_y_proto = ny - min_y;
                         let state_id =
                             c.get_block_state_raw(local_x as i32, local_y_proto, local_z as i32);
-                        let op = if state_id == last_id {
-                            last_op
-                        } else if state_id == BlockStateId::AIR {
-                            0
-                        } else {
-                            last_id = state_id;
-                            let s = state_id.to_state();
-                            last_op = if s.can_occlude() {
-                                s.opacity.max(1)
-                            } else {
-                                s.opacity
-                            };
-                            last_op
-                        };
-                        (op, light)
+                        (state_id, light)
                     }
                     Chunk::Level(lvl) => {
                         let light = P::get_light(cache, neighbor_pos);
@@ -382,27 +387,21 @@ impl<P: LightProvider> LightPropagator<P> {
                             .section
                             .get_block_absolute_y(local_x, ny, local_z)
                             .unwrap_or(BlockStateId::AIR);
-                        let op = if state_id == last_id {
-                            last_op
-                        } else if state_id == BlockStateId::AIR {
-                            0
-                        } else {
-                            last_id = state_id;
-                            let s = state_id.to_state();
-                            last_op = if s.can_occlude() {
-                                s.opacity.max(1)
-                            } else {
-                                s.opacity
-                            };
-                            last_op
-                        };
-                        (op, light)
+                        (state_id, light)
                     }
                 };
 
+                let (opacity, shape) = filter(state_id);
                 let new_level = P::propagate_level(current_light, opacity, dir);
 
                 if new_level > neighbor_light {
+                    if P::SKY
+                        && ((dir == BlockDirection::Up && shape == SkyShape::Bottom)
+                            || (dir == BlockDirection::Down
+                                && filter(cache.get_block_state(&pos.0)).1 == SkyShape::Bottom))
+                    {
+                        continue;
+                    }
                     match &mut cache.chunks[chunk_idx] {
                         Chunk::Proto(c) => {
                             P::set_light_proto(
@@ -453,11 +452,7 @@ impl<P: LightProvider> LightPropagator<P> {
                 }
 
                 let state = cache.get_block_state(&neighbor_pos.0).to_state();
-                let opacity = if state.can_occlude() {
-                    state.opacity.max(1)
-                } else {
-                    state.opacity
-                };
+                let (opacity, _) = sky_filter(state);
 
                 let predicted = P::propagate_level(old_val, opacity, dir);
 
@@ -646,8 +641,7 @@ impl SkyLightPropagator {
             }
         }
 
-        let mut last_id = BlockStateId::AIR;
-        let mut last_opacity = 0i32;
+        let mut filter = cached_filter();
 
         for z in start_z..end_z {
             let chunk_z = z >> 4;
@@ -693,7 +687,7 @@ impl SkyLightPropagator {
                             }
                         }
 
-                        let mut light: i32 = 15;
+                        let mut light = 15u8;
                         for y in (bottom_y..=top_y).rev() {
                             let local_y_proto = y - bottom_y;
                             let state_id = c.get_block_state_raw(
@@ -701,32 +695,17 @@ impl SkyLightPropagator {
                                 local_y_proto,
                                 local_z as i32,
                             );
-                            let opacity = if state_id == last_id {
-                                last_opacity
-                            } else if state_id == BlockStateId::AIR {
-                                0
-                            } else {
-                                last_id = state_id;
-                                let s = state_id.to_state();
-                                last_opacity = if s.can_occlude() {
-                                    s.opacity.max(1) as i32
-                                } else {
-                                    s.opacity as i32
-                                };
-                                last_opacity
-                            };
-
+                            let (opacity, shape) = filter(state_id);
                             light = light.saturating_sub(opacity);
-                            let light_val = if light <= 0 { 0 } else { light as u8 };
                             let section_idx = (local_y_proto >> 4) as usize;
                             let local_y = (y & 15) as usize;
 
                             if section_idx < sky_len {
                                 c.light.sky_light[section_idx]
-                                    .set(local_x, local_y, local_z, light_val);
+                                    .set(local_x, local_y, local_z, light);
                             }
 
-                            if light <= 0 {
+                            if light == 0 || shape == SkyShape::Bottom {
                                 break;
                             }
                         }
@@ -746,7 +725,7 @@ impl SkyLightPropagator {
                             }
                         }
 
-                        let mut light: i32 = 15;
+                        let mut light = 15u8;
                         for y in (bottom_y..=top_y).rev() {
                             let section_idx = ((y - bottom_y) >> 4) as usize;
                             let local_y = (y & 15) as usize;
@@ -755,26 +734,15 @@ impl SkyLightPropagator {
                                 .section
                                 .get_block_absolute_y(local_x, y, local_z)
                                 .unwrap_or(BlockStateId::AIR);
-                            let opacity = if state_id == BlockStateId::AIR {
-                                0
-                            } else {
-                                let s = state_id.to_state();
-                                if s.can_occlude() {
-                                    s.opacity.max(1) as i32
-                                } else {
-                                    s.opacity as i32
-                                }
-                            };
-
+                            let (opacity, shape) = filter(state_id);
                             light = light.saturating_sub(opacity);
-                            let light_val = if light <= 0 { 0 } else { light as u8 };
 
                             if section_idx < light_engine.sky_light.len() {
                                 light_engine.sky_light[section_idx]
-                                    .set(local_x, local_y, local_z, light_val);
+                                    .set(local_x, local_y, local_z, light);
                             }
 
-                            if light <= 0 {
+                            if light == 0 || shape == SkyShape::Bottom {
                                 break;
                             }
                         }
@@ -976,6 +944,7 @@ impl LightEngine {
         old_state.opacity != new_state.opacity
             || old_state.luminance != new_state.luminance
             || old_state.can_occlude() != new_state.can_occlude()
+            || sky_filter(old_state).1 != sky_filter(new_state).1
     }
 
     /// Returns the minimum light dampening for this block state, matching vanilla `LightEngine.getOpacity`.

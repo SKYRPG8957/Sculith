@@ -111,6 +111,50 @@ mod tests {
     use super::DaylightDetectorBlock;
     use crate::world::calculate_celestial_angle;
 
+    #[tokio::test]
+    async fn placed_detector_receives_noon_sun_and_recovers_after_shade()
+    -> Result<(), Box<dyn std::error::Error>> {
+        use super::DaylightDetectorProperties;
+        use sculith_data::Block;
+        use sculith_util::math::position::BlockPos;
+        use sculith_world::chunk::{ChunkData, ChunkLight, format::LightContainer};
+        use sculith_world::world::BlockFlags;
+
+        let dir = tempfile::tempdir()?;
+        let world = crate::entity::ai::test_support::world(&dir);
+        world.set_time_of_day(6000);
+        let pos = BlockPos::new(8, 64, 8);
+        let chunk = ChunkData::empty_sync(0, 0);
+        // Empty test chunks normally have no stored light sections and return 15
+        // for every sky query. Allocate real sections so a roof can cast a shadow.
+        let count = chunk.section.count;
+        *chunk.light_engine.lock().map_err(|_| "chunk light lock")? = ChunkLight {
+            sky_light: vec![LightContainer::new_empty(15); count].into_boxed_slice(),
+            block_light: vec![LightContainer::new_empty(0); count].into_boxed_slice(),
+        };
+        world.level.loaded_chunks.insert(pos.chunk_position(), chunk);
+
+        let flags = BlockFlags::UPDATE_KNOWN_SHAPE;
+        world.set_block_state(&pos, Block::DAYLIGHT_DETECTOR.default_state.id, flags);
+        let read = || {
+            DaylightDetectorBlock::update_signal_strength(&world, &pos);
+            DaylightDetectorProperties::from_state_id(world.get_block_state_id(&pos)).power
+        };
+        assert_eq!(world.get_sky_darken(), 0);
+        assert_eq!(read(), 15);
+        assert_eq!(world.get_sky_light_level(&pos.down()), 14);
+        world.set_block_state(&pos.up(), Block::STONE.default_state.id, flags);
+        assert_eq!(read(), 14);
+        world.set_block_state(&pos.up(), Block::AIR.default_state.id, flags);
+        assert_eq!(read(), 15);
+        assert_eq!(world.get_sky_light_level(&pos.down()), 14);
+        world.set_block_state(&pos, Block::AIR.default_state.id, flags);
+        assert_eq!(world.get_sky_light_level(&pos.down()), 15);
+
+        world.level.shutdown().await;
+        Ok(())
+    }
+
     #[test]
     fn daylight_detector_matches_vanilla_day_cycle_and_shade() {
         // Outputs from vanilla 26.3 DaylightDetectorBlock.updateSignalStrength.

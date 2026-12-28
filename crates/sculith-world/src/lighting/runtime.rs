@@ -1,5 +1,6 @@
 mod batch;
 
+use super::{SkyShape, sky_filter};
 use crate::chunk::io::Dirtiable;
 use crate::chunk::palette::BlockPalette;
 use crate::level::Level;
@@ -14,12 +15,8 @@ pub(crate) fn sky_light_to_neighbor(
     direction: BlockDirection,
     state: &BlockState,
 ) -> u8 {
-    let opacity = if state.can_occlude() {
-        state.opacity.max(1)
-    } else {
-        state.opacity
-    };
-    if state.is_solid_render() {
+    let (opacity, shape) = sky_filter(state);
+    if shape == SkyShape::Solid || (shape == SkyShape::Bottom && direction == BlockDirection::Up) {
         return 0;
     }
     sky_at_opacity(light, direction == BlockDirection::Down, opacity)
@@ -354,6 +351,11 @@ impl DynamicLightEngine {
 
             // Only propagate if new light is brighter than current light
             if new_light > neighbor_light {
+                if dir == BlockDirection::Down
+                    && sky_filter(level.get_block_state(pos).to_state()).1 == SkyShape::Bottom
+                {
+                    continue;
+                }
                 self.set_sky_light_level(level, &neighbor_pos, new_light)
                     .ok();
 
@@ -391,9 +393,9 @@ impl DynamicLightEngine {
                 // This neighbor was lit by us, darken it
                 self.set_sky_light_level(level, &neighbor_pos, 0).ok();
                 self.queue_sky_light_decrease(neighbor_pos, neighbor_light);
-            } else if neighbor_light > removed_light {
-                // Neighbor has brighter light from another source
-                // Re-propagate from it to fill in the gap we left
+            } else {
+                // Adjacent sky columns can both be level 15. Relight the shadow
+                // from the surviving column even when their old levels matched.
                 self.queue_sky_light_increase(neighbor_pos, neighbor_light);
             }
         }
@@ -418,65 +420,36 @@ impl DynamicLightEngine {
 
         let current_light = self.get_sky_light_level(level, &pos);
         let block_state = level.get_block_state(&pos).to_state();
-        let opacity = if block_state.can_occlude() {
-            block_state.opacity.max(1)
-        } else {
-            block_state.opacity
-        };
-
-        // Calculate expected sky light
-        let expected_light = if opacity == 15 || block_state.is_solid_render() {
-            // Fully opaque block = no light
+        let (opacity, shape) = sky_filter(block_state);
+        let expected_light = if opacity == 15 || shape == SkyShape::Solid {
             0
+        } else if self.has_open_sky_above(level, &pos) {
+            15u8.saturating_sub(opacity)
         } else {
-            // Check if there's open sky above
-            let has_sky = self.has_open_sky_above(level, &pos);
-
-            if has_sky {
-                // Direct sunlight, reduced by opacity
-                15u8.saturating_sub(opacity)
-            } else {
-                // No direct sky, check neighbors for best light
-                let mut best_light = 0;
-
-                for dir in BlockDirection::all() {
-                    let neighbor_pos = pos.offset(dir.to_offset());
-
-                    if neighbor_pos.0.y < self.min_y || neighbor_pos.0.y >= self.max_y {
-                        continue;
-                    }
-
-                    let neighbor_light = self.get_sky_light_level(level, &neighbor_pos);
-                    // Calculate potential light from this neighbor
-                    let potential = if neighbor_light == 15
-                        && dir == BlockDirection::Up
-                        && opacity == 0
-                        && !block_state.can_occlude()
-                    {
-                        // Sky light at 15 from above stays 15 through transparent non-occluding blocks
-                        15
-                    } else {
-                        // Normal decay
-                        neighbor_light.saturating_sub(1)
-                    };
-
-                    best_light = best_light.max(potential);
+            let mut best = 0;
+            for dir in BlockDirection::all() {
+                let neighbor = pos.offset(dir.to_offset());
+                if neighbor.0.y < self.min_y || neighbor.0.y >= self.max_y {
+                    continue;
                 }
-
-                // Apply opacity to the best incoming light
-                best_light.saturating_sub(opacity)
+                if dir == BlockDirection::Up
+                    && sky_filter(level.get_block_state(&neighbor).to_state()).1 == SkyShape::Bottom
+                {
+                    continue;
+                }
+                let light = self.get_sky_light_level(level, &neighbor);
+                best = best.max(sky_light_to_neighbor(light, dir.opposite(), block_state));
             }
+            best
         };
 
-        // Update if needed
-        if expected_light < current_light {
-            // Light decreased
+        if expected_light != current_light {
             self.set_sky_light_level(level, &pos, expected_light).ok();
+        }
+        // Placing a lower slab into direct sun leaves this cell at 15
+        // but must still invalidate the column that used to be lit below it.
+        if expected_light < current_light || (shape == SkyShape::Bottom && current_light > 0) {
             self.queue_sky_light_decrease(pos, current_light);
-        } else if expected_light > current_light {
-            // Light increased
-            self.set_sky_light_level(level, &pos, expected_light).ok();
-            self.queue_sky_light_increase(pos, expected_light);
         }
 
         // Notify neighbors if light increased or stayed same

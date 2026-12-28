@@ -1,5 +1,6 @@
 use crate::chunk::format::LightContainer;
 use crate::lighting::runtime::sky_light_to_neighbor;
+use crate::lighting::{SkyShape, sky_filter};
 use crate::tick::{OrderedTick, ScheduledTick, scheduler::ChunkTickScheduler};
 use palette::{BiomePalette, BlockPalette, has_random_ticking_fluid};
 use rustc_hash::{FxHashMap, FxHashSet};
@@ -1484,6 +1485,9 @@ impl ChunkData {
             block(position.offset(direction.to_offset())).map(BlockStateId::to_state)
         };
         let sky = if above_light == 15 {
+            if sky_filter(neighbor(BlockDirection::Up)?).1 == SkyShape::Bottom {
+                return None;
+            }
             15
         } else {
             // A closed cell above rules out direct sun without scanning the column.

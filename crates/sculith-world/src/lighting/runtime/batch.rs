@@ -7,7 +7,9 @@ use crate::chunk::ChunkLight;
 use crate::chunk::io::Dirtiable;
 use crate::chunk::palette::BlockPalette;
 use crate::level::{Level, SyncChunk};
+use crate::lighting::{SkyShape, sky_filter};
 use sculith_config::lighting::LightingEngineConfig;
+use sculith_data::BlockState;
 use sculith_util::math::position::BlockPos;
 use sculith_util::math::vector2::Vector2;
 use sculith_util::shard_map::TryResult;
@@ -26,7 +28,7 @@ struct Cell {
     light: [u8; 2],
     opacity: u8,
     emission: u8,
-    solid: bool,
+    shape: SkyShape,
 }
 
 impl Cell {
@@ -34,13 +36,24 @@ impl Cell {
         light: [0; 2],
         opacity: BORDER,
         emission: 0,
-        solid: false,
+        shape: SkyShape::Open,
     };
+
+    #[inline]
+    const fn from_state(state: &BlockState, light: [u8; 2]) -> Self {
+        let (opacity, shape) = sky_filter(state);
+        Self {
+            light,
+            opacity,
+            emission: state.luminance,
+            shape,
+        }
+    }
 
     #[inline]
     fn incoming<const KIND: usize>(self, level: u8, down: bool) -> u8 {
         if KIND == SKY {
-            if self.solid {
+            if self.shape == SkyShape::Solid {
                 return 0;
             }
             super::sky_at_opacity(level, down, self.opacity)
@@ -162,15 +175,13 @@ impl Volume {
                 let i = start + y * self.plane + z * self.width;
                 for (x, cell) in self.cells[i..i + EDGE].iter_mut().enumerate() {
                     let state = blocks.get(x, relative % EDGE, z).to_state();
-                    *cell = Cell {
-                        light: [
+                    *cell = Cell::from_state(
+                        state,
+                        [
                             sunlight.map_or(0, |s| s.get(x, relative % EDGE, z)),
                             block.get(x, relative % EDGE, z),
                         ],
-                        opacity: state.opacity.max(u8::from(state.can_occlude())),
-                        emission: state.luminance,
-                        solid: state.is_solid_render(),
-                    };
+                    );
                 }
             }
         }
@@ -220,6 +231,18 @@ impl Volume {
         ]
     }
 
+    #[inline]
+    fn light_between<const KIND: usize>(&self, from: usize, to: usize) -> u8 {
+        let down = from == to + self.plane;
+        if KIND == SKY
+            && ((down && self.cells[from].shape == SkyShape::Bottom)
+                || (to == from + self.plane && self.cells[to].shape == SkyShape::Bottom))
+        {
+            return 0;
+        }
+        self.cells[to].incoming::<KIND>(self.cells[from].light[KIND], down)
+    }
+
     /// Remove the old contribution of all sources before relighting. Processing
     /// level 15 first lets a newly uncovered shaft settle in one downward pass.
     fn relight<const KIND: usize>(&mut self, changed: &[usize]) {
@@ -254,7 +277,7 @@ impl Volume {
             for n in self.neighbors(i) {
                 let light = self.cells[n].light[KIND];
                 if light > value {
-                    value = value.max(cell.incoming::<KIND>(light, n == i + self.plane));
+                    value = value.max(self.light_between::<KIND>(n, i));
                 }
             }
             self.cells[i].light[KIND] = value;
@@ -268,13 +291,13 @@ impl Volume {
                     continue;
                 }
                 for n in self.neighbors(i) {
-                    let neighbor = &mut self.cells[n];
+                    let neighbor = self.cells[n];
                     if neighbor.light[KIND] >= level || neighbor.opacity == BORDER {
                         continue;
                     }
-                    let new = neighbor.incoming::<KIND>(level, n == i - self.plane);
+                    let new = self.light_between::<KIND>(i, n);
                     if new > neighbor.light[KIND] {
-                        neighbor.light[KIND] = new;
+                        self.cells[n].light[KIND] = new;
                         if new > 1 {
                             queues[usize::from(new)].push(n);
                         }
@@ -374,13 +397,13 @@ mod tests {
     const AIR: Cell = Cell {
         opacity: 0,
         emission: 0,
-        solid: false,
+        shape: SkyShape::Open,
         light: [15, 0],
     };
     const STONE: Cell = Cell {
         opacity: 15,
         emission: 0,
-        solid: false,
+        shape: SkyShape::Open,
         light: [0, 0],
     };
 
@@ -391,7 +414,7 @@ mod tests {
         assert_eq!(water.incoming::<SKY>(15, false), 13);
         assert_eq!(water.incoming::<SKY>(14, true), 12);
         let solid = Cell {
-            solid: true,
+            shape: SkyShape::Solid,
             ..water
         };
         assert_eq!(solid.incoming::<SKY>(15, true), 0);
@@ -409,6 +432,32 @@ mod tests {
             }
         }
         Some(volume)
+    }
+
+    #[test]
+    fn detector_receives_direct_sky_but_shades_the_cell_below() -> Result<(), &'static str> {
+        let mut vol = room().ok_or("small test volume unavailable")?;
+        let sensor = vol.index(0, 2, 0);
+        let below = vol.index(0, 1, 0);
+        let above = vol.index(0, 3, 0);
+        let state = sculith_data::Block::DAYLIGHT_DETECTOR.default_state;
+        vol.cells[sensor] = Cell::from_state(state, [15, 0]);
+        vol.relight::<SKY>(&[sensor]);
+        assert_eq!(vol.cells[sensor].light[SKY], 15);
+        assert_eq!(vol.cells[below].light[SKY], 14);
+
+        vol.cells[above].opacity = 15;
+        vol.relight::<SKY>(&[above]);
+        assert_eq!(vol.cells[sensor].light[SKY], 14);
+        vol.cells[above].opacity = 0;
+        vol.relight::<SKY>(&[above]);
+        assert_eq!(vol.cells[sensor].light[SKY], 15);
+        assert_eq!(vol.cells[below].light[SKY], 14);
+
+        vol.cells[sensor] = AIR;
+        vol.relight::<SKY>(&[sensor]);
+        assert_eq!(vol.cells[below].light[SKY], 15);
+        Ok(())
     }
 
     #[test]
