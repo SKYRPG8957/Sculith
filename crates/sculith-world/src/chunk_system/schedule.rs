@@ -1212,7 +1212,6 @@ impl GenerationSchedule {
         }
     }
 
-    #[expect(clippy::too_many_lines)]
     /// Fail only requests that actually depend on unreadable terrain. A neighbour
     /// still loading its own full column can finish without running generation.
     fn fail_read_waiters(&self) {
@@ -1271,6 +1270,7 @@ impl GenerationSchedule {
         }
     }
 
+    #[expect(clippy::too_many_lines)]
     fn receive_chunk(&mut self, completion: ChunkCompletion) {
         let ChunkCompletion {
             position: pos,

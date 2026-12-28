@@ -489,27 +489,19 @@ impl Player {
         })
     }
 
-    async fn run_respawn(
+    async fn respawn_destination(
         self: &Arc<Self>,
         server: &Arc<Server>,
-        change: &PendingWorldChange,
-        request: RespawnRequest,
-    ) -> bool {
-        let source = &change.source;
-        let default_world = server
-            .find_sibling_dimension(source, &Dimension::OVERWORLD)
-            .unwrap_or_else(|| source.clone());
-        let keep_inventory = source.level_info.load().game_rules.keep_inventory;
-        let (prepared, invalid) = self.load_saved_respawn(source).await;
-        // The queued transfer layout is shared with native plugins. Keep the tickets
-        // in this task through arrival.
-        let (mut saved, _arrival_chunks) = prepared.unzip();
-        let mut destination = if let Some(saved) = &saved {
-            saved.location.clone()
-        } else if let Some(spawn) = world_spawn(&default_world).await {
-            spawn
+        source: &Arc<World>,
+        saved: &mut Option<SavedRespawn>,
+    ) -> Option<WorldPosition> {
+        let mut destination = if let Some(point) = saved.as_ref() {
+            point.location.clone()
         } else {
-            return false;
+            let default_world = server
+                .find_sibling_dimension(source, &Dimension::OVERWORLD)
+                .unwrap_or_else(|| source.clone());
+            world_spawn(&default_world).await?
         };
 
         let mut spawn_event = PlayerSpawnLocationEvent::new(self.clone(), destination.position);
@@ -527,14 +519,11 @@ impl Player {
             };
             server.plugin_manager.fire(server, &mut event).await;
             if event.cancelled {
-                let Some(spawn) = world_spawn(source).await else {
-                    return false;
-                };
-                destination = spawn;
-                saved = None;
+                destination = world_spawn(source).await?;
+                *saved = None;
             } else {
                 if !Arc::ptr_eq(&destination.world, &event.new_world) {
-                    saved = None;
+                    *saved = None;
                 }
                 destination = WorldPosition {
                     world: event.new_world,
@@ -548,12 +537,27 @@ impl Player {
             .teleport_destination_allowed(server, destination.position)
             .await
         {
-            let Some(spawn) = world_spawn(source).await else {
-                return false;
-            };
-            destination = spawn;
-            saved = None;
+            destination = world_spawn(source).await?;
+            *saved = None;
         }
+        Some(destination)
+    }
+
+    async fn run_respawn(
+        self: &Arc<Self>,
+        server: &Arc<Server>,
+        change: &PendingWorldChange,
+        request: RespawnRequest,
+    ) -> bool {
+        let source = &change.source;
+        let keep_inventory = source.level_info.load().game_rules.keep_inventory;
+        let (prepared, invalid) = self.load_saved_respawn(source).await;
+        // The queued transfer layout is shared with native plugins. Keep the tickets
+        // in this task through arrival.
+        let (mut saved, _arrival_chunks) = prepared.unzip();
+        let Some(mut destination) = self.respawn_destination(server, source, &mut saved).await else {
+            return false;
+        };
 
         let mut notify_invalid = invalid.is_some();
         let respawn = RespawnCommit {

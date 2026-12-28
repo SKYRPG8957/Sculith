@@ -170,6 +170,29 @@ pub async fn io_read_work(
     .await;
 }
 
+async fn read_stored_column(
+    chunk: Arc<ChunkData>,
+    level: &Arc<Level>,
+    starts: &mut Arc<SavedStarts>,
+) -> ChunkCompletion {
+    let position = ChunkPos::new(chunk.x, chunk.z);
+    if chunk.section.saved_structures.is_some()
+        && StagedChunkEnum::from(chunk.status) >= StagedChunkEnum::Features
+    {
+        read_saved_starts(&chunk, level, Arc::make_mut(starts)).await;
+    }
+    let linked = Arc::clone(starts);
+    let level = level.clone();
+    match run_blocking(move || process_loaded_chunk(chunk, &level, &linked)).await {
+        Ok(processed) => processed,
+        Err(err) => ChunkCompletion {
+            position,
+            result: RecvChunk::ReadFailure(err.to_string()),
+            custom_data: None,
+        },
+    }
+}
+
 pub(super) async fn read_chunks(
     recv: Arc<tokio::sync::Mutex<tokio::sync::mpsc::Receiver<Vec<ChunkPos>>>>,
     report: impl Fn(ChunkCompletion) -> bool,
@@ -232,26 +255,7 @@ pub(super) async fn read_chunks(
             };
 
             let completion = match data {
-                Loaded(chunk) => {
-                    let pos = ChunkPos::new(chunk.x, chunk.z);
-                    let level = level.clone();
-                    if chunk.section.saved_structures.is_some()
-                        && StagedChunkEnum::from(chunk.status) >= StagedChunkEnum::Features
-                    {
-                        read_saved_starts(&chunk, &level, Arc::make_mut(&mut starts)).await;
-                    }
-                    let linked = Arc::clone(&starts);
-                    let result =
-                        run_blocking(move || process_loaded_chunk(chunk, &level, &linked)).await;
-                    match result {
-                        Ok(processed) => processed,
-                        Err(err) => ChunkCompletion {
-                            position: pos,
-                            result: RecvChunk::ReadFailure(err.to_string()),
-                            custom_data: None,
-                        },
-                    }
-                }
+                Loaded(chunk) => read_stored_column(chunk, &level, &mut starts).await,
                 LoadedData::Error((position, error)) => ChunkCompletion {
                     position,
                     result: RecvChunk::ReadFailure(error.to_string()),
