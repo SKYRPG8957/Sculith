@@ -3,9 +3,10 @@
 use super::{
     Arc, ArrowEntity, BedrockConnectionPacketSentEvent, Bytes, ClientPlatform, Entity, EntityBase,
     EntityTracker, JavaByVersion, JavaMinecraftVersion, MIN_INDEXED_PLAYER_VIEWS, Ordering,
-    PacketSentEvent, Player, Relaxed, Server, SharedJavaPackets, TrackedEntity, Viewers, World,
-    capped_view_distance, in_tracking_range,
+    PacketSentEvent, Player, Relaxed, Server, TrackedEntity, Viewers, World, capped_view_distance,
+    in_tracking_range,
 };
+use crate::net::java::JavaPacketGroup;
 use crate::plugin::api::events::entity::entity_spawn::EntitySpawnEvent;
 use std::borrow::Cow;
 use std::sync::RwLockWriteGuard;
@@ -43,28 +44,73 @@ impl ArrowRecipients {
         }
         formats
     }
+
+    pub(super) fn prepare<'a>(
+        &self,
+        trackers: &'a [Arc<TrackedEntity>],
+    ) -> Option<PreparedArrows<'a>> {
+        let mut packets = SpawnPackets::new(self, trackers.len());
+        let mut arrows = Vec::with_capacity(trackers.len());
+        for tracker in trackers {
+            arrows.push(InitialArrow::prepare(tracker, self, &mut packets)?);
+        }
+        Some(PreparedArrows { arrows, packets })
+    }
+
+    pub(super) fn pair_one<'p>(
+        &self,
+        tracker: &TrackedEntity,
+        world: &World,
+        server: &Server,
+        players: &'p [Arc<Player>],
+    ) -> Cow<'p, [Arc<Player>]> {
+        let mut packets = SpawnPackets::new(self, 1);
+        let Some(arrow) = InitialArrow::prepare(tracker, self, &mut packets) else {
+            return Cow::Borrowed(players);
+        };
+        deliver(&mut [arrow], &mut packets, world, server, players)
+    }
 }
 
-pub(super) struct InitialArrow<'a> {
+pub(super) struct PreparedArrows<'a> {
+    arrows: Vec<InitialArrow<'a>>,
+    packets: SpawnPackets,
+}
+
+impl PreparedArrows<'_> {
+    pub(super) fn deliver<'p>(
+        mut self,
+        world: &World,
+        server: &Server,
+        players: &'p [Arc<Player>],
+    ) -> Cow<'p, [Arc<Player>]> {
+        deliver(&mut self.arrows, &mut self.packets, world, server, players)
+    }
+}
+
+struct InitialArrow<'a> {
     tracker: &'a TrackedEntity,
     base: &'a Entity,
     viewers: RwLockWriteGuard<'a, Viewers>,
-    java: JavaByVersion<Option<Vec<Bytes>>>,
     bedrock: Option<Bytes>,
 }
 
 impl<'a> InitialArrow<'a> {
-    pub(super) fn prepare(tracker: &'a TrackedEntity, formats: &ArrowRecipients) -> Option<Self> {
+    fn prepare(
+        tracker: &'a TrackedEntity,
+        formats: &ArrowRecipients,
+        packets: &mut SpawnPackets,
+    ) -> Option<Self> {
         let actor = tracker.entity.as_ref();
         let base = actor.get_entity();
         let stationary = base.velocity.load().length_squared() <= 1e-4;
         if !stationary || !EntityTracker::has_no_actor_links(base) || !tracker.can_render() {
             return None;
         }
-        let mut java = JavaByVersion::default();
         for &version in formats.java.values().into_iter().flatten() {
-            *java.get_mut(version) =
-                TrackedEntity::encode_restored_java_frames(actor, None, version);
+            packets.java.get_mut(version).append(|frames| {
+                TrackedEntity::append_restored_java_frames(actor, None, version, frames)
+            });
         }
         let bedrock = formats
             .bedrock
@@ -80,7 +126,6 @@ impl<'a> InitialArrow<'a> {
             tracker,
             base,
             viewers,
-            java,
             bedrock,
         })
     }
@@ -90,11 +135,20 @@ impl<'a> InitialArrow<'a> {
 /// private until every frame for that viewer is in the ordered output queue.
 #[derive(Default)]
 struct SpawnPackets {
-    java: JavaByVersion<Option<SharedJavaPackets>>,
+    java: JavaByVersion<JavaPacketGroup>,
     bedrock: [Option<crate::net::bedrock::ActorBatch>; 2],
 }
 
 impl SpawnPackets {
+    fn new(formats: &ArrowRecipients, count: usize) -> Self {
+        let mut packets = Self::default();
+        // Spawn, projectile metadata and optional non-default tracked data.
+        for &version in formats.java.values().into_iter().flatten() {
+            *packets.java.get_mut(version) = JavaPacketGroup::Frames(Vec::with_capacity(3 * count));
+        }
+        packets
+    }
+
     fn enqueue(
         &mut self,
         arrows: &mut [InitialArrow<'_>],
@@ -119,22 +173,11 @@ impl SpawnPackets {
             return true;
         }
         let queued = match player.client.as_ref() {
-            ClientPlatform::Java(client) => {
-                let version = client.version.load();
-                let cached = self.java.get_mut(version);
-                if cached.is_none() {
-                    // Delivery stops on failure. Ordinary pairing rebuilds
-                    // the remaining viewers' frames from their trackers.
-                    *cached = SharedJavaPackets::concatenate(
-                        arrows
-                            .iter_mut()
-                            .map(|arrow| arrow.java.get_mut(version).take()),
-                    );
-                }
-                cached
-                    .as_ref()
-                    .is_some_and(|packets| client.try_enqueue_shared_packets(packets))
-            }
+            ClientPlatform::Java(client) => self
+                .java
+                .get_mut(client.version.load())
+                .shared()
+                .is_some_and(|packets| client.try_enqueue_shared_packets(packets)),
             ClientPlatform::Bedrock(client) => {
                 let cached = &mut self.bedrock[usize::from(client.uses_26_70_layout())];
                 if cached.is_none() {
@@ -164,8 +207,9 @@ impl SpawnPackets {
 
 /// Return only viewers that still need normal pairing. A common failure
 /// can borrow the untouched suffix. Only isolated terrain stalls need a list.
-pub(super) fn deliver<'p>(
+fn deliver<'p>(
     arrows: &mut [InitialArrow<'_>],
+    packets: &mut SpawnPackets,
     world: &World,
     server: &Server,
     players: &'p [Arc<Player>],
@@ -185,7 +229,6 @@ pub(super) fn deliver<'p>(
     }) {
         return Cow::Borrowed(players);
     }
-    let mut packets = SpawnPackets::default();
     let mut delivery = crate::net::bedrock::ActorDelivery::begin(arrows.len());
     arrows[0].viewers.players.edit().reserve(players.len());
     let mut deferred = Vec::new();
@@ -313,13 +356,10 @@ impl World {
         let track_ns = phase_ns(&mut clock);
         let (remaining, encode_ns) = if fresh {
             let formats = ArrowRecipients::new(&players);
-            let group = trackers
-                .iter()
-                .map(|tracked| InitialArrow::prepare(tracked, &formats))
-                .collect::<Option<Vec<_>>>();
+            let group = formats.prepare(&trackers);
             let encode_ns = phase_ns(&mut clock);
-            let remaining = group.map_or(Cow::Borrowed(players.as_slice()), |mut group| {
-                deliver(&mut group, self, server, &players)
+            let remaining = group.map_or(Cow::Borrowed(players.as_slice()), |group| {
+                group.deliver(self, server, &players)
             });
             (remaining, encode_ns)
         } else {
@@ -350,5 +390,65 @@ impl World {
             );
         }
         Some(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Arc, ArrowRecipients, Bytes, JavaMinecraftVersion, Relaxed};
+    use crate::net::bedrock::mixed_block_session;
+    use crate::world::entity_tracker::tests::{fresh_arrow_group, mark_viewer_terrain_sent};
+    use sculith_util::math::vector2::Vector2;
+    use sculith_world::cylindrical_chunk_iterator::Cylindrical;
+    use std::num::NonZeroU8;
+
+    #[tokio::test]
+    async fn failed_java_frame_defers_the_viewer_without_a_partial_spawn()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let folder = tempfile::tempdir()?;
+        let (server, world, players, bedrock) = mixed_block_session(&folder).await;
+        let java = players[1].client.java().ok_or("missing Java viewer")?;
+        java.set_player(players[1].clone());
+        let version = JavaMinecraftVersion::V_26_4_1;
+        java.version.store(version);
+        let chunk = Vector2::new(0, 0);
+        let radius = NonZeroU8::new(4).ok_or("invalid radius")?;
+        for player in &players {
+            player
+                .watched_section
+                .store(Cylindrical::new(chunk, radius));
+            mark_viewer_terrain_sent(player, chunk);
+        }
+        let trackers = fresh_arrow_group(&world, 3);
+        let mut group = ArrowRecipients::new(&players)
+            .prepare(&trackers)
+            .ok_or("missing arrow group")?;
+        let before = java.pending_bytes.load(Relaxed);
+        let mut failed = false;
+        group.packets.java.get_mut(version).append(|frames| {
+            assert!(!frames.is_empty());
+            frames.push(Bytes::from_static(&[1]));
+            failed = true;
+            None
+        });
+        assert!(failed);
+        let retry = group.deliver(&world, &server, &players);
+        assert_eq!(retry.len(), 1);
+        assert!(Arc::ptr_eq(&retry[0], &players[1]));
+        assert_eq!(java.pending_bytes.load(Relaxed), before);
+        let served = bedrock.pending_bytes.load(Relaxed);
+        for tracker in &trackers {
+            assert!(tracker.is_seen_by(&players[0].gameprofile.id));
+            assert!(!tracker.is_seen_by(&players[1].gameprofile.id));
+            tracker.update_players(&retry, &world);
+            assert!(tracker.is_seen_by(&players[1].gameprofile.id));
+        }
+        assert_eq!(bedrock.pending_bytes.load(Relaxed), served);
+        assert!(java.pending_bytes.load(Relaxed) > before);
+        java.clear_player();
+        world.players.store(Arc::default());
+        bedrock.close().await;
+        world.level.shutdown().await;
+        Ok(())
     }
 }

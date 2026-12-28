@@ -25,7 +25,7 @@ use sculith_protocol::bedrock::client::set_actor_data::{
     CSetActorData, PropertySyncData, SyncedActorDataList,
 };
 use sculith_protocol::bedrock::client::take_item_actor::CTakeItemActor;
-use sculith_protocol::bedrock::client::{CMovePlayer, CSetActorMotion};
+use sculith_protocol::bedrock::client::{CAddActor, CMovePlayer, CSetActorMotion};
 use sculith_protocol::codec::item_stack_seralizer::ItemStackSerializer;
 use sculith_protocol::codec::var_int::VarInt;
 use sculith_protocol::codec::var_long::VarLong;
@@ -1395,10 +1395,21 @@ impl TrackedEntity {
         item: Option<&ItemEntity>,
         version: JavaMinecraftVersion,
     ) -> Option<Vec<Bytes>> {
+        let mut packets = Vec::with_capacity(3);
+        Self::append_restored_java_frames(actor, item, version, &mut packets)?;
+        Some(packets)
+    }
+
+    fn append_restored_java_frames(
+        actor: &dyn EntityBase,
+        item: Option<&ItemEntity>,
+        version: JavaMinecraftVersion,
+        packets: &mut Vec<Bytes>,
+    ) -> Option<()> {
         let base = actor.get_entity();
-        let mut packets = vec![
+        packets.push(
             JavaClient::serialize_packet_for_version(&base.create_spawn_packet(), version).ok()?,
-        ];
+        );
         let metadata = if let Some(item) = item {
             Some(item.java_item_spawn_metadata(item.try_spawn_stack()?, version)?)
         } else {
@@ -1421,24 +1432,29 @@ impl TrackedEntity {
         if let Some(packet) = Self::non_default_java_metadata(base, version) {
             packets.push(JavaClient::serialize_packet_for_version(&packet, version).ok()?);
         }
-        Some(packets)
+        Some(())
     }
 
     fn encode_restored_bedrock_actor(
         actor: &dyn EntityBase,
         item: Option<(&ItemEntity, bool)>,
     ) -> Option<Bytes> {
+        let Some((item, legacy)) = item else {
+            return Self::encode_bedrock_spawn(&bedrock_actor_spawn_packet(actor, true));
+        };
         let mut data = Vec::new();
-        if let Some((item, legacy)) = item {
-            BedrockClient::write_raw_packet(
-                &item.bedrock_item_spawn_packet(&item.try_spawn_stack()?, legacy),
-                &mut data,
-            )
-            .ok()?;
-        } else {
-            BedrockClient::write_raw_packet(&bedrock_actor_spawn_packet(actor, true), &mut data)
-                .ok()?;
-        }
+        BedrockClient::write_raw_packet(
+            &item.bedrock_item_spawn_packet(&item.try_spawn_stack()?, legacy),
+            &mut data,
+        )
+        .ok()?;
+        Some(data.into())
+    }
+
+    fn encode_bedrock_spawn(packet: &CAddActor) -> Option<Bytes> {
+        // An arrow's pose, identifier and base metadata fit in one allocation.
+        let mut data = Vec::with_capacity(128);
+        BedrockClient::write_raw_packet(packet, &mut data).ok()?;
         Some(data.into())
     }
 
@@ -1458,11 +1474,7 @@ impl TrackedEntity {
         {
             return Cow::Borrowed(players);
         }
-        let formats = arrow_group::ArrowRecipients::new(players);
-        let Some(arrow) = arrow_group::InitialArrow::prepare(self, &formats) else {
-            return Cow::Borrowed(players);
-        };
-        arrow_group::deliver(&mut [arrow], world, server, players)
+        arrow_group::ArrowRecipients::new(players).pair_one(self, world, server, players)
     }
 
     fn try_pair_restored_actor(
@@ -3995,7 +4007,7 @@ mod tests {
         assert!(index.nearby(Vector3::new(10.0, 64.0, 0.0), 8).is_none());
     }
 
-    fn mark_viewer_terrain_sent(player: &Player, chunk: Vector2<i32>) {
+    pub(super) fn mark_viewer_terrain_sent(player: &Player, chunk: Vector2<i32>) {
         player
             .chunk_sender
             .lock()
@@ -4635,19 +4647,14 @@ mod tests {
                 .store(Cylindrical::new(chunk, radius));
             mark_viewer_terrain_sent(&player, chunk);
             let before = bedrock.pending_bytes.load(Relaxed);
-            let mut arrows = trackers
-                .iter()
-                .map(|tracker| arrow_group::InitialArrow::prepare(tracker, &formats))
-                .collect::<Option<Vec<_>>>()
-                .ok_or("missing arrow group")?;
+            let arrows = formats.prepare(&trackers).ok_or("missing arrow group")?;
             if discard_tail {
                 assert!(trackers[1].entity.get_entity().mark_discarded());
             }
             assert_eq!(
-                players.len() - arrow_group::deliver(&mut arrows, &world, &server, players).len(),
+                players.len() - arrows.deliver(&world, &server, players).len(),
                 served
             );
-            drop(arrows);
             assert_eq!(bedrock.pending_bytes.load(Relaxed) > before, served == 1);
             for tracker in &trackers {
                 assert_eq!(tracker.is_seen_by(&player.gameprofile.id), served == 1);
@@ -4662,7 +4669,7 @@ mod tests {
         Ok(())
     }
 
-    fn fresh_arrow_group(world: &Arc<World>, count: usize) -> Vec<Arc<TrackedEntity>> {
+    pub(super) fn fresh_arrow_group(world: &Arc<World>, count: usize) -> Vec<Arc<TrackedEntity>> {
         (0..count)
             .map(|_| {
                 let actor = crate::entity::r#type::from_type(
@@ -4675,6 +4682,28 @@ mod tests {
                 EntityTracker::new_tracked_entity(&actor)
             })
             .collect()
+    }
+
+    #[tokio::test]
+    async fn bedrock_arrow_frames_match_raw_actor_packets()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let folder = tempfile::tempdir()?;
+        let world = crate::entity::ai::test_support::world(&folder);
+        let trackers = fresh_arrow_group(&world, 3);
+        let mut expected = Vec::new();
+        let mut actual = Vec::new();
+        for tracker in &trackers {
+            // Use the same packet for both writers. Rebuilding its metadata
+            // would give the map a new iteration order.
+            let packet = bedrock_actor_spawn_packet(tracker.entity.as_ref(), true);
+            let mut raw = Vec::new();
+            BedrockClient::write_raw_packet(&packet, &mut raw)?;
+            expected.push(Bytes::from(raw));
+            actual.push(TrackedEntity::encode_bedrock_spawn(&packet).ok_or("missing actor")?);
+        }
+        assert_eq!(actual, expected);
+        world.level.shutdown().await;
+        Ok(())
     }
 
     fn arrow_group_java_viewer(
@@ -4751,11 +4780,7 @@ mod tests {
             .ok_or("missing Java viewer")?
             .clear_player();
         let retry = {
-            let mut arrows = trackers
-                .iter()
-                .map(|tracker| arrow_group::InitialArrow::prepare(tracker, &formats))
-                .collect::<Option<Vec<_>>>()
-                .ok_or("group preparation failed")?;
+            let arrows = formats.prepare(&trackers).ok_or("group preparation failed")?;
             let _first = players[0]
                 .chunk_sender
                 .lock()
@@ -4764,7 +4789,7 @@ mod tests {
                 .chunk_sender
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
-            arrow_group::deliver(&mut arrows, world, server, players)
+            arrows.deliver(world, server, players)
         };
         assert!(
             retry
@@ -4812,16 +4837,12 @@ mod tests {
             let trackers = fresh_arrow_group(&world, MAX_FORK_GROUP);
             let before = players.each_ref().map(|p| queued_arrow_bytes(p));
             let retry = {
-                let mut arrows = trackers
-                    .iter()
-                    .map(|tracker| arrow_group::InitialArrow::prepare(tracker, &formats))
-                    .collect::<Option<Vec<_>>>()
-                    .ok_or("group preparation failed")?;
+                let arrows = formats.prepare(&trackers).ok_or("group preparation failed")?;
                 let _terrain = busy
                     .chunk_sender
                     .lock()
                     .unwrap_or_else(std::sync::PoisonError::into_inner);
-                arrow_group::deliver(&mut arrows, &world, &server, &players)
+                arrows.deliver(&world, &server, &players)
             };
             assert_eq!(retry.len(), 1);
             assert!(Arc::ptr_eq(&retry[0], busy));
@@ -4886,14 +4907,8 @@ mod tests {
         }
         let formats = arrow_group::ArrowRecipients::new(&players);
         let trackers = fresh_arrow_group(&world, 4);
-        let deferred = {
-            let mut group = trackers
-                .iter()
-                .map(|tracker| arrow_group::InitialArrow::prepare(tracker, &formats))
-                .collect::<Option<Vec<_>>>()
-                .ok_or("group preparation failed")?;
-            arrow_group::deliver(&mut group, &world, &server, &players)
-        };
+        let group = formats.prepare(&trackers).ok_or("group preparation failed")?;
+        let deferred = group.deliver(&world, &server, &players);
         assert!(deferred.is_empty());
 
         let shared = trackers[0]

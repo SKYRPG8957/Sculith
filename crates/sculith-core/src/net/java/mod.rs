@@ -141,18 +141,33 @@ pub(crate) struct SharedJavaPackets {
     byte_len: usize,
 }
 
-impl SharedJavaPackets {
-    /// Move complete actors in wire order and share only the finished group.
-    pub(crate) fn concatenate(
-        mut groups: impl Iterator<Item = Option<Vec<Bytes>>>,
-    ) -> Option<Self> {
-        let mut frames = groups.next()??;
-        // Co-located arrows usually have the same number of metadata packets.
-        frames.reserve(groups.size_hint().0 * frames.len());
-        for group in groups {
-            frames.extend(group?);
+/// An initial pairing must contain every actor in order. Losing any frame
+/// invalidates only this codec and leaves its viewers to ordinary pairing.
+#[derive(Default)]
+pub(crate) enum JavaPacketGroup {
+    #[default]
+    Unavailable,
+    Frames(Vec<Bytes>),
+    Shared(SharedJavaPackets),
+}
+
+impl JavaPacketGroup {
+    pub(crate) fn append(&mut self, encode: impl FnOnce(&mut Vec<Bytes>) -> Option<()>) {
+        if let Self::Frames(frames) = self
+            && encode(frames).is_none()
+        {
+            *self = Self::Unavailable;
         }
-        Some(frames.into())
+    }
+
+    pub(crate) fn shared(&mut self) -> Option<&SharedJavaPackets> {
+        if let Self::Frames(frames) = self {
+            *self = Self::Shared(std::mem::take(frames).into());
+        }
+        match self {
+            Self::Shared(packets) => Some(packets),
+            _ => None,
+        }
     }
 }
 
@@ -2311,10 +2326,10 @@ mod tests {
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-    async fn grouped_arrow_frames_match_both_java_protocols_across_a_closed_writer()
+    async fn grouped_arrow_frames_match_native_java_versions_across_a_closed_writer()
     -> Result<(), Box<dyn std::error::Error>> {
         use sculith_data::entity::EntityType;
-        use sculith_util::version::JavaMinecraftVersion::{V_26_3, V_26_4};
+        use sculith_util::version::JavaMinecraftVersion::{V_26_3, V_26_4, V_26_4_1};
 
         let folder = tempfile::tempdir()?;
         let server = packet_test_server(&folder).await?;
@@ -2325,9 +2340,11 @@ mod tests {
             let (viewer, mut queue) = packet_test_viewer(&server, &world, id)?;
             let client = viewer.client.java().ok_or("missing viewer")?;
             client.set_player(viewer.clone());
-            client
-                .version
-                .store(if id.is_multiple_of(2) { V_26_4 } else { V_26_3 });
+            client.version.store(match id % 3 {
+                0 => V_26_4_1,
+                1 => V_26_3,
+                _ => V_26_4,
+            });
             viewer.initial_spawn_complete.store(true, Ordering::Relaxed);
             viewer.set_client_loaded(true);
             viewer.get_entity().set_pos(position);
@@ -2407,16 +2424,38 @@ mod tests {
     #[test]
     fn initial_actor_group_keeps_metadata_adjacent_and_rejects_missing_frames()
     -> Result<(), Box<dyn std::error::Error>> {
-        let first = vec![Bytes::from_static(&[1]), Bytes::from_static(&[2, 3])];
-        let next = vec![Bytes::from_static(&[4])];
-        let incomplete = [Some(first.clone()), None, Some(next.clone())];
-        assert!(SharedJavaPackets::concatenate(incomplete.into_iter()).is_none());
-        let expected =
-            SharedJavaPackets::from([first[0].clone(), first[1].clone(), next[0].clone()]);
-        let all = SharedJavaPackets::concatenate([Some(first), Some(next)].into_iter())
-            .ok_or("missing group")?;
+        let first = [Bytes::from_static(&[1]), Bytes::from_static(&[2, 3])];
+        let next = Bytes::from_static(&[4]);
+        let mut group = JavaPacketGroup::Frames(Vec::with_capacity(3));
+        group.append(|frames| {
+            frames.extend_from_slice(&first);
+            Some(())
+        });
+        group.append(|frames| {
+            frames.push(next.clone());
+            Some(())
+        });
+        let expected = SharedJavaPackets::from([first[0].clone(), first[1].clone(), next.clone()]);
+        let all = group.shared().ok_or("missing group")?;
         assert_eq!(all.byte_len, 4);
-        assert_eq!(all, expected);
+        assert_eq!(all, &expected);
+
+        // The second actor wrote its spawn but failed to encode metadata.
+        // Neither the prefix nor a later successful actor may reach the queue.
+        let mut incomplete = JavaPacketGroup::Frames(Vec::with_capacity(4));
+        incomplete.append(|frames| {
+            frames.extend(first);
+            Some(())
+        });
+        incomplete.append(|frames| {
+            frames.push(next);
+            None
+        });
+        incomplete.append(|frames| {
+            frames.push(Bytes::from_static(&[5]));
+            Some(())
+        });
+        assert!(incomplete.shared().is_none());
         Ok(())
     }
 
