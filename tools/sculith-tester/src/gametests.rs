@@ -88,14 +88,15 @@ pub async fn run_gametests(
             world
                 .level
                 .get_or_fetch_chunk(Vector2::new(cx, cz), |_| ())
-                .await;
+                .await
+                .map_err(|err| err.to_string())?;
         }
     }
 
     let mut grid_slot = 0i32;
     for &test_id in &all_tests {
         let entry = if test_id == "sculith:creeper_should_run_from_cat" {
-            prepare_flat_test_surroundings(&world, CREEPER_TEST_X, CREEPER_TEST_Z).await;
+            prepare_flat_test_surroundings(&world, CREEPER_TEST_X, CREEPER_TEST_Z).await?;
             GameTestQueueEntry::new(
                 test_id,
                 world.clone(),
@@ -195,7 +196,11 @@ fn force_load_surroundings_chunks(
     chunk_loading.send_change();
 }
 
-async fn prepare_flat_test_surroundings(world: &Arc<World>, test_x: i32, test_z: i32) {
+async fn prepare_flat_test_surroundings(
+    world: &Arc<World>,
+    test_x: i32,
+    test_z: i32,
+) -> Result<(), String> {
     let min_cx = (test_x - 20) >> 4;
     let max_cx = (test_x + 26) >> 4;
     let min_cz = (test_z - 20) >> 4;
@@ -206,7 +211,8 @@ async fn prepare_flat_test_surroundings(world: &Arc<World>, test_x: i32, test_z:
             world
                 .level
                 .get_or_fetch_chunk(Vector2::new(cx, cz), |_| ())
-                .await;
+                .await
+                .map_err(|err| err.to_string())?;
         }
     }
 
@@ -258,4 +264,5 @@ async fn prepare_flat_test_surroundings(world: &Arc<World>, test_x: i32, test_z:
             }
         }
     }
+    Ok(())
 }

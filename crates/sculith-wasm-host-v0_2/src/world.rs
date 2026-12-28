@@ -1715,7 +1715,7 @@ impl sculith::plugin::world::HostWorldWithStore<PluginHostState> for HasSelf<Plu
         if !generate && !world.level.is_chunk_generated(pos).await {
             return Ok(None);
         }
-        let chunk = world.level.get_or_fetch_chunk(pos, Arc::clone).await;
+        let chunk = world.level.get_or_fetch_chunk(pos, Arc::clone).await?;
         let res = accessor.add_res((world, Arc::downgrade(&chunk)))?;
         Ok(Some(res))
     }
@@ -1728,7 +1728,7 @@ impl sculith::plugin::world::HostWorldWithStore<PluginHostState> for HasSelf<Plu
     ) -> wasmtime::Result<Resource<WitChunk>> {
         let world = accessor.with(|mut host| world_from_state(host.get(), &world))?;
         let pos = sculith_util::math::vector2::Vector2::new(x, z);
-        let chunk = world.level.get_or_fetch_chunk(pos, Arc::clone).await;
+        let chunk = world.level.get_or_fetch_chunk(pos, Arc::clone).await?;
         accessor.add_res((world, Arc::downgrade(&chunk)))
     }
 

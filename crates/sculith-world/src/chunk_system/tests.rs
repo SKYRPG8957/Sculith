@@ -879,13 +879,13 @@ mod relighting {
         assert_eq!(timer.delay, 7);
     }
 
-    async fn load_relit(level: &Arc<Level>) -> Result<SyncChunk, tokio::time::error::Elapsed> {
+    async fn load_relit(level: &Arc<Level>) -> std::io::Result<SyncChunk> {
         assert!(!level.is_chunk_loaded(&CHUNK));
         timeout(
             Duration::from_secs(30),
             level.get_or_fetch_chunk(CHUNK, Arc::clone),
         )
-        .await
+        .await?
     }
 
     #[tokio::test]
@@ -911,6 +911,74 @@ mod relighting {
             Some(NbtTag::Int(42))
         );
         level.shutdown().await;
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn missing_external_terrain_survives_a_checkpoint_and_reloads_after_repair()
+    -> Result<(), Box<dyn std::error::Error>> {
+        use std::fs;
+
+        let folder = TempDir::new()?;
+        let open = || flat_level(&folder, ChunkConfig::Anvil(AnvilChunkConfig::default()));
+        let level = open()?;
+        save_uniform_full_chunk(&level, 0).await?;
+        let region = level.level_folder.region_folder.join("r.0.0.mca");
+        let external = region.with_file_name("c.0.0.mcc");
+        level.shutdown().await;
+        drop(level);
+
+        // Keep the location and compression marker, move the saved bytes out
+        // of line, and withhold just the external payload during the first load.
+        let mut image = fs::read(&region)?;
+        let offset = (u32::from_be_bytes(image[..4].try_into()?) >> 8) as usize * 4096;
+        let record = &mut image[offset..];
+        let size = u32::from_be_bytes(record[..4].try_into()?) as usize;
+        let payload = record[5..4 + size].to_vec();
+        record[..4].copy_from_slice(&1_u32.to_be_bytes());
+        record[4] |= 0x80;
+        record[5..4 + size].fill(0);
+        fs::write(&region, &image)?;
+
+        let level = open()?;
+        let limit = Duration::from_secs(30);
+        let result = timeout(limit, level.load_columns(vec![CHUNK])).await?;
+        assert!(result.is_err());
+        assert!(!level.is_chunk_loaded(&CHUNK));
+        assert!(
+            !level
+                .chunk_loading
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .terrain_readers
+                .contains_key(&CHUNK)
+        );
+        level
+            .save_regions([CHUNK].into_iter().collect())
+            .await
+            .map_err(Error::other)?;
+        let saved = fs::read(&region)?;
+        assert_eq!(saved[..4], image[..4]);
+        assert_eq!(saved[offset..offset + 5], image[offset..offset + 5]);
+        fs::write(&external, &payload)?;
+
+        // A retry may already have started while the file was unavailable.
+        let loaded = timeout(limit, async {
+            loop {
+                if let Ok(chunk) = level.get_or_fetch_chunk(CHUNK, Arc::clone).await {
+                    break chunk;
+                }
+            }
+        })
+        .await?;
+        assert_preserved(&loaded);
+        level.shutdown().await;
+        drop(loaded);
+        drop(level);
+        let reopened = open()?;
+        let restored = load_relit(&reopened).await?;
+        assert_preserved(&restored);
+        reopened.shutdown().await;
         Ok(())
     }
 

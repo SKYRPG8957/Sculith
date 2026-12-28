@@ -352,7 +352,7 @@ async fn present_outlets_flow_and_missing_outlets_resume_when_terrain_is_loaded(
         )
     };
     world.set_force_loaded_chunks([west], true);
-    load(west).await?;
+    load(west).await??;
     assert!(!world.level.is_chunk_loaded(&east));
 
     let stone = Block::STONE.default_state.id;
@@ -397,7 +397,7 @@ async fn present_outlets_flow_and_missing_outlets_resume_when_terrain_is_loaded(
 
     // Keep the destination resident without activating its own region.
     world.update_force_loaded_tickets([east], true);
-    load(east).await?;
+    load(east).await??;
     assert_eq!(world.get_block_state_id(&waiting.east()), BlockStateId::AIR);
     world.update_active_chunks();
     assert_eq!(observer.flows.load(Relaxed), 0);

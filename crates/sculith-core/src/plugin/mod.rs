@@ -42,8 +42,8 @@ pub type BoxFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
 
 /// Bump for incompatible public API or shared layout changes.
 ///
-/// Version 79 records the final portal contact in `Entity`'s portal processor.
-pub const PLUGIN_API_VERSION: u32 = 79;
+/// Version 80 reports terrain load failures to callers of `Level`.
+pub const PLUGIN_API_VERSION: u32 = 80;
 
 pub(crate) const PLUGIN_DIR: &str = "./plugins";
 

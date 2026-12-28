@@ -247,7 +247,11 @@ impl Server {
                 PlayerAdmission::LoadSpawnChunk(chunk) => {
                     // Generation can wait for I/O and workers. The owner rechecks the
                     // current spawn and active session when the chunk is available.
-                    world.level.get_or_fetch_chunk(chunk, |_| ()).await;
+                    world
+                        .level
+                        .get_or_fetch_chunk(chunk, |_| ())
+                        .await
+                        .map_err(|_| JoinRejection::Unavailable)?;
                 }
             }
         }

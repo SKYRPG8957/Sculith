@@ -18,6 +18,7 @@ use tracing::{debug, error, warn};
 
 pub enum RecvChunk {
     IO(Chunk),
+    ReadFailure(String),
     Generation(Cache),
     GenerationFailure {
         pos: ChunkPos,
@@ -208,6 +209,8 @@ pub(super) async fn read_chunks(
         let (t_send, mut t_recv) = tokio::sync::mpsc::channel(1000);
 
         let batch_len = batch.len();
+        // A failed read task may close the channel before returning every slot.
+        let mut pending = batch.clone();
         let started =
             tracing::enabled!(target: "sculith::terrain", tracing::Level::TRACE).then(Instant::now);
         let level_clone = level.clone();
@@ -244,16 +247,17 @@ pub(super) async fn read_chunks(
                         Ok(processed) => processed,
                         Err(err) => ChunkCompletion {
                             position: pos,
-                            result: RecvChunk::GenerationFailure {
-                                pos,
-                                stage: StagedChunkEnum::Empty,
-                                error: err.to_string(),
-                            },
+                            result: RecvChunk::ReadFailure(err.to_string()),
                             custom_data: None,
                         },
                     }
                 }
-                LoadedData::Missing(pos) | LoadedData::Error((pos, _)) => ChunkCompletion {
+                LoadedData::Error((position, error)) => ChunkCompletion {
+                    position,
+                    result: RecvChunk::ReadFailure(error.to_string()),
+                    custom_data: None,
+                },
+                LoadedData::Missing(pos) => ChunkCompletion {
                     position: pos,
                     result: RecvChunk::IO(Chunk::Proto(Box::new(ProtoChunk::new(
                         pos.x,
@@ -263,11 +267,24 @@ pub(super) async fn read_chunks(
                     custom_data: None,
                 },
             };
+            let Some(index) = pending.iter().position(|&pos| pos == completion.position) else {
+                continue;
+            };
+            pending.swap_remove(index);
             if !report(completion) {
-                break;
+                return;
             }
         }
         let _ = fetch_task.await;
+        for position in pending {
+            if !report(ChunkCompletion {
+                position,
+                result: RecvChunk::ReadFailure("terrain read ended without a result".into()),
+                custom_data: None,
+            }) {
+                return;
+            }
+        }
         if let Some(started) = started {
             tracing::trace!(
                 target: "sculith::terrain",

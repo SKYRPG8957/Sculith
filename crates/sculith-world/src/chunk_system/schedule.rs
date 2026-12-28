@@ -159,6 +159,8 @@ pub struct GenerationSchedule {
     /// one or more of their required neighbor chunks haven't been delivered yet.
     /// Parked here and re-queued by `check_waiting_tasks()` as chunk data arrives.
     waiting_for_chunks: HashSetType<NodeKey>,
+    // The occupied node keeps the dependency chain intact until a later disk retry.
+    failed_reads: HashSetType<ChunkPos>,
 
     io_lock: IOLock,
     running_task_count: u16,
@@ -280,6 +282,7 @@ impl GenerationSchedule {
                     loaded_chunk_changes: level_sched.loaded_chunk_changes.clone(),
                     unload_chunks: HashSetType::default(),
                     waiting_for_chunks: HashSetType::default(),
+                    failed_reads: HashSetType::default(),
                     io_lock,
                     running_task_count: 0,
                     running_gen_count: 0,
@@ -1210,6 +1213,64 @@ impl GenerationSchedule {
     }
 
     #[expect(clippy::too_many_lines)]
+    /// Fail only requests that actually depend on unreadable terrain. A neighbour
+    /// still loading its own full column can finish without running generation.
+    fn fail_read_waiters(&self) {
+        let mut blocked = self.failed_reads.clone();
+        let mut seen = HashSetType::default();
+        let mut pending: Vec<_> = blocked
+            .iter()
+            .filter_map(|p| self.chunk_map.get(p).map(|holder| holder.occupied))
+            .collect();
+        while let Some(key) = pending.pop() {
+            if !seen.insert(key) {
+                continue;
+            }
+            let Some(node) = self.graph.nodes.get(key) else {
+                continue;
+            };
+            if node.stage == StagedChunkEnum::Full
+                && self.chunk_map.get(&node.pos).is_some_and(|holder| {
+                    holder.current_stage != StagedChunkEnum::None
+                        && holder.current_stage != StagedChunkEnum::Full
+                })
+            {
+                blocked.insert(node.pos);
+            }
+            let mut edge = node.edge;
+            while let Some(link) = self.graph.edges.get(edge) {
+                pending.push(link.to);
+                edge = link.next;
+            }
+        }
+        self.listener.fail_loads(&blocked);
+    }
+
+    /// Run on the one-second maintenance pass. Dropping the temporary IO
+    /// owner makes the original Empty task ready, with its outgoing edges
+    /// still in place. Generation cannot begin until that task succeeds.
+    fn retry_failed_reads(&mut self) {
+        if self.failed_reads.is_empty() {
+            return;
+        }
+        self.fail_read_waiters();
+        for pos in std::mem::take(&mut self.failed_reads) {
+            let Some(mut holder) = self.chunk_map.remove(&pos) else {
+                continue;
+            };
+            let slot = &mut holder.tasks[StagedChunkEnum::Empty as usize];
+            if holder.target_stage.max(holder.dependency_stage) == StagedChunkEnum::None {
+                self.drop_node(*slot);
+                *slot = NodeKey::null();
+            } else if let Some(node) = self.graph.nodes.get_mut(*slot) {
+                node.in_flight = false;
+            }
+            self.drop_node(holder.occupied);
+            holder.occupied = NodeKey::null();
+            self.store_scheduled_holder(pos, holder);
+        }
+    }
+
     fn receive_chunk(&mut self, completion: ChunkCompletion) {
         let ChunkCompletion {
             position: pos,
@@ -1217,6 +1278,10 @@ impl GenerationSchedule {
             custom_data,
         } = completion;
         match result {
+            RecvChunk::ReadFailure(reason) => {
+                error!("Cannot load terrain at {pos:?}, preserving the saved chunk: {reason}");
+                self.failed_reads.insert(pos);
+            }
             RecvChunk::IO(chunk) => {
                 let mut holder = self.chunk_map.remove(&pos).expect("holder exists");
                 if holder.chunk.is_some() {
@@ -1527,6 +1592,7 @@ impl GenerationSchedule {
             // This must run even when the queue is empty: `garbage_collect_dependencies`
             // is what puts stale dependency holders into the queue in the first place.
             if self.last_unload.elapsed() >= Duration::from_secs(1) {
+                self.retry_failed_reads();
                 self.garbage_collect_dependencies();
                 self.process_unload_queue(level);
                 self.check_waiting_tasks();
@@ -1823,7 +1889,7 @@ impl GenerationSchedule {
                     }
                 }
                 if self.queue.is_empty() {
-                    debug_assert!(self.debug_check());
+                    debug_assert!(!self.failed_reads.is_empty() || self.debug_check());
                     refresh_at = self.apply_ticket_changes(self.send_level.wait_for_changes(level));
                 }
             } else if self.queue.is_empty()

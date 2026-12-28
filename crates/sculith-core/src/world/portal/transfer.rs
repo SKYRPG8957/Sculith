@@ -114,7 +114,9 @@ impl TeleportTransition {
         };
         let dest = &self.new_world;
         let pos = BlockPos::floored_v(self.position).chunk_position();
-        let terrain = dest.level.load_columns(vec![pos]).await;
+        let Ok(terrain) = dest.level.load_columns(vec![pos]).await else {
+            return;
+        };
         // Keep an unwatched destination resident through both the actor handoff
         // and any asynchronous player arrivals. Drop also runs on cancellation.
         let first = dest.level.mark_chunks_as_newly_watched(&[pos]);

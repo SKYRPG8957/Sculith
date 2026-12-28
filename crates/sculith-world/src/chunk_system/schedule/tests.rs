@@ -16,6 +16,7 @@ fn idle_schedule() -> GenerationSchedule {
         proto_custom_data: HashMapType::default(),
         unload_chunks: HashSetType::default(),
         waiting_for_chunks: HashSetType::default(),
+        failed_reads: HashSetType::default(),
         io_lock: Arc::default(),
         running_task_count: 0,
         running_gen_count: 0,
@@ -123,4 +124,59 @@ fn cancelled_read_stays_owned_until_the_worker_returns() -> Result<(), &'static 
     assert!(schedule.chunk_map.is_empty());
     assert!(schedule.unload_chunks.is_empty());
     Ok(())
+}
+
+#[test]
+fn failed_read_keeps_generation_blocked_and_releases_only_dependent_waiters() {
+    use tokio::sync::oneshot::error::TryRecvError;
+
+    let mut schedule = idle_schedule();
+    let root = ChunkPos::new(-8, 1);
+    let neighbour = ChunkPos::new(-7, 1);
+    let mut direct = schedule.listener.add_single_chunk_listener(root);
+    let mut dependent = schedule.listener.add_single_chunk_listener(neighbour);
+    let mut unrelated = schedule
+        .listener
+        .add_single_chunk_listener(ChunkPos::new(50, 0));
+
+    let nodes = &mut schedule.graph.nodes;
+    let owner = nodes.insert(Node::new(root, StagedChunkEnum::None));
+    let io = nodes.insert(Node::new(root, StagedChunkEnum::Empty));
+    let full = nodes.insert(Node::new(neighbour, StagedChunkEnum::Full));
+    nodes[io].in_flight = true;
+    schedule.graph.add_edge(owner, io);
+    schedule.graph.add_edge(io, full);
+    let mut source = ChunkHolder {
+        occupied: owner,
+        target_stage: StagedChunkEnum::Empty,
+        ..ChunkHolder::default()
+    };
+    source.tasks[StagedChunkEnum::Empty as usize] = io;
+    schedule.chunk_map.insert(root, source);
+    let mut target = ChunkHolder {
+        current_stage: StagedChunkEnum::Empty,
+        target_stage: StagedChunkEnum::Full,
+        ..ChunkHolder::default()
+    };
+    target.tasks[StagedChunkEnum::Full as usize] = full;
+    schedule.chunk_map.insert(neighbour, target);
+
+    schedule.running_task_count = 1;
+    schedule.receive_chunk(ChunkCompletion {
+        position: root,
+        result: RecvChunk::ReadFailure("unavailable".into()),
+        custom_data: None,
+    });
+    assert_eq!(schedule.running_task_count, 0);
+    assert!(schedule.queue.is_empty());
+    assert!(schedule.chunk_map[&root].chunk.is_none());
+    assert!(schedule.public_chunk_map.is_empty());
+    schedule.retry_failed_reads();
+    assert!(matches!(direct.try_recv(), Err(TryRecvError::Closed)));
+    assert!(matches!(dependent.try_recv(), Err(TryRecvError::Closed)));
+    assert!(matches!(unrelated.try_recv(), Err(TryRecvError::Empty)));
+    assert_eq!(schedule.queue.len(), 1);
+    assert_eq!(schedule.queue.peek().map(|entry| entry.1), Some(io));
+    assert!(!schedule.graph.nodes[io].in_flight);
+    assert_eq!(schedule.graph.nodes[full].in_degree, 1);
 }

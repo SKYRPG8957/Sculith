@@ -691,19 +691,22 @@ impl NetherPortal {
         })
     }
 
-    async fn load_search_columns(world: &World, positions: &[BlockPos]) -> LoadedColumns {
+    async fn load_search_columns(
+        world: &World,
+        positions: &[BlockPos],
+    ) -> std::io::Result<LoadedColumns> {
         // Four blocks cover both posts of a normal frame and the collision
         // adjustment for travelers up to four blocks wide. Avoid generating
         // distant terrain just to check two ordinary portal blocks.
         let nearby = Self::columns_in_strips(positions, &[(4, 4)]);
-        let pinned = world.level.load_columns(nearby).await;
+        let pinned = world.level.load_columns(nearby).await?;
         if positions.iter().any(|p| Self::needs_wide_search(world, p)) {
             world
                 .level
                 .load_columns(Self::search_columns(positions))
                 .await
         } else {
-            pinned
+            Ok(pinned)
         }
     }
 
@@ -711,7 +714,7 @@ impl NetherPortal {
         world: &Arc<World>,
         target_pos: BlockPos,
     ) -> Option<PortalSearchResult> {
-        Self::search_with_columns(world, target_pos).await.0
+        Self::search_with_columns(world, target_pos).await.ok()?.0
     }
 
     pub(super) async fn find_or_create(
@@ -721,21 +724,21 @@ impl NetherPortal {
         source: Option<&PortalSearchResult>,
         relative: Vector3<f64>,
         dimensions: &EntityDimensions,
-    ) -> (Option<PortalSearchResult>, LoadedColumns) {
-        let existing = Self::search_with_columns(world, target).await;
+    ) -> std::io::Result<(Option<PortalSearchResult>, LoadedColumns)> {
+        let existing = Self::search_with_columns(world, target).await?;
         if existing.0.is_some() {
-            return existing;
+            return Ok(existing);
         }
         drop(existing);
 
         // Generate terrain in parallel. Two nearby crossings can both miss
         // before generation finishes, then choose different valid build sites.
         let area = Self::creation_chunks(target).collect();
-        let columns = world.level.load_columns(area).await;
+        let columns = world.level.load_columns(area).await?;
         let _builder = world.portal_creation.lock().await;
-        let latest = Self::search_with_columns(world, target).await;
+        let latest = Self::search_with_columns(world, target).await?;
         if latest.0.is_some() {
-            return latest;
+            return Ok(latest);
         }
 
         let frame = Self::find_exit_location(world, target, origin, source, relative, dimensions)
@@ -743,7 +746,7 @@ impl NetherPortal {
                 Self::build_portal_frame(world, pos, axis, fallback);
                 PortalSearchResult::new_frame(pos, axis)
             });
-        (frame, columns)
+        Ok((frame, columns))
     }
 
     fn portal_snapshot(world: &World, target: BlockPos, radius: i32) -> (Vec<BlockPos>, bool) {
@@ -799,7 +802,7 @@ impl NetherPortal {
     async fn search_with_columns(
         world: &Arc<World>,
         target_pos: BlockPos,
-    ) -> (Option<PortalSearchResult>, LoadedColumns) {
+    ) -> std::io::Result<(Option<PortalSearchResult>, LoadedColumns)> {
         tracing::debug!(
             "Searching for portal in {:?} around {:?}",
             world.dimension.minecraft_name,
@@ -815,7 +818,7 @@ impl NetherPortal {
         if !indexed || portal_positions.is_empty() {
             Self::include_pending_portals(world, target_pos, search_radius, &mut portal_positions);
         }
-        let columns = Self::load_search_columns(world, &portal_positions).await;
+        let columns = Self::load_search_columns(world, &portal_positions).await?;
 
         let worldborder = world
             .worldborder
@@ -870,7 +873,7 @@ impl NetherPortal {
             }
         }
 
-        (best.map(|(result, _, _)| result), columns)
+        Ok((best.map(|(result, _, _)| result), columns))
     }
 
     pub(super) fn creation_chunks(target: BlockPos) -> impl Iterator<Item = Vector2<i32>> {

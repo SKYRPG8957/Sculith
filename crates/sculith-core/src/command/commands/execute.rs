@@ -1737,7 +1737,7 @@ mod tests {
         let chunk = Vector2::new(0, 0);
         for world in [main.world(), &named, &nether] {
             world.set_force_loaded_chunks([chunk], true);
-            world.level.get_or_fetch_chunk(chunk, |_| ()).await;
+            world.level.get_or_fetch_chunk(chunk, |_| ()).await?;
         }
 
         let origin = BlockPos::new(1, 64, 1);

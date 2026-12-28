@@ -1,4 +1,4 @@
-use super::ChunkPos;
+use super::{ChunkPos, HashSetType};
 use crate::level::SyncChunk;
 use crossbeam::channel::{Receiver, Sender};
 use std::sync::Arc;
@@ -40,6 +40,13 @@ impl ChunkListener {
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .retain(|(position, sender)| *position != pos || !sender.is_closed());
+    }
+
+    pub(super) fn fail_loads(&self, positions: &HashSetType<ChunkPos>) {
+        self.single
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .retain(|(pos, _)| !positions.contains(pos));
     }
 
     pub fn add_global_chunk_listener(&self) -> Receiver<(ChunkPos, Weak<crate::chunk::ChunkData>)> {

@@ -427,6 +427,7 @@ pub struct AnvilRegion {
     file: Option<File>,
     file_len: u64,
     locations: Box<[u32]>,
+    invalid_slots: FxHashSet<usize>,
     timestamps: Box<[u32]>,
     used_sectors: SectorBitmap,
     staged: FxHashMap<usize, AnvilChunkData>,
@@ -455,6 +456,7 @@ impl AnvilRegion {
             file: None,
             file_len: 0,
             locations: vec![0; CHUNK_COUNT].into_boxed_slice(),
+            invalid_slots: FxHashSet::default(),
             timestamps: vec![0; CHUNK_COUNT].into_boxed_slice(),
             used_sectors: SectorBitmap::default(),
             staged: FxHashMap::default(),
@@ -478,10 +480,12 @@ impl AnvilRegion {
 
     fn load_header(&mut self, header: &[u8], file_len: u64) {
         self.locations.fill(0);
+        self.invalid_slots.clear();
         self.timestamps.fill(0);
         self.used_sectors = SectorBitmap::default();
         self.used_sectors.set(0, 2, true);
         if (1..HEADER_BYTES as u64).contains(&file_len) {
+            self.invalid_slots.extend(0..CHUNK_COUNT);
             warn!(
                 "Region file {} has a truncated header: {file_len} bytes",
                 self.path.display()
@@ -496,16 +500,27 @@ impl AnvilRegion {
             }
             let offset = sector_offset(location);
             let count = sector_count(location);
-            // The same checks vanilla's RegionFile runs when it opens a file.
-            if offset < 2 || count == 0 || u64::from(offset) * SECTOR_BYTES as u64 > file_len {
+            self.locations[index] = location;
+            self.timestamps[index] = timestamp;
+            if offset < 2 || count == 0 || u64::from(offset) * SECTOR_BYTES as u64 >= file_len {
+                self.invalid_slots.insert(index);
                 warn!(
                     "Region file {} has an invalid sector at index {index}: offset {offset}, count {count}",
                     self.path.display()
                 );
                 continue;
             }
-            self.locations[index] = location;
-            self.timestamps[index] = timestamp;
+            if (offset..offset + count).any(|sector| self.used_sectors.is_used(sector)) {
+                // An overlap makes both owners suspect. Neither may release
+                // the other's sectors on its next save.
+                self.invalid_slots.insert(index);
+                for (other, &entry) in self.locations[..index].iter().enumerate() {
+                    let start = sector_offset(entry);
+                    if start < offset + count && offset < start + sector_count(entry) {
+                        self.invalid_slots.insert(other);
+                    }
+                }
+            }
             self.used_sectors.set(offset, count, true);
         }
         self.file_len = file_len;
@@ -521,6 +536,12 @@ impl AnvilRegion {
                 journal::read(&self.path, self.region, file, HEADER_BYTES, true)?;
             self.load_header(&header, file_len);
             self.recovery_needed = false;
+        }
+        if !self.invalid_slots.is_empty() {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                format!("Cannot rewrite damaged region header {}", self.path.display()),
+            ));
         }
         Ok(())
     }
@@ -813,6 +834,14 @@ impl RegionFile for AnvilRegion {
     }
 
     fn read_chunk(&self, index: usize) -> Result<Option<AnvilChunkData>, ChunkReadingError> {
+        if self.invalid_slots.contains(&index) {
+            return Err(ChunkReadingError::ParsingError(
+                ChunkParsingError::ErrorDeserializingChunk(format!(
+                    "Invalid location for chunk slot {index} in {}",
+                    self.path.display()
+                )),
+            ));
+        }
         if let Some(staged) = self.staged.get(&index) {
             return Ok(Some(staged.clone()));
         }
@@ -960,12 +989,34 @@ mod tests {
     }
 
     #[test]
-    fn a_chunk_pointing_into_the_header_is_skipped() {
+    fn a_chunk_pointing_into_the_header_is_unreadable() {
         // Sectors 0 and 1 hold the location and timestamp tables, so a chunk
         // cannot start before sector 2.
-        let (_dir, region) = region_with_first_location((1 << 8) | 1, 1);
+        let (_dir, mut region) = region_with_first_location((1 << 8) | 1, 1);
+        assert!(region.read_chunk(0).is_err());
+        assert!(matches!(region.read_chunk(1), Ok(None)));
+        assert!(region.delete_chunk(0).is_err());
+    }
 
-        assert!(region.read_chunk(0).unwrap().is_none());
+    #[test]
+    fn overlapping_sectors_preserve_both_slots_and_leave_the_next_one_readable()
+    -> std::io::Result<()> {
+        let dir = TempDir::new()?;
+        let path = dir.path().join("r.0.0.mca");
+        let mut image = vec![0_u8; SECTOR_BYTES * 4];
+        image[..12].copy_from_slice(&[0, 0, 2, 1, 0, 0, 2, 1, 0, 0, 3, 1]);
+        for start in [2 * SECTOR_BYTES, 3 * SECTOR_BYTES] {
+            image[start..start + 5].copy_from_slice(&[0, 0, 0, 1, 3]);
+        }
+        std::fs::write(&path, &image)?;
+        let mut region = AnvilRegion::open(&path, Vector2::new(0, 0))
+            .map_err(|error| io::Error::other(error.to_string()))?;
+        assert!(region.read_chunk(0).is_err());
+        assert!(region.read_chunk(1).is_err());
+        assert!(matches!(region.read_chunk(2), Ok(Some(_))));
+        assert!(region.delete_chunk(2).is_err());
+        assert_eq!(std::fs::read(path)?, image);
+        Ok(())
     }
 
     #[test]

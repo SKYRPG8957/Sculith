@@ -417,7 +417,7 @@ async fn load_pump_chunk(world: &World) -> Result<()> {
         Duration::from_secs(30),
         world.level.get_or_fetch_chunk(pos, |_| ()),
     )
-    .await?;
+    .await??;
     Ok(())
 }
 

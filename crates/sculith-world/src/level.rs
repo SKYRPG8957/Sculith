@@ -14,7 +14,7 @@ use crate::{
     world::WorldPortalExt,
 };
 use crossbeam::queue::SegQueue;
-use futures::stream::{FuturesUnordered, StreamExt};
+use futures::stream::{FuturesUnordered, StreamExt, TryStreamExt};
 use rand::Rng;
 use rayon::prelude::*;
 use rustc_hash::{FxBuildHasher, FxHashMap, FxHashSet};
@@ -1134,7 +1134,10 @@ impl Level {
 
     /// An early column can otherwise be evicted while a later one is generating.
     /// Register the whole set under the eviction lock before the first await.
-    pub async fn load_columns(self: &Arc<Self>, positions: Vec<Vector2<i32>>) -> LoadedColumns {
+    pub async fn load_columns(
+        self: &Arc<Self>,
+        positions: Vec<Vector2<i32>>,
+    ) -> std::io::Result<LoadedColumns> {
         let columns = LoadedColumns {
             level: self.clone(),
             positions,
@@ -1149,43 +1152,42 @@ impl Level {
             }
         }
         futures::stream::iter(0..columns.positions.len())
-            .for_each_concurrent(8, |i| self.get_or_fetch_chunk(columns.positions[i], |_| ()))
-            .await;
-        columns
+            .map(|i| self.get_or_fetch_chunk(columns.positions[i], |_| ()))
+            .buffer_unordered(8)
+            .try_collect::<()>()
+            .await?;
+        Ok(columns)
     }
 
+    /// A failed read must not turn into an empty public column. A later
+    /// request can retry after the original terrain becomes readable.
     pub async fn get_or_fetch_chunk<R, F: Fn(&SyncChunk) -> R>(
         self: &Arc<Self>,
         pos: Vector2<i32>,
         f: F,
-    ) -> R {
-        // Check if already in memory
+    ) -> std::io::Result<R> {
         if let Some(res) = self.read_chunk_sync(&pos, &f) {
-            return res;
+            return Ok(res);
         }
-        let _ticket = ForceChunkTicket::new(self, pos);
+        // Subscribe before asking the scheduler to start a read. Unlike a
+        // successful load, a failure has no published entry for the recheck.
         let recv = self.chunk_listener.add_single_chunk_listener(pos);
-        // The scheduler may have published between the first cache read and subscription.
+        let _ticket = ForceChunkTicket::new(self, pos);
         if let Some(res) = self.read_chunk_sync(&pos, &f) {
-            return res;
+            drop(recv);
+            return Ok(res);
         }
-        if let Ok(chunk) = recv.await {
-            // The scheduler installs the chunk before notifying its listeners.
-            let current = self.read_chunk_sync(&pos, Arc::clone).unwrap_or(chunk);
-            return f(&current);
-        }
-
-        let chunk = match self.loaded_chunks.entry(pos) {
-            Entry::Occupied(entry) => entry.get().clone(),
-            Entry::Vacant(entry) => {
-                let chunk = ChunkData::empty_sync(pos.x, pos.y);
-                drop(entry.insert(chunk.clone()));
-                self.loaded_chunk_changes
-                    .push(LoadedChunkChange::Loaded(pos));
-                chunk
+        let chunk = select! {
+            () = self.cancel_token.cancelled() => {
+                return Err(std::io::ErrorKind::Interrupted.into());
             }
+            result = recv => result.map_err(|_| {
+                std::io::Error::other(format!("Cannot load terrain at {pos:?}"))
+            })?,
         };
-        f(&chunk)
+        // The scheduler installs the chunk before notifying its listeners.
+        let current = self.read_chunk_sync(&pos, Arc::clone).unwrap_or(chunk);
+        Ok(f(&current))
     }
 
     /// Returns whether the chunk at `pos` is currently loaded in memory or exists on disk.
@@ -2341,8 +2343,8 @@ mod tests {
                 .loaded_chunks
                 .insert(pos, ChunkData::empty_sync(pos.x, pos.y));
         }
-        let first = level.load_columns(vec![north, south, south]).await;
-        let second = level.load_columns(vec![south]).await;
+        let first = level.load_columns(vec![north, south, south]).await?;
+        let second = level.load_columns(vec![south]).await?;
         assert!(!level.try_unpublish_unused_chunk(north));
         assert!(!level.try_unpublish_unused_chunk(south));
         drop(first);

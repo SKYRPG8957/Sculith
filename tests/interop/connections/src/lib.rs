@@ -215,7 +215,8 @@ async fn check_native_world(context: &Context, restoring: bool) -> Result<(), St
                 .section
                 .get_block_absolute_y(4, world.dimension.min_y, 4)
         })
-        .await;
+        .await
+        .map_err(|error| error.to_string())?;
     if floor != Some(Block::BEDROCK.default_state.id) {
         return Err(format!("The named world's terrain was missing: {floor:?}"));
     }

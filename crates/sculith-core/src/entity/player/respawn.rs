@@ -144,13 +144,15 @@ impl SavedRespawn {
         world: &Arc<World>,
         point: RespawnPoint,
         pitch: f32,
-    ) -> Option<(Self, RespawnChunkTickets)> {
+    ) -> std::io::Result<Option<(Self, RespawnChunkTickets)>> {
         let chunks = RespawnChunkTickets::new(world.level.clone(), point.position);
         for &position in &chunks.positions {
             tokio::select! {
                 biased;
-                () = world.level.cancel_token.cancelled() => return None,
-                () = world.level.get_or_fetch_chunk(position, |_| ()) => {}
+                () = world.level.cancel_token.cancelled() => {
+                    return Err(std::io::ErrorKind::Interrupted.into());
+                }
+                result = world.level.get_or_fetch_chunk(position, |_| ()) => result?,
             }
         }
 
@@ -161,7 +163,7 @@ impl SavedRespawn {
                 point = ?point.position,
                 "Saved respawn failed preparation validation"
             );
-            return None;
+            return Ok(None);
         };
         let location = WorldPosition {
             world: world.clone(),
@@ -169,7 +171,7 @@ impl SavedRespawn {
             yaw: point.yaw,
             pitch,
         };
-        Some((Self { point, location }, chunks))
+        Ok(Some((Self { point, location }, chunks)))
     }
 
     fn resolve(
@@ -286,7 +288,7 @@ impl RespawnRequest {
     }
 }
 
-async fn world_spawn(world: &Arc<World>) -> WorldPosition {
+async fn world_spawn(world: &Arc<World>) -> Option<WorldPosition> {
     let (x, y, z, yaw, pitch) = {
         let info = world.level_info.load();
         (
@@ -300,19 +302,20 @@ async fn world_spawn(world: &Arc<World>) -> WorldPosition {
     world
         .level
         .get_or_fetch_chunk(Vector2::new(x >> 4, z >> 4), |_| ())
-        .await;
+        .await
+        .ok()?;
     let top = world.get_top_block(Vector2::new(x, z));
     let y = if top > world.dimension.min_y {
         top + 1
     } else {
         y
     };
-    WorldPosition {
+    Some(WorldPosition {
         world: world.clone(),
         position: Vector3::new(f64::from(x) + 0.5, f64::from(y), f64::from(z) + 0.5),
         yaw,
         pitch,
-    }
+    })
 }
 
 impl Player {
@@ -393,7 +396,11 @@ impl Player {
             .and_then(|(point, _)| SavedRespawn::owner(source, point));
         let saved = match (stored.as_ref(), owner.as_ref()) {
             (Some((point, pitch)), Some(owner)) => {
-                SavedRespawn::load(owner, point.clone(), *pitch).await
+                // An unavailable column does not invalidate a saved bed or anchor.
+                let Ok(saved) = SavedRespawn::load(owner, point.clone(), *pitch).await else {
+                    return (None, None);
+                };
+                saved
             }
             (Some((point, _)), None) => {
                 tracing::trace!(
@@ -497,9 +504,12 @@ impl Player {
         // The queued transfer layout is shared with native plugins. Keep the tickets
         // in this task through arrival.
         let (mut saved, _arrival_chunks) = prepared.unzip();
-        let mut destination = match &saved {
-            Some(saved) => saved.location.clone(),
-            None => world_spawn(&default_world).await,
+        let mut destination = if let Some(saved) = &saved {
+            saved.location.clone()
+        } else if let Some(spawn) = world_spawn(&default_world).await {
+            spawn
+        } else {
+            return false;
         };
 
         let mut spawn_event = PlayerSpawnLocationEvent::new(self.clone(), destination.position);
@@ -517,7 +527,10 @@ impl Player {
             };
             server.plugin_manager.fire(server, &mut event).await;
             if event.cancelled {
-                destination = world_spawn(source).await;
+                let Some(spawn) = world_spawn(source).await else {
+                    return false;
+                };
+                destination = spawn;
                 saved = None;
             } else {
                 if !Arc::ptr_eq(&destination.world, &event.new_world) {
@@ -535,7 +548,10 @@ impl Player {
             .teleport_destination_allowed(server, destination.position)
             .await
         {
-            destination = world_spawn(source).await;
+            let Some(spawn) = world_spawn(source).await else {
+                return false;
+            };
+            destination = spawn;
             saved = None;
         }
 
@@ -559,7 +575,10 @@ impl Player {
                 destination = %destination.world.uuid,
                 "Using source spawn after rejected respawn transfer"
             );
-            destination = world_spawn(source).await;
+            let Some(spawn) = world_spawn(source).await else {
+                return false;
+            };
+            destination = spawn;
             let fallback = RespawnCommit {
                 request,
                 saved: None,
@@ -835,7 +854,7 @@ mod tests {
                     io::ErrorKind::TimedOut,
                     format!("Loading arena chunk {chunk:?}: {error}"),
                 )
-            })?;
+            })??;
         }
         for position in [point, point.up()] {
             arena.write_block_state_if(&position, Block::AIR.default_state.id, |_, _| true);

@@ -40,7 +40,7 @@ pub async fn run_embedded_stop_test(summary_lines: &mut Vec<String>) -> Result<(
     .await
     .map_err(|err| format!("Failed to initialize embedded server: {err}"))?;
     let server = sculith_server.server.clone();
-    harness::prepare_spawn_chunk(&server).await;
+    harness::prepare_spawn_chunk(&server).await?;
 
     let (client, transport) = tokio::io::duplex(64 * 1024);
     let (server_read, server_write) = tokio::io::split(transport);

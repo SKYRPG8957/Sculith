@@ -145,7 +145,8 @@ impl PortalType {
                         let _platform = dest_world
                             .level
                             .load_columns(vec![Vector2::new(6, -1), Vector2::new(6, 0)])
-                            .await;
+                            .await
+                            .ok()?;
 
                         // Generate/regenerate the obsidian platform (5x5 obsidian at Y=48, and 5x5x3 air above it)
                         for dx in -2..=2 {
@@ -266,7 +267,8 @@ impl PortalType {
                     relative_offset,
                     &dimensions,
                 )
-                .await;
+                .await
+                .ok()?;
 
                 let (final_pos, yaw, rotation) = exit_portal.map_or_else(
                     || (approximate_exit_pos.0.to_f64(), None, 0.0),
