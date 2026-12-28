@@ -3016,10 +3016,10 @@ impl LivingEntity {
             self.entity
                 .emit_own_game_event(caller, sculith_data::game_event::GameEvent::HitGround);
         } else if height_difference < 0.0 {
-            if !self.should_prevent_fall_damage() {
-                self.accumulate_fall_distance(height_difference);
-            } else {
+            if self.should_prevent_fall_damage() {
                 self.fall_distance.store(0.0);
+            } else {
+                self.accumulate_fall_distance(height_difference);
             }
         }
     }

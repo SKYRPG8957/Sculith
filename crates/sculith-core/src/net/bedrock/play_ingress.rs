@@ -5311,7 +5311,7 @@ pub(super) mod tests {
             player.living_entity.fall_distance.store(3.0);
             player.last_attacked_ticks.store(100, Relaxed);
             // A stale empty-hand report must not consume a mace smash.
-            swing(id, &ItemStack::EMPTY)?;
+            swing(id, ItemStack::EMPTY)?;
             assert_ne!(player.living_entity.last_attacking_id.load(Relaxed), id);
             assert_eq!(player.last_attacked_ticks.load(Relaxed), 100);
             assert_eq!(player.living_entity.fall_distance.load(), 3.0);

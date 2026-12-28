@@ -383,6 +383,19 @@ async fn delayed_portal_arrivals_refresh_both_players_at_commit() -> TestResult 
     mixed_portal_arrivals(false).await
 }
 
+async fn send_to_arena(home: &Arc<World>, arena: &Arc<World>, roots: &[Actor]) {
+    for (index, root) in roots.iter().enumerate() {
+        TeleportTransition {
+            new_world: arena.clone(),
+            position: EXIT.0.to_f64().add_raw(0.5 + 3.0 * index as f64, 0.0, 0.5),
+            yaw: Some(90.0),
+            pitch: None,
+        }
+        .send(home.clone(), root.clone(), 90.0)
+        .await;
+    }
+}
+
 async fn mixed_portal_arrivals(mounted: bool) -> TestResult {
     use crate::entity::EntityBase;
 
@@ -413,16 +426,7 @@ async fn mixed_portal_arrivals(mounted: bool) -> TestResult {
         mount
     });
 
-    for (index, root) in roots.iter().enumerate() {
-        TeleportTransition {
-            new_world: arena.clone(),
-            position: EXIT.0.to_f64().add_raw(0.5 + 3.0 * index as f64, 0.0, 0.5),
-            yaw: Some(90.0),
-            pitch: None,
-        }
-        .send(home.clone(), root.clone(), 90.0)
-        .await;
-    }
+    send_to_arena(&home, &arena, &roots).await;
     // The original cooldown expired during travel. Queueing the transfer
     // must not refresh it in the departing world.
     for player in &players {
