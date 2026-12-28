@@ -9943,7 +9943,9 @@ impl WorldPortalExt for WorldPortal {
             })
             .collect();
         if sensors != 0 {
-            self.0.live_sensor_count.fetch_sub(sensors, Ordering::Release);
+            self.0
+                .live_sensor_count
+                .fetch_sub(sensors, Ordering::Release);
         }
         chunk
             .pending_block_entities
