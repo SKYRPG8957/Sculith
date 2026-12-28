@@ -19,7 +19,7 @@ LIMIT = 2 << 20
 # Source of these pins: 26.4.1 Piston metadata and the two stable BDS links.
 # An update of the last BDS component alone still requires review.
 JAVA, JAVA_PROTOCOL = "26.4.1", 779
-JAVA_META = "2e78ccd27d8b41f8450ba452a9d47689ee544578"
+JAVA_META = "9e644161ef390571bf01f72f722d6a428aedbbfd"
 JAVA_SERVER = "20079a472e74225dc17f924ae69eb7710b372f58"
 BDS, BEDROCK_PROTOCOL = "1.26.71.1", 2259
 
@@ -187,7 +187,14 @@ def check(source, directory=None, timeout=8):
         result.update(bedrock=builds, java_server_sha1=server)
         check_profiles(source)
         seen = (java["version"], java["metadata_sha1"], server, builds["Linux"])
-        if seen != (JAVA, JAVA_META, JAVA_SERVER, BDS):
+        expected = (JAVA, JAVA_META, JAVA_SERVER, BDS)
+        if seen != expected:
+            fields = ("java", "metadata_sha1", "java_server_sha1", "bedrock_server")
+            result["mismatches"] = {
+                name: {"expected": wanted, "actual": got}
+                for name, wanted, got in zip(fields, expected, seen, strict=True)
+                if wanted != got
+            }
             result["status"] = "release_mismatch"
             return 1, result
         result["profiles_match"] = True

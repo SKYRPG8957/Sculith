@@ -176,6 +176,20 @@ class Metadata(unittest.TestCase):
         )
         self.rejected(1)
 
+    def test_same_release_with_changed_metadata_still_requires_review(self):
+        current = self.java["versions"][1]
+        other = "1" * 40
+        current["sha1"] = other
+        current["url"] = current["url"].replace(check.JAVA_META, other)
+        status, report = self.run_check()
+        self.assertEqual(status, 1)
+        self.assertEqual(report["status"], "release_mismatch")
+        self.assertEqual(
+            report["mismatches"], {"metadata_sha1": {"expected": check.JAVA_META, "actual": other}}
+        )
+        self.assertFalse(report["latest_verified"])
+        self.assertFalse(report["profiles_match"])
+
     def test_bds_build_revision_matters(self):
         for item in self.bed["result"]["links"][:2]:
             item["downloadUrl"] = item["downloadUrl"].replace("71.1.zip", "71.2.zip")
