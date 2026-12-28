@@ -86,6 +86,76 @@ def verify_catalogs(root):
           "matching_op_catalogs=3 matching_member_catalogs=4", flush=True)
 
 
+def section_fill(server, probe, root, port):
+    # Only this disposable copy loses its intro plugin. A packet observer
+    # would deliberately route all edits through individual UpdateBlock sends.
+    (root / "plugins/sculith-intro.wasm").unlink()
+    path = root / "server-section-fill.log"
+    client_log = root / "section-fill.log"
+    with running(server, root, path) as process, client_log.open("w") as output, subprocess.Popen(
+        [probe, f"http://127.0.0.1:{port}", "--section-fill"],
+        stdout=output, stderr=subprocess.STDOUT, cwd=root,
+    ) as client:
+        def check(line, marker):
+            offset = path.stat().st_size
+            command(process, line)
+            wait(process, path, marker, offset, 15, interval=0.001)
+            return offset
+
+        def game_time():
+            offset = check("time query gametime", "The game time is ")
+            match = re.search(rb"The game time is (\d+)", path.read_bytes()[offset:])
+            if not match:
+                raise RuntimeError("missing game time")
+            return int(match[1])
+
+        try:
+            wait(client, client_log, "SECTION_READY ")
+            wait(process, path, "SectionProbe joined the game", seconds=15)
+            ready = re.search(r"^SECTION_READY protocol=(2225|2259) x=(-?\d+) y=(-?\d+) z=(-?\d+)$",
+                              client_log.read_text(), re.MULTILINE)
+            if not ready:
+                raise RuntimeError("missing Bedrock section coordinates")
+            protocol, x, y, z = map(int, ready.groups())
+            start = f"{x} {y} {z}"
+            end = f"{x + 15} {y + 15} {z + 15}"
+            first_tick = last_tick = game_time()
+            for material, mode in (("stone", "creative"), ("air", "survival")):
+                started = time.monotonic_ns()
+                check(f"fill {start} {end} minecraft:{material}", "Successfully filled 4096 block(s)")
+                elapsed = (time.monotonic_ns() - started) / 1e6
+                print(f"SECTION_RESULT protocol={protocol} material={material} blocks=4096 "
+                      f"console_ms={elapsed:.3f}", flush=True)
+
+                # Compare every adjacent pair on all three axes. With the corner
+                # check below this proves the entire section has the target state.
+                for dx, dy, dz in ((1, 0, 0), (0, 1, 0), (0, 0, 1)):
+                    last = f"{x + 15 - dx} {y + 15 - dy} {z + 15 - dz}"
+                    shifted = f"{x + dx} {y + dy} {z + dz}"
+                    check(f"execute if blocks {start} {last} {shifted} all run time query gametime",
+                          "The game time is ")
+                # Wait for normal tick progress without imposing a fill speed target.
+                deadline = time.monotonic() + 10
+                while (now := game_time()) <= last_tick:
+                    if time.monotonic() >= deadline:
+                        raise RuntimeError("game time stopped during section fill")
+                    time.sleep(0.01)
+                last_tick = now
+                # An ordered packet on the same connection catches trailing duplicates.
+                command(process, f"execute if block {start} minecraft:{material} run gamemode {mode} SectionProbe")
+                wait(client, client_log, f"SECTION_RECEIVED material={material} primary=4096 extra=4096 ",
+                     seconds=20)
+            if client.wait(timeout=10):
+                raise RuntimeError("Bedrock section fill failed")
+            wait(process, path, "SectionProbe left the game", seconds=15)
+            print(f"SECTION_FILL_PASS protocol={protocol} ticks={first_tick}..{last_tick}", flush=True)
+        finally:
+            if client.poll() is None:
+                client.kill()
+                client.wait()
+            print(client_log.read_text(encoding="utf-8", errors="replace")[-2400:], flush=True)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     for key in ("server", "probe", "intro"):
@@ -122,7 +192,8 @@ def main():
         launch(server, probe, root, port, ("restart", "deop-rejoin"))
         launch(server, probe, root, port, ("deop-restart",))
         verify_catalogs(root)
-        print(f"OP_INTRO_PASS full={options.full_pack} logins=5 fresh_forms=4 repeat_forms=0 commands=3 deop=1 denied=2")
+        print(f"OP_INTRO_PASS full={options.full_pack} logins=5 fresh_forms=4 repeat_forms=0 commands=3 deop=1 denied=2", flush=True)
+        section_fill(server, probe, root, port)
 
 
 if __name__ == "__main__":

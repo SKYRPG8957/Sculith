@@ -24,7 +24,8 @@ func run() error {
 	setting.SetIncludeLoopbackCandidate(true)
 	setting.SetNetworkTypes([]webrtc.NetworkType{webrtc.NetworkTypeUDP4})
 	single := len(os.Args) == 3 && os.Args[2] == "--single-channel"
-	if single {
+	sectionFill := len(os.Args) == 3 && os.Args[2] == "--section-fill"
+	if single || sectionFill {
 		setting.SetIPFilter(loopbackOnly)
 	}
 	api := webrtc.NewAPI(webrtc.WithSettingEngine(setting))
@@ -61,6 +62,10 @@ func run() error {
 	reconnect := len(os.Args) == 3 && os.Args[2] == "--reconnect"
 	modelMode := len(os.Args) == 3 && (os.Args[2] == "--models-check" || os.Args[2] == "--model-snapshot" || os.Args[2] == "--model-unavailable")
 	d.IdentityData.DisplayName = "ForkProbe"
+	var section sectionProbe
+	if sectionFill {
+		section.configure(&d)
+	}
 	operatorCheck := len(os.Args) == 3 && (os.Args[2] == "--op-first" || os.Args[2] == "--op-rejoin" ||
 		os.Args[2] == "--op-restart" || os.Args[2] == "--op-revoked")
 	if len(os.Args) == 3 {
@@ -188,6 +193,9 @@ func run() error {
 		}
 		fmt.Printf("PASS Bedrock %d spawned without a pack\n", protocol.CurrentProtocol)
 		return nil
+	}
+	if sectionFill {
+		return section.check(c)
 	}
 	if operatorCheck {
 		return observeOperator(c, os.Args[2])
