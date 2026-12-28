@@ -1000,7 +1000,7 @@ pub(super) fn build_stack_response(
 pub(crate) const BEACON_PAYMENT_SLOT: u8 = 27;
 
 fn beacon_payment_response(
-    player: &Player,
+    player: &Arc<Player>,
     storage: &StorageContext,
     request: &ItemStackRequest,
 ) -> Option<ItemStackResponseInfo> {

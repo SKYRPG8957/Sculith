@@ -198,6 +198,23 @@ impl Server {
         .map(Some)
     }
 
+    /// A previously saved beacon offer must retire in the same durable image
+    /// as the selection it paid for. This uses the existing nonblocking fence.
+    pub(crate) fn prepare_saved_beacon_payment(
+        &self,
+        player: &Arc<Player>,
+        beacon: Arc<dyn BlockEntity>,
+    ) -> Result<Option<StorageTransfer>, StorageTransferError> {
+        let world = player.world();
+        if !self.player_data_storage.is_save_enabled()
+            || !world.level.save_enabled.load(Ordering::Relaxed)
+        {
+            return Ok(None);
+        }
+        self.prepare_inventory_checkpoint(&world, Some(player), beacon, [None, None])
+            .map(Some)
+    }
+
     pub(crate) fn prepare_hopper_storage_transfer(
         &self,
         world: &Arc<World>,

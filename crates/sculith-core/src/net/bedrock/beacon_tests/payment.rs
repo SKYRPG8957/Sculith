@@ -1,3 +1,5 @@
+mod recovery;
+
 use super::{
     Arc, BedrockClient, BedrockFrames, Block, BlockFlags, BoxFuture, EventHandler, EventPriority,
     Item, ItemStack, POS, Player, Relaxed, Result, Server, WindowType, World, build_base,

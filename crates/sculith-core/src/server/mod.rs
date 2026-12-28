@@ -3,7 +3,6 @@ use crate::command::commands::default_dispatcher;
 use crate::command::commands::defaultgamemode::DefaultGamemode;
 use crate::data::VanillaData;
 use crate::data::player_server::{SAVED_WORLD_ROOT, ServerPlayerData};
-use crate::entity::NBTStorage;
 use crate::entity::player::CommandCatalogRefresh;
 use crate::entity::player::world_transfer::{WorldTransfer, WorldTransferReservation};
 use crate::item::registry::ItemRegistry;
@@ -1334,7 +1333,7 @@ impl Server {
         let has_saved_data = nbt.is_some();
         let restore_position = nbt.as_ref().is_some_and(|saved| saved.restore_position);
         if let Some(mut saved) = nbt {
-            player.read_nbt(&mut saved.data);
+            ServerPlayerData::restore(&mut player, &mut saved.data);
             // The data file itself proves this is a returning player. Older Bedrock
             // sessions could persist HasPlayedBefore as false and mask a valid Pos.
             player.has_played_before.store(true, Ordering::Relaxed);

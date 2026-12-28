@@ -1,4 +1,5 @@
 pub mod advancement;
+mod beacon_payment;
 mod cartography;
 mod chunk_delivery;
 pub mod client_move;
@@ -934,6 +935,7 @@ pub struct Player {
     tps_action_bar: AtomicBool,
     /// Persistence key for this admission. Network identity and permissions use the profile.
     pub(crate) save_id: uuid::Uuid,
+    beacon_payment: beacon_payment::BeaconPayment,
 }
 
 use base64::prelude::*;
@@ -1289,6 +1291,7 @@ impl Player {
             inbound_packets: SegQueue::new(),
             world_change: AtomicCell::new(world_transfer::WorldChange::Idle),
             tps_action_bar: AtomicBool::new(false),
+            beacon_payment: beacon_payment::BeaconPayment::default(),
         }
     }
 
@@ -7345,6 +7348,9 @@ impl Player {
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
             let wt = handler.window_type();
             handler.on_closed(self);
+            if let Some(menu) = handler.as_any().downcast_ref::<BeaconScreenHandler>() {
+                self.beacon_payment.closed(menu);
+            }
             wt
         };
 
@@ -7391,6 +7397,9 @@ impl Player {
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
 
+        if let Some(menu) = screen_handler.as_any().downcast_ref::<BeaconScreenHandler>() {
+            self.beacon_payment.opened(menu);
+        }
         screen_handler.get_behaviour_mut().cursor_stack = self.inventory_cursor.clone();
         screen_handler.add_listener(self.screen_handler_listener.clone());
         screen_handler.update_sync_handler(self.screen_handler_sync_handler.clone());
@@ -9168,6 +9177,7 @@ impl EntityBase for Player {
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner) = cursor;
         }
+        self.beacon_payment.restore(self);
         read_personal_crafting_inputs(
             nbt,
             &mut self

@@ -77,7 +77,7 @@ impl BeaconBlockEntity {
     }
 
     pub(crate) fn confirm_effects(
-        player: &Player,
+        player: &Arc<Player>,
         menu: &BeaconScreenHandler,
         primary: Option<i32>,
         secondary: Option<i32>,
@@ -93,13 +93,30 @@ impl BeaconBlockEntity {
             return false;
         }
         let (levels, clear) = beacon.refresh_levels(&world);
-        if !Self::validate_effects(primary, secondary, levels) || !menu.consume_payment() {
+        if !Self::validate_effects(primary, secondary, levels) {
+            return false;
+        }
+        let transfer = if player.beacon_payment_was_saved(menu) {
+            let Some(server) = world.server.upgrade() else {
+                return false;
+            };
+            let Ok(transfer) = server.prepare_saved_beacon_payment(player, entity.clone()) else {
+                return false;
+            };
+            transfer
+        } else {
+            None
+        };
+        if !menu.consume_payment() {
             return false;
         }
         beacon.primary_effect.store(primary.unwrap_or(-1), Relaxed);
         beacon
             .secondary_effect
             .store(secondary.unwrap_or(-1), Relaxed);
+        if let Some(transfer) = transfer {
+            transfer.record();
+        }
         world.update_block_entity(&entity);
         if clear {
             world.play_sound(

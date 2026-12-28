@@ -168,7 +168,12 @@ impl ServerPlayerData {
             .read_ready()
             .await
             .ok_or_else(unresolved_checkpoint)?;
-        let snapshots = Self::capture_online(server);
+        let mut snapshots = Vec::new();
+        for world in server.worlds.load().iter() {
+            for player in world.players.load().iter() {
+                snapshots.push(Self::capture_backup(player)?);
+            }
+        }
         Self::finish_write(self.write_batch(&server.runtime, order, access, snapshots)).await
     }
 
@@ -221,12 +226,19 @@ impl ServerPlayerData {
         &self,
         player: &Player,
     ) -> Result<(), PlayerDataError> {
-        self.save_player_snapshot(|| Self::capture(player)).await
+        self.write_snapshot(|| Self::capture_backup(player)).await
     }
 
     pub(crate) async fn save_player_snapshot(
         &self,
         capture: impl FnOnce() -> (Uuid, NbtCompound),
+    ) -> Result<(), PlayerDataError> {
+        self.write_snapshot(|| Ok(capture())).await
+    }
+
+    async fn write_snapshot(
+        &self,
+        capture: impl FnOnce() -> Result<(Uuid, NbtCompound), PlayerDataError>,
     ) -> Result<(), PlayerDataError> {
         if !self.storage.is_save_enabled() {
             return Ok(());
@@ -238,7 +250,7 @@ impl ServerPlayerData {
             .read_ready()
             .await
             .ok_or_else(unresolved_checkpoint)?;
-        let snapshots = vec![capture()];
+        let snapshots = vec![capture()?];
         Self::finish_write(self.write_batch(&Handle::current(), order, access, snapshots)).await
     }
 
@@ -248,9 +260,41 @@ impl ServerPlayerData {
         snapshots
     }
 
+    // Direct backups may run outside the simulation boundary. Exclude a transfer
+    // or refund, and reject the batch if a new beacon opened mid-capture.
+    pub(crate) fn capture_backup(player: &Player) -> Result<(Uuid, NbtCompound), PlayerDataError> {
+        let busy = || {
+            std::io::Error::new(
+                std::io::ErrorKind::WouldBlock,
+                "Beacon payment changed during player backup",
+            )
+        };
+        let (opened, active) = player.beacon_snapshot_state();
+        let current = active
+            .then(|| player.current_screen_handler.try_lock().map_err(|_| busy()))
+            .transpose()?;
+        let menu = current
+            .as_ref()
+            .map(|screen| screen.try_lock().map_err(|_| busy()))
+            .transpose()?;
+        let snapshot = Self::capture(player);
+        drop(menu);
+        drop(current);
+        if player.beacon_snapshot_state().0 != opened {
+            return Err(busy().into());
+        }
+        Ok(snapshot)
+    }
+
+    pub(crate) fn restore(player: &mut Player, nbt: &mut NbtCompound) {
+        player.take_saved_beacon_payment(nbt);
+        player.read_nbt(nbt);
+    }
+
     pub(crate) fn capture(player: &Player) -> (Uuid, NbtCompound) {
         let mut nbt = NbtCompound::new();
         player.write_nbt(&mut nbt);
+        player.save_beacon_payment(&mut nbt);
         if player.save_id != player.gameprofile.id {
             nbt.put_uuid("UUID", player.save_id);
         }
