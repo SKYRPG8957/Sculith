@@ -574,7 +574,11 @@ async fn live_projectiles_use_the_perched_head_and_miss_empty_wing_space() -> Te
 
     dragon.set_phase(EnderDragonPhase::Circling);
     dragon.tick_parts();
-    let from = head.bounding_box.load().get_center().add_raw(0.0, 0.0, -3.0);
+    let from = head
+        .bounding_box
+        .load()
+        .get_center()
+        .add_raw(0.0, 0.0, -3.0);
     let piercing = shoot(from, 12.0);
     piercing.set_pierce_level(2);
     piercing.tick(piercing.as_ref(), &server);

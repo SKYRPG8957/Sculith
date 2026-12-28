@@ -5394,9 +5394,9 @@ impl World {
         aabb: &BoundingBox,
         skip_arrows: bool,
     ) -> impl Iterator<Item = Arc<dyn EntityBase>> + use<> {
-        let actors = self
-            .entity_index
-            .query_flight_targets(self.entities.load_full(), *aabb, skip_arrows);
+        let actors =
+            self.entity_index
+                .query_flight_targets(self.entities.load_full(), *aabb, skip_arrows);
         let players = self
             .entity_index
             .query_players(self.players.load_full(), *aabb);
