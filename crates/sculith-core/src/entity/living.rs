@@ -7164,7 +7164,12 @@ mod player_wall_tests {
                 y = next;
             }
             living.fall(&living, 0.0, true);
-            assert!((initial - living.health.load() - damage).abs() < f32::EPSILON);
+            let lost = initial - living.health.load();
+            assert!(
+                (lost - damage).abs() < f32::EPSILON,
+                "fall {height} blocks: expected {damage}, lost {lost}, raw hit {}",
+                living.last_damage_taken.load()
+            );
             assert!(living.fall_distance.load().abs() < f64::EPSILON);
         }
         world.level.shutdown().await;

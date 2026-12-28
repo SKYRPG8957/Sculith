@@ -216,6 +216,14 @@ pub fn intersects_aabb_with_hit(
     Some((t_hit, direction, hit_pos, is_inside))
 }
 
+// Voxels include the lower face and exclude the upper face. A horizontal
+// ray at foot height can enter a wall without hitting the floor it rests on.
+#[inline]
+fn outside_collider(start: f64, end: f64, min: f64, max: f64) -> bool {
+    let low = start.min(end);
+    low >= max || (low < min && start.max(end) <= min)
+}
+
 fn clip_block_shapes(
     shapes: impl Iterator<Item = BoundingBox>,
     mode: ClipBlock,
@@ -232,12 +240,9 @@ fn clip_block_shapes(
         // Traversal visits both sides of a grid boundary. A collider must intersect
         // the open segment, not just touch a foot or a blast centre on its face.
         if mode == ClipBlock::Collider
-            && (from.x.max(to.x) <= world_min.x
-                || from.x.min(to.x) >= world_max.x
-                || from.y.max(to.y) <= world_min.y
-                || from.y.min(to.y) >= world_max.y
-                || from.z.max(to.z) <= world_min.z
-                || from.z.min(to.z) >= world_max.z)
+            && (outside_collider(from.x, to.x, world_min.x, world_max.x)
+                || outside_collider(from.y, to.y, world_min.y, world_max.y)
+                || outside_collider(from.z, to.z, world_min.z, world_max.z))
         {
             continue;
         }
@@ -540,6 +545,19 @@ mod tests {
         assert!(ray(above, inside).is_hit());
         assert!(ray(foot, inside).is_hit());
         assert!(ray(inside, above).is_hit());
+        let blast = Vector3::new(2.5, 0.0, 0.5);
+        assert!(ray(foot, blast).is_miss());
+        world.set_block(BlockPos::new(1, 0, 0), &Block::STONE);
+        for (from, to) in [(foot, blast), (blast, foot)] {
+            let hit = world.clip(&ClipContext::new(
+                from,
+                to,
+                ClipBlock::Collider,
+                ClipFluid::None,
+            ));
+            assert!(hit.is_hit());
+            assert_eq!(hit.block_pos, BlockPos::new(1, 0, 0));
+        }
     }
 
     #[test]
