@@ -1354,6 +1354,11 @@ pub(crate) fn is_valid_spawn_floor(
 
 fn is_block_dangerous(entity_type: &'static EntityType, state: &'static BlockState) -> bool {
     let block = Block::from_state_id(state.id);
+    if entity_type.id == EntityType::WITHER_SKELETON.id
+        && block.has_tag(&sculith_data::tag::Block::MINECRAFT_WITHER_SKELETON_IMMUNE_TO)
+    {
+        return false;
+    }
     if !entity_type.fire_immune && is_burning_block(block) {
         return true;
     }
@@ -1456,6 +1461,10 @@ mod tests {
         assert!(eligible(&world, &bridge, &EntityType::BLAZE));
         world.set_block_light_level(&bridge, 7);
         assert!(eligible(&world, &bridge, &EntityType::WITHER_SKELETON));
+        chunk.set_block_absolute_y(2, 54, 11, Block::NETHERRACK.default_state.id);
+        chunk.set_block_absolute_y(2, 55, 11, Block::WITHER_ROSE.default_state.id);
+        assert!(eligible(&world, &bridge, &EntityType::WITHER_SKELETON));
+        assert!(!eligible(&world, &bridge, &EntityType::BLAZE));
         world.set_block_light_level(&bridge, 8);
         assert!(!eligible(&world, &bridge, &EntityType::WITHER_SKELETON));
 
