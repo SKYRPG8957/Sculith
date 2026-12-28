@@ -159,12 +159,18 @@ async fn first_end_arrival_builds_both_halves_of_the_platform()
     let home = world(&folder);
     let end = world_in_dimension(&folder, Dimension::THE_END);
     let traveler = Entity::new(home.clone(), Vector3::new(0.5, 65.0, 0.5), &EntityType::PIG);
-    let transition = timeout(
+    // The bare AI test world has no generator callbacks. This arrival must
+    // exercise cold generation, including the chunk north of z=0.
+    let portal: Arc<dyn sculith_world::world::WorldPortalExt> =
+        Arc::new(crate::world::WorldPortal(end.clone()));
+    end.level.world_portal.store(Arc::new(Some(portal)));
+    let arrival = timeout(
         Duration::from_secs(60),
         PortalType::End.get_portal_destination(&home, end.clone(), &traveler, None),
     )
-    .await?
-    .ok_or("missing end arrival")?;
+    .await;
+    end.level.world_portal.store(Arc::new(None));
+    let transition = arrival?.ok_or("missing end arrival")?;
     assert!(Arc::ptr_eq(&transition.new_world, &end));
     for x in 98..=102 {
         for z in -2..=2 {
