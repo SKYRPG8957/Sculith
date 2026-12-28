@@ -27,9 +27,8 @@ async fn peaceful_population_rules_apply_before_summoning_or_editing_spawners() 
     assert!(run("summon minecraft:blaze 6 100 4").is_err());
 
     let pos = BlockPos::new(8, 100, 8);
-    let spawn_rule = |kind| {
-        check_spawn_rules(kind, &world, &pos, false, EntitySpawnReason::Spawner)
-    };
+    let spawn_rule =
+        |kind| check_spawn_rules(kind, &world, &pos, false, EntitySpawnReason::Spawner);
     assert!(spawn_rule(&EntityType::PIGLIN));
     assert!(!spawn_rule(&EntityType::HOGLIN));
     assert!(!spawn_rule(&EntityType::PIGLIN_BRUTE));
