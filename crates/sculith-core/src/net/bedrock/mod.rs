@@ -70,6 +70,8 @@ use tokio::{
 
 use tokio_util::task::TaskTracker;
 
+#[cfg(test)]
+mod beacon_tests;
 pub mod blob_cache;
 mod camera;
 #[cfg(test)]
