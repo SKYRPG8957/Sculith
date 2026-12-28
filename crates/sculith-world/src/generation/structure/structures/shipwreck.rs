@@ -19,7 +19,9 @@ use crate::{
                 StructureGenerator, StructureGeneratorContext, StructurePiece, StructurePieceBase,
                 StructurePiecesCollector, StructurePosition, WorldPortalExt,
             },
-            template::{BlockStateResolver, StructurePlaceSettings, StructureTemplate, get_template},
+            template::{
+                BlockStateResolver, StructurePlaceSettings, StructureTemplate, get_template,
+            },
         },
     },
 };

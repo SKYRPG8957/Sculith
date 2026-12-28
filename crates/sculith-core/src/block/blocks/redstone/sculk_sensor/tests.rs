@@ -168,7 +168,10 @@ async fn wool_occludes_vibrations_and_candidates_rank_by_distance_then_frequency
         .set_block_state(&blocker, Block::STONE.default_state.id);
     world.emit_game_event(GameEvent::Step.name(), origin);
     world.emit_game_event(GameEvent::BlockPlace.name(), origin);
-    world.emit_game_event(GameEvent::Explode.name(), pos.add(5, 0, 0).to_centered_f64());
+    world.emit_game_event(
+        GameEvent::Explode.name(),
+        pos.add(5, 0, 0).to_centered_f64(),
+    );
     tick(&world, pos, 4)?;
     assert_output(&world, pos, SculkSensorPhase::Active, 8, 13);
     world.level.shutdown().await;

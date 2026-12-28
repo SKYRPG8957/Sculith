@@ -249,7 +249,9 @@ impl EntityBase for MinecartEntity {
             }
         }
 
-        if block.id == Block::DETECTOR_RAIL.id && let Some(server) = world.server.upgrade() {
+        if block.id == Block::DETECTOR_RAIL.id
+            && let Some(server) = world.server.upgrade()
+        {
             world.block_registry.on_entity_collision(
                 block,
                 &world,

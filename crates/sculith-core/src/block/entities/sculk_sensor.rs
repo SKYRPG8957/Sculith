@@ -61,11 +61,17 @@ impl Vibration {
         let [x, y, z] = info.get_list("pos")? else {
             return None;
         };
-        let origin = Vector3::new(x.extract_double()?, y.extract_double()?, z.extract_double()?);
+        let origin = Vector3::new(
+            x.extract_double()?,
+            y.extract_double()?,
+            z.extract_double()?,
+        );
         let distance = (origin - pos.to_centered_f64()).length() as f32;
         if !(0.0..=(radius + 1) as f32).contains(&distance)
             || pos.squared_distance(&BlockPos::floored_v(origin)) > radius * radius
-            || !tag::GameEvent::MINECRAFT_VIBRATIONS.0.contains(&event.name())
+            || !tag::GameEvent::MINECRAFT_VIBRATIONS
+                .0
+                .contains(&event.name())
         {
             return None;
         }
@@ -183,7 +189,9 @@ impl<const CALIBRATED: bool> GameEventListener for SensorBlockEntity<CALIBRATED>
         context: &GameEventContext<'_>,
         origin: Vector3<f64>,
     ) -> bool {
-        if !tag::GameEvent::MINECRAFT_VIBRATIONS.0.contains(&event.name())
+        if !tag::GameEvent::MINECRAFT_VIBRATIONS
+            .0
+            .contains(&event.name())
             || !vibration_source_allowed(event, context)
             || (matches!(event, GameEvent::BlockPlace | GameEvent::BlockDestroy)
                 && BlockPos::floored_v(origin) == self.position)
@@ -205,7 +213,10 @@ impl<const CALIBRATED: bool> GameEventListener for SensorBlockEntity<CALIBRATED>
         }
         let distance = (origin - destination).length() as f32;
         let posted = world.get_world_age();
-        let mut pending = self.vibration.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut pending = self
+            .vibration
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
         // Candidates compete only within the posting tick. A signal already travelling wins.
         if pending.is_some_and(|old| {
             old.started
@@ -252,7 +263,10 @@ impl<const CALIBRATED: bool> BlockEntity for SensorBlockEntity<CALIBRATED> {
             .lock()
             .unwrap_or_else(PoisonError::into_inner);
         nbt.put_int("last_vibration_frequency", frequency);
-        let signal = *self.vibration.lock().unwrap_or_else(PoisonError::into_inner);
+        let signal = *self
+            .vibration
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
         if let Some(signal) = signal {
             signal.write_nbt(nbt);
         }
@@ -265,7 +279,10 @@ impl<const CALIBRATED: bool> BlockEntity for SensorBlockEntity<CALIBRATED> {
     }
 
     fn tick(&self, world: &Arc<World>) {
-        let mut pending = self.vibration.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut pending = self
+            .vibration
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
         let Some(signal) = pending.as_mut() else {
             return;
         };

@@ -102,7 +102,10 @@ fn play_click(world: &World, pos: &BlockPos, active: bool) {
     let (java, bedrock) = if active {
         (Sound::BlockSculkSensorClicking, "power.on.sculk_sensor")
     } else {
-        (Sound::BlockSculkSensorClickingStop, "power.off.sculk_sensor")
+        (
+            Sound::BlockSculkSensorClickingStop,
+            "power.off.sculk_sensor",
+        )
     };
     world.play_block_sound(java, SoundCategory::Blocks, *pos);
     world.play_bedrock_level_sound(bedrock, &pos.to_centered_f64(), -1);
@@ -112,9 +115,7 @@ impl SculkSensorBlock {
     pub(crate) fn can_receive(world: &World, pos: &BlockPos, frequency: u8) -> bool {
         let (block, state) = world.get_block_and_state_id(pos);
         match block.id {
-            BlockId::SCULK_SENSOR => {
-                sculk_sensor_phase(block, state) == SculkSensorPhase::Inactive
-            }
+            BlockId::SCULK_SENSOR => sculk_sensor_phase(block, state) == SculkSensorPhase::Inactive,
             BlockId::CALIBRATED_SCULK_SENSOR => {
                 let props = CalibratedSculkSensorLikeProperties::from_state_id(state);
                 if props.sculk_sensor_phase != SculkSensorPhase::Inactive {
@@ -137,7 +138,8 @@ impl SculkSensorBlock {
         if sculk_sensor_phase(block, state) != SculkSensorPhase::Inactive {
             return;
         }
-        let Some(waterlogged) = set_phase(world, pos, state, SculkSensorPhase::Active, power) else {
+        let Some(waterlogged) = set_phase(world, pos, state, SculkSensorPhase::Active, power)
+        else {
             return;
         };
         // Both callbacks run after the timer ring advances. Delay zero means next tick.

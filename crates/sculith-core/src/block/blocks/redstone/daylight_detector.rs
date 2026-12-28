@@ -132,7 +132,10 @@ mod tests {
             sky_light: vec![LightContainer::new_empty(15); count].into_boxed_slice(),
             block_light: vec![LightContainer::new_empty(0); count].into_boxed_slice(),
         };
-        world.level.loaded_chunks.insert(pos.chunk_position(), chunk);
+        world
+            .level
+            .loaded_chunks
+            .insert(pos.chunk_position(), chunk);
 
         let flags = BlockFlags::UPDATE_KNOWN_SHAPE;
         world.set_block_state(&pos, Block::DAYLIGHT_DETECTOR.default_state.id, flags);

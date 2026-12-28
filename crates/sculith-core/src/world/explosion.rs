@@ -822,9 +822,8 @@ mod tests {
             &EntityType::PLAYER,
         );
         let target = crate::entity::living::LivingEntity::new(target);
-        let exposure = |x, y| {
-            Explosion::calculate_exposure(&Vector3::new(x, y, 8.5), &target.entity, &world)
-        };
+        let exposure =
+            |x, y| Explosion::calculate_exposure(&Vector3::new(x, y, 8.5), &target.entity, &world);
         for x in 7..=12 {
             chunk.set_block_absolute_y(x, 79, 8, Block::STONE.default_state.id);
         }
