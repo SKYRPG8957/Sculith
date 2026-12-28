@@ -4,7 +4,7 @@
 `--build-revision` 결과와 SHA-256을 기록한다. 서버나 플러그인을 바꾸면
 새 회차로 분리한다. 운영 월드는 중지한 상태에서 복사해 사용한다.
 
-이 후보의 네이티브 Rust 플러그인은 ABI 77을 사용한다. 서버와 같은 커밋과 Rust 버전으로
+이 후보의 네이티브 Rust 플러그인은 ABI 78을 사용한다. 서버와 같은 커밋과 Rust 버전으로
 다시 빌드한다. Wasm은 기존 0.1과 0.2 구성 요소로 각각 호환성을 확인한다.
 
 ## 서버와 테스트 클라이언트
@@ -107,20 +107,32 @@ Bedrock 2225와 2259에서 먼저 들어온 플레이어와 나중에 들어온 
 | 신호기 | 두 플레이어가 열었을 때 결제 칸이 분리되는지 확인한다. 한 명이 결제하면 두 플레이어가 같은 효과를 받아야 한다. 취소, 지붕, 피라미드 높이 변경도 검사한다. 결제 전후에 저장하고 다시 열어 미사용 아이템이 한 개만 돌아오는지, 사용한 아이템은 소모됐는지 확인한다. |
 | 호퍼·센서 | `python3 tests/interop/content_pack.py <서버 경로>`로 임시 월드를 만든다. 저장을 켜고 월드를 멈춘 뒤 `/tick sprint`로 진행한다. `HOPPER_RESULT`에서 월드 시간 차이가 80·81·88·89틱일 때 상자 수량은 10·11·11·12개이고 호퍼와의 합은 매번 32개여야 한다. 철 다락문 진동, 양털 차단, 맑은 날 정오와 자정의 출력 15·0도 확인한다. |
 | 대량 블록 변경 | `FILL_RESULT`에서 16×16×16 영역에 돌을 채우고 비우는 작업을 3회씩 비교한다. `console_ms`는 틱이 멈춘 임시 월드에서 명령 전송부터 성공 응답 확인까지 걸린 시간이다. 5ms 간격으로 로그를 확인하므로 틱 처리 시간과 구분한다. |
-| 물약과 규칙 | 연장된 독·재생을 마셨을 때 90초인지, 포화 효과가 즉시 허기를 채우는지 확인한다. 새 기본 월드의 밀집 제한 24와 기존에 저장한 0을 재시작 후 구별한다. |
+| 물약과 규칙 | 전체 팩에서 연장 독·재생의 기본 지속 시간은 90초다. 빈 배고픔 칸을 남긴 상태에서 포화 효과의 1회 적용과 5틱 적용을 각각 확인한다. 새 기본 월드의 개체 밀집 제한 24와 기존에 저장한 0을 재시작 후 구별한다. |
 | 지형과 이동 | 사원과 난파선은 같은 시드의 새 청크에서 지표 높이, 위치와 목재를 기록한다. 전동 레일은 네 방향에서 검사한다. 새 소와 양의 기본 이동 속성은 각각 0.20과 0.23이다. |
 
 회귀 검사는 저장된 운영 월드에 접속하지 않고 임시 월드에서 실행한다.
 
 ```sh
 cargo test --locked -p sculith-core --lib -- \
+  first_end_arrival_builds_both_halves_of_the_platform \
   fresh_orbit_reaches_both_attacks_without_a_crystal_hit \
+  java_dragon_hits_recheck_part_reach_and_reloaded_identity \
+  perched_breath_checks_the_disk_height_cooldown_and_dragon_owner \
   short_view_fight_reopens_the_same_dragon_and_releases_its_chunk \
+  reactivated_shot_keeps_its_course_without_relaunching_drops \
+  a_legacy_end_recovers_the_fight_without_restocking_destroyed_crystals \
+  a_spike_crystal_survives_discovery_during_a_viewer_handoff \
   late_bedrock_viewers_get_active_breath_at_the_wait_boundary_and_after_reload \
   full_pack_structure_clusters_survive_reopening_seed_zero \
   survival_roster_samples_seed_zero_structure_monsters \
   watched_monsters_use_slots_only_while_in_simulation \
   sixteen_nether_round_trips \
+  partial_charge_follows_the_current_frame_and_destination \
+  nested_portal_riders_move_once_and_reload_only_at_the_exit \
+  a_busy_snapshot_defers_the_whole_tree_and_a_duplicate_rejects_it \
+  saved_passenger_conflict_prevents_the_entire_portal_transfer \
+  simultaneous_arrivals_reuse_the_first_completed_frame \
+  mixed_riders_remount_only_after_both_world_changes_commit \
   reachable_edge_sites_still_beat_a_fallback \
   existing_portals_still_use_distance \
   completed_portal_charge_expires_before_the_return_trip \
@@ -128,14 +140,35 @@ cargo test --locked -p sculith-core --lib -- \
   floor_blasts_damage_both_survival_players_at_equal_range \
   mixed_slab_landings_keep_the_bottom_row_of_tnt_exposure \
   beacon_placement_payment_and_effects_on_native_protocols \
+  java_beacon_clicks_stay_with_the_original_payment_slot \
+  potion_and_beacon_in_either_order_resume_after_player_reload \
+  a_hidden_beacon_pulse_sends_one_modify_when_the_potion_expires \
+  saturation_command_counts_ticks_across_save_and_clear_on_both_editions \
+  living_targets_use_ticks_for_healing_and_seconds_for_speed \
   paid_beacon_pulses_after_cold_pump_restart_without_reopening \
   private_offers_survive_player_saves_and_retire_with_the_paid_selection \
   full_storage_preserves_the_cursor_and_one_deferred_offer
-cargo test --locked -p sculith-world --lib -- temple shipwreck
+cargo test --locked -p sculith-world --lib -- temple shipwreck portal_columns
 ```
+
+두 플레이어가 근처에서 처음 포털을 통과하면 도착지에 문이 하나만 생겨야 한다.
+동물이 세 겹으로 탑승한 상태로 이동할 때는 개체 ID, 추적 상태, 방향과 속도를 확인한다.
+서버를 다시 열었을 때 탑승 관계와 UUID가 도착 월드에 한 번만 복원돼야 한다.
+도착 청크에 이미 같은 UUID가 저장돼 있다면 일행은 출발지에 남아야 한다.
+Java와 Bedrock 플레이어가 탈것과 함께 이동하는 경우 도착한 월드에서 각각 원래 탈것에 다시 탔는지 확인한다.
+엔드 첫 진입은 Z 좌표가 음수인 쪽까지 발판 25칸과 그 위의 빈 공간을 검사한다.
+
+신호기와 물약 효과가 겹치면 강한 효과가 끝나는 틱에 약한 효과의 남은 시간을 확인한다.
+저장과 재접속을 사이에 두고, 물약을 먼저 마시는 경우와 나중에 마시는 경우를 모두 검사한다.
+
+`/effect give @s saturation 5`는 5틱 동안 매 틱 허기를 1씩 채운다.
+2틱 뒤 저장한 경우 다시 불러오면 3틱만 남아야 한다.
+`/effect give @s speed 5`는 같은 숫자를 초 단위로 해석하므로 100틱이다.
 
 드래곤 검사는 첫 순찰 경로를 마친 시점의 공격 선택 난수만 고정한다. 착지와 화염구의 실제 빈도는 별도로 기록한다.
 시야 밖 드래곤과 신호기는 저장 후 새 서버에서 각각 UUID·체력과 결제한 효과를 확인한다.
+구형 엔드 월드는 원본의 복사본에서 드래곤이 한 마리만 남고 이미 깨뜨린 수정이 다시 생기지 않는지 검사한다.
+화염구가 있던 청크를 비웠다가 다시 불러오면 비행 방향과 발사자가 유지돼야 한다.
 엔드 전투 파일에는 드래곤을 다시 찾기 위한 청크 좌표가 추가된다. 이전 빌드로 되돌릴 때는
 업데이트 전에 백업한 월드와 `.sculith-dragon-fight.json`을 함께 복원한다.
 

@@ -56,7 +56,11 @@ cargo build --locked --release --target wasm32-wasip2 --manifest-path examples/s
 
 ## 네이티브 플러그인 업데이트
 
-네이티브 ABI 77에서 월드, 엔티티, 블록 엔티티의 구조가 바뀌었습니다. `LivingEntity::fall_distance`를 직접 다루는 코드는 블록 단위의 `f64` 값을 읽고 씁니다. ABI 76에서는 조합 결과, 지도 저장, 지도 제작대와 프로토콜 버전에 쓰는 자료형이 바뀌었습니다. ABI 76 이하의 Rust 플러그인은 새 서버와 같은 커밋과 Rust 도구 체인으로 다시 빌드하세요. 서버를 종료한 뒤 서버와 플러그인을 함께 교체하세요. Wasm 플러그인은 그대로 쓸 수 있습니다.
+네이티브 ABI 78에서 엔티티가 물약 효과의 남은 시간과 포털 이동에 필요한 월드 상태를 보관하는 방식이 바뀌었습니다. ABI 77 이하의 Rust 플러그인은 새 서버와 같은 커밋과 Rust 도구 체인으로 다시 빌드하세요. 서버를 종료한 뒤 서버와 플러그인을 함께 교체하세요. Wasm 인터페이스는 그대로입니다.
+
+ABI 77에서 월드, 엔티티, 블록 엔티티의 구조가 바뀌었습니다. `LivingEntity::fall_distance`를 직접 다루는 코드는 블록 단위의 `f64` 값을 읽고 씁니다. ABI 76에서는 조합 결과, 지도 저장, 지도 제작대와 프로토콜 버전에 쓰는 자료형이 바뀌었습니다.
+
+신호기 결제 칸을 클릭하면 `InventoryClickEvent`가 발생합니다. 결제 칸에서 재료를 꺼낼 때 조합 이벤트는 발생하지 않습니다. 클릭 콜백에서 창을 닫고 같은 신호기를 다시 열어도 원래 클릭으로 새 결제 칸을 바꿀 수 없습니다.
 
 자연 스폰을 거를 때 `CreatureSpawnEvent`의 `spawn_reason`은 `"natural"`이고 `player`는 `None`입니다. `CreatureSpawnReason`을 모두 나열한 `match`에는 `Natural`을 추가하세요. 생물군계와 구조물의 자연 스폰은 `CreatureSpawnEvent`를 먼저 보냅니다. 여기서 취소하면 `EntitySpawnEvent`를 보내지 않습니다. 어느 쪽에서든 취소하면 몹을 월드에 등록하지 않고 개체 수 제한에도 포함하지 않습니다.
 

@@ -418,11 +418,18 @@ pending form and its existing expiry. Later shared forms can open immediately.
 Rebuild native plugins against the server revision you deploy. The [native
 loader](../crates/sculith-core/src/plugin/loader/native.rs) compares the plugin
 version with [`PLUGIN_API_VERSION`](../crates/sculith-core/src/plugin/mod.rs).
-Native ABI 77 updates the layout of worlds, entities and block entities. Native code
-that accesses `LivingEntity::fall_distance` now reads and writes an `f64` in blocks.
-ABI 76 also changed recipe results, map storage, cartography and protocol version types.
-Rebuild plugins from ABI 76 or earlier with the same Rust toolchain and revision as the
-server. Stop the server before replacing the binaries. The Wasm interface is unchanged.
+Native ABI 78 changes storage for overlapping player effects and the lifetime of
+terrain used by portal transfers. Rebuild plugins from ABI 77 or earlier with the
+same Rust toolchain and revision as the server. Stop the server before replacing
+the binaries. The Wasm interface is unchanged.
+
+ABI 77 changed world, entity and block entity layouts. Native code using
+`LivingEntity::fall_distance` now reads and writes an `f64` in blocks. ABI 76
+changed recipe results, map storage, cartography and protocol version types.
+
+Beacon payments use `InventoryClickEvent`. Taking back a payment does not fire
+crafting events. If a click callback reopens the beacon, the previous click
+cannot move an item into the replacement menu.
 
 For natural biome and structure spawns, `CreatureSpawnEvent` has `spawn_reason`
 `"natural"` and `player = None`. Add `Natural` to exhaustive matches on
