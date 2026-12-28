@@ -20,9 +20,10 @@ use crate::{
         player::{Player, PlayerInput},
     },
     server::Server,
+    world::World,
 };
 use sculith_data::Block;
-use sculith_data::block_properties::PoweredRailLikeProperties;
+use sculith_data::block_properties::{PoweredRailLikeProperties, RailShapeStraight};
 use sculith_data::damage::DamageType;
 use sculith_data::entity::EntityType;
 use sculith_data::item::Item;
@@ -60,6 +61,31 @@ const fn get_exits(
         RailShape::NorthWest => (Vector3::new(0.0, 0.0, -1.0), Vector3::new(-1.0, 0.0, 0.0)),
         RailShape::NorthEast => (Vector3::new(0.0, 0.0, -1.0), Vector3::new(1.0, 0.0, 0.0)),
     }
+}
+
+fn powered_boost(
+    world: &World,
+    pos: &BlockPos,
+    shape: RailShapeStraight,
+    mut velocity: Vector3<f64>,
+) -> Option<Vector3<f64>> {
+    let speed = velocity.x.hypot(velocity.z);
+    if speed > 0.01 {
+        let scale = (speed + 0.06).min(0.4) / speed;
+        return Some(velocity.multiply(scale, 1.0, scale));
+    }
+
+    // A stopped cart needs a redstone conductor at one end of the track.
+    // Its visual yaw may point across the track or straight into that wall.
+    let conductor = |end| world.get_block_state(&end).is_solid_block();
+    match shape {
+        RailShapeStraight::EastWest if conductor(pos.west()) => velocity.x = 0.02,
+        RailShapeStraight::EastWest if conductor(pos.east()) => velocity.x = -0.02,
+        RailShapeStraight::NorthSouth if conductor(pos.north()) => velocity.z = 0.02,
+        RailShapeStraight::NorthSouth if conductor(pos.south()) => velocity.z = -0.02,
+        _ => return None,
+    }
+    Some(velocity)
 }
 
 const GRAVITY: f64 = 0.04;
@@ -223,16 +249,7 @@ impl EntityBase for MinecartEntity {
             }
         }
 
-        if is_powered_rail || is_activator_rail {
-            let props = PoweredRailLikeProperties::from_state_id(state_id);
-            let powered = props.powered;
-
-            if is_activator_rail && let MinecartKind::Hopper(minecart) = &self.kind {
-                minecart.set_enabled(!powered);
-            }
-        } else if block.id == Block::DETECTOR_RAIL.id
-            && let Some(server) = world.server.upgrade()
-        {
+        if block.id == Block::DETECTOR_RAIL.id && let Some(server) = world.server.upgrade() {
             world.block_registry.on_entity_collision(
                 block,
                 &world,
@@ -243,34 +260,17 @@ impl EntityBase for MinecartEntity {
             );
         }
 
+        let mut powered_shape = None;
         if is_powered_rail || is_activator_rail {
             let props = PoweredRailLikeProperties::from_state_id(state_id);
-            let powered = props.powered;
+            if is_activator_rail && let MinecartKind::Hopper(minecart) = &self.kind {
+                minecart.set_enabled(!props.powered);
+            }
 
-            if powered {
+            if props.powered {
                 if is_powered_rail {
-                    let mut velocity = self.vehicle.entity.velocity.load();
-                    let speed = velocity.length();
-                    if speed > 0.01 {
-                        let new_speed = (speed + 0.06).min(0.4);
-                        velocity = velocity
-                            .normalize()
-                            .multiply(new_speed, new_speed, new_speed);
-                        self.vehicle.entity.velocity.store(velocity);
-                    } else {
-                        let yaw = self.vehicle.entity.yaw.load();
-                        let push_dir = Vector3::new(
-                            -f64::from((yaw.to_radians()).sin()),
-                            0.0,
-                            f64::from((yaw.to_radians()).cos()),
-                        );
-                        self.vehicle
-                            .entity
-                            .velocity
-                            .store(push_dir.multiply(0.1, 0.1, 0.1));
-                    }
-                    self.vehicle.entity.send_velocity();
-                } else if is_activator_rail {
+                    powered_shape = Some(props.shape);
+                } else {
                     match &self.kind {
                         MinecartKind::CommandBlock(minecart) => {
                             minecart.activate(&self.vehicle.entity);
@@ -380,8 +380,7 @@ impl EntityBase for MinecartEntity {
         let mut velocity = self.vehicle.entity.velocity.load();
 
         if is_on_rails {
-            use sculith_data::block_properties::RailLikeProperties;
-            use sculith_data::block_properties::{RailShape, RailShapeStraight};
+            use sculith_data::block_properties::{RailLikeProperties, RailShape};
 
             let shape = if block.id == Block::RAIL.id {
                 let props = RailLikeProperties::from_state_id(state_id);
@@ -460,7 +459,7 @@ impl EntityBase for MinecartEntity {
             let towards_length = towards_out.length();
             if towards_length > 1e-5 {
                 towards_out = towards_out.normalize();
-                let speed = velocity.length();
+                let speed = velocity.x.hypot(velocity.z);
                 velocity = towards_out.multiply(speed, speed, speed);
             }
 
@@ -537,6 +536,15 @@ impl EntityBase for MinecartEntity {
             if next_vel.length_squared() == 0.0 {
                 self.vehicle.entity.send_velocity();
             }
+        }
+
+        // Rail acceleration is applied after movement and drag for the next tick.
+        let entity = &self.vehicle.entity;
+        if let Some(shape) = powered_shape
+            && let Some(boost) = powered_boost(&world, &block_pos, shape, entity.velocity.load())
+        {
+            entity.velocity.store(boost);
+            entity.send_velocity();
         }
 
         match &self.kind {
@@ -869,6 +877,58 @@ mod tests {
     use sculith_util::text::TextComponent;
 
     type TestResult = Result<(), Box<dyn std::error::Error>>;
+
+    #[tokio::test]
+    async fn powered_rails_launch_stopped_carts_away_from_the_end_stop() -> TestResult {
+        use RailShapeStraight::{AscendingEast, EastWest, NorthSouth};
+        use sculith_world::world::BlockFlags;
+
+        let dir = tempfile::tempdir()?;
+        crate::content::install_for_test(&dir)?;
+        let (server, world, [_, java], client) =
+            crate::net::bedrock::mixed_content_session(&dir, "all").await;
+        let pos = BlockPos::new(4, 64, 4);
+        let start = Vector3::new(4.5, 64.0 + RAIL_HEIGHT_OFFSET, 4.5);
+        let flags = BlockFlags::SKIP_BLOCK_ADDED_CALLBACK | BlockFlags::UPDATE_KNOWN_SHAPE;
+        world.set_block_state(&pos.down(), Block::REDSTONE_BLOCK.default_state.id, flags);
+        for (shape, end, wall, powered, x, z) in [
+            (EastWest, pos.west(), &Block::STONE, true, 0.02, 0.0),
+            (EastWest, pos.east(), &Block::STONE, true, -0.02, 0.0),
+            (NorthSouth, pos.north(), &Block::STONE, true, 0.0, 0.02),
+            (NorthSouth, pos.south(), &Block::STONE, true, 0.0, -0.02),
+            (EastWest, pos.west(), &Block::AIR, true, 0.0, 0.0),
+            (EastWest, pos.west(), &Block::GLASS, true, 0.0, 0.0),
+            (EastWest, pos.north(), &Block::STONE, true, 0.0, 0.0),
+            (EastWest, pos.west(), &Block::STONE, false, 0.0, 0.0),
+            (AscendingEast, pos.west(), &Block::STONE, true, 0.0, 0.0),
+        ] {
+            let mut rail = PoweredRailLikeProperties::default(&Block::POWERED_RAIL);
+            rail.shape = shape;
+            rail.powered = powered;
+            world.set_block_state(&pos, rail.to_state_id(&Block::POWERED_RAIL), flags);
+            world.set_block_state(&end, wall.default_state.id, flags);
+            let entity = Entity::new(world.clone(), start, &EntityType::MINECART);
+            let cart = MinecartEntity::new(entity);
+            let expected = Vector3::new(x, 0.0, z);
+            cart.tick(&cart, &server);
+            let launch = cart.get_entity().velocity.load();
+            assert!((launch - expected).length_squared() < 1e-12);
+            cart.tick(&cart, &server);
+            let movement = cart.get_entity().pos.load() - start;
+            assert!((movement - expected).length_squared() < 1e-12);
+            if expected.length_squared() > 0.0 {
+                let velocity = cart.get_entity().velocity.load();
+                assert!(velocity.dot(&expected) > expected.length_squared());
+            }
+            world.set_block_state(&end, Block::AIR.default_state.id, flags);
+        }
+
+        world.players.store(Arc::default());
+        java.client.java().ok_or("missing Java session")?.close();
+        client.close().await;
+        world.level.shutdown().await;
+        Ok(())
+    }
 
     #[tokio::test]
     async fn command_block_minecart_nbt_and_activation_cooldown() -> TestResult {
