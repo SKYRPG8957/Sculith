@@ -849,6 +849,103 @@ mod tests {
         Ok(())
     }
 
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn floor_blasts_damage_both_survival_players_at_equal_range()
+    -> Result<(), Box<dyn std::error::Error>> {
+        use crate::entity::decoration::end_crystal::EndCrystalEntity;
+        use crate::entity::mob::creeper::CreeperEntity;
+        use crate::entity::tnt::TNTEntity;
+        use crate::entity::{Entity, EntityBase};
+        use crate::net::bedrock::mixed_content_session;
+        use sculith_data::damage::DamageType;
+        use sculith_data::entity::EntityType;
+        use sculith_util::Difficulty;
+        use sculith_world::world::BlockFlags;
+        use std::sync::Arc;
+        use std::sync::atomic::Ordering::Relaxed;
+
+        let folder = tempfile::tempdir()?;
+        crate::content::install_for_test(&folder)?;
+        let (server, world, [bedrock, java], client) = mixed_content_session(&folder, "all").await;
+        world.set_difficulty(Difficulty::Normal);
+        // Keep the same flat floor through all three explosions.
+        for x in 4..=12 {
+            for z in 7..=9 {
+                world.set_block_state(
+                    &BlockPos::new(x, 99, z),
+                    Block::OBSIDIAN.default_state.id,
+                    BlockFlags::FORCE_STATE,
+                );
+            }
+        }
+
+        let center = Vector3::new(8.5, 100.0, 8.5);
+        let prepare = |range: f64, kind| {
+            for (player, dx) in [(&bedrock, -range), (&java, range)] {
+                player
+                    .get_entity()
+                    .set_pos(Vector3::new(8.5 + dx, 100.0, 8.5));
+                // Report the whole hit even when it would kill a 20 HP player.
+                let living = &player.living_entity;
+                living.record_max_health(100.0);
+                living.set_health(100.0);
+                living.hurt_cooldown.store(0, Relaxed);
+                living.last_damage_taken.store(0.0);
+            }
+            Entity::new(world.clone(), center, kind)
+        };
+        let check = |expected: f32| {
+            for player in [&bedrock, &java] {
+                let living = &player.living_entity;
+                let raw = living.last_damage_taken.load();
+                let lost = 100.0 - living.health.load();
+                assert!(
+                    (raw - expected).abs() < 0.001,
+                    "expected {expected}, hit {raw}"
+                );
+                assert!(
+                    (lost - expected).abs() < 0.001,
+                    "expected {expected}, lost {lost}"
+                );
+            }
+        };
+
+        let creeper = CreeperEntity::new(prepare(3.0, &EntityType::CREEPER));
+        assert!(world.spawn_entity(creeper.clone()));
+        creeper.explode();
+        check(16.75);
+
+        let crystal = Arc::new(EndCrystalEntity::new(prepare(
+            2.0,
+            &EntityType::END_CRYSTAL,
+        )));
+        assert!(world.spawn_entity(crystal.clone()));
+        assert!(crystal.damage_with_context(
+            crystal.as_ref(),
+            1.0,
+            DamageType::GENERIC,
+            None,
+            None,
+            None,
+        ));
+        check(65.166_67);
+
+        let tnt = Arc::new(TNTEntity::new(
+            prepare(2.0, &EntityType::TNT),
+            TNTEntity::DEFAULT_POWER,
+            1,
+        ));
+        assert!(world.spawn_entity(tnt.clone()));
+        tnt.tick(tnt.as_ref(), &server);
+        check(37.741_8);
+
+        world.players.store(Arc::default());
+        java.client.java().ok_or("missing Java client")?.close();
+        client.close().await;
+        server.shutdown().await;
+        Ok(())
+    }
+
     #[tokio::test]
     async fn large_fireball_rays_keep_reached_air_separate_from_block_damage()
     -> Result<(), Box<dyn std::error::Error>> {
