@@ -218,7 +218,7 @@ pub fn intersects_aabb_with_hit(
 
 fn clip_block_shapes(
     shapes: impl Iterator<Item = BoundingBox>,
-    _state: &BlockState,
+    mode: ClipBlock,
     block_pos: &BlockPos,
     from: Vector3<f64>,
     to: Vector3<f64>,
@@ -228,6 +228,19 @@ fn clip_block_shapes(
     for shape in shapes {
         let world_min = shape.min.add(&block_pos.0.to_f64());
         let world_max = shape.max.add(&block_pos.0.to_f64());
+
+        // Traversal visits both sides of a grid boundary. A collider must intersect
+        // the open segment, not just touch a foot or a blast centre on its face.
+        if mode == ClipBlock::Collider
+            && (from.x.max(to.x) <= world_min.x
+                || from.x.min(to.x) >= world_max.x
+                || from.y.max(to.y) <= world_min.y
+                || from.y.min(to.y) >= world_max.y
+                || from.z.max(to.z) <= world_min.z
+                || from.z.min(to.z) >= world_max.z)
+        {
+            continue;
+        }
 
         if let Some((t, dir, hit_pos, is_inside)) =
             intersects_aabb_with_hit(from, to, world_min, world_max)
@@ -288,14 +301,14 @@ fn check_block(
     let block_hit = match context.block {
         ClipBlock::Collider | ClipBlock::Visual => clip_block_shapes(
             state.get_block_collision_shapes_at(block_pos),
-            state,
+            context.block,
             block_pos,
             from,
             to,
         ),
         ClipBlock::Outline => clip_block_shapes(
             state.get_block_outline_shapes_at(block_pos),
-            state,
+            context.block,
             block_pos,
             from,
             to,
@@ -505,6 +518,28 @@ mod tests {
         assert!(hit.is_miss());
         assert!(!hit.is_hit());
         assert_eq!(hit.block_pos, BlockPos::new(5, 0, 0));
+    }
+
+    #[test]
+    fn collider_ignores_face_contact_but_stops_inside_the_floor() {
+        let mut world = TestWorld::new();
+        world.set_block(BlockPos::new(0, -1, 0), &Block::STONE);
+        let foot = Vector3::new(0.5, 0.0, 0.5);
+        let above = Vector3::new(2.5, 1.6, 0.5);
+        let inside = Vector3::new(0.5, -0.01, 0.5);
+        let ray = |from, to| {
+            world.clip(&ClipContext::new(
+                from,
+                to,
+                ClipBlock::Collider,
+                ClipFluid::None,
+            ))
+        };
+        assert!(ray(foot, above).is_miss());
+        assert!(ray(above, foot).is_miss());
+        assert!(ray(above, inside).is_hit());
+        assert!(ray(foot, inside).is_hit());
+        assert!(ray(inside, above).is_hit());
     }
 
     #[test]

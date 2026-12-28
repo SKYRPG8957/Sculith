@@ -546,10 +546,6 @@ impl<'a> Explosion<'a> {
                 Self::calculate_exposure(&self.pos, entity, world) as f64
             };
 
-            if exposure == 0.0 {
-                continue;
-            }
-
             if should_damage
                 && self
                     .source
@@ -565,6 +561,11 @@ impl<'a> Explosion<'a> {
                     self.source,
                     self.indirect_source(),
                 );
+            }
+
+            // Even full cover receives the damage calculator's minimum damage.
+            if exposure == 0.0 {
+                continue;
             }
 
             // Calculate and apply knockback
@@ -797,6 +798,46 @@ mod tests {
             assert!(Explosion::is_rail(rail));
         }
         assert!(!Explosion::is_rail(&Block::STONE));
+    }
+
+    #[tokio::test]
+    async fn ground_level_blast_has_full_exposure_until_a_wall_intervenes()
+    -> Result<(), Box<dyn std::error::Error>> {
+        use crate::entity::Entity;
+        use sculith_data::entity::EntityType;
+        use sculith_util::math::vector2::Vector2;
+        use sculith_world::chunk::ChunkData;
+
+        let folder = tempfile::tempdir()?;
+        let world = crate::entity::ai::test_support::world(&folder);
+        let chunk = ChunkData::empty_sync(0, 0);
+        world
+            .level
+            .loaded_chunks
+            .entry(Vector2::new(0, 0))
+            .or_insert_with(|| chunk.clone());
+        let target = Entity::new(
+            world.clone(),
+            Vector3::new(8.5, 80.0, 8.5),
+            &EntityType::PLAYER,
+        );
+        let exposure = |x, y| {
+            Explosion::calculate_exposure(&Vector3::new(x, y, 8.5), &target, &world)
+        };
+        for x in 7..=12 {
+            chunk.set_block_absolute_y(x, 79, 8, Block::STONE.default_state.id);
+        }
+        // Creeper, end crystal, then the slightly raised primed TNT centre.
+        for (x, y) in [(11.5, 80.0), (10.5, 80.0), (10.5, 80.06125)] {
+            assert!((exposure(x, y) - 1.0).abs() < f32::EPSILON);
+        }
+        chunk.set_block_absolute_y(9, 80, 8, Block::STONE.default_state.id);
+        let partial = exposure(11.5, 80.0);
+        assert!(partial > 0.0 && partial < 1.0);
+        chunk.set_block_absolute_y(9, 81, 8, Block::STONE.default_state.id);
+        assert!(exposure(11.5, 80.0).abs() < f32::EPSILON);
+        world.level.shutdown().await;
+        Ok(())
     }
 
     #[tokio::test]
