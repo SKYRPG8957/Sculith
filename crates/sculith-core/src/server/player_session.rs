@@ -11,7 +11,7 @@ use crate::world::World;
 
 use super::Server;
 use super::player_links::{Edition, Sessions};
-use super::world_membership::{JoinRejection, WorldOperation};
+use super::world_membership::JoinRejection;
 
 #[cfg(test)]
 mod tests;
@@ -181,17 +181,14 @@ impl Server {
         let work = Arc::new(Mutex::new(Some(action)));
         let scheduled = work.clone();
         let (done, result) = oneshot::channel();
-        self.submit_world_operation(WorldOperation::Depart {
-            world: world.clone(),
-            phase: Box::new(move |server, world| {
-                let action = scheduled
-                    .lock()
-                    .unwrap_or_else(PoisonError::into_inner)
-                    .take();
-                if let Some(action) = action {
-                    let _ = done.send(action(server, world));
-                }
-            }),
+        self.submit_world_phase(world.clone(), move |server, world| {
+            let action = scheduled
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .take();
+            if let Some(action) = action {
+                let _ = done.send(action(server, world));
+            }
         });
         if let Ok(result) = result.await {
             return Some(result);

@@ -41,7 +41,7 @@ impl JoinRejection {
     }
 }
 
-pub(super) type DeparturePhase = Box<dyn FnOnce(&Server, &Arc<World>) + Send>;
+type WorldPhase = Box<dyn FnOnce(&Server, &Arc<World>) + Send>;
 
 pub(super) enum PlayerAdmission {
     Registered,
@@ -75,9 +75,9 @@ pub(super) enum WorldOperation {
         completion: oneshot::Sender<bool>,
     },
     InventoryEdit(Arc<PlayerInventoryEdit>),
-    Depart {
+    WithOwner {
         world: Arc<World>,
-        phase: DeparturePhase,
+        phase: WorldPhase,
     },
 }
 
@@ -96,7 +96,7 @@ impl WorldOperation {
             Self::Transfer(transfer) => transfer.abandoned(),
             Self::Portal(transfer) => transfer.abandoned(),
             Self::InventoryEdit(edit) => edit.claimed(),
-            Self::Depart { .. } => false,
+            Self::WithOwner { .. } => false,
         }
     }
 
@@ -105,7 +105,7 @@ impl WorldOperation {
             Self::Join { world, .. }
             | Self::PublishInitial { world, .. }
             | Self::Arrival { world, .. }
-            | Self::Depart { world, .. } => world
+            | Self::WithOwner { world, .. } => world
                 .try_simulation()
                 .map(WorldTransferReservation::for_one_world),
             Self::Transfer(transfer) => transfer.try_reserve_worlds(),
@@ -168,7 +168,7 @@ impl WorldOperation {
                     && player.apply_arrival_phase(server, &world, phase);
                 let _ = completion.send(applied);
             }
-            Self::Depart { world, phase } => {
+            Self::WithOwner { world, phase } => {
                 let _owner = reservation;
                 phase(server, &world);
             }
@@ -181,6 +181,19 @@ impl WorldOperation {
 }
 
 impl Server {
+    /// Queue a synchronous phase that must run under this world's simulation
+    /// owner. Dropping a queued phase also releases any resources it captured.
+    pub(crate) fn submit_world_phase(
+        &self,
+        world: Arc<World>,
+        action: impl FnOnce(&Self, &Arc<World>) + Send + 'static,
+    ) {
+        self.submit_world_operation(WorldOperation::WithOwner {
+            world,
+            phase: Box::new(action),
+        });
+    }
+
     pub(crate) fn submit_portal_transfer(&self, transfer: PortalTransfer) {
         self.submit_world_operation(WorldOperation::Portal(Box::new(transfer)));
     }

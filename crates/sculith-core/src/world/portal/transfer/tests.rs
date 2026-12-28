@@ -265,3 +265,72 @@ async fn saved_passenger_conflict_prevents_the_entire_portal_transfer() -> TestR
     nether.shutdown().await;
     Ok(())
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn mixed_riders_remount_only_after_both_world_changes_commit() -> TestResult {
+    use crate::entity::EntityBase;
+
+    let folder = tempfile::tempdir()?;
+    crate::content::install_for_test(&folder)?;
+    let (server, home, players, client) =
+        crate::net::bedrock::mixed_content_session(&folder, "all").await;
+    let arena = server.try_create_world("arena".into(), Dimension::OVERWORLD)?;
+    assert_ne!(home.uuid, arena.uuid);
+    server.tick_rate_manager.set_frozen(&server, true);
+    server.tick_rate_manager.tick();
+    preload(&arena, EXIT);
+    watch(&home, Vector2::new(0, 0)).await;
+    watch(&arena, EXIT.chunk_position()).await;
+    let mounts = players.each_ref().map(|player| {
+        player.bedrock_spawned.store(true, Relaxed);
+        let mount = from_type(&EntityType::PIG, player.position(), &home, Uuid::new_v4());
+        home.add_entity_silent(mount.clone());
+        mount
+            .get_entity()
+            .add_passenger_silently(mount.clone(), player.clone());
+        mount
+    });
+
+    for (index, mount) in mounts.iter().enumerate() {
+        TeleportTransition {
+            new_world: arena.clone(),
+            position: EXIT.0.to_f64().add_raw(0.5 + 3.0 * index as f64, 0.0, 0.5),
+            yaw: Some(90.0),
+            pitch: None,
+        }
+        .send(home.clone(), mount.clone(), 90.0)
+        .await;
+    }
+    server.tick();
+    for mount in &mounts {
+        assert!(Arc::ptr_eq(&mount.get_entity().world.load(), &arena));
+    }
+    for player in &players {
+        assert!(!player.get_entity().has_vehicle());
+    }
+    tokio::time::timeout(Duration::from_secs(15), async {
+        let mut ticks = tokio::time::interval(Duration::from_millis(5));
+        while players.iter().any(|p| !p.get_entity().has_vehicle()) {
+            ticks.tick().await;
+            server.tick();
+        }
+    })
+    .await?;
+    for (player, mount) in players.iter().zip(&mounts) {
+        assert!(Arc::ptr_eq(&player.world(), &arena));
+        assert!(player.has_stable_world_membership());
+        let seat = player.get_entity().get_vehicle().ok_or("rider detached")?;
+        assert!(Arc::ptr_eq(&seat, mount));
+        let id = player.get_entity().entity_id;
+        assert!(home.get_player_by_id(id).is_none());
+        let arrived = arena.get_player_by_id(id).ok_or("missing destination player")?;
+        assert!(Arc::ptr_eq(&arrived, player));
+        mount.get_entity().remove_passenger_on_disconnect(id);
+    }
+    arena.players.store(Arc::default());
+    players[1].client.java().ok_or("missing Java")?.close();
+    client.close().await;
+    home.level.shutdown().await;
+    arena.level.shutdown().await;
+    Ok(())
+}

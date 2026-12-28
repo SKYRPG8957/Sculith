@@ -295,7 +295,7 @@ pub(super) fn can_wait_for_world_change(server: &Server) -> bool {
 }
 
 impl Player {
-    fn ready_for_world_transfer(&self) -> bool {
+    pub(crate) fn ready_for_world_transfer(&self) -> bool {
         self.initial_spawn_complete.load(Ordering::Acquire)
             && (self.client.bedrock().is_none() || self.bedrock_spawned.load(Ordering::Acquire))
     }

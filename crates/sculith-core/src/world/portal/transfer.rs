@@ -132,7 +132,11 @@ impl PortalTransfer {
                 .unwrap_or_else(PoisonError::into_inner);
             if actor.get_player().is_some() {
                 let player = self.source.get_player_by_id(base.entity_id)?;
-                if !passengers.is_empty() || !player.has_stable_world_membership() {
+                if !passengers.is_empty()
+                    || !player.has_stable_world_membership()
+                    || !player.ready_for_world_transfer()
+                    || player.client.closed()
+                {
                     return None;
                 }
                 riders.push((player, base.get_vehicle()?));
@@ -312,16 +316,33 @@ impl PortalTransfer {
             player
                 .teleport_world(arrival.world.clone(), position, Some(yaw), None)
                 .await;
-            let base = vehicle.get_entity();
-            if Arc::ptr_eq(&player.world(), &arrival.world)
-                && Arc::ptr_eq(&base.world.load(), &arrival.world)
-                && !player.client.closed()
-                && !base.is_removed()
-                && !rider.has_vehicle()
-                && rider.pos.load().squared_distance_to_vec(&base.pos.load()) <= 4.0
-            {
-                base.add_passenger(vehicle.clone(), player);
-            }
+            let Some(host) = arrival.world.server.upgrade() else {
+                return;
+            };
+            // A plugin may cancel, redirect the player, or retire the vehicle.
+            // Revalidate both registrations under the destination owner.
+            host.submit_world_phase(arrival.world.clone(), move |server, world| {
+                let _pin = arrival;
+                let rider = player.get_entity();
+                let base = vehicle.get_entity();
+                if !server.stop_token.is_cancelled()
+                    && world.is_open()
+                    && player.has_stable_world_membership()
+                    && player.can_simulate_in(world)
+                    && world
+                        .get_player_by_id(rider.entity_id)
+                        .is_some_and(|current| Arc::ptr_eq(&current, &player))
+                    && Arc::ptr_eq(&base.world.load(), world)
+                    && !base.is_removed()
+                    && world
+                        .get_entity_by_id(base.entity_id)
+                        .is_some_and(|current| Arc::ptr_eq(&current, &vehicle))
+                    && !rider.has_vehicle()
+                    && rider.pos.load().squared_distance_to_vec(&base.pos.load()) <= 4.0
+                {
+                    base.add_passenger(vehicle.clone(), player);
+                }
+            });
         });
     }
 }
