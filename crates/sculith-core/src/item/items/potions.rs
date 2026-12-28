@@ -225,8 +225,7 @@ fn try_convert_to_mud(
     );
     world.emit_game_event(GameEvent::FluidPlace.name(), location.to_f64());
 
-    player.increment_stat(StatisticCategory::Used, i32::from(item.item.id), 1);
-
+    // Both editions count the original bottle in ItemUseSnapshot::finish_block_use.
     let mut glass_bottle = ItemStack::new(1, &Item::GLASS_BOTTLE);
     if item.item_count == 1 && player.gamemode.load() != GameMode::Creative {
         *item = glass_bottle;

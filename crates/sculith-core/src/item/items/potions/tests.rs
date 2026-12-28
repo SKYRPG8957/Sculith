@@ -1,3 +1,5 @@
+mod mud;
+
 use super::{LingeringPotionEntity, SplashPotionEntity};
 use crate::{
     entity::{EntityBase, player::Player},
