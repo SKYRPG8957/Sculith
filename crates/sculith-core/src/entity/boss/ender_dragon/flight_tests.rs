@@ -554,7 +554,7 @@ async fn live_projectiles_use_the_perched_head_and_miss_empty_wing_space() -> Te
     assert_eq!(hits[0].0.get_entity().entity_id, head.entity_id);
     let hit = get_hit_result_on_move_vector(
         arrow.as_ref(),
-        |e| e.can_be_hit_by_projectile(),
+        EntityBase::can_be_hit_by_projectile,
         ClipBlock::Collider,
     );
     let Some(ProjectileHit::Entity { entity, .. }) = hit else {

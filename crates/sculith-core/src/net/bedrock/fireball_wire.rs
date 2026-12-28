@@ -185,7 +185,7 @@ async fn dragon_attack(protocol: u32) -> Result<()> {
         dragon.ai_step();
     }
     let mouth = dragon.parts[0].entity.bounding_box.load().get_center();
-    let yaw = f64::from(180.0_f32.to_radians());
+    let yaw = f64::from(180.0f32.to_radians());
     let direction = Vector3::new(yaw.sin(), 0.0, -yaw.cos());
     let pulses = [0.5, 1.0, 1.5, 2.0].map(|step| breath(mouth + direction * step));
     assert_eq!(next()?, pulses);
