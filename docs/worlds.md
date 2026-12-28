@@ -99,6 +99,25 @@ The Bedrock importer does not reconstruct Java structure starts from blocks.
 Use the [offline snapshot tool](world-snapshot.md) to create, verify, and restore
 a save without overwriting the original world.
 
+## Recovering an unreadable region
+
+If the server reports an unreadable chunk, note its world, dimension, coordinates
+and file path. A failed read can delay travel or keep an area unloaded. Missing
+chunks in a healthy region are still available for new terrain generation.
+
+For Anvil and Pump, overlapping locations or broken region headers block writes
+to that file. The server can still read independent valid entries. An unreadable
+entity record can also block discovery of a saved End fight.
+
+1. Stop the server and keep a separate copy of the affected world and logs.
+2. Restore a verified offline snapshot into a new directory. Keep the terrain,
+   entities, points of interest and dimension data from the same snapshot.
+   Preserve Anvil external `.mcc` records and pending `.sculith-journal` files.
+3. Start the copy with the same pack and seed. Visit the affected coordinates,
+   verify portal destinations and entity counts, then stop and reopen it.
+4. Switch to the restored copy only after it survives another save and restart
+   without read or write errors. Keep the original until recovery is confirmed.
+
 ## Importing Bedrock Worlds
 
 Sculith can import saved Bedrock `1.26.63` Overworld, Nether, and End terrain from a world folder or an exported `.mcworld` archive into a new Anvil world.

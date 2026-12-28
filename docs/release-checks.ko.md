@@ -4,7 +4,7 @@
 `--build-revision` 결과와 SHA-256을 기록한다. 서버나 플러그인을 바꾸면
 새 회차로 분리한다. 운영 월드는 중지한 상태에서 복사해 사용한다.
 
-이 후보의 네이티브 Rust 플러그인은 ABI 79를 사용한다. 서버와 같은 커밋과 Rust 버전으로
+이 후보의 네이티브 Rust 플러그인은 ABI 80를 사용한다. 서버와 같은 커밋과 Rust 버전으로
 다시 빌드한다. Wasm은 기존 0.1과 0.2 구성 요소로 각각 호환성을 확인한다.
 
 ## 서버와 테스트 클라이언트
@@ -115,6 +115,8 @@ Bedrock 2225와 2259에서 먼저 들어온 플레이어와 나중에 들어온 
 ```sh
 cargo test --locked -p sculith-core --lib -- \
   first_end_arrival_builds_both_halves_of_the_platform \
+  explosions_hit_each_dragon_part_without_stacking_on_the_body \
+  only_the_linked_end_crystal_heals_and_hurts_the_dragon \
   fresh_orbit_reaches_both_attacks_without_a_crystal_hit \
   live_projectiles_use_the_perched_head_and_miss_empty_wing_space \
   dragon_attack_cues_reach_both_bedrock_protocols_in_phase_order \
@@ -139,7 +141,10 @@ cargo test --locked -p sculith-core --lib -- \
   only_committed_explosions_reach_a_sensor_across_chunk_edges \
   chest_lid_vibrates_only_for_first_and_last_non_spectator \
   vertical_landings_vibrate_once_unless_sneaking_or_on_wool \
+  cramming_path_discards_player_push_checks_before_a_remount \
   player_only_push_matches_both_ordered_collision_halves \
+  actor_expansion_releases_the_queue_and_preserves_the_receive_boundary \
+  grouped_summons_keep_distinct_actors_and_only_pair_ready_viewers \
   unpublished_arrow_metadata_matches_pairing_and_tracks_only_later_edits \
   shared_started_burning_or_preinitialized_arrows_use_the_ordinary_tracker \
   sixteen_nether_round_trips \
@@ -171,18 +176,38 @@ cargo test --locked -p sculith-core --lib -- \
   java_and_bedrock_drinks_respect_callbacks_before_and_after_commit \
   cancelled_and_stale_potion_throws_leave_both_hands_uncharged \
   native_potion_throws_preserve_payload_and_charge_exactly_one_use \
+  splash_uses_box_distance_projectile_age_and_two_blocks_of_vertical_reach \
+  splash_rounds_before_the_twenty_tick_cutoff_and_keeps_infinite_effects \
+  both_water_bottles_extinguish_nearby_actors_and_douse_the_struck_face \
+  lingering_potion_tracks_the_owner_and_refreshes_at_ticks_ten_and_thirty \
+  cancelled_and_filtered_cloud_pulses_only_charge_accepted_targets \
   mud_counts_one_water_bottle_use_and_other_clicks_pass_on_both_editions \
   paid_beacon_pulses_after_cold_pump_restart_without_reopening \
   private_offers_survive_player_saves_and_retire_with_the_paid_selection \
   full_storage_preserves_the_cursor_and_one_deferred_offer
 cargo test --locked -p sculith-world --lib -- temple shipwreck portal_columns cold_fortress_lookup saved_starts
 cargo test --locked -p sculith-world --lib -- \
+  failed_read_keeps_generation_blocked_and_releases_only_dependent_waiters \
+  a_chunk_pointing_into_the_header_is_unreadable \
+  overlapping_sectors_preserve_both_slots_and_leave_the_next_one_readable \
+  missing_external_terrain_survives_a_checkpoint_and_reloads_after_repair \
+  unreadable_actor_record_never_publishes_an_empty_save \
+  actor_probe_distinguishes_a_directory_error_from_a_missing_region \
+  pump_rejects_invalid_slots_and_reads_neighbors_without_rewriting \
+  sparse_pump_ranges_bound_memory_and_refuse_a_wrapping_tail \
+  allocation_takes_the_smallest_hole_that_fits \
   imported_portal_positions_survive_neighbor_saves_and_legacy_edits \
   malformed_portal_records_never_default_to_the_origin \
   a_partial_portal_record_does_not_block_other_chunks_or_regions \
   matching_slot_in_another_region_does_not_allow_overwrite \
+  bad_poi_extent_keeps_nearby_portals_visible_and_edits_pending \
   unsupported_portal_slots_fail_before_replacing_the_region
 ```
+
+월드 손상 검사는 별도 임시 폴더를 사용한다. 깨진 청크를 요청했을 때 원본을 새 지형이나 빈 엔티티 목록으로 덮어쓰면 실패다.
+같은 지역 파일의 정상 청크는 계속 읽을 수 있어야 한다. 저장을 시도한 뒤 원본 바이트를 대조하고,
+서버를 멈춘 상태에서 파일을 복원한 다음 다시 열어 저장했던 블록과 엔티티를 확인한다.
+[파일 복구 순서](worlds.md#recovering-an-unreadable-region)를 따른다.
 
 난이도 전환은 복사한 월드에서만 검사한다. 평화로움으로 바꾸면 이름을 붙인 좀비와 치료 중인 좀비 주민도 사라진다.
 피글린과 셜커는 남아야 한다. 스포너에 블레이즈 생성 알을 쓰면 기존 설정과 알 수량이 유지돼야 한다.
@@ -213,6 +238,11 @@ Bedrock은 본인 ID로 온 순간이동 한 건에서 눈높이 보정을 빼�
 위치 정보가 불완전하거나 다른 지역을 가리키는 슬롯의 저장은 오류를 반환해야 한다. 같은 지역의 정상 청크와 다른 지역의 변경은 저장돼야 한다.
 엔드 첫 진입은 Z 좌표가 음수인 쪽까지 발판 25칸과 그 위의 빈 공간을 검사한다.
 
+발밑에 투척용 물병을 던져 두 에디션의 플레이어와 모닥불, 양초의 불이 꺼지는지 확인한다.
+투척용 신속 물약이 바로 위 3블록 높이에 서 있는 플레이어에게 적용되면 실패다.
+잔류 물약은 직격한 대상의 발밑을 중심으로 10틱째에 처음 작용한다. 같은 대상은 30틱째에 다시 효과를 받을 수 있다.
+플러그인이 첫 적용을 취소하면 다음 검사 시점인 15틱째에 다시 시도한다. 한 명만 제외한 경우 그 사람의 대기 시간이 생기면 안 된다.
+
 신호기와 물약 효과가 겹치면 강한 효과가 끝나는 틱에 약한 효과의 남은 시간을 확인한다.
 저장과 재접속을 사이에 두고, 물약을 먼저 마시는 경우와 나중에 마시는 경우를 모두 검사한다.
 
@@ -221,6 +251,11 @@ Bedrock은 본인 ID로 온 순간이동 한 건에서 눈높이 보정을 빼�
 `/effect give @s speed 5`는 같은 숫자를 초 단위로 해석하므로 100틱이다.
 
 드래곤 검사는 첫 순찰 경로를 마친 시점의 공격 선택 난수만 고정한다. 착지와 화염구의 실제 빈도는 별도로 기록한다.
+비행 중 발사기에서 쏜 화살은 드래곤에 닿아도 체력을 깎지 않는다. 플레이어가 쏜 관통 화살로 같은 경로를 확인한다.
+부위별 폭발은 가림이 없는 머리와 꼬리에서 각각 시작한다. 위력 4일 때 체력 감소는 57과 15.25이며 여러 부위의 피해를 합산하지 않는다.
+회복에 사용 중인 엔드 수정만 드래곤과 연결된다. 체력이 줄어든 상태에서 10틱마다 1이 회복되고,
+직접 폭발 반경 밖에서 해당 수정을 깨면 체력이 10 줄어야 한다. 다른 수정을 깨면 이 추가 피해가 없어야 한다.
+
 착지한 드래곤의 입 높이에서 화살을 쏘면 불이 붙고 튕겨야 한다. 날개 위 빈 공간을 통과한 화살은 궤도를 유지해야 한다. 비행 중 관통 화살 한 발은 여러 부위와 겹쳐도 드래곤 한 마리로 계산한다.
 근접 공격력이 8일 때 머리·목은 8, 몸통은 3의 피해를 받는다. Bedrock은 본체 ID를 보내므로 두 부위 사이에서 시선을 돌려 각각 공격한다. 부위가 닿지 않는 빈 공간에서는 공격 대기시간도 유지돼야 한다.
 단축바에서 빈손과 철퇴를 번갈아 선택해 공격력이 8에서 13으로 올랐다가 8로 돌아오는지 확인한다.
