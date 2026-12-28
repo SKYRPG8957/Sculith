@@ -335,6 +335,44 @@ impl AreaEffectCloudEntity {
                 .intersects(&target.bounding_box.load())
     }
 
+    /// Predict the recipients in traversal order before a plugin filters them.
+    /// No radius, duration or cooldown is spent until the callback returns.
+    fn pulse_ids(&self, targets: &[Arc<dyn EntityBase>]) -> Vec<i32> {
+        use std::sync::PoisonError;
+
+        let mut radius = *self.radius.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut duration = *self.duration.lock().unwrap_or_else(PoisonError::into_inner);
+        let radius_cost = *self
+            .radius_on_use
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        let duration_cost = *self
+            .duration_on_use
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        let center = self.entity.pos.load();
+        let mut ids = Vec::with_capacity(targets.len());
+        for actor in targets {
+            let target = actor.get_entity();
+            let delta = target.pos.load() - center;
+            if delta.x.mul_add(delta.x, delta.z * delta.z) > f64::from(radius * radius) {
+                continue;
+            }
+            ids.push(target.entity_id);
+            radius = (radius + radius_cost).min(Self::MAX_RADIUS);
+            if radius < Self::MINIMAL_RADIUS {
+                break;
+            }
+            if duration != -1 && duration_cost != 0 {
+                duration = duration.saturating_add(duration_cost);
+                if duration <= 0 {
+                    break;
+                }
+            }
+        }
+        ids
+    }
+
     fn pulse_targets(
         &self,
         world: &crate::world::World,
@@ -369,11 +407,7 @@ impl AreaEffectCloudEntity {
         if !targets.is_empty()
             && let Some(server) = world.server.upgrade()
             && let Some(event) = server.plugin_manager.fire_blocking_lazy(&server, || {
-                let ids = targets
-                    .iter()
-                    .map(|actor| actor.get_entity().entity_id)
-                    .collect();
-                AreaEffectCloudApplyEvent::new(self.entity.entity_id, ids)
+                AreaEffectCloudApplyEvent::new(self.entity.entity_id, self.pulse_ids(&targets))
             })
         {
             if event.cancelled || self.entity.is_removed() {
@@ -622,5 +656,47 @@ impl EntityBase for AreaEffectCloudEntity {
 
     fn cast_any(&self) -> &dyn std::any::Any {
         self
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::net::bedrock::mixed_block_session;
+    use sculith_data::entity::EntityType;
+    use sculith_util::math::vector3::Vector3;
+    use std::sync::PoisonError;
+
+    #[tokio::test]
+    async fn cloud_callbacks_see_the_reachable_disk_before_any_cost_is_charged()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let folder = tempfile::tempdir()?;
+        crate::content::install_for_test(&folder)?;
+        let (_server, world, [bedrock, java], client) = mixed_block_session(&folder).await;
+        let center = Vector3::new(8.5, 65.0, 8.5);
+        let cloud = AreaEffectCloudEntity::potion_cloud(
+            Entity::new(world.clone(), center, &EntityType::AREA_EFFECT_CLOUD),
+            ItemStack::new(1, &Item::LINGERING_POTION),
+            Vec::new(),
+            600,
+            3.0,
+            None,
+        );
+        bedrock.get_entity().set_pos(center);
+        java.get_entity().set_pos(center.add_raw(2.8, 0.0, 0.0));
+        let mut targets: [Arc<dyn EntityBase>; 2] = [bedrock.clone(), java.clone()];
+        assert_eq!(cloud.pulse_ids(&targets), [bedrock.entity_id()]);
+        targets.reverse();
+        assert_eq!(cloud.pulse_ids(&targets), [java.entity_id(), bedrock.entity_id()]);
+        *cloud
+            .duration_on_use
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner) = -600;
+        assert_eq!(cloud.pulse_ids(&targets), [java.entity_id()]);
+        assert_eq!(*cloud.radius.lock().unwrap_or_else(PoisonError::into_inner), 3.0);
+        assert_eq!(*cloud.duration.lock().unwrap_or_else(PoisonError::into_inner), 600);
+        client.close().await;
+        world.level.shutdown().await;
+        Ok(())
     }
 }
