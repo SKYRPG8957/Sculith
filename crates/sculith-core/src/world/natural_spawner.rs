@@ -1,9 +1,11 @@
 use crate::block::PathComputationType;
 use crate::entity::EntityBase;
 use crate::entity::mob::spawn::{EntitySpawnReason, SpawnGroupData, finalize_spawn};
+use crate::entity::player::Player;
 use crate::entity::r#type::{check_spawn_rules, from_type};
 use crate::plugin::api::events::entity::creature_spawn::CreatureSpawnReason;
-use crate::world::World;
+use crate::server::Server;
+use crate::world::{World, chunker};
 use rand::seq::IndexedRandom;
 use rand::{RngExt, rng};
 use rustc_hash::FxHashMap;
@@ -28,8 +30,8 @@ use sculith_util::shard_map::ShardMap;
 use sculith_world::chunk::{ChunkData, ChunkHeightmapType, structure_spawners};
 use sculith_world::generation::proto_chunk::GenerationCache;
 use std::fmt;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicI32, Ordering::Relaxed};
+use std::sync::{Arc, Mutex};
 use uuid::Uuid;
 
 const MAGIC_NUMBER: i32 = 17 * 17;
@@ -81,6 +83,33 @@ impl MobCounts {
 struct ActiveSpawnPlayer {
     entity_id: i32,
     pos: Vector3<f64>,
+    simulation_distance: u8,
+}
+
+impl ActiveSpawnPlayer {
+    fn snapshot(player: &Player, server: Option<&Server>) -> Self {
+        Self {
+            entity_id: player.entity_id(),
+            pos: player.position(),
+            simulation_distance: server.map_or(SPAWN_DISTANCE_CHUNK, |server| {
+                chunker::simulation_distance(player, &server.advanced_config)
+            }),
+        }
+    }
+
+    fn in_range(self, chunk: Vector2<i32>, ticking_only: bool) -> bool {
+        if LocalMobCapCalculator::calc_distance(chunk, &self.pos) >= 16384.0 {
+            return false;
+        }
+        if !ticking_only || self.simulation_distance >= SPAWN_DISTANCE_CHUNK {
+            return true;
+        }
+        // Only a shorter simulation distance can cut into the spawn radius.
+        // Use the same center and radius throughout this tick's spawn pass.
+        let center = BlockPos::floored_v(self.pos).chunk_position();
+        let radius = u32::from(self.simulation_distance);
+        center.x.abs_diff(chunk.x) <= radius && center.y.abs_diff(chunk.y) <= radius
+    }
 }
 
 // A player in range of a chunk center is at most one tile away on each axis.
@@ -142,12 +171,10 @@ struct SpawnArea<'a> {
 }
 
 impl SpawnArea<'_> {
-    fn players_in_range(self, chunk: Vector2<i32>) -> impl Iterator<Item = i32> {
-        // Use the same position snapshot as the tile index. During a teleport
-        // the entity's separately published chunk coordinate can be stale.
+    fn players_in_range(self, chunk: Vector2<i32>, ticking: bool) -> impl Iterator<Item = i32> {
+        // Use the position snapshot shared with the tile index, even during a teleport.
         self.nearby.iter().filter_map(move |player| {
-            (LocalMobCapCalculator::calc_distance(chunk, &player.pos) < 16384.0)
-                .then_some(player.entity_id)
+            player.in_range(chunk, ticking).then_some(player.entity_id)
         })
     }
 
@@ -200,7 +227,7 @@ impl std::ops::Deref for NearbyPlayers {
 #[derive(Clone)]
 pub struct LocalMobCapCalculator {
     player_mob_counts: ShardMap<i32, MobCounts>,
-    players_near_chunk: ShardMap<Vector2<i32>, Arc<[i32]>>,
+    players_near_chunk: ShardMap<(Vector2<i32>, bool), Arc<[i32]>>,
     active_players: Option<Arc<SpawnRoster>>,
 }
 
@@ -224,17 +251,14 @@ impl fmt::Debug for LocalMobCapCalculator {
 
 impl LocalMobCapCalculator {
     fn for_world(world: &World) -> Self {
+        let server = world.server.upgrade();
         let players = world.players.load();
         let mut active = Vec::with_capacity(players.len());
         for player in players.iter() {
             if player.gamemode.load() == GameMode::Spectator {
                 continue;
             }
-            let entity = player.get_entity();
-            active.push(ActiveSpawnPlayer {
-                entity_id: player.entity_id(),
-                pos: entity.pos.load(),
-            });
+            active.push(ActiveSpawnPlayer::snapshot(player, server.as_deref()));
         }
         Self {
             player_mob_counts: ShardMap::new(),
@@ -274,6 +298,10 @@ impl LocalMobCapCalculator {
     }
 
     fn get_players_near(&self, world: &World, chunk_pos: Vector2<i32>) -> NearbyPlayers {
+        self.players_for(world, chunk_pos, false)
+    }
+
+    fn players_for(&self, world: &World, chunk_pos: Vector2<i32>, ticking: bool) -> NearbyPlayers {
         let area = self.area(chunk_pos);
         // A sparse column is usually visited only once before the next snapshot.
         // Skip both the per-column allocation and the shared cache in that case.
@@ -282,37 +310,44 @@ impl LocalMobCapCalculator {
         {
             let mut ids = [0; INLINE_PLAYERS];
             let mut len = 0;
-            for id in area.players_in_range(chunk_pos) {
+            for id in area.players_in_range(chunk_pos, ticking) {
                 ids[len] = id;
                 len += 1;
             }
             return NearbyPlayers::Inline(ids, len);
         }
-        if let Some(players) = self.players_near_chunk.get(&chunk_pos) {
+        let key = (chunk_pos, ticking);
+        if let Some(players) = self.players_near_chunk.get(&key) {
             return NearbyPlayers::Shared(players.value().clone());
         }
 
         let mut players = Vec::new();
         if let Some(area) = area {
-            players.extend(area.players_in_range(chunk_pos));
+            players.extend(area.players_in_range(chunk_pos, ticking));
         } else {
+            let server = world.server.upgrade();
             for player in world.players.load().iter() {
                 if player.gamemode.load() == GameMode::Spectator {
                     continue;
                 }
-                if Self::calc_distance(chunk_pos, &player.position()) < 16384.0 {
-                    players.push(player.entity_id());
+                let player = ActiveSpawnPlayer::snapshot(player, server.as_deref());
+                if player.in_range(chunk_pos, ticking) {
+                    players.push(player.entity_id);
                 }
             }
         }
         let players: Arc<[i32]> = players.into();
-        self.players_near_chunk.insert(chunk_pos, players.clone());
+        self.players_near_chunk.insert(key, players.clone());
         NearbyPlayers::Shared(players)
     }
 
     pub fn add_mob(&self, chunk_pos: Vector2<i32>, world: &World, category: &'static MobCategory) {
-        let players = self.get_players_near(world, chunk_pos);
-        for &player in players.iter() {
+        let players = self.players_for(world, chunk_pos, category == &MobCategory::MONSTER);
+        self.add_among(category, &players);
+    }
+
+    fn add_among(&self, category: &'static MobCategory, players: &[i32]) {
+        for &player in players {
             self.player_mob_counts
                 .entry(player)
                 .or_default()
@@ -326,8 +361,12 @@ impl LocalMobCapCalculator {
         world: &World,
         category: &'static MobCategory,
     ) {
-        let players = self.get_players_near(world, chunk_pos);
-        for &player in players.iter() {
+        let players = self.players_for(world, chunk_pos, category == &MobCategory::MONSTER);
+        self.remove_among(category, &players);
+    }
+
+    fn remove_among(&self, category: &'static MobCategory, players: &[i32]) {
+        for &player in players {
             if let Some(count) = self.player_mob_counts.get(&player) {
                 count.remove(category);
             }
@@ -340,25 +379,28 @@ impl LocalMobCapCalculator {
         world: &World,
         chunk_pos: Vector2<i32>,
     ) -> bool {
-        let players = self.get_players_near(world, chunk_pos);
+        let players = self.players_for(world, chunk_pos, category == &MobCategory::MONSTER);
         self.can_spawn_among(category, &players)
     }
 
+    fn has_room(&self, player: i32, category: &'static MobCategory) -> bool {
+        self.player_mob_counts
+            .get(&player)
+            .is_none_or(|count| count.can_spawn(category))
+    }
+
     fn can_spawn_among(&self, category: &'static MobCategory, players: &[i32]) -> bool {
-        for player in players {
-            if let Some(count) = self.player_mob_counts.get(player) {
-                if count.can_spawn(category) {
-                    return true;
-                }
-            } else {
-                return true;
-            }
-        }
-        false
+        players.iter().any(|&id| self.has_room(id, category))
+    }
+
+    fn accepts_monster(&self, world: &World, column: Vector2<i32>) -> bool {
+        let owners = self.players_for(world, column, true);
+        let monsters = &MobCategory::MONSTER;
+        !owners.is_empty() && owners.iter().all(|&id| self.has_room(id, monsters))
     }
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Copy)]
 struct PointCharge(BlockPos, f64);
 
 impl PointCharge {
@@ -431,9 +473,16 @@ impl PotentialCalculator {
     }
 }
 
+// Keep the full census and biome density separate from the natural monster
+// cap. The stored position and the fixed player snapshot identify the same
+// owners on removal, even if the actor has crossed a chunk or biome boundary.
+type MonsterCharges = FxHashMap<i32, PointCharge>;
+
 pub struct SpawnState {
     spawnable_chunk_count: i32,
     pub mob_category_counts: MobCounts,
+    ticking_monsters: AtomicI32,
+    monster_charges: Mutex<MonsterCharges>,
     spawn_potential: PotentialCalculator,
     local_mob_cap_calculator: LocalMobCapCalculator,
 }
@@ -443,6 +492,13 @@ impl Clone for SpawnState {
         Self {
             spawnable_chunk_count: self.spawnable_chunk_count,
             mob_category_counts: self.mob_category_counts.clone(),
+            ticking_monsters: AtomicI32::new(self.ticking_monsters.load(Relaxed)),
+            monster_charges: Mutex::new(
+                self.monster_charges
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .clone(),
+            ),
             spawn_potential: self.spawn_potential.clone(),
             local_mob_cap_calculator: self.local_mob_cap_calculator.clone(),
         }
@@ -454,20 +510,27 @@ impl fmt::Debug for SpawnState {
         f.debug_struct("SpawnState")
             .field("spawnable_chunk_count", &self.spawnable_chunk_count)
             .field("mob_category_counts", &self.mob_category_counts)
+            .field("ticking_monsters", &self.ticking_monsters)
             .field("spawn_potential", &self.spawn_potential)
             .field("local_mob_cap_calculator", &self.local_mob_cap_calculator)
-            .finish()
+            .finish_non_exhaustive()
     }
 }
 
 impl SpawnState {
     #[must_use]
     pub fn empty() -> Self {
+        Self::with_caps(0, LocalMobCapCalculator::default())
+    }
+
+    fn with_caps(count: i32, caps: LocalMobCapCalculator) -> Self {
         Self {
-            spawnable_chunk_count: 0,
+            spawnable_chunk_count: count,
             mob_category_counts: MobCounts::default(),
+            ticking_monsters: AtomicI32::new(0),
+            monster_charges: Mutex::default(),
             spawn_potential: PotentialCalculator::default(),
-            local_mob_cap_calculator: LocalMobCapCalculator::default(),
+            local_mob_cap_calculator: caps,
         }
     }
 
@@ -475,42 +538,93 @@ impl SpawnState {
         self.spawnable_chunk_count = count;
     }
 
+    fn record_monster(records: &mut MonsterCharges, id: i32, site: PointCharge) -> bool {
+        let std::collections::hash_map::Entry::Vacant(entry) = records.entry(id) else {
+            return false;
+        };
+        entry.insert(site);
+        true
+    }
+
     pub fn add_entity(&self, world: &World, entity: &dyn EntityBase) {
+        self.count_entity(world, entity, |id, site| {
+            let mut records = self
+                .monster_charges
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            Self::record_monster(&mut records, id, site)
+        });
+    }
+
+    fn count_entity(
+        &self,
+        world: &World,
+        entity: &dyn EntityBase,
+        record: impl FnOnce(i32, PointCharge) -> bool,
+    ) {
         if let Some(mob) = entity.get_mob()
             && (mob.get_mob_entity().persistence_required.load(Relaxed)
                 || mob.requires_custom_persistence())
         {
             return;
         }
-        let base_entity = entity.get_entity();
-        let entity_type = base_entity.entity_type;
-        if entity_type.category == &MobCategory::MISC {
+        let base = entity.get_entity();
+        let kind = base.entity_type;
+        if kind.category == &MobCategory::MISC {
             return;
         }
-        let entity_pos = base_entity.block_pos.load();
-        let biome = base_entity.current_biome.load();
-        if let Some(cost) = biome.spawn_costs.get(entity_type.resource_name) {
-            self.spawn_potential.add_charge(&entity_pos, cost.charge);
+        let pos = base.block_pos.load();
+        let charge = base
+            .current_biome
+            .load()
+            .spawn_costs
+            .get(kind.resource_name)
+            .map_or(0.0, |cost| cost.charge);
+        let caps = &self.local_mob_cap_calculator;
+        if kind.category == &MobCategory::MONSTER {
+            if !record(base.entity_id, PointCharge(pos, charge)) {
+                return;
+            }
+            let owners = caps.players_for(world, pos.chunk_position(), true);
+            if !owners.is_empty() {
+                self.ticking_monsters.fetch_add(1, Relaxed);
+                caps.add_among(kind.category, &owners);
+            }
+        } else if entity.get_mob().is_some() || kind.mob {
+            caps.add_mob(base.chunk_pos.load(), world, kind.category);
         }
-        if entity.get_mob().is_some() || entity_type.mob {
-            self.local_mob_cap_calculator.add_mob(
-                base_entity.chunk_pos.load(),
-                world,
-                entity_type.category,
-            );
-        }
-        self.mob_category_counts.add(entity_type.category);
+        self.spawn_potential.add_charge(&pos, charge);
+        self.mob_category_counts.add(kind.category);
     }
 
     pub fn remove_entity(&self, world: &World, entity: &dyn EntityBase) {
+        let base_entity = entity.get_entity();
+        let entity_type = base_entity.entity_type;
+        if entity_type.category == &MobCategory::MONSTER {
+            let record = self
+                .monster_charges
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .remove(&base_entity.entity_id);
+            let Some(PointCharge(pos, cost)) = record else {
+                return;
+            };
+            let caps = &self.local_mob_cap_calculator;
+            let owners = caps.players_for(world, pos.chunk_position(), true);
+            if !owners.is_empty() {
+                self.ticking_monsters.fetch_sub(1, Relaxed);
+                caps.remove_among(entity_type.category, &owners);
+            }
+            self.spawn_potential.remove_charge(&pos, cost);
+            self.mob_category_counts.remove(entity_type.category);
+            return;
+        }
         if let Some(mob) = entity.get_mob()
             && (mob.get_mob_entity().persistence_required.load(Relaxed)
                 || mob.requires_custom_persistence())
         {
             return;
         }
-        let base_entity = entity.get_entity();
-        let entity_type = base_entity.entity_type;
         if entity_type.category == &MobCategory::MISC {
             return;
         }
@@ -534,44 +648,28 @@ impl SpawnState {
         entities: &ArcCell<Vec<Arc<dyn EntityBase>>>,
         world: &World,
     ) -> Self {
-        let potential = PotentialCalculator::default();
-        let local_mob_cap = LocalMobCapCalculator::for_world(world);
-        let counter = MobCounts::default();
+        let caps = LocalMobCapCalculator::for_world(world);
+        let mut state = Self::with_caps(chunk_count, caps);
+        // This snapshot is still private. Build the index without taking a
+        // per-monster lock and publish it with the other live counters.
+        let mut records = MonsterCharges::default();
         for entity in entities.load().iter() {
-            if let Some(mob) = entity.get_mob()
-                && (mob.get_mob_entity().persistence_required.load(Relaxed)
-                    || mob.requires_custom_persistence())
-            {
-                continue;
-            }
-            let base_entity = entity.get_entity();
-            let entity_type = base_entity.entity_type;
-            if entity_type.category == &MobCategory::MISC {
-                continue;
-            }
-            let chunk_pos = base_entity.chunk_pos.load();
-            let entity_pos = base_entity.block_pos.load();
-            let biome = base_entity.current_biome.load();
-            if let Some(cost) = biome.spawn_costs.get(entity_type.resource_name) {
-                potential.add_charge(&entity_pos, cost.charge);
-            }
-            if entity.get_mob().is_some() || entity_type.mob {
-                local_mob_cap.add_mob(chunk_pos, world, entity_type.category);
-            }
-            counter.add(entity_type.category);
+            state.count_entity(world, entity.as_ref(), |id, site| {
+                Self::record_monster(&mut records, id, site)
+            });
         }
-        Self {
-            spawnable_chunk_count: chunk_count,
-            mob_category_counts: counter,
-            spawn_potential: potential,
-            local_mob_cap_calculator: local_mob_cap,
-        }
+        state.monster_charges = Mutex::new(records);
+        state
     }
 
     #[inline]
     pub fn can_spawn_for_category_global(&self, category: &'static MobCategory) -> bool {
-        self.mob_category_counts.0[category.id].load(Relaxed)
-            < category.max * self.spawnable_chunk_count / MAGIC_NUMBER
+        let count = if category == &MobCategory::MONSTER {
+            self.ticking_monsters.load(Relaxed)
+        } else {
+            self.mob_category_counts.0[category.id].load(Relaxed)
+        };
+        count < category.max * self.spawnable_chunk_count / MAGIC_NUMBER
     }
 
     pub fn can_spawn_for_category_local(
@@ -590,6 +688,15 @@ impl SpawnState {
         pos: &BlockPos,
         world: &Arc<World>,
     ) -> bool {
+        // A group can cross into another player's area or use the last slot
+        // after the origin passed its checks. Recheck every actual destination.
+        let caps = &self.local_mob_cap_calculator;
+        if entity_type.category == &MobCategory::MONSTER
+            && (!self.can_spawn_for_category_global(entity_type.category)
+                || !caps.accepts_monster(world, pos.chunk_position()))
+        {
+            return false;
+        }
         let biome = world.level.get_rough_biome(pos);
         biome
             .spawn_costs
@@ -1401,6 +1508,8 @@ fn is_burning_block(block: &Block) -> bool {
 }
 
 #[cfg(test)]
+mod cap_tests;
+#[cfg(test)]
 mod structure_tests;
 
 #[cfg(test)]
@@ -1414,6 +1523,7 @@ mod tests {
                 .enumerate()
                 .map(|(i, &(x, y, z))| ActiveSpawnPlayer {
                     entity_id: i as i32,
+                    simulation_distance: SPAWN_DISTANCE_CHUNK,
                     pos: Vector3::new(x, y, z),
                 })
                 .collect(),
@@ -1422,12 +1532,12 @@ mod tests {
 
     // Use the real placement and reference stages, then supply a controlled
     // floor and light in the promoted chunk instead of generating terrain.
-    fn structure_column(world: &World, pos: BlockPos) -> std::io::Result<Arc<ChunkData>> {
+    pub(super) fn structure_column(world: &World, at: BlockPos) -> std::io::Result<Arc<ChunkData>> {
         use sculith_world::ProtoChunk;
         use sculith_world::chunk_system::{Chunk, StagedChunkEnum};
         use sculith_world::generation::generator::WorldGenerator;
 
-        let column = pos.chunk_position();
+        let column = at.chunk_position();
         let generator = world.level.world_gen();
         let WorldGenerator::Noise(noise) = generator.as_ref() else {
             return Err(std::io::Error::other("expected a noise generator"));
@@ -1766,8 +1876,8 @@ mod tests {
 
         let folder = tempfile::tempdir()?;
         let world = world(&folder);
-        // Nothing has been marked active, so the entity's chunk is outside the
-        // simulation-distance set. Vanilla still counts it through `getFullChunk`.
+        // The full census still includes entities outside the simulation area,
+        // even when they cannot take a player's natural spawn slots.
         assert!(
             world
                 .active_chunks
