@@ -163,8 +163,8 @@ async fn short_view_fight_reopens_the_same_dragon_and_releases_its_chunk() -> Te
     {
         let mut state = fight.lock().map_err(|_| "lock")?;
         assert_eq!(state.dragon_uuid(), Some(id));
-        state.skip_arena_loaded_check();
-    }
+        state.skip_arena_loaded_check()
+    };
     assert!(world.get_entity_by_uuid(id).is_none());
     assert!(!world.level.is_chunk_watched(&remote));
     DragonFight::tick(fight, &world);
