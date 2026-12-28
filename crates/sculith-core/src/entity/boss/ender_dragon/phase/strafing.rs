@@ -2,7 +2,7 @@ use super::EnderDragonPhase;
 use crate::entity::{
     Entity, EntityBase,
     boss::ender_dragon::{ARENA_RADIUS, EnderDragonEntity, NODE_REACH_SQ, Vector3Ext},
-    projectile::dragon_fireball::DragonFireballEntity,
+    projectile::{dragon_fireball::DragonFireballEntity, fireball::play_bedrock_volley},
 };
 use sculith_data::{entity::EntityType, world::WorldEvent};
 use sculith_util::math::vector3::Vector3;
@@ -110,6 +110,8 @@ impl StrafingPhase {
         let shot = DragonFireballEntity::new_shot(projectile, entity, aim);
         if world.spawn_entity(Arc::new(shot)) && !entity.is_silent() {
             world.sync_world_event(WorldEvent::SoundDragonFireball, entity.block_pos.load(), 0);
+            // Bedrock shares the fire-charge sample with the ghast launch.
+            play_bedrock_volley(entity, "mob.ghast.fireball", 2.0);
         }
     }
 }

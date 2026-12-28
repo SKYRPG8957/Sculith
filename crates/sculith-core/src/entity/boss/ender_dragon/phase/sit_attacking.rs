@@ -1,5 +1,6 @@
 use super::EnderDragonPhase;
 use crate::entity::boss::ender_dragon::EnderDragonEntity;
+use crate::entity::projectile::fireball::play_bedrock_volley;
 use sculith_data::sound::{Sound, SoundCategory};
 use std::sync::atomic::Ordering;
 
@@ -19,6 +20,7 @@ impl super::Phase for SitAttackingPhase {
                 SoundCategory::Hostile,
                 &entity.pos.load(),
             );
+            play_bedrock_volley(entity, "mob.enderdragon.growl", 2.5);
         }
         if ticks >= 40 {
             dragon.set_phase(EnderDragonPhase::SitBreathing);

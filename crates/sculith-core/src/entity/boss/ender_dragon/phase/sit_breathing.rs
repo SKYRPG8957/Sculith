@@ -19,7 +19,14 @@ impl super::Phase for SitBreathingPhase {
 
     fn tick(&self, dragon: &EnderDragonEntity) {
         let ticks = dragon.phase_ticks.fetch_add(1, Ordering::Relaxed) + 1;
-        if ticks == 10 {
+        // The head is a virtual part on Bedrock. Show the wind-up at the
+        // mouth, then let the server's cloud actor own the lingering effect.
+        if ticks < 10 && ticks.is_multiple_of(2) {
+            let head = dragon.parts[0].entity.bounding_box.load().get_center();
+            let pos = head + dragon.forward() * (f64::from(ticks) * 0.25);
+            let actor = &dragon.mob_entity.living_entity.entity;
+            crate::entity::particles::show_dragon_breath(actor, pos);
+        } else if ticks == 10 {
             Self::breathe(dragon);
         } else if ticks >= 200 {
             let phase = if dragon.flame_count.load(Ordering::Relaxed) >= 4 {

@@ -154,6 +154,10 @@ impl EntityBase for DragonFireballEntity {
             entity.block_pos.load(),
             splash_data,
         );
+        crate::entity::particles::show_dragon_breath(entity, fireball_pos);
+        if !entity.is_silent() {
+            super::fireball::play_bedrock_volley(entity, "random.explode", 2.0);
+        }
         world.spawn_entity(cloud);
     }
 }

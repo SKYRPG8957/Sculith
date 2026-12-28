@@ -67,8 +67,6 @@ impl AreaEffectCloudEntity {
     const MAX_RADIUS: f32 = 32.0;
     const MINIMAL_RADIUS: f32 = 0.5;
     const EFFECT_INTERVAL: i32 = 5;
-    // Bedrock ParticleType.DragonBreath, confirmed in ViaBedrock for 2225 and 2259.
-    const BEDROCK_DRAGON_BREATH: i32 = 49;
 
     #[allow(clippy::new_ret_no_self)]
     pub fn new(entity: Entity) -> Arc<dyn EntityBase> {
@@ -461,7 +459,7 @@ impl EntityBase for AreaEffectCloudEntity {
         if self.is_dragon_breath() {
             meta.set(
                 entity_data_key::DATA_PARTICLE,
-                MetadataValue::Int(Self::BEDROCK_DRAGON_BREATH),
+                MetadataValue::Int(super::particles::BEDROCK_DRAGON_BREATH),
             );
         }
         // Radius changes are authoritative on the server.
