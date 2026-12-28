@@ -397,7 +397,10 @@ fn is_first_candidate(world: &World, chunk: &ChunkData, seed: u64, base: &Entity
         assert!(world.get_fluid(&pos.down()).has_tag(&MINECRAFT_WATER));
     } else if kind == &EntityType::PILLAGER {
         assert!(world.get_block_light_level(&pos).is_some_and(|n| n <= 8));
-        assert!(is_valid_spawn_floor(world.get_block_state(&pos.down()), kind));
+        assert!(is_valid_spawn_floor(
+            world.get_block_state(&pos.down()),
+            kind
+        ));
     } else {
         if world.get_block(&pos.down()) != &Block::NETHER_BRICKS {
             return false;
