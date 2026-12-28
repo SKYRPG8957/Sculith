@@ -751,7 +751,7 @@ impl NetherPortal {
 
     // Existing portals always use the ordinary POI search. Only newly built
     // frames need this check: a 16-block corner offset can exceed 128 blocks
-    // on the way back once the traveler's position inside the frame is scaled.
+    // on the way back, especially if the traveler re-enters at a different spot.
     pub(super) fn find_exit_location(
         world: &Arc<World>,
         target: BlockPos,
@@ -786,12 +786,22 @@ impl NetherPortal {
                 border.clamp_block(i32::MAX, i32::MAX),
             )
         };
+        let reaches_source = |position: Vector3<f64>| {
+            let x = ((position.x * scale).floor() as i32).clamp(min.0, max.0);
+            let z = ((position.z * scale).floor() as i32).clamp(min.1, max.1);
+            range_x.contains(&x) && range_z.contains(&z)
+        };
+        // Obsidian bounds movement along the opening. Across it, touching a
+        // portal block with either edge of the bounding box starts a return.
+        // Scaling, flooring and border clamping preserve order on both axes.
+        let contact = 0.5 + f64::from(dimensions.width) / 2.0;
+        let first = Vector3::new(0.0, 0.0, -contact);
+        let last = Vector3::new(1.0, 0.0, contact);
         Self::find_safe_location_if(world, target, source.axis, |pos| {
             let frame = PortalSearchResult::new_frame(pos, source.axis);
-            let exit = frame.prospective_exit(world, relative, dimensions);
-            let x = ((exit.x * scale).floor() as i32).clamp(min.0, max.0);
-            let z = ((exit.z * scale).floor() as i32).clamp(min.1, max.1);
-            range_x.contains(&x) && range_z.contains(&z)
+            reaches_source(frame.calculate_exit_position(first, dimensions))
+                && reaches_source(frame.calculate_exit_position(last, dimensions))
+                && reaches_source(frame.prospective_exit(world, relative, dimensions))
         })
     }
 

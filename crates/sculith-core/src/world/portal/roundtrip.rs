@@ -43,11 +43,17 @@ fn platform(world: &Arc<World>, axis: HorizontalAxis, along: i32, across: i32) {
 }
 
 fn entry(world: &World, position: Vector3<f64>) -> Result<SourcePortalInfo, &'static str> {
-    let pos = BlockPos::floored_v(position);
-    let portal = [HorizontalAxis::X, HorizontalAxis::Z]
-        .into_iter()
-        .find_map(|axis| NetherPortal::get_on_axis(world, &pos, axis))
-        .filter(NetherPortal::was_already_valid)
+    // A player touching either face can have their center outside the portal.
+    let player = &EntityType::PLAYER;
+    let bounds = Entity::make_bounding_box(player, position, &Entity::type_dimensions(player));
+    let portal = BlockPos::iterate(bounds.min_block_pos(), bounds.max_block_pos())
+        .filter(|pos| world.get_block(pos) == &Block::NETHER_PORTAL)
+        .find_map(|pos| {
+            [HorizontalAxis::X, HorizontalAxis::Z]
+                .into_iter()
+                .find_map(|axis| NetherPortal::get_on_axis(world, &pos, axis))
+                .filter(NetherPortal::was_already_valid)
+        })
         .ok_or("traveler is outside a complete portal")?;
     Ok(SourcePortalInfo {
         lower_corner: portal.lower_corner(),
@@ -92,25 +98,41 @@ async fn round_trip(
     let source = entry(home, pos)?;
     let out = cross(home, away, pos, 35.0, &source).await?;
     let landing = entry(away, out.position)?;
-    assert_eq!((landing.lower_corner, landing.axis), expected);
-
-    // Query with the exact returned position, including both fractional offsets.
-    // A missing source would otherwise attempt to create a second portal on return.
+    let reenter = |along, across| {
+        let (x, z) = match landing.axis {
+            HorizontalAxis::X => (along, across),
+            HorizontalAxis::Z => (across, along),
+        };
+        landing.lower_corner.0.to_f64().add_raw(x, 0.0, z)
+    };
     let scale = away.dimension.coordinate_scale / home.dimension.coordinate_scale;
-    let exit = out.position;
-    let target = BlockPos::floored(exit.x * scale, exit.y, exit.z * scale);
     let radius = if home.dimension.has_ceiling { 16 } else { 128 };
-    let pois = home
-        .portal_poi
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
-        .get_in_square(target, radius, Some(poi::POI_TYPE_NETHER_PORTAL));
-    assert!(!pois.is_empty(), "source {start:?} outside {target:?}");
     let yaw = out.yaw.ok_or("missing outbound yaw")?;
-    let back = cross(away, home, out.position, yaw, &landing).await?;
-    assert_eq!(entry(home, back.position)?.lower_corner, start);
-    assert!(back.position.squared_distance_to_vec(&pos) < 1.0e-12);
-    assert_eq!(back.yaw, Some(35.0));
+    for exit in [
+        out.position,
+        reenter(0.5, 0.25),
+        reenter(1.625, 0.5),
+        reenter(0.3125, -0.25),
+        reenter(1.6875, 1.25),
+    ] {
+        let contact = entry(away, exit)?;
+        assert_eq!(contact.lower_corner, landing.lower_corner);
+        // A miss would create a second portal instead of finding the source.
+        let target = BlockPos::floored(exit.x * scale, exit.y, exit.z * scale);
+        let pois = home
+            .portal_poi
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .get_in_square(target, radius, Some(poi::POI_TYPE_NETHER_PORTAL));
+        assert!(!pois.is_empty(), "source {start:?} outside {target:?}");
+        let back = cross(away, home, exit, yaw, &contact).await?;
+        assert_eq!(entry(home, back.position)?.lower_corner, start);
+        if exit == out.position {
+            assert!(back.position.squared_distance_to_vec(&pos) < 1.0e-12);
+        }
+        assert_eq!(back.yaw, Some(35.0));
+    }
+    assert_eq!((landing.lower_corner, landing.axis), expected);
     Ok(())
 }
 
@@ -120,11 +142,11 @@ async fn sixteen_nether_round_trips() -> Result<(), Box<dyn std::error::Error>> 
     let overworld = world(&folder);
     let nether = world_in_dimension(&folder, Dimension::THE_NETHER);
     for axis in [HorizontalAxis::X, HorizontalAxis::Z] {
-        // Each case has a separate pair of sites. At +16 only the second
-        // source column is reachable. At -16 only the first is reachable.
+        // In the first case, -239.625 scales to -1917, just in reach of
+        // -2045. Re-entering at -239.5 would miss by one block.
         for (base, remainder, offset, site, expected) in [
-            (-256, 2, 0.375, 16, (16, 0)),
-            (-192, 3, 0.375, -16, (-16, 0)),
+            (-256, 2, 0.375, 16, (-1, 0)),
+            (-192, 3, 0.375, -16, (-1, 0)),
             (-128, 7, 0.375, -16, (-1, 0)),
             (-64, 0, 1.625, 16, (12, 12)),
             (0, 0, 1.625, 15, (-1, 0)),
@@ -147,12 +169,12 @@ async fn sixteen_nether_round_trips() -> Result<(), Box<dyn std::error::Error>> 
             round_trip(&overworld, &nether, axis, start, (offset, 0.25), exit).await?;
         }
 
-        // The middle of the landing strip misses by six blocks. Its inside
-        // shoulder remains in range, so it takes precedence over a fallback.
+        // The inside shoulder is in range on arrival. Touching its outer
+        // face with the player's center 0.25 blocks beyond it would miss.
         let start = corner(axis, 512, -4096);
         preload(&nether, corner(axis, 64, -512));
         platform(&nether, axis, 64, -496);
-        let exit = (corner(axis, 64, -497), axis);
+        let exit = (corner(axis, 63, -512), axis);
         round_trip(&overworld, &nether, axis, start, (0.625, 0.75), exit).await?;
 
         // An existing, rotated portal wins over a closer empty building site.
@@ -174,6 +196,61 @@ async fn sixteen_nether_round_trips() -> Result<(), Box<dyn std::error::Error>> 
         let exit = (corner(axis, 1557, -4093), axis);
         round_trip(&nether, &overworld, axis, start, (0.625, 0.375), exit).await?;
     }
+    nether.level.shutdown().await;
+    overworld.level.shutdown().await;
+    Ok(())
+}
+
+#[tokio::test]
+async fn reachable_edge_sites_still_beat_a_fallback() -> Result<(), Box<dyn std::error::Error>> {
+    let folder = tempfile::tempdir()?;
+    let overworld = world(&folder);
+    let nether = world_in_dimension(&folder, Dimension::THE_NETHER);
+    for axis in [HorizontalAxis::X, HorizontalAxis::Z] {
+        // Shifting the source by one block keeps the first column reachable
+        // even at the leftmost re-entry position.
+        let start = corner(axis, -1534, -4094);
+        preload(&nether, corner(axis, -192, -512));
+        platform(&nether, axis, -208, -512);
+        let exit = (corner(axis, -208, -512), axis);
+        round_trip(&overworld, &nether, axis, start, (0.375, 0.25), exit).await?;
+
+        // The middle still misses, but the inside shoulder is just in range
+        // even when the player touches the portal from the far side.
+        let start = corner(axis, 512, -4094);
+        preload(&nether, corner(axis, 64, -512));
+        platform(&nether, axis, 64, -496);
+        let exit = (corner(axis, 64, -497), axis);
+        round_trip(&overworld, &nether, axis, start, (0.625, 0.75), exit).await?;
+    }
+    nether.level.shutdown().await;
+    overworld.level.shutdown().await;
+    Ok(())
+}
+
+#[tokio::test]
+async fn existing_portals_still_use_distance() -> Result<(), Box<dyn std::error::Error>> {
+    let folder = tempfile::tempdir()?;
+    let overworld = world(&folder);
+    let nether = world_in_dimension(&folder, Dimension::THE_NETHER);
+    let axis = HorizontalAxis::X;
+    let start = corner(axis, -2046, -4094);
+    let closer = corner(axis, -1920, -4094);
+    let exit = corner(axis, -240, -512);
+    for (level, pos) in [(&overworld, start), (&overworld, closer), (&nether, exit)] {
+        preload(level, pos);
+        NetherPortal::build_portal_frame(level, pos, axis, false);
+    }
+
+    // An existing portal at +16 wins even though we would not build one
+    // there. The reverse target (-1917, -4094) can see both home portals.
+    let pos = start.0.to_f64().add_raw(0.375, 0.0, 0.25);
+    let source = entry(&overworld, pos)?;
+    let out = cross(&overworld, &nether, pos, 35.0, &source).await?;
+    let landing = entry(&nether, out.position)?;
+    assert_eq!(landing.lower_corner, exit);
+    let back = cross(&nether, &overworld, out.position, 35.0, &landing).await?;
+    assert_eq!(entry(&overworld, back.position)?.lower_corner, closer);
     nether.level.shutdown().await;
     overworld.level.shutdown().await;
     Ok(())
