@@ -83,11 +83,13 @@ impl StructureGenerator for ShipwreckGenerator {
         let center_x = get_center_x(context.chunk_x);
         let center_z = get_center_z(context.chunk_z);
 
+        // Probe the highest occupied block. The ocean-floor sampler already
+        // returns that Y, while the surface sampler returns the first free Y.
         let center_y = if self.is_beached {
             context
                 .height_sampler
                 .as_deref_mut()
-                .map_or(64, |s| s.estimate_height(center_x, center_z))
+                .map_or(64, |s| s.estimate_height(center_x, center_z) - 1)
         } else {
             context
                 .height_sampler

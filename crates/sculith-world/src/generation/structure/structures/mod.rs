@@ -1002,6 +1002,10 @@ mod temple_tests {
                 64
             }
         }
+
+        fn estimate_ocean_floor_height(&mut self, _: i32, _: i32) -> i32 {
+            47
+        }
     }
 
     fn check_temple(
@@ -1043,5 +1047,54 @@ mod temple_tests {
         let jungle = jungle_temple::JungleTempleGenerator;
         check_temple(&desert, (-21, -25), (21, 21));
         check_temple(&jungle, (-16, -9), (12, 15));
+    }
+
+    #[test]
+    fn temples_and_shipwrecks_check_the_occupied_biome_cell() {
+        use crate::generation::get_world_gen;
+        use crate::generation::structure::try_generate_structure;
+        use sculith_data::chunk::Biome;
+        use sculith_data::dimension::Dimension;
+        use sculith_data::structures::{Structure, StructureKeys as Key};
+        use sculith_util::world_seed::Seed;
+
+        let world = get_world_gen(
+            Seed(0),
+            Dimension::OVERWORLD,
+            false,
+            Vec::new(),
+            String::new(),
+        );
+
+        // Each surface is the last block of its four-block biome cell. Only
+        // that cell is eligible, then only the empty cell above is eligible.
+        for (key, biome, y, cx, cz) in [
+            (Key::DesertPyramid, Biome::DESERT.id, 87, -21, -25),
+            (Key::JunglePyramid, Biome::JUNGLE.id, 87, -16, -9),
+            (Key::ShipwreckBeached, Biome::BEACH.id, 87, -95, -64),
+            (Key::Shipwreck, Biome::OCEAN.id, 47, -95, -64),
+        ] {
+            let mut chunk = ProtoChunk::new(cx, cz, &world);
+            let expected = BlockPos::new(cx * 16 + 8, y, cz * 16 + 8);
+            let probe = |chunk: &ProtoChunk| {
+                let mut terrain = Terrain {
+                    center: (expected.0.x, expected.0.z),
+                    submerged: None,
+                };
+                let data = Structure::get(&key);
+                let start = try_generate_structure(&key, data, 0, chunk, 63, Some(&mut terrain));
+                start.map(|position| position.start_pos)
+            };
+
+            let row = (y - i32::from(chunk.bottom_y())) >> 2;
+            let surface = chunk.local_biome_pos_to_biome_index(2, row, 2);
+            let above = chunk.local_biome_pos_to_biome_index(2, row + 1, 2);
+            chunk.flat_biome_map.fill(Biome::PLAINS.id);
+            chunk.flat_biome_map[surface] = biome;
+            assert_eq!(probe(&chunk), Some(expected), "{key:?}");
+
+            chunk.flat_biome_map.swap(surface, above);
+            assert!(probe(&chunk).is_none(), "accepted {key:?} above ground");
+        }
     }
 }
