@@ -149,34 +149,64 @@ impl PotionContents {
         source: PotionApplicationSource,
         effect_source: Option<EffectSource<'_>>,
     ) {
-        for (effect_type, duration, amplifier, ambient, show_particles, show_icon) in effects {
-            // Like vanilla, instant effects are applied once and never added to the active
-            // effects, where they would linger.
-            if !target.apply_instant_effect(
-                effect_type,
-                amplifier,
-                source.instant_scale(scale).map(f64::from),
-                effect_source,
-            ) {
-                // Duration scaling
-                let duration_scale = source.duration_scale(scale);
+        let factor = source.duration_scale(scale);
+        Self::apply_scaled(
+            target,
+            effects.into_iter(),
+            source.instant_scale(scale).map(f64::from),
+            |duration| Some(((duration as f32) * factor).max(1.0) as i32),
+            effect_source,
+        );
+    }
 
-                let dur = if duration == -1 {
-                    -1
-                } else {
-                    ((duration as f32) * duration_scale).max(1.0) as i32
-                };
-                let eff = sculith_data::potion::Effect {
-                    effect_type,
-                    duration: dur,
-                    amplifier,
-                    ambient,
-                    show_particles,
-                    show_icon,
-                    blend: false,
-                };
-                target.add_potion_effect(eff);
+    pub(crate) fn apply_splash_to(
+        target: &LivingEntity,
+        effects: &[(&'static StatusEffect, i32, u8, bool, bool, bool)],
+        potency: f64,
+        duration_scale: f32,
+        source: EffectSource<'_>,
+    ) {
+        Self::apply_scaled(
+            target,
+            effects.iter().copied(),
+            Some(potency),
+            |duration| {
+                let scaled = potency * f64::from(duration) * f64::from(duration_scale);
+                let ticks = (scaled + 0.5) as i32;
+                (ticks > 20).then_some(ticks)
+            },
+            Some(source),
+        );
+    }
+
+    fn apply_scaled(
+        target: &LivingEntity,
+        effects: impl Iterator<Item = (&'static StatusEffect, i32, u8, bool, bool, bool)>,
+        instant_scale: Option<f64>,
+        scale_duration: impl Fn(i32) -> Option<i32>,
+        source: Option<EffectSource<'_>>,
+    ) {
+        for (effect_type, duration, amplifier, ambient, show_particles, show_icon) in effects {
+            // Instant effects use potency, never the item's duration multiplier.
+            if target.apply_instant_effect(effect_type, amplifier, instant_scale, source) {
+                continue;
             }
+            let duration = if duration == -1 {
+                -1
+            } else if let Some(ticks) = scale_duration(duration) {
+                ticks
+            } else {
+                continue;
+            };
+            target.add_potion_effect(sculith_data::potion::Effect {
+                effect_type,
+                duration,
+                amplifier,
+                ambient,
+                show_particles,
+                show_icon,
+                blend: false,
+            });
         }
     }
 }

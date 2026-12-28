@@ -1,4 +1,5 @@
 use crate::entity::projectile::owner::ProjectileOwner;
+use std::sync::atomic::Ordering::Relaxed;
 use std::sync::{Arc, RwLock};
 
 use crate::{
@@ -7,9 +8,19 @@ use crate::{
         projectile::{ProjectileHit, ThrownItemEntity},
     },
     server::Server,
+    world::World,
 };
-use sculith_data::item_stack::ItemStack;
-use sculith_data::{Block, BlockId};
+use sculith_data::{
+    Block, Property,
+    data_component_impl::{PotionContentsImpl, PotionDurationScaleImpl},
+    entity::EntityType,
+    game_event::GameEvent,
+    item_stack::ItemStack,
+    potion::Potion,
+    sound::{Sound, SoundCategory},
+    tag::{self, Taggable},
+    world::WorldEvent,
+};
 use sculith_protocol::bedrock::client::level_event::{CLevelEvent, LevelEvent};
 use sculith_protocol::bedrock::client::set_actor_data::{
     MetadataValue, SyncedActorDataList, entity_data_key,
@@ -65,59 +76,137 @@ impl SplashPotionEntity {
             .item_stack
             .read()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        let Some(potion) = stack
-            .get_data_component::<sculith_data::data_component_impl::PotionContentsImpl>()
-            .and_then(|contents| contents.potion_id)
-            .and_then(|id| u8::try_from(id).ok())
-            .and_then(sculith_data::potion::Potion::from_id)
-        else {
-            return false;
-        };
-        let (names, ids) = sculith_data::tag::Potion::MINECRAFT_HURTS_WATER_SENSITIVE_ENTITIES;
-        names.contains(&potion.name) || ids.contains(&u16::from(potion.id))
+        plain_potion(&stack).is_some_and(|potion| {
+            tagged(potion, tag::Potion::MINECRAFT_HURTS_WATER_SENSITIVE_ENTITIES)
+        })
     }
 }
 
-fn is_water_potion(stack: &ItemStack) -> bool {
-    stack
-        .get_data_component::<sculith_data::data_component_impl::PotionContentsImpl>()
-        .and_then(|pc| pc.potion_id)
-        == Some(sculith_data::potion::Potion::WATER.id as i32)
+fn plain_potion(stack: &ItemStack) -> Option<&'static Potion> {
+    let contents = stack.get_data_component::<PotionContentsImpl>()?;
+    if !contents.custom_effects.is_empty() {
+        return None;
+    }
+    Potion::from_id(u8::try_from(contents.potion_id?).ok()?)
 }
 
-/// Extinguishes fire (including soul fire) at the hit position and its four horizontal neighbors.
-fn extinguish_fire(world: &Arc<crate::world::World>, hit_pos: Vector3<f64>) {
-    let air_state_id = Block::AIR.default_state.id;
+fn tagged(potion: &Potion, (names, ids): tag::Tag) -> bool {
+    names.contains(&potion.name) || ids.contains(&u16::from(potion.id))
+}
 
-    let neighbors = [
-        hit_pos,
-        Vector3::new(hit_pos.x + 1.0, hit_pos.y, hit_pos.z),
-        Vector3::new(hit_pos.x - 1.0, hit_pos.y, hit_pos.z),
-        Vector3::new(hit_pos.x, hit_pos.y, hit_pos.z + 1.0),
-        Vector3::new(hit_pos.x, hit_pos.y, hit_pos.z - 1.0),
-    ];
+fn douse(world: &Arc<World>, pos: BlockPos) {
+    let (block, state) = world.get_block_and_state(&pos);
+    if block.has_tag(&tag::Block::MINECRAFT_FIRE) {
+        world.set_block_state(&pos, Block::AIR.default_state.id, BlockFlags::NOTIFY_ALL);
+        return;
+    }
+    let campfire = block.has_tag(&tag::Block::MINECRAFT_CAMPFIRES);
+    if !campfire
+        && !block.has_tag(&tag::Block::MINECRAFT_CANDLES)
+        && !block.has_tag(&tag::Block::MINECRAFT_CANDLE_CAKES)
+    {
+        return;
+    }
+    let Some(properties) = block.properties(state.id) else {
+        return;
+    };
+    let mut properties = properties.to_props();
+    let Some(lit) = properties
+        .iter_mut()
+        .find(|p| matches!(p, Property::Lit(true)))
+    else {
+        return;
+    };
+    *lit = Property::Lit(false);
+    let unlit = block.from_properties(&properties).to_state_id(block);
+    world.set_block_state(&pos, unlit, BlockFlags::NOTIFY_ALL);
+    if campfire {
+        world.sync_world_event(WorldEvent::SoundExtinguishFire, pos, 0);
+    } else {
+        world.play_sound(
+            Sound::BlockCandleExtinguish,
+            SoundCategory::Blocks,
+            &pos.to_centered_f64(),
+        );
+    }
+    world.emit_game_event(GameEvent::BlockChange.name(), pos.to_centered_f64());
+}
 
-    for p in neighbors {
-        let pos = BlockPos(Vector3::new(
-            p.x.floor() as i32,
-            p.y.floor() as i32,
-            p.z.floor() as i32,
-        ));
-        let state_id = world.get_block_state_id(&pos);
-        let raw_block_id = state_id.to_block_id();
-        if raw_block_id == BlockId::FIRE || raw_block_id == BlockId::SOUL_FIRE {
-            world.set_block_state(&pos, air_state_id, BlockFlags::NOTIFY_ALL);
+fn impact_box(projectile: &Entity, hit: Vector3<f64>) -> BoundingBox {
+    projectile
+        .bounding_box
+        .load()
+        .shift(hit - projectile.pos.load())
+}
+
+/// Both thrown variants use the same block face and entity query. Water is
+/// measured from the actor's feet, while potion effects use bounding boxes.
+pub(super) fn apply_water_impact(source: &dyn EntityBase, hit: &ProjectileHit, stack: &ItemStack) {
+    let Some(potion) = plain_potion(stack) else {
+        return;
+    };
+    let projectile = source.get_entity();
+    let world = projectile.world.load();
+    if tagged(potion, tag::Potion::MINECRAFT_DOUSES_FIRE)
+        && let ProjectileHit::Block {
+            pos,
+            face,
+            world_border: false,
+            ..
+        } = hit
+    {
+        let center = pos.offset(face.to_offset());
+        for target in [
+            center,
+            *pos,
+            center.north(),
+            center.south(),
+            center.east(),
+            center.west(),
+        ] {
+            douse(&world, target);
         }
     }
-}
-
-pub(crate) fn extinguish_fire_if_water_potion(
-    world: &Arc<crate::world::World>,
-    hit_pos: Vector3<f64>,
-    stack: &ItemStack,
-) {
-    if is_water_potion(stack) {
-        extinguish_fire(world, hit_pos);
+    let hurts = tagged(potion, tag::Potion::MINECRAFT_HURTS_WATER_SENSITIVE_ENTITIES);
+    let extinguishes = tagged(potion, tag::Potion::MINECRAFT_EXTINGUISHES_ENTITIES);
+    let rehydrates = tagged(potion, tag::Potion::MINECRAFT_REHYDRATES_AXOLOTLS);
+    if !hurts && !extinguishes && !rehydrates {
+        return;
+    }
+    let owner = source
+        .get_projectile_owner()
+        .and_then(|owner| owner.get(&world));
+    let position = hit.hit_pos();
+    let area = impact_box(projectile, position).expand(4.0, 2.0, 4.0);
+    for target in world.get_all_at_box(&area) {
+        let Some(living) = target.get_living_entity() else {
+            continue;
+        };
+        if target.is_spectator() || !living.is_alive() {
+            continue;
+        }
+        let actor = target.get_entity();
+        if rehydrates && actor.entity_type == &EntityType::AXOLOTL {
+            let air = actor.air_supply.load(Relaxed).saturating_add(1800);
+            actor.set_air_supply(air.min(target.get_max_air_supply()));
+        }
+        if actor.pos.load().squared_distance_to_vec(&position) >= 16.0 {
+            continue;
+        }
+        if hurts && target.is_sensitive_to_water() {
+            target.damage_with_context(
+                target.as_ref(),
+                1.0,
+                sculith_data::damage::DamageType::INDIRECT_MAGIC,
+                None,
+                Some(source),
+                owner.as_deref(),
+            );
+        }
+        if extinguishes && living.is_alive() && actor.is_on_fire() {
+            actor.extinguish();
+            actor.set_on_fire(false);
+        }
     }
 }
 
@@ -170,18 +259,16 @@ impl EntityBase for SplashPotionEntity {
         self
     }
 
-    #[allow(clippy::too_many_lines)]
     fn on_hit(&self, hit: ProjectileHit) {
         let world = self.get_entity().world.load();
         let hit_pos = hit.hit_pos();
 
-        // Extinguish fire if it's a water potion
         let stack = self
             .item_stack
             .read()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .clone();
-        extinguish_fire_if_water_potion(&world, hit_pos, &stack);
+        apply_water_impact(self, &hit, &stack);
 
         // Send impact entity status (plays break particles)
         world.send_entity_status(
@@ -218,69 +305,31 @@ impl EntityBase for SplashPotionEntity {
             &bedrock_splash,
         );
 
-        if self.hurts_water_sensitive_entities() {
-            let owner = self.thrown.owner.get(&world);
-            let potion_pos = self.get_entity().pos.load();
-            let search_box = self.get_entity().bounding_box.load().expand(4.0, 2.0, 4.0);
-            for entity in world.get_all_at_box(&search_box) {
-                if entity.get_living_entity().is_some()
-                    && entity.is_sensitive_to_water()
-                    && entity
-                        .get_entity()
-                        .pos
-                        .load()
-                        .squared_distance_to_vec(&potion_pos)
-                        < 16.0
-                {
-                    entity.damage_with_context(
-                        entity.as_ref(),
-                        1.0,
-                        sculith_data::damage::DamageType::INDIRECT_MAGIC,
-                        None,
-                        Some(self),
-                        owner.as_deref(),
-                    );
-                }
-            }
-        }
-
-        // If no effects, just splash (like water bottles)
         if effects.is_empty() {
             return;
         }
-
-        let direct_target = match hit {
-            ProjectileHit::Entity { entity, .. } => Some(entity.get_entity().entity_id),
-            ProjectileHit::Block { .. } => None,
-        };
-        let radius = 4.0f64;
-        let min = Vector3::new(hit_pos.x - radius, hit_pos.y - radius, hit_pos.z - radius);
-        let max = Vector3::new(hit_pos.x + radius, hit_pos.y + radius, hit_pos.z + radius);
-        let aabb = BoundingBox::new(min, max);
-
-        // Gather entity and player candidates
-        let mut candidates = world.get_entities_at_box(&aabb);
-        let players = world.get_players_at_box(&aabb);
-        for p in players {
-            candidates.push(p as Arc<dyn EntityBase>);
-        }
-
-        let mut affected: Vec<(Arc<dyn EntityBase>, f32)> = Vec::new();
-        for cand in candidates {
-            if cand.get_living_entity().is_some() {
-                let pos = cand.get_entity().pos.load();
-                let dx = pos.x - hit_pos.x;
-                let dy = pos.y - hit_pos.y;
-                let dz = pos.z - hit_pos.z;
-                let dist = (dx * dx + dy * dy + dz * dz).sqrt();
-                if dist <= radius {
-                    let scale = if direct_target == Some(cand.get_entity().entity_id) {
-                        1.0
-                    } else {
-                        (1.0f32 - (dist as f32 / radius as f32)).max(0.0)
-                    };
-                    affected.push((cand, scale));
-                }
+        let projectile = self.get_entity();
+        let bounds = impact_box(projectile, hit_pos);
+        let area = bounds.expand(4.0, 2.0, 4.0);
+        let margin = super::compute_margin(projectile);
+        let mut affected = Vec::new();
+        for candidate in world.get_all_at_box(&area) {
+            let actor = candidate.get_entity();
+            let Some(living) = candidate.get_living_entity() else {
+                continue;
+            };
+            if candidate.is_spectator()
+                || !living.is_alive()
+                || actor.entity_type == &EntityType::ARMOR_STAND
+                || actor.entity_type == &EntityType::ENDER_DRAGON
+            {
+                continue;
+            }
+            let target = actor.bounding_box.load().expand_all(margin);
+            // Clamp independently on each axis so overlapping boxes have zero distance.
+            let distance = bounds.squared_magnitude(target.closest_point_to(bounds.get_center()));
+            if distance < 16.0 {
+                affected.push((candidate, 1.0 - distance.sqrt() / 4.0));
             }
         }
 
@@ -303,20 +352,26 @@ impl EntityBase for SplashPotionEntity {
             affected.retain(|(c, _)| event.affected_entities.contains(&c.get_entity().entity_id));
         }
 
+        let duration_scale = stack
+            .get_data_component::<PotionDurationScaleImpl>()
+            .map_or(1.0, |component| component.scale);
         let owner = self.thrown.owner.get(&world);
         for (cand, scale) in affected {
             if let Some(living) = cand.get_living_entity() {
-                crate::item::potion::PotionContents::apply_effects_to(
+                crate::item::potion::PotionContents::apply_splash_to(
                     living,
-                    effects.clone(),
+                    &effects,
                     scale,
-                    crate::item::potion::PotionApplicationSource::Normal,
-                    Some(crate::entity::living::EffectSource {
+                    duration_scale,
+                    crate::entity::living::EffectSource {
                         direct: self,
                         owner: owner.as_deref(),
-                    }),
+                    },
                 );
             }
         }
     }
 }
+
+#[cfg(test)]
+mod tests;

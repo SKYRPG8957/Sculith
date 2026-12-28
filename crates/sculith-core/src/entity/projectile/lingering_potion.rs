@@ -1,7 +1,7 @@
 use crate::entity::projectile::owner::ProjectileOwner;
 use std::sync::RwLock;
 
-use crate::entity::projectile::splash_potion::extinguish_fire_if_water_potion;
+use crate::entity::projectile::splash_potion::apply_water_impact;
 use crate::{
     entity::{Entity, EntityBase, projectile::ThrownItemEntity},
     server::Server,
@@ -155,14 +155,10 @@ impl EntityBase for LingeringPotionEntity {
             &bedrock_splash,
         );
 
-        // If no effects, just splash (like water bottles)
+        apply_water_impact(self, &hit, &stack);
         if effects.is_empty() {
-            extinguish_fire_if_water_potion(&world, hit_pos, &stack);
             return;
         }
-
-        // Spawn and configure an `AreaEffectCloud` entity
-        extinguish_fire_if_water_potion(&world, hit_pos, &stack);
 
         if let Some(server) = world.server.upgrade() {
             let mut event = crate::plugin::api::events::entity::lingering_potion_splash::LingeringPotionSplashEvent::new(

@@ -4,6 +4,7 @@ use std::sync::{
 };
 
 use rand::RngExt;
+use sculith_data::damage::DamageType;
 use sculith_data::data_component::DataComponent;
 use sculith_data::data_component_impl::{
     AxolotlVariantImpl, BucketEntityDataImpl, DataComponentImpl,
@@ -93,6 +94,8 @@ pub struct AxolotlEntity {
 }
 
 impl AxolotlEntity {
+    const TOTAL_AIR: i32 = 6000;
+
     fn variant_component(&self) -> AxolotlVariantImpl {
         AxolotlVariantImpl {
             value: RegistryVariant::by_id(self.get_variant().id())
@@ -102,6 +105,7 @@ impl AxolotlEntity {
     }
 
     pub fn new(entity: Entity) -> Arc<Self> {
+        entity.air_supply.store(Self::TOTAL_AIR, Ordering::Relaxed);
         let mob_entity = MobEntity::new(entity);
         let variant = AxolotlVariant::random_variant();
         let axolotl = Self {
@@ -258,6 +262,24 @@ impl Animal for AxolotlEntity {
 }
 
 impl Mob for AxolotlEntity {
+    fn mob_max_air_supply(&self) -> i32 {
+        Self::TOTAL_AIR
+    }
+
+    fn base_tick(&self) {
+        let living = &self.mob_entity.living_entity;
+        let actor = &living.entity;
+        if !living.is_alive() || actor.is_in_water_or_rain() {
+            actor.set_air_supply(Self::TOTAL_AIR);
+            return;
+        }
+        actor.set_air_supply(actor.air_supply.load(Ordering::Relaxed).saturating_sub(1));
+        if living.should_take_drowning_damage() {
+            actor.set_air_supply(0);
+            self.damage(self, 2.0, DamageType::DRY_OUT);
+        }
+    }
+
     fn as_ageable(&self) -> Option<&dyn AgeableMob> {
         Some(self)
     }
