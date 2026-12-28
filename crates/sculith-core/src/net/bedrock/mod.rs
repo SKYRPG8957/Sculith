@@ -33,7 +33,7 @@ use sculith_protocol::{
         },
         network_stack_latency::NetworkStackLatency,
         packet_decoder::BedrockBatchDecoder,
-        packet_encoder::{BedrockBatchEncoder, is_canonical_actor_removal},
+        packet_encoder::{BedrockBatchEncoder, is_canonical_actor_removal, is_section_update},
         server::{
             actor_event::SActorEvent, actor_pick_request::SActorPickRequest, animate::SAnimate,
             block_actor_data::SBlockActorData, block_pick_request::SBlockPickRequest,
@@ -873,7 +873,8 @@ impl BedrockClient {
         // Broadcasts already share the complete header and payload across viewers.
         // A single pack chunk can reuse its separately cached compressed frame below.
         let single_framed = matches!(group, [packet] if is_level_chunk(packet)
-            || is_actor_spawn(&packet.data) || is_canonical_actor_removal(&packet.data));
+            || is_actor_spawn(&packet.data) || is_canonical_actor_removal(&packet.data)
+            || is_section_update(&packet.data));
         if (group.len() < 2 && !single_framed)
             || !writer
                 .try_write_framed_game_packets(

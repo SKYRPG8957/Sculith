@@ -40,6 +40,13 @@ fn canonical_frame_header(packet: &[u8]) -> Option<i32> {
     }
 }
 
+/// Section updates have a two-byte header. Exclude subclient and
+/// non-canonical headers before considering a shared world batch.
+#[must_use]
+pub fn is_section_update(frame: &[u8]) -> bool {
+    canonical_frame_header(frame) == Some(sculith_data::bedrock_packet::UPDATE_SUB_CHUNK_BLOCKS)
+}
+
 /// A main-client removal contains only the one-byte header and a single
 /// zigzag-encoded `VarLong`. Custom payloads and subclient headers keep their original path.
 #[inline]
@@ -67,6 +74,7 @@ pub fn is_canonical_actor_removal(frame: &[u8]) -> bool {
 const fn shares_world_batch(header: i32) -> bool {
     use sculith_data::bedrock_packet::{
         ADD_ACTOR, MOVE_ACTOR_DELTA, MOVE_PLAYER, SET_ACTOR_MOTION, UPDATE_BLOCK,
+        UPDATE_SUB_CHUNK_BLOCKS,
     };
 
     matches!(
@@ -79,6 +87,7 @@ const fn shares_world_batch(header: i32) -> bool {
             | MOVE_ACTOR_DELTA
             | SET_ACTOR_MOTION
             | UPDATE_BLOCK
+            | UPDATE_SUB_CHUNK_BLOCKS
     )
 }
 
@@ -1236,6 +1245,57 @@ mod batch_tests {
                 &mut expected,
             )?;
             assert_eq!(actual, expected);
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn section_updates_share_only_identical_world_frames() -> Result<(), Error> {
+        use crate::{
+            BClientPacket,
+            bedrock::client::{CUpdateSubChunkBlocks, SubChunkBlockChange},
+        };
+        use sculith_data::bedrock_packet::UPDATE_SUB_CHUNK_BLOCKS;
+        use sculith_util::math::position::BlockPos;
+
+        let mut encoder = BedrockBatchEncoder::new();
+        encoder.set_compression((256, 4));
+        assert!(shares_world_batch(UPDATE_SUB_CHUNK_BLOCKS));
+        assert!(!shares_world_batch(UPDATE_SUB_CHUNK_BLOCKS | (1 << 10)));
+        let mut previous = Vec::new();
+        for water in [7, 8, 7] {
+            let changes: Vec<_> = (0..128)
+                .map(|n| SubChunkBlockChange {
+                    position: BlockPos::new(-16 + n % 16, 80, n / 16),
+                    primary: 300,
+                    water,
+                })
+                .collect();
+            let mut frame = Vec::new();
+            frame
+                .write_var_uint(&VarUInt(UPDATE_SUB_CHUNK_BLOCKS as u32))
+                .map_err(Error::other)?;
+            let header = frame.len();
+            CUpdateSubChunkBlocks { changes: &changes }.write_packet(&mut frame)?;
+            assert!(is_section_update(&frame));
+            assert!(!is_section_update(&frame[..1]));
+            let mut expected = Vec::new();
+            encoder.write_game_packets(
+                &[(UPDATE_SUB_CHUNK_BLOCKS as u16, &frame[header..])],
+                SubClient::Main,
+                SubClient::Main,
+                &mut expected,
+            )?;
+            assert_ne!(previous, expected);
+            for _ in 0..2 {
+                let mut actual = Vec::new();
+                assert!(encoder.try_write_framed_game_packets(
+                    std::iter::once(frame.as_slice()),
+                    &mut actual,
+                )?);
+                assert_eq!(actual, expected);
+            }
+            previous = expected;
         }
         Ok(())
     }
