@@ -842,3 +842,96 @@ async fn java_dragon_hits_recheck_part_reach_and_reloaded_identity() -> TestResu
     server.shutdown().await;
     Ok(())
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn explosions_hit_each_dragon_part_without_stacking_on_the_body() -> TestResult {
+    use crate::world::{BlockInteraction, Explosion, SimpleExplosionDamageCalculator};
+
+    let dir = tempfile::tempdir()?;
+    let (server, world) = end(&dir).await?;
+    let dragon = spawn(&world, Vector3::new(0.5, 90.0, 0.5))?;
+    let living = &dragon.mob_entity.living_entity;
+    // Full exposure at the origin yields 7 * diameter + 1. Large blasts
+    // overlap other parts. A small blast has to find the struck part alone.
+    for (index, power, expected) in [
+        (0, 4.0, 57.0),
+        (5, 4.0, 15.25),
+        (0, 0.5, 8.0),
+        (5, 0.5, 3.0),
+    ] {
+        let origin = dragon.parts[index].entity.pos.load();
+        let before = living.health.load();
+        living.hurt_cooldown.store(0, Relaxed);
+        let _ = Explosion::new(power, origin, BlockInteraction::Keep).explode(&world);
+        assert_eq!(before - living.health.load(), expected, "part {index}");
+    }
+
+    let before = living.health.load();
+    living.hurt_cooldown.store(0, Relaxed);
+    let harmless = SimpleExplosionDamageCalculator::new(false, false, Some(0.0), None);
+    let origin = dragon.parts[0].entity.pos.load();
+    let _ = Explosion::new(4.0, origin, BlockInteraction::Keep)
+        .with_damage_calculator(Arc::new(harmless))
+        .explode(&world);
+    assert_eq!(living.health.load(), before);
+    server.shutdown().await;
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn only_the_linked_end_crystal_heals_and_hurts_the_dragon() -> TestResult {
+    let dir = tempfile::tempdir()?;
+    let (server, world) = end(&dir).await?;
+    let dragon = spawn(&world, Vector3::new(0.5, 90.0, 0.5))?;
+    let spawn_crystal = |x| {
+        let crystal = Arc::new(EndCrystalEntity::new(Entity::new(
+            world.clone(),
+            Vector3::new(x, 90.0, 0.5),
+            &EntityType::END_CRYSTAL,
+        )));
+        assert!(world.spawn_entity(crystal.clone()));
+        crystal
+    };
+    // Keep both crystals outside the explosion radius of the dragon.
+    let near = spawn_crystal(20.5);
+    let far = spawn_crystal(-23.5);
+    let living = &dragon.mob_entity.living_entity;
+    living.set_health(120.0);
+    dragon.select_healing_crystal();
+    let step = |tick| {
+        dragon.get_entity().tick_count.store(tick, Relaxed);
+        dragon.tick_crystal_healing();
+        living.health.load()
+    };
+    assert_eq!(step(9), 120.0);
+    assert_eq!(step(10), 121.0);
+    assert!(far.damage_with_context(
+        far.as_ref(),
+        1.0,
+        DamageType::EXPLOSION,
+        None,
+        None,
+        None,
+    ));
+    assert_eq!(living.health.load(), 121.0);
+    assert!(!near.damage_with_context(
+        near.as_ref(),
+        1.0,
+        DamageType::EXPLOSION,
+        None,
+        Some(dragon.as_ref()),
+        Some(dragon.as_ref()),
+    ));
+    assert!(near.damage_with_context(
+        near.as_ref(),
+        1.0,
+        DamageType::PLAYER_ATTACK,
+        None,
+        None,
+        None,
+    ));
+    assert_eq!(living.health.load(), 111.0);
+    assert_eq!(step(20), 111.0);
+    server.shutdown().await;
+    Ok(())
+}

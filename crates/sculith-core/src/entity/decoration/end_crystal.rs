@@ -91,7 +91,12 @@ impl EntityBase for EndCrystalEntity {
         source: Option<&dyn EntityBase>,
         cause: Option<&dyn EntityBase>,
     ) -> bool {
-        if self.entity.is_removed() || self.is_invulnerable() {
+        if self.entity.is_removed()
+            || self.is_invulnerable()
+            || cause
+                .or(source)
+                .is_some_and(|actor| actor.cast_any().is::<EnderDragonEntity>())
+        {
             return false;
         }
 
@@ -123,7 +128,7 @@ impl EntityBase for EndCrystalEntity {
                 && let Some(dragon) = actor.cast_any().downcast_ref::<EnderDragonEntity>()
             {
                 let attacker = cause.or(source).and_then(EntityBase::get_player);
-                dragon.on_crystal_destroyed(self.entity.pos.load(), attacker);
+                dragon.on_crystal_destroyed(self, attacker);
             }
         }
 

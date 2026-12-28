@@ -1,6 +1,7 @@
 use super::{EnderDragonEntity, EnderDragonPhase, NODE_REACH_SQ, Vector3Ext, find_path};
 use crate::entity::{EntityBase, player::Player};
 use crate::world::end_podium::PODIUM_PILLAR_HEIGHT;
+use sculith_data::damage::DamageType;
 use sculith_util::math::vector3::Vector3;
 use sculith_world::chunk::ChunkHeightmapType;
 use std::sync::{Arc, atomic::Ordering};
@@ -166,16 +167,47 @@ impl EnderDragonEntity {
         self.set_phase(EnderDragonPhase::Strafing);
     }
 
-    pub(crate) fn on_crystal_destroyed(&self, position: Vector3<f64>, attacker: Option<&Player>) {
-        if self.current_phase() != EnderDragonPhase::Circling {
-            return;
+    pub(crate) fn on_crystal_destroyed(&self, crystal: &dyn EntityBase, attacker: Option<&Player>) {
+        let nearby = if attacker.is_none() {
+            self.nearest_player(crystal.get_entity().pos.load(), 64.0, |_| true)
+        } else {
+            None
+        };
+        let player = attacker.or(nearby.as_deref());
+        let linked = {
+            let mut current = self
+                .healing_crystal
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            current.take_if(|link| {
+                link.upgrade()
+                    .is_some_and(|actor| std::ptr::eq(actor.get_entity(), crystal.get_entity()))
+            })
+        };
+        // The normal explosion has already run. A stronger hit this tick
+        // takes precedence via the dragon's usual damage cooldown.
+        if linked.is_some()
+            && let Some(head) = self.parts.first()
+        {
+            let damage = if player.is_some() {
+                DamageType::PLAYER_EXPLOSION
+            } else {
+                DamageType::EXPLOSION
+            };
+            head.damage_with_context(
+                head.as_ref(),
+                10.0,
+                damage,
+                None,
+                Some(crystal),
+                player.map(|p| p as &dyn EntityBase),
+            );
         }
-        if let Some(player) = attacker {
-            if self.mob_entity.living_entity.can_attack(player) {
-                self.start_strafe(player);
-            }
-        } else if let Some(player) = self.nearest_player(position, 64.0, |_| true) {
-            self.start_strafe(&player);
+        if self.current_phase() == EnderDragonPhase::Circling
+            && let Some(player) = player
+            && self.mob_entity.living_entity.can_attack(player)
+        {
+            self.start_strafe(player);
         }
     }
 }

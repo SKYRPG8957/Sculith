@@ -8,7 +8,7 @@ use sculith_util::math::{
 };
 use sculith_world::{chunk::ChunkHeightmapType, world::BlockFlags};
 use std::sync::atomic::{AtomicU8, AtomicU32, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, Weak};
 
 use crate::entity::{
     Entity, EntityBase,
@@ -294,6 +294,8 @@ pub struct EnderDragonEntity {
     phase_ticks: AtomicU32,
     flame_count: AtomicU8,
     breath_cloud: Mutex<Option<uuid::Uuid>>,
+    // A reloaded crystal with the same saved UUID is a different connection.
+    healing_crystal: Mutex<Option<Weak<dyn EntityBase>>>,
 }
 
 impl EnderDragonEntity {
@@ -347,6 +349,7 @@ impl EnderDragonEntity {
             phase_ticks: AtomicU32::new(0),
             flame_count: AtomicU8::new(0),
             breath_cloud: Mutex::new(None),
+            healing_crystal: Mutex::new(None),
         });
         dragon.tick_parts();
         dragon
@@ -741,33 +744,55 @@ impl EnderDragonEntity {
         }
     }
 
+    fn select_healing_crystal(&self) {
+        let actor = self.get_entity();
+        let area = actor.bounding_box.load().expand_all(32.0);
+        let origin = actor.pos.load();
+        let nearest = actor
+            .world
+            .load()
+            .get_entities_at_box(&area)
+            .into_iter()
+            .filter(|entity| {
+                let crystal = entity.get_entity();
+                crystal.entity_type == &EntityType::END_CRYSTAL && !crystal.is_removed()
+            })
+            .min_by(|a, b| {
+                let distance = |crystal: &Entity| origin.distance_squared(crystal.pos.load());
+                distance(a.get_entity()).total_cmp(&distance(b.get_entity()))
+            });
+        *self
+            .healing_crystal
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) =
+            nearest.as_ref().map(Arc::downgrade);
+    }
+
     fn tick_crystal_healing(&self) {
-        let entity = &self.mob_entity.living_entity.entity;
-        if entity.tick_count.load(Ordering::Relaxed) % 10 != 0 {
-            return;
-        }
-        let world = entity.world.load();
-        let pos = self.mob_entity.living_entity.entity.pos.load();
-
-        let mut nearest_crystal = None;
-        let mut min_dist_sq = 1024.0; // 32 blocks
-
-        for entity in world.entities.load().iter() {
-            if entity.get_entity().entity_type == &EntityType::END_CRYSTAL {
-                let crystal_pos = entity.get_entity().pos.load();
-                let dist_sq = pos.distance_squared(crystal_pos);
-                if dist_sq < min_dist_sq {
-                    min_dist_sq = dist_sq;
-                    nearest_crystal = Some(entity.clone());
-                }
-            }
-        }
-
-        if let Some(_crystal) = nearest_crystal {
-            let living = &self.mob_entity.living_entity;
-            if living.health.load() < living.get_max_health() {
+        let living = &self.mob_entity.living_entity;
+        let actor = &living.entity;
+        if actor.tick_count.load(Ordering::Relaxed) % 10 == 0
+            && living.health.load() < living.get_max_health()
+        {
+            let linked = self
+                .healing_crystal
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .as_ref()
+                .and_then(Weak::upgrade);
+            if let Some(crystal) = linked
+                && !crystal.get_entity().is_removed()
+                && actor
+                    .world
+                    .load()
+                    .get_entity_by_uuid(crystal.get_entity().entity_uuid)
+                    .is_some_and(|live| Arc::ptr_eq(&live, &crystal))
+            {
                 living.heal(1.0);
             }
+        }
+        if rand::random_range(0..10) == 0 {
+            self.select_healing_crystal();
         }
     }
 

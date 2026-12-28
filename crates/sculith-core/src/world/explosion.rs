@@ -1,5 +1,6 @@
 use std::sync::Arc;
 
+use crate::entity::boss::ender_dragon::EnderDragonEntity;
 use crate::entity::projectile::fireball::FireballEntity;
 use rustc_hash::{FxHashMap, FxHashSet};
 use sculith_data::{
@@ -487,6 +488,52 @@ impl<'a> Explosion<'a> {
         map
     }
 
+    fn hurt_target(
+        &self,
+        target: &dyn EntityBase,
+        calc: &dyn ExplosionDamageCalculator,
+        exposure: f32,
+    ) {
+        let amount = calc.get_entity_damage_amount(self, target, exposure);
+        target.damage_with_context(
+            target,
+            amount,
+            self.damage_type(),
+            None,
+            self.source,
+            self.indirect_source(),
+        );
+    }
+
+    fn hurt_dragon_parts(
+        &self,
+        dragon: &EnderDragonEntity,
+        world: &Arc<World>,
+        area: &BoundingBox,
+        calc: &dyn ExplosionDamageCalculator,
+    ) {
+        if !dragon.is_live_in(world)
+            || !calc.should_damage_entity(self, dragon)
+            || self.source.is_some_and(|s| !s.do_teams_allow_damage(dragon))
+        {
+            return;
+        }
+        let radius = f64::from(self.power) * 2.0;
+        // Use the normal part damage path in Java registration order. All
+        // hits share one living cooldown, so adjacent hit boxes cannot stack.
+        for part in &dragon.parts {
+            let actor = &part.entity;
+            if actor.is_removed()
+                || !area.intersects(&actor.bounding_box.load())
+                || actor.pos.load().squared_distance_to_vec(&self.pos) > radius * radius
+            {
+                continue;
+            }
+            let exposure = Self::calculate_exposure(&self.pos, actor, world);
+            self.hurt_target(part.as_ref(), calc, exposure);
+        }
+    }
+
     fn damage_entities(&self, world: &Arc<World>) {
         // Explosion is too small
         if self.power < 1.0e-5 {
@@ -506,7 +553,8 @@ impl<'a> Explosion<'a> {
             Vector3::new(max_x as f64, max_y as f64, max_z as f64),
         );
 
-        let entities = world.get_all_at_box(&search_box);
+        // A wing or tail may reach into the blast without the parent box.
+        let entities = world.projectile_targets_at_box(&search_box, false);
 
         let default_calc = DefaultExplosionDamageCalculator;
         let calc: &dyn ExplosionDamageCalculator = match &self.damage_calculator {
@@ -532,12 +580,19 @@ impl<'a> Explosion<'a> {
                 continue;
             }
 
+            let dragon = entity_base.cast_any().downcast_ref::<EnderDragonEntity>();
+            if let Some(dragon) = dragon {
+                self.hurt_dragon_parts(dragon, world, &search_box, calc);
+            }
+
             let distance = (entity.pos.load().squared_distance_to_vec(&self.pos)).sqrt() / radius;
             if distance > 1.0 {
                 continue;
             }
 
-            let should_damage = calc.should_damage_entity(self, entity_base.as_ref());
+            // The enclosing dragon box contributes knockback once, never a second hit.
+            let should_damage =
+                dragon.is_none() && calc.should_damage_entity(self, entity_base.as_ref());
             let knockback_multiplier = calc.get_knockback_multiplier(entity_base.as_ref()) as f64;
 
             let exposure = if !should_damage && knockback_multiplier == 0.0 {
@@ -551,16 +606,7 @@ impl<'a> Explosion<'a> {
                     .source
                     .is_none_or(|source| source.do_teams_allow_damage(entity_base.as_ref()))
             {
-                let damage =
-                    calc.get_entity_damage_amount(self, entity_base.as_ref(), exposure as f32);
-                entity_base.damage_with_context(
-                    entity_base.as_ref(),
-                    damage,
-                    self.damage_type(),
-                    None,
-                    self.source,
-                    self.indirect_source(),
-                );
+                self.hurt_target(entity_base.as_ref(), calc, exposure as f32);
             }
 
             // Even full cover receives the damage calculator's minimum damage.
