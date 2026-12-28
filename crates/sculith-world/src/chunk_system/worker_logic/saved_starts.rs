@@ -59,7 +59,8 @@ fn references() -> NbtCompound {
 fn column(pos: ChunkPos, data: NbtCompound) -> Result<ChunkData> {
     let mut chunk = ChunkData::empty(pos.x, pos.y);
     chunk.light_populated.store(true, Relaxed);
-    chunk.section.saved_structures = Some(SavedStructures::from_tag(data.clone()));
+    let original = SavedStructures::from_tag(data);
+    chunk.section.saved_structures = Some(original.clone());
     chunk.set_custom_data("test", "value", NbtTag::Int(5));
 
     let java = ChunkData::internal_from_bytes(&chunk.internal_to_bytes(), pos)?;
@@ -72,7 +73,7 @@ fn column(pos: ChunkPos, data: NbtCompound) -> Result<ChunkData> {
         .saved_structures
         .as_ref()
         .ok_or("lost Java structures")?;
-    assert_eq!(tag.tag, data);
+    assert_eq!(tag.tag, original.tag);
     assert_eq!(
         reopened.get_custom_data("test", "value"),
         Some(NbtTag::Int(5))
