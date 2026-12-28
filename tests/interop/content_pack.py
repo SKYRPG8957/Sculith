@@ -1,4 +1,4 @@
-"""Verify Sculith pack selection on a built server before world startup."""
+"""Verify Sculith pack selection, shared gameplay and saved rules in isolated worlds."""
 
 import json
 import os
@@ -8,6 +8,10 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
+
+from prepare_flat import command, running, wait
+from shared_resources import enable_fixture_modules, write_engine_settings
 
 ROOT = Path(__file__).resolve().parents[2]
 SOURCE = ROOT / "packs/sculith-vanilla/sculith-vanilla.scpack"
@@ -126,7 +130,60 @@ def verify(server, folder):
     print(f"PASS Sculith pack selection and world guard ({base[:2]} -> {full[:2]})")
 
 
+def verify_gameplay(server, folder):
+    folder.mkdir()
+    write_engine_settings(folder / "server.properties", {
+        ("", "allow_nether"): "false", ("", "allow_end"): "false",
+        ("networking.java", "enabled"): "false",
+        ("networking.bedrock", "enabled"): "false",
+        ("world", "generator"): '"flat"', ("world", "spawn_mobs"): "false",
+        ("update_checker", "enabled"): "false", ("logging", "color"): "false",
+    })
+    enable_fixture_modules(folder, "all")
+    rule = "minecraft:max_entity_cramming"
+    log = folder / "gameplay.log"
+    with running(server, folder, log) as process:
+        def check(line, marker):
+            offset = log.stat().st_size
+            command(process, line)
+            wait(process, log, marker, offset, 15)
+
+        check(f"gamerule {rule}", "max_entity_cramming is currently set to 24")
+        check(f"gamerule {rule} 0", "max_entity_cramming is now set to 0")
+        command(process, "forceload add 8 8")
+        deadline = time.monotonic() + 45
+        while time.monotonic() < deadline:
+            command(process, "execute if loaded 8 80 8 run time query daytime")
+            if b"The time is " in log.read_bytes():
+                break
+            time.sleep(0.1)
+        else:
+            raise AssertionError("hopper chunk did not load")
+
+        check("tick freeze", "The game is frozen")
+        command(process, "setblock 8 80 8 minecraft:chest")
+        command(process, "setblock 8 81 8 minecraft:hopper")
+        command(process, "item replace block 8 81 8 container.0 with minecraft:stone 32")
+
+        def count(y, expected):
+            check(f"data get block 8 {y} 8 Items[0].count 1",
+                  f"on block 8, {y}, 8 after scale factor of 1.00 is {expected}")
+
+        count(81, 32)
+        # The first transfer is on tick 1. After tick 80 the next is due on tick 81.
+        for ticks, moved in ((80, 10), (1, 11), (7, 11), (1, 12)):
+            check(f"tick sprint {ticks}t", f"Tick sprint completed after {ticks} ticks (")
+            count(80, moved)
+            count(81, 32 - moved)
+        print("PASS hopper transfer counts at sprint ticks 80, 81, 88 and 89")
+    with running(server, folder, log) as process:
+        command(process, f"gamerule {rule}")
+        wait(process, log, "max_entity_cramming is currently set to 0")
+    print("PASS full pack starts at 24 and preserves a saved crowding limit of 0")
+
+
 if __name__ == "__main__":
     binary = Path(sys.argv[1]).resolve(strict=True)
     with tempfile.TemporaryDirectory(prefix="sculith-content-") as tmp:
         verify(binary, Path(tmp))
+        verify_gameplay(binary, Path(tmp) / "full-world")

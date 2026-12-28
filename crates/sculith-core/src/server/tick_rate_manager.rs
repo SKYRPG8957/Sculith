@@ -135,8 +135,10 @@ impl ServerTickRateManager {
         self.scheduled_current_sprint_ticks
             .store(ticks, Ordering::Relaxed);
         self.remaining_sprint_ticks.store(ticks, Ordering::Relaxed);
-        self.previous_is_frozen
-            .store(self.is_frozen(), Ordering::Relaxed);
+        if !was_sprinting {
+            self.previous_is_frozen
+                .store(self.is_frozen(), Ordering::Relaxed);
+        }
         self.set_frozen(server, false);
         was_sprinting
     }
@@ -171,10 +173,14 @@ impl ServerTickRateManager {
             - self.remaining_sprint_ticks.load(Ordering::Relaxed);
         let time_spent_nanos = self.sprint_time_spend.load(Ordering::Relaxed);
 
-        let inner_message = if total_sprinted_ticks > 0 && time_spent_nanos > 0 {
+        let finished = !self.is_sprinting() && total_sprinted_ticks > 0 && time_spent_nanos > 0;
+        let inner_message = if finished {
             let time_spent_ms = time_spent_nanos as f64 / 1_000_000.0;
             let tps = (total_sprinted_ticks as f64 * 1000.0) / time_spent_ms;
             let mspt = time_spent_ms / total_sprinted_ticks as f64;
+            tracing::info!(
+                "Tick sprint completed after {total_sprinted_ticks} ticks ({tps:.2} TPS, {mspt:.2} ms per tick)"
+            );
 
             TextComponent::translate_cross(
                 translation::java::COMMANDS_TICK_SPRINT_REPORT,
