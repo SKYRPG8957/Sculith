@@ -473,14 +473,13 @@ impl EntityBase for MinecartEntity {
         }
 
         if velocity.length() > 0.001 {
+            let entity = &self.vehicle.entity;
+            let intended = entity.pos.load() + velocity;
             self.move_entity(caller, velocity);
 
+            let collided = entity.horizontal_collision.load(Ordering::Relaxed);
             if let MinecartKind::Tnt(minecart) = &self.kind
-                && self
-                    .vehicle
-                    .entity
-                    .horizontal_collision
-                    .load(Ordering::Relaxed)
+                && collided
                 && velocity.x.mul_add(velocity.x, velocity.z * velocity.z) >= 0.01
             {
                 minecart.explode(
@@ -489,6 +488,18 @@ impl EntityBase for MinecartEntity {
                     None,
                 );
                 return;
+            }
+
+            // TNT uses the incoming speed. Drag and the next rail boost
+            // must not restore motion along an axis stopped by the wall.
+            if is_on_rails && collided {
+                let end = entity.pos.load();
+                if (end.x - intended.x).abs() > 1e-7 {
+                    velocity.x = 0.0;
+                }
+                if (end.z - intended.z).abs() > 1e-7 {
+                    velocity.z = 0.0;
+                }
             }
 
             #[allow(clippy::useless_let_if_seq)]
@@ -921,6 +932,21 @@ mod tests {
             if expected.length_squared() > 0.0 {
                 let velocity = cart.get_entity().velocity.load();
                 assert!(velocity.dot(&expected) > expected.length_squared());
+
+                // Enter the stop with speed. The first tick clips the
+                // movement and relaunches, the next must leave the wall.
+                let entity = Entity::new(world.clone(), start, &EntityType::MINECART);
+                let incoming = Arc::new(MinecartEntity::new(entity));
+                world.spawn_entity_non_save(incoming.clone());
+                let base = incoming.get_entity();
+                base.velocity.store(expected * -10.0);
+                incoming.tick(incoming.as_ref(), &server);
+                assert!(base.horizontal_collision.load(Ordering::Relaxed));
+                assert!((base.velocity.load() - expected).length_squared() < 1e-12);
+                let contact = base.pos.load();
+                incoming.tick(incoming.as_ref(), &server);
+                assert!((base.pos.load() - contact).dot(&expected) > 0.0);
+                world.remove_entity(incoming.as_ref());
             }
             world.set_block_state(&end, Block::AIR.default_state.id, flags);
         }
