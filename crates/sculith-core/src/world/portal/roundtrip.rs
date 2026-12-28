@@ -137,6 +137,47 @@ async fn round_trip(
 }
 
 #[tokio::test]
+async fn partial_charge_follows_the_current_frame_and_destination()
+-> Result<(), Box<dyn std::error::Error>> {
+    use super::PortalProcessor;
+
+    let folder = tempfile::tempdir()?;
+    let home = world(&folder);
+    let nether = world_in_dimension(&folder, Dimension::THE_NETHER);
+    let end = world_in_dimension(&folder, Dimension::THE_END);
+    let first = BlockPos::new(-2, 80, 2);
+    let second = BlockPos::new(3, 80, 5);
+    preload(&home, first);
+    NetherPortal::build_portal_frame(&home, first, HorizontalAxis::X, false);
+    NetherPortal::build_portal_frame(&home, second, HorizontalAxis::Z, false);
+    let mut active = None;
+    PortalProcessor::record_contact(&mut active, &home, first, nether.clone());
+    let charge = active.as_mut().ok_or("missing first charge")?;
+    let source = charge.source_portal.as_ref().ok_or("missing first frame")?;
+    assert_eq!(source.lower_corner, first);
+    assert!(source.contains(first.up()));
+    assert!(!source.contains(second));
+    charge.portal_time = 67;
+    charge.decay_tick();
+    PortalProcessor::record_contact(&mut active, &home, second.up(), nether.clone());
+    let charge = active.as_ref().ok_or("missing second charge")?;
+    assert_eq!(charge.portal_time, 63);
+    let source = charge.source_portal.as_ref().ok_or("missing second frame")?;
+    assert_eq!(source.lower_corner, second);
+    assert_eq!(source.axis, HorizontalAxis::Z);
+    PortalProcessor::record_contact(&mut active, &home, first, end.clone());
+    let charge = active.as_ref().ok_or("missing end contact")?;
+    assert!(charge.portal_type == PortalType::End);
+    assert!(Arc::ptr_eq(&charge.destination_world, &end));
+    assert_eq!(charge.portal_time, 0);
+    assert!(charge.source_portal.is_none());
+    end.level.shutdown().await;
+    nether.level.shutdown().await;
+    home.level.shutdown().await;
+    Ok(())
+}
+
+#[tokio::test]
 async fn sixteen_nether_round_trips() -> Result<(), Box<dyn std::error::Error>> {
     let folder = tempfile::tempdir()?;
     let overworld = world(&folder);

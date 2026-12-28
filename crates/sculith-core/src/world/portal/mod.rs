@@ -1,7 +1,7 @@
 use std::sync::Arc;
 
 use sculith_data::Block;
-use sculith_data::block_properties::HorizontalAxis;
+use sculith_data::block_properties::{HorizontalAxis, NetherPortalLikeProperties};
 use sculith_data::dimension::Dimension;
 use sculith_util::math::position::BlockPos;
 use sculith_util::math::vector2::Vector2;
@@ -25,6 +25,36 @@ pub struct SourcePortalInfo {
     pub axis: HorizontalAxis,
     pub width: u32,
     pub height: u32,
+}
+
+impl SourcePortalInfo {
+    fn at(world: &World, pos: &BlockPos) -> Option<Self> {
+        let (block, state) = world.get_block_and_state(pos);
+        if block != &Block::NETHER_PORTAL {
+            return None;
+        }
+        let axis = NetherPortalLikeProperties::from_state_id(state.id).axis;
+        let portal = NetherPortal::get_on_axis(world, pos, axis)?;
+        portal.was_already_valid().then_some(Self {
+            lower_corner: portal.lower_corner(),
+            axis,
+            width: portal.width(),
+            height: portal.height(),
+        })
+    }
+
+    const fn contains(&self, pos: BlockPos) -> bool {
+        let origin = self.lower_corner.0;
+        let (along, across) = match self.axis {
+            HorizontalAxis::X => (pos.0.x - origin.x, pos.0.z - origin.z),
+            HorizontalAxis::Z => (pos.0.z - origin.z, pos.0.x - origin.x),
+        };
+        across == 0
+            && along >= 0
+            && (along as u32) < self.width
+            && pos.0.y >= origin.y
+            && pos.0.y.abs_diff(origin.y) < self.height
+    }
 }
 
 impl From<&PortalSearchResult> for SourcePortalInfo {
@@ -281,6 +311,36 @@ impl PortalProcessor {
             inside_portal_this_tick: true,
             destination_world,
             source_portal: None,
+        }
+    }
+
+    pub(crate) fn record_contact(
+        active: &mut Option<Self>,
+        world: &World,
+        pos: BlockPos,
+        destination: Arc<World>,
+    ) {
+        let kind = if destination.dimension == Dimension::THE_END
+            || world.dimension == Dimension::THE_END
+        {
+            PortalType::End
+        } else {
+            PortalType::Nether
+        };
+        if active.as_ref().is_some_and(|old| {
+            old.portal_type != kind || !Arc::ptr_eq(&old.destination_world, &destination)
+        }) {
+            *active = None;
+        }
+        let charge = active.get_or_insert_with(|| Self::new(kind, pos, destination));
+        charge.entry_position = pos;
+        charge.inside_portal_this_tick = true;
+        // Charge can survive a short step out of a portal. Use the frame the
+        // player actually crosses, even when the original charge has not decayed.
+        if kind == PortalType::Nether
+            && charge.source_portal.as_ref().is_none_or(|p| !p.contains(pos))
+        {
+            charge.source_portal = SourcePortalInfo::at(world, &pos);
         }
     }
 

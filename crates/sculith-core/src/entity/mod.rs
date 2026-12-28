@@ -8,10 +8,7 @@ use crate::{
     },
     net::{ClientPlatform, bedrock::BedrockClient, java::JavaClient},
     server::Server,
-    world::{
-        World,
-        portal::{NetherPortal, PortalProcessor, PortalType, SourcePortalInfo},
-    },
+    world::{World, portal::PortalProcessor},
 };
 use bytes::{BufMut, Bytes};
 use living::LivingEntity;
@@ -2130,8 +2127,14 @@ impl Entity {
     pub fn set_world(&self, world: Arc<World>) {
         let _motion = self.hold_actor_motion();
         let previous = self.world.load();
-        let changing_actor_world =
-            self.entity_type != &EntityType::PLAYER && !Arc::ptr_eq(&previous, &world);
+        let changing_world = !Arc::ptr_eq(&previous, &world);
+        if changing_world {
+            *self
+                .portal_manager
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner) = None;
+        }
+        let changing_actor_world = self.entity_type != &EntityType::PLAYER && changing_world;
         let change = || {
             let block_pos = self.block_pos.load();
             let biome = world.level.get_rough_biome(&block_pos);
@@ -4065,7 +4068,14 @@ impl Entity {
                             )
                             .await;
 
-                        if let Some(transition) = transition {
+                        // Chunk generation can outlast a disconnect or another world transfer.
+                        if let Some(transition) = transition
+                            && !entity_arc.get_entity().is_removed()
+                            && Arc::ptr_eq(&entity_arc.get_entity().world.load(), &world_clone)
+                            && world_clone
+                                .get_entity_by_id(entity_id)
+                                .is_some_and(|current| Arc::ptr_eq(&current, &entity_arc))
+                        {
                             let dest_world = transition.new_world.clone();
                             let yaw_val = transition.yaw;
                             let pitch = transition.pitch;
@@ -4171,57 +4181,7 @@ impl Entity {
             .portal_manager
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        let world = self.world.load();
-        if manager.is_none() {
-            let portal_type = if portal_world.dimension == Dimension::THE_END
-                || self.world.load().dimension == Dimension::THE_END
-            {
-                PortalType::End
-            } else {
-                PortalType::Nether
-            };
-
-            let mut new_manager = PortalProcessor::new(portal_type, pos, portal_world);
-
-            let (block, state) = world.get_block_and_state(&pos);
-            let source_axis = (block == &sculith_data::Block::NETHER_PORTAL).then(|| {
-                let props = <sculith_data::block_properties::NetherPortalLikeProperties as sculith_data::block_properties::BlockProperties>::from_state_id(state.id, block);
-                props.axis
-            });
-
-            if let Some(axis) = source_axis
-                && let Some(portal) = NetherPortal::get_on_axis(&world, &pos, axis)
-                && portal.was_already_valid()
-            {
-                new_manager.set_source_portal(SourcePortalInfo {
-                    lower_corner: portal.lower_corner(),
-                    axis: portal.axis(),
-                    width: portal.width(),
-                    height: portal.height(),
-                });
-            }
-
-            *manager = Some(new_manager);
-        } else if let Some(manager) = manager.as_mut() {
-            manager.entry_position = pos;
-            manager.inside_portal_this_tick = true;
-            if manager.source_portal.is_none() {
-                let (block, state) = world.get_block_and_state(&pos);
-                if block == &sculith_data::Block::NETHER_PORTAL {
-                    let props = <sculith_data::block_properties::NetherPortalLikeProperties as sculith_data::block_properties::BlockProperties>::from_state_id(state.id, block);
-                    if let Some(portal) = NetherPortal::get_on_axis(&world, &pos, props.axis)
-                        && portal.was_already_valid()
-                    {
-                        manager.set_source_portal(SourcePortalInfo {
-                            lower_corner: portal.lower_corner(),
-                            axis: portal.axis(),
-                            width: portal.width(),
-                            height: portal.height(),
-                        });
-                    }
-                }
-            }
-        }
+        PortalProcessor::record_contact(&mut manager, &self.world.load(), pos, portal_world);
     }
 
     /// Extinguishes this entity.
@@ -7103,6 +7063,7 @@ mod tests {
     async fn completed_portal_charge_expires_before_the_return_trip()
     -> Result<(), Box<dyn std::error::Error>> {
         use crate::entity::ai::test_support::{world, world_in_dimension};
+        use crate::world::portal::PortalType;
 
         let folder = tempfile::tempdir()?;
         let overworld = world(&folder);
@@ -7135,6 +7096,13 @@ mod tests {
             traveler.tick_portal(&traveler);
         }
         assert_eq!(traveler.portal_cooldown.load(Relaxed), 0);
+        assert!(manager()?.is_none());
+
+        // A command can also change worlds during an unfinished charge.
+        let mut pending = PortalProcessor::new(PortalType::Nether, pos, nether.clone());
+        pending.portal_time = 72;
+        *manager()? = Some(pending);
+        traveler.set_world(nether.clone());
         assert!(manager()?.is_none());
 
         nether.level.shutdown().await;
