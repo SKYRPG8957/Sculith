@@ -1,6 +1,6 @@
 //! One writer drains each connection. Producers only wake a parked writer.
-//! The byte budget is reserved before sending a packet. A single queue lock
-//! covers a full drain and the transition to waiting for the next burst.
+//! The byte budget is reserved before enqueueing. The writer claims entries
+//! under the queue lock and expands shared actor frames after releasing it.
 
 use std::{
     collections::VecDeque,
@@ -32,37 +32,6 @@ struct State<T, A> {
     motion: Option<MotionBatch>,
 }
 
-impl<T: From<A>, A: Clone> State<T, A> {
-    fn drain(&mut self, out: &mut Vec<T>, limit: usize) -> (usize, Option<Waker>) {
-        let mut room = limit;
-        while room != 0 {
-            let Some(entry) = self.frames.pop_front() else {
-                break;
-            };
-            match entry {
-                Entry::Packet(frame) => {
-                    out.push(frame);
-                    room -= 1;
-                }
-                Entry::Actors { frames, next } => {
-                    let count = room.min(frames.len() - next);
-                    let end = next + count;
-                    out.extend(frames[next..end].iter().cloned().map(T::from));
-                    room -= count;
-                    if end < frames.len() {
-                        self.frames.push_front(Entry::Actors { frames, next: end });
-                    }
-                }
-            }
-        }
-        if self.frames.is_empty() && self.frames.capacity() > 4 * super::MAX_BATCH_PACKETS {
-            self.frames = VecDeque::new();
-        }
-        self.motion = None;
-        (limit - room, self.reader.take())
-    }
-}
-
 struct Shared<T, A> {
     state: Mutex<State<T, A>>,
 }
@@ -78,6 +47,64 @@ impl<T, A> Shared<T, A> {
         let mut state = self.lock();
         state.closed = true;
         state.reader.take()
+    }
+}
+
+impl<T: From<A>, A: Clone> Shared<T, A> {
+    fn drain<'a>(
+        &'a self,
+        mut state: MutexGuard<'a, State<T, A>>,
+        out: &mut Vec<T>,
+        limit: usize,
+    ) -> usize {
+        // Only this writer can pop entries. Count the visible prefix before
+        // releasing the lock so a new arrival cannot extend a motion deadline.
+        let mut visible = state.frames.len();
+        let mut room = limit;
+        let reader = state.reader.take();
+        state.motion = None;
+        loop {
+            let mut actors = None;
+            while room != 0 && visible != 0 {
+                let Some(entry) = state.frames.pop_front() else {
+                    break;
+                };
+                visible -= 1;
+                match entry {
+                    Entry::Packet(frame) => {
+                        out.push(frame);
+                        room -= 1;
+                    }
+                    Entry::Actors { frames, next } => {
+                        let count = room.min(frames.len() - next);
+                        let end = next + count;
+                        room -= count;
+                        if end < frames.len() {
+                            state.frames.push_front(Entry::Actors {
+                                frames: Arc::clone(&frames),
+                                next: end,
+                            });
+                        }
+                        actors = Some((frames, next..end));
+                        break;
+                    }
+                }
+            }
+            if state.frames.is_empty() && state.frames.capacity() > 4 * super::MAX_BATCH_PACKETS {
+                state.frames = VecDeque::new();
+            }
+            drop(state);
+            let Some((frames, range)) = actors else {
+                break;
+            };
+            out.extend(frames[range].iter().cloned().map(T::from));
+            if visible == 0 || room == 0 {
+                break;
+            }
+            state = self.lock();
+        }
+        drop(reader);
+        limit - room
     }
 }
 
@@ -217,8 +244,7 @@ impl<T: From<A>, A: Clone> PacketReceiver<T, A> {
     /// Collect frames accumulated by the deadline, even if the receive future
     /// lost the select. A new receive must never inherit the old wake policy.
     pub(super) fn finish_motion(&mut self, out: &mut Vec<T>, room: usize) {
-        let (_, old) = self.0.lock().drain(out, room);
-        drop(old);
+        self.0.drain(self.0.lock(), out, room);
     }
 
     async fn receive(
@@ -244,10 +270,7 @@ impl<T: From<A>, A: Clone> PacketReceiver<T, A> {
                 }
                 return Poll::Pending;
             }
-            let (n, old) = state.drain(out, limit);
-            drop(state);
-            drop(old);
-            Poll::Ready(n)
+            Poll::Ready(self.0.drain(state, out, limit))
         }))
         .await
     }
@@ -262,13 +285,11 @@ impl<T: From<A>, A: Clone> PacketReceiver<T, A> {
     #[cfg(test)]
     pub(super) fn try_recv(&mut self) -> Result<T, tokio::sync::mpsc::error::TryRecvError> {
         use tokio::sync::mpsc::error::TryRecvError;
-        let mut state = self.0.lock();
+        let state = self.0.lock();
         let mut packet = Vec::with_capacity(1);
         let closed = state.closed;
         if !state.frames.is_empty() {
-            let (_, old) = state.drain(&mut packet, 1);
-            drop(state);
-            drop(old);
+            self.0.drain(state, &mut packet, 1);
         }
         packet.pop().ok_or(if closed {
             TryRecvError::Disconnected
@@ -584,6 +605,48 @@ mod tests {
         for id in 0..5 {
             assert_eq!(rx.try_recv()?, id);
         }
+        assert!(rx.is_empty());
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn actor_expansion_releases_the_queue_and_preserves_the_receive_boundary()
+    -> Result<(), Box<dyn std::error::Error>> {
+        #[derive(Clone)]
+        struct Actor(u16, std::sync::Weak<super::Shared<u16, Actor>>);
+
+        impl From<Actor> for u16 {
+            fn from(actor: Actor) -> Self {
+                // Model a producer appending between the claim and the copy.
+                // Returning zero makes a held lock fail without blocking.
+                let Some(shared) = actor.1.upgrade() else {
+                    return 0;
+                };
+                let Ok(mut state) = shared.state.try_lock() else {
+                    return 0;
+                };
+                state.frames.push_back(super::Entry::Packet(100 + actor.0));
+                actor.0
+            }
+        }
+
+        let (tx, mut rx) = super::channel::<u16, Actor>();
+        let mut delivery = super::super::ActorDelivery::begin(5);
+        let actor = |id| Actor(id, Arc::downgrade(&tx.0));
+        tx.send(0)?;
+        tx.send_actors(&[actor(1), actor(2), actor(3)].into(), &mut delivery)?;
+        tx.send(4)?;
+        tx.send_actors(&[actor(5), actor(6)].into(), &mut delivery)?;
+
+        let mut first = Vec::new();
+        assert_eq!(rx.recv_many(&mut first, 3).await, 3);
+        assert_eq!(first, [0, 1, 2]);
+        let mut second = Vec::new();
+        rx.finish_motion(&mut second, 16);
+        assert_eq!(second, [3, 4, 5, 6, 101, 102]);
+        let mut last = Vec::new();
+        assert_eq!(rx.recv_many(&mut last, 16).await, 3);
+        assert_eq!(last, [103, 105, 106]);
         assert!(rx.is_empty());
         Ok(())
     }

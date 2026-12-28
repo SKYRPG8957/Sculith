@@ -29,8 +29,9 @@ use std::sync::Arc;
 /// that led to this result.
 pub type CommandExecutorResult = Result<i32, CommandSyntaxError>;
 
-/// Maximum number of independent branches dispatched together.
-pub const MAX_FORK_GROUP: usize = 32;
+/// Maximum number of independent branches dispatched together. Two groups of
+/// single-frame actor spawns fit the Bedrock writer's 256-frame receive limit.
+pub const MAX_FORK_GROUP: usize = 128;
 
 /// A struct implementing this trait is able to run with a given context.
 pub trait CommandExecutor<S: CommandSource = DummySource>: Sync + Send {
