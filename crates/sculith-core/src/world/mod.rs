@@ -2381,13 +2381,18 @@ impl World {
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .clone();
         let level_for_entities = self.level.clone();
+        let active_dragon = dragon_fight::ActiveDragon::snapshot(self);
 
         let t_entities = std::time::Instant::now();
         let tickable: Vec<_> = entities_to_tick
             .par_iter()
             .filter_map(|entity| {
                 let entity_chunk = entity.get_entity().chunk_pos.load();
-                if !active_chunks.contains(&entity_chunk) {
+                if !active_chunks.contains(&entity_chunk)
+                    && !active_dragon
+                        .as_ref()
+                        .is_some_and(|fight| fight.includes(entity.as_ref(), entity_chunk))
+                {
                     return None;
                 }
                 if !level_for_entities.is_chunk_loaded(&entity_chunk) {

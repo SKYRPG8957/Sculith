@@ -19,6 +19,7 @@ use super::{
     World,
     bossbar::{Bossbar, BossbarColor, BossbarDivisions, BossbarFlags},
 };
+use crate::entity::area_effect_cloud::AreaEffectCloudEntity;
 use crate::entity::{Entity, EntityBase, decoration::end_crystal::EndCrystalEntity};
 
 #[cfg(test)]
@@ -89,6 +90,73 @@ pub struct DragonFight {
     // ── Boss bar ──────────────────────────────────────────────────────────────
     bossbar_uuid: Uuid,
     bossbar_players: Vec<Uuid>,
+}
+
+/// A terrain ticket keeps the arena loaded, but the player simulation square
+/// can be smaller than the dragon's orbit. Snapshot the fight once before the
+/// parallel entity scan so its lock is never held while an actor ticks.
+pub(super) struct ActiveDragon {
+    uuid: Uuid,
+    center: Vector2<i32>,
+}
+
+impl ActiveDragon {
+    pub(super) fn snapshot(world: &World) -> Option<Self> {
+        let fight = world
+            .dragon_fight
+            .as_ref()?
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let uuid = fight.dragon_uuid?;
+        if fight.dragon_killed
+            || fight.respawn_stage.is_some()
+            || (fight.arena.is_none() && !fight.skip_arena_loaded_check)
+            || !world.players.load().iter().any(|player| {
+                !player.is_spectator()
+                    && player.living_entity.is_alive()
+                    && fight.bossbar_players.contains(&player.gameprofile.id)
+                    && fight.in_range(player.get_entity().pos.load())
+            })
+        {
+            return None;
+        }
+        let center = fight.origin.chunk_position();
+        drop(fight);
+        let dragon = world.get_entity_by_uuid(uuid)?;
+        let base = dragon.get_entity();
+        let active = Self { uuid, center };
+        let chunk = base.chunk_pos.load();
+        (base.entity_type == &EntityType::ENDER_DRAGON
+            && !base.is_removed()
+            && active.covers(chunk)
+            && world.level.is_chunk_loaded(&chunk))
+        .then_some(active)
+    }
+
+    const fn covers(&self, chunk: Vector2<i32>) -> bool {
+        self.center.x.abs_diff(chunk.x) <= ARENA_SIZE_CHUNKS as u32
+            && self.center.y.abs_diff(chunk.y) <= ARENA_SIZE_CHUNKS as u32
+    }
+
+    pub(super) fn includes(&self, actor: &dyn EntityBase, chunk: Vector2<i32>) -> bool {
+        if !self.covers(chunk) {
+            return false;
+        }
+        let base = actor.get_entity();
+        if base.entity_type == &EntityType::ENDER_DRAGON {
+            return base.entity_uuid == self.uuid;
+        }
+        if base.entity_type == &EntityType::DRAGON_FIREBALL {
+            return actor
+                .get_projectile_owner()
+                .is_some_and(|owner| owner.uuid() == Some(self.uuid));
+        }
+        base.entity_type == &EntityType::AREA_EFFECT_CLOUD
+            && actor
+                .cast_any()
+                .downcast_ref::<AreaEffectCloudEntity>()
+                .is_some_and(|cloud| cloud.owner.uuid() == Some(self.uuid))
+    }
 }
 
 mod persistence;
@@ -1224,21 +1292,18 @@ impl DragonFight {
         self.bossbar_players.clear();
     }
 
+    fn in_range(&self, pos: Vector3<f64>) -> bool {
+        let dx = pos.x - f64::from(self.origin.0.x);
+        let dy = pos.y - (f64::from(self.origin.0.y) + f64::from(DRAGON_SPAWN_Y));
+        let dz = pos.z - f64::from(self.origin.0.z);
+        dx * dx + dy * dy + dz * dz < ARENA_RADIUS * ARENA_RADIUS
+    }
+
     fn update_players(&mut self, world: &Arc<World>) {
         let players = world.players.load();
-        let target_y = self.origin.0.y as f64 + DRAGON_SPAWN_Y as f64;
-        let origin_x = self.origin.0.x as f64;
-        let origin_z = self.origin.0.z as f64;
-
         let current: Vec<Uuid> = players
             .iter()
-            .filter(|p| {
-                let pos = p.living_entity.entity.pos.load();
-                let dx = pos.x - origin_x;
-                let dy = pos.y - target_y;
-                let dz = pos.z - origin_z;
-                dx * dx + dy * dy + dz * dz < ARENA_RADIUS * ARENA_RADIUS
-            })
+            .filter(|p| self.in_range(p.get_entity().pos.load()))
             .map(|p| p.gameprofile.id)
             .collect();
 

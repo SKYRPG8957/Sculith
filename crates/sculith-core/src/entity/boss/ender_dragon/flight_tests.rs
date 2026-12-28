@@ -116,6 +116,97 @@ fn advance(dragon: &EnderDragonEntity, server: &Server, ticks: usize) {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn restored_dragon_and_its_attacks_tick_beyond_simulation_distance() -> TestResult {
+    use crate::entity::projectile::dragon_fireball::DragonFireballEntity;
+    use crate::entity::r#type::load_entity_from_nbt;
+    use crate::world::dragon_fight::DragonFight;
+    use sculith_nbt::compound::NbtCompound;
+    use sculith_util::math::vector2::Vector2;
+    use sculith_world::chunk::ChunkData;
+
+    let dir = tempfile::tempdir()?;
+    let (server, world) = end(&dir).await?;
+    let player = join(&server, &world, Vector3::new(100.5, 65.0, 0.5))?;
+    // The test player's simulation square ends at chunk -4. Chunk -5 is
+    // inside the End fight's ticket, while chunk -9 is outside both.
+    for x in [-5, -9] {
+        let mut chunk = ChunkData::empty(x, 0);
+        chunk.section.min_y = world.min_y;
+        world
+            .level
+            .loaded_chunks
+            .insert(Vector2::new(x, 0), Arc::new(chunk));
+    }
+
+    let start = Vector3::new(-72.5, 90.0, 6.5);
+    let base = Entity::new(world.clone(), start, &EntityType::ENDER_DRAGON);
+    let original = EnderDragonEntity::new(base);
+    let id = original.get_entity().entity_uuid;
+    let mut record = NbtCompound::new();
+    original.write_nbt(&mut record);
+    let dragon = load_entity_from_nbt(&record, start, &world).ok_or("failed to restore dragon")?;
+    assert_eq!(dragon.get_entity().entity_uuid, id);
+    world.spawn_entity_non_save(dragon.clone());
+    let state = world.dragon_fight.as_ref().ok_or("missing fight")?;
+    {
+        let mut fight = state.lock().map_err(|_| "fight")?;
+        fight.skip_arena_loaded_check();
+        fight.needs_state_scanning = false;
+        fight.dragon_killed = false;
+        fight.dragon_uuid = Some(id);
+        fight.exit_portal_location = Some(CENTER);
+    };
+    DragonFight::tick(state, &world);
+
+    let base = Entity::new(world.clone(), start, &EntityType::ENDER_DRAGON);
+    let other = EnderDragonEntity::new(base);
+    assert!(world.spawn_entity(other.clone()));
+    let fireball = |x| {
+        let pos = Vector3::new(x, 90.0, 6.5);
+        let entity = Entity::new(world.clone(), pos, &EntityType::DRAGON_FIREBALL);
+        let shot = Arc::new(DragonFireballEntity::new_shot(
+            entity,
+            dragon.get_entity(),
+            Vector3::new(1.0, 0.0, 0.0),
+        ));
+        assert!(world.spawn_entity(shot.clone()));
+        shot
+    };
+    let shot = fireball(-67.5);
+    let outside = fireball(-136.5);
+    let cloud = AreaEffectCloudEntity::create_dragon_breath(
+        Entity::new(world.clone(), start, &EntityType::AREA_EFFECT_CLOUD),
+        Some(dragon.get_entity()),
+    );
+    assert!(world.spawn_entity(cloud.clone()));
+
+    world.tick(&server);
+    let remote = Vector2::new(-5, 0);
+    let active = world.active_chunks.read().map_err(|_| "chunks")?.clone();
+    assert!(!active.contains(&remote));
+    assert_ne!(dragon.get_entity().pos.load(), start);
+    assert!(shot.get_entity().pos.load().x > -67.5);
+    assert!(cloud.get_entity().tick_count.load(Relaxed) > 0);
+    assert_eq!(other.get_entity().tick_count.load(Relaxed), 0);
+    assert_eq!(outside.get_entity().tick_count.load(Relaxed), 0);
+
+    let ticks = || dragon.get_entity().tick_count.load(Relaxed);
+    let before = ticks();
+    world.players.store(Arc::default());
+    world.tick(&server);
+    assert_eq!(ticks(), before);
+    world.players.store(Arc::new(vec![player.clone()]));
+    state.lock().map_err(|_| "fight")?.dragon_killed = true;
+    world.tick(&server);
+    assert_eq!(ticks(), before);
+
+    world.players.store(Arc::default());
+    player.client.java().ok_or("no Java session")?.close();
+    server.shutdown().await;
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn flying_across_the_arena_lands_on_the_pillar_and_takes_off_again() -> TestResult {
     let dir = tempfile::tempdir()?;
     let (server, world) = end(&dir).await?;
