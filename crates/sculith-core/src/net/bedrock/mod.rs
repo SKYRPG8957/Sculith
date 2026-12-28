@@ -2279,7 +2279,7 @@ impl BedrockClient {
         })
     }
 
-    /// Keep the individual RemoveActor frames in command order. An attached
+    /// Keep the individual `RemoveActor` frames in command order. An attached
     /// camera must detach immediately before its own actor leaves the client.
     pub(crate) fn actor_removals(
         frames: &[(i32, Bytes)],

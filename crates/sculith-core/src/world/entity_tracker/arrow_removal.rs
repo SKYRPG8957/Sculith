@@ -63,10 +63,12 @@ impl World {
 
 fn same_recipients(a: &Viewers, b: &Viewers) -> bool {
     // A reconnect may reuse the UUID, but never the old player's connection.
-    std::ptr::eq(&*a.players, &*b.players)
-        || (a.players.len() == b.players.len()
-            && a.players.iter().all(|(id, player)| {
-                b.players
+    let left: &super::PlayerMap = &a.players;
+    let right: &super::PlayerMap = &b.players;
+    std::ptr::eq(left, right)
+        || (left.len() == right.len()
+            && left.iter().all(|(id, player)| {
+                right
                     .get(id)
                     .is_some_and(|other| Arc::ptr_eq(player, other))
             }))
