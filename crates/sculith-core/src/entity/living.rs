@@ -118,8 +118,8 @@ pub struct LivingEntity {
     pub death_time: AtomicU8,
     /// Indicates whether the entity is dead. (`on_death` called)
     pub dead: AtomicBool,
-    /// The distance the entity has been falling.
-    pub fall_distance: AtomicCell<f32>,
+    /// Accumulate in world coordinates, rounding only at the block interaction.
+    pub fall_distance: AtomicCell<f64>,
     pub active_effects: std::sync::Mutex<FxHashMap<&'static StatusEffect, Effect>>,
     // Updated under the effects lock so movement never has to take it just
     // to decide whether to accumulate freezing exposure.
@@ -2919,7 +2919,7 @@ impl LivingEntity {
             // Both client movement and mob collision supply the final, clipped descent.
             let mut fall_distance = self.fall_distance.swap(0.0);
             if height_difference < 0.0 && !self.is_in_water() {
-                fall_distance -= height_difference as f32;
+                fall_distance -= height_difference;
             }
             if fall_distance > 0.0 {
                 self.on_changed_block(caller, self.entity.block_pos.load());
@@ -2927,8 +2927,8 @@ impl LivingEntity {
                     let current_y = self.entity.pos.load().y;
                     player.trigger_advancement(
                         crate::entity::player::advancement::trigger::AdvancementTrigger::FallFromHeight {
-                            distance_y: f64::from(fall_distance),
-                            from_y: current_y + f64::from(fall_distance),
+                            distance_y: fall_distance,
+                            from_y: current_y + fall_distance,
                             to_y: current_y,
                         },
                     );
@@ -2946,7 +2946,7 @@ impl LivingEntity {
             let block = world.get_block(&self.entity.get_pos_with_y_offset(0.2).0);
             world
                 .block_registry
-                .on_landed_upon(block, &world, fall_distance, caller);
+                .on_landed_upon(block, &world, fall_distance as f32, caller);
         } else if height_difference < 0.0 {
             if !self.should_prevent_fall_damage() && !self.should_prevent_fall_damage_in_area() {
                 self.accumulate_fall_distance(height_difference);
@@ -2958,7 +2958,7 @@ impl LivingEntity {
 
     fn accumulate_fall_distance(&self, height_difference: f64) {
         self.fall_distance
-            .store(self.fall_distance.load() - height_difference as f32);
+            .store(self.fall_distance.load() - height_difference);
     }
 
     /// Applies fall damage through the mob's override when it has one.
@@ -4303,7 +4303,7 @@ impl LivingEntity {
             .unwrap_or_else(std::sync::PoisonError::into_inner) = None;
 
         // Clear fall/fire state
-        self.fall_distance.store(0f32);
+        self.fall_distance.store(0.0);
         self.reset_current_impulse_context();
         self.death_time.store(0, Relaxed);
         self.entity.extinguish();
@@ -4365,7 +4365,7 @@ impl LivingEntity {
         } else {
             self.fall_distance.load()
         };
-        nbt.put_double("fall_distance", f64::from(fall_distance));
+        nbt.put_double("fall_distance", fall_distance);
         let invulnerable_time = self.hurt_cooldown.load(Relaxed);
         if invulnerable_time > 0 {
             nbt.put_int("invulnerable_time", invulnerable_time);
@@ -4481,8 +4481,10 @@ impl LivingEntity {
         // Load fall distance, but if this entity is currently marked dead ensure we don't restore
         // a lethal fall distance that would immediately re-kill on spawn.
         let fall_distance = nbt
-            .get_numeric_float("fall_distance")
-            .or_else(|| nbt.get_numeric_float("FallDistance"))
+            .get_double("fall_distance")
+            .or_else(|| nbt.get_numeric_float("fall_distance").map(f64::from))
+            .or_else(|| nbt.get_numeric_float("FallDistance").map(f64::from))
+            .filter(|value| value.is_finite())
             .unwrap_or(0.0);
         if self.dead.load(Relaxed) {
             self.fall_distance.store(0.0);
@@ -5029,7 +5031,7 @@ impl LivingEntity {
         if dmg_to_health > 0.0 || absorbed_damage > 0.0 {
             let current_tick = world.get_world_age();
             let fall_location = FallLocation::get_current_fall_location(self, &world);
-            let fall_distance = self.fall_distance.load();
+            let fall_distance = self.fall_distance.load() as f32;
 
             {
                 let mut tracker = self
@@ -7136,19 +7138,34 @@ mod player_wall_tests {
             sculith_data::Block::STONE.default_state.id,
             BlockFlags::UPDATE_KNOWN_SHAPE,
         );
-        for (height, damage) in [(3.0, 0.0), (4.0, 1.0), (10.0, 7.0), (22.0, 19.0)] {
+        for (height, damage) in [
+            (3.0, 0.0),
+            (3.99, 0.0),
+            (4.0, 1.0),
+            (10.0, 7.0),
+            (18.0, 15.0),
+            (22.0, 19.0),
+        ] {
+            let mut y = 64.0 + height;
             let living = LivingEntity::new(Entity::new(
                 world.clone(),
-                Vector3::new(8.5, 64.5, 8.5),
+                Vector3::new(8.5, y, 8.5),
                 &EntityType::PLAYER,
             ));
             let initial = living.health.load();
-            living.fall(&living, 0.5 - height, false);
-            living.entity.set_pos(Vector3::new(8.5, 64.0, 8.5));
-            living.fall(&living, -0.5, true);
+            // Rounding each gravity step to f32 leaves a 22-block fall short by
+            // several millionths even when the final position is exact.
+            let mut speed = 0.0;
+            while y > 64.0 {
+                speed = (speed + 0.08) * f64::from(0.98f32);
+                let next = (y - speed).max(64.0);
+                living.entity.set_pos(Vector3::new(8.5, next, 8.5));
+                living.fall(&living, next - y, next <= 64.0);
+                y = next;
+            }
             living.fall(&living, 0.0, true);
             assert!((initial - living.health.load() - damage).abs() < f32::EPSILON);
-            assert!(living.fall_distance.load().abs() < f32::EPSILON);
+            assert!(living.fall_distance.load().abs() < f64::EPSILON);
         }
         world.level.shutdown().await;
         Ok(())

@@ -418,8 +418,10 @@ pending form and its existing expiry. Later shared forms can open immediately.
 Rebuild native plugins against the server revision you deploy. The [native
 loader](../crates/sculith-core/src/plugin/loader/native.rs) compares the plugin
 version with [`PLUGIN_API_VERSION`](../crates/sculith-core/src/plugin/mod.rs).
-Native ABI 76 changes recipe results, map storage, cartography, mob, block entity and protocol version types.
-Rebuild plugins from ABI 75 or earlier with the same Rust toolchain and revision as the
+Native ABI 77 updates the layout of worlds, entities and block entities. Native code
+that accesses `LivingEntity::fall_distance` now reads and writes an `f64` in blocks.
+ABI 76 also changed recipe results, map storage, cartography and protocol version types.
+Rebuild plugins from ABI 76 or earlier with the same Rust toolchain and revision as the
 server. Stop the server before replacing the binaries. The Wasm interface is unchanged.
 
 In native recipes, replace result struct literals with `OwnedRecipeResult::new(item_id, count)`.
