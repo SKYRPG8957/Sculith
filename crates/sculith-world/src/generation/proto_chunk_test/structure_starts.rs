@@ -332,3 +332,61 @@ fn overworld_structure_starts_dump() {
         include_json!("../../../../../assets/tests/structure_starts.json");
     verify_dimension_structure_starts(dump.seed, Dimension::OVERWORLD, &dump.overworld);
 }
+
+#[test]
+fn seed_zero_rejects_extra_temple_starts_and_references() -> Result<(), &'static str> {
+    use crate::generation::structure::placement::should_generate_structure;
+    use sculith_data::structures::{StructureKeys, StructureSet};
+
+    let dump: StructureStartsDump =
+        include_json!("../../../../../assets/tests/structure_starts.json");
+    assert_eq!(dump.seed, 0);
+    let seed = Seed(dump.seed);
+    let world = get_world_gen(seed, Dimension::OVERWORLD, false, Vec::new(), String::new());
+    let WorldGenerator::Noise(generator) = &*world else {
+        return Err("expected overworld noise generation");
+    };
+
+    // The dump includes these candidate chunks because of other structures.
+    // Four have no starts at all, so checking only expected starts skips them.
+    let desert = StructureKeys::DesertPyramid;
+    for (x, z, key) in [
+        (-93, -49, desert),
+        (-86, -95, desert),
+        (-77, 6, desert),
+        (-73, 55, desert),
+        (-86, 80, StructureKeys::JunglePyramid),
+    ] {
+        let (index, set) = StructureSet::ALL
+            .iter()
+            .enumerate()
+            .find(|(_, s)| s.structures.iter().any(|e| e.structure == key))
+            .ok_or("missing temple set")?;
+        assert!(generator.can_locate_structure(index, key));
+        let candidate = should_generate_structure(
+            &set.placement,
+            &generator.structure_calculator,
+            x,
+            z,
+            &generator.global_structure_cache,
+        );
+        assert!(candidate, "expected {key:?} candidate at ({x}, {z})");
+
+        let sample = dump
+            .overworld
+            .chunks
+            .iter()
+            .find(|c| (c.x, c.z) == (x, z))
+            .ok_or("candidate absent from the reference dump")?;
+        let is_temple = |name: &str| StructureKeys::from_name(name) == Some(key);
+        assert!(!sample.starts.iter().any(|s| is_temple(&s.structure)));
+        assert!(!sample.references.iter().any(|r| is_temple(&r.structure)));
+
+        let mut chunk = ProtoChunk::new(x, z, &world);
+        chunk.step_to_biomes(generator);
+        chunk.set_structure_starts(generator);
+        chunk.set_structure_references(generator);
+        assert!(!chunk.has_structure(key), "extra {key:?} at ({x}, {z})");
+    }
+    Ok(())
+}
