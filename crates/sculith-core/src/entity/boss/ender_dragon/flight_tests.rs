@@ -285,6 +285,74 @@ async fn restored_dragon_and_its_attacks_tick_beyond_simulation_distance() -> Te
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn fresh_orbit_reaches_both_attacks_without_a_crystal_hit() -> TestResult {
+    use super::phase::CirclingPhase;
+
+    for land in [true, false] {
+        let dir = tempfile::tempdir()?;
+        let (server, world) = end(&dir).await?;
+        let target = if land {
+            Vector3::new(4.5, 65.0, -8.5)
+        } else {
+            Vector3::new(4.5, 75.0, 1.5)
+        };
+        let player = join(&server, &world, target)?;
+        world.set_block_state(
+            &BlockPos::floored_v(target).down(),
+            Block::END_STONE.default_state.id,
+            BlockFlags::NOTIFY_LISTENERS,
+        );
+        let dragon = spawn(&world, Vector3::new(-35.5, 89.0, 0.5))?;
+        assert_eq!(dragon.current_phase(), EnderDragonPhase::Circling);
+        // Let the ordinary pathfinder and steering finish an entire route.
+        // Control only the decision rolls at the first completed waypoint list.
+        let mut odds = Vec::new();
+        for _ in 0..1800 {
+            let completed = dragon.flight_target().is_some()
+                && dragon.needs_new_target()
+                && dragon.path.lock().map_err(|_| "busy path")?.is_empty();
+            if completed {
+                CirclingPhase::follow_route(&dragon, |bound| {
+                    odds.push(bound);
+                    land || odds.len() == 2
+                });
+                break;
+            }
+            advance(&dragon, &server, 1);
+        }
+        let attack = if land {
+            assert_eq!(odds, [3]);
+            assert_eq!(dragon.current_phase(), EnderDragonPhase::LandingApproach);
+            &EntityType::AREA_EFFECT_CLOUD
+        } else {
+            assert_eq!(odds, [3, 2]);
+            assert_eq!(dragon.current_phase(), EnderDragonPhase::Strafing);
+            &EntityType::DRAGON_FIREBALL
+        };
+        for _ in 0..1800 {
+            advance(&dragon, &server, 1);
+            if actor(&world, attack).is_some() {
+                break;
+            }
+        }
+        assert!(
+            actor(&world, attack).is_some(),
+            "no {} after orbit, phase {:?}",
+            attack.resource_name,
+            dragon.current_phase()
+        );
+        if land {
+            assert!(dragon.get_entity().pos.load().distance_squared(PERCH) < 1.0);
+            check_clients(&dragon, 5, true)?;
+        }
+        world.players.store(Arc::default());
+        player.client.java().ok_or("no Java session")?.close();
+        server.shutdown().await;
+    }
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn flying_across_the_arena_lands_on_the_pillar_and_takes_off_again() -> TestResult {
     let dir = tempfile::tempdir()?;
     let (server, world) = end(&dir).await?;

@@ -10,6 +10,15 @@ impl super::Phase for CirclingPhase {
     }
 
     fn tick(&self, dragon: &EnderDragonEntity) {
+        Self::follow_route(dragon, |bound| rand::random_range(0..bound) == 0);
+    }
+}
+
+impl CirclingPhase {
+    pub(in crate::entity::boss::ender_dragon) fn follow_route(
+        dragon: &EnderDragonEntity,
+        mut one_in: impl FnMut(i32) -> bool,
+    ) {
         if !dragon.needs_new_target() || dragon.advance_path() {
             return;
         }
@@ -18,7 +27,7 @@ impl super::Phase for CirclingPhase {
         // The holding pattern rolls once per completed route, never on entry
         // and never once per tick while traversing a long arc.
         if dragon.flight_target().is_some() {
-            if rand::random_range(0..crystals + 3) == 0 {
+            if one_in(crystals + 3) {
                 dragon.set_phase(EnderDragonPhase::LandingApproach);
                 return;
             }
@@ -26,7 +35,7 @@ impl super::Phase for CirclingPhase {
             if let Some(player) = dragon.nearest_player(podium, ARENA_RADIUS, |_| true) {
                 let distance = player.get_entity().pos.load().distance_squared(podium);
                 let bound = (distance / 512.0 + 2.0) as i32;
-                if rand::random_range(0..bound) == 0 || rand::random_range(0..crystals + 2) == 0 {
+                if one_in(bound) || one_in(crystals + 2) {
                     dragon.start_strafe(&player);
                     return;
                 }
