@@ -108,15 +108,16 @@ async fn a_hidden_beacon_pulse_sends_one_modify_when_the_potion_expires() -> Res
         Some([2, 2, 0, 1, 0xb6, 3, 80, 1].as_slice())
     );
     assert!(updates.next().is_none());
-    {
+    let extra_effect = {
         let frames = wire.0.try_lock().map_err(|_| "busy Java capture")?;
         let mut effects = frames.iter().filter_map(|(id, body)| {
             let mut payload = body.as_ref();
             (*id == 136 && payload.get_var_int().ok()?.0 == java.entity_id()).then_some(payload)
         });
         assert_eq!(effects.next(), Some([0, 0, 0xdb, 1, 7].as_slice()));
-        assert!(effects.next().is_none())
+        effects.next().is_some()
     };
+    assert!(!extra_effect);
 
     pulses.cancel.store(true, Relaxed);
     pulse();

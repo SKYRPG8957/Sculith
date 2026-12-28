@@ -2472,10 +2472,9 @@ impl LivingEntity {
             GameRuleValue::Int(value) => value,
             GameRuleValue::Bool(_) => 0,
         };
-        let mut player_limit = None;
         // The indexed iterators know their lengths. Use only their upper bounds,
         // counting the pusher too. If cramming is possible, collect as usual.
-        if !check_teams
+        let player_limit = if !check_teams
             && others.size_hint().1 == Some(0)
             && let Some(count) = players.size_hint().1
             && let Some(player) = (dyn_self as &dyn std::any::Any).downcast_ref::<Player>()
@@ -2490,8 +2489,10 @@ impl LivingEntity {
                 }
                 return;
             }
-            player_limit = Some(limit);
-        }
+            Some(limit)
+        } else {
+            None
+        };
 
         let mut own_team: Option<Option<crate::world::scoreboard::Team>> = None;
         let pushable: Vec<Arc<dyn EntityBase>> = others
