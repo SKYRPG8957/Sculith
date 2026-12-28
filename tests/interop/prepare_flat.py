@@ -10,7 +10,7 @@ import time
 from shared_resources import stop_server, write_engine_settings
 
 
-def wait(process, path, marker, start=0, seconds=40):
+def wait(process, path, marker, start=0, seconds=40, *, interval=0.05):
     deadline = time.monotonic() + seconds
     while time.monotonic() < deadline:
         data = path.read_bytes()[start:]
@@ -18,7 +18,7 @@ def wait(process, path, marker, start=0, seconds=40):
             return
         if process.poll() is not None:
             break
-        time.sleep(0.05)
+        time.sleep(interval)
     raise RuntimeError(f"missing {marker!r} in {path.name}")
 
 

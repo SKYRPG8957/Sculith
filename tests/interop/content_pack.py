@@ -147,7 +147,7 @@ def verify_gameplay(server, folder):
             offset = log.stat().st_size
             command(process, line)
             try:
-                wait(process, log, marker, offset, 15)
+                wait(process, log, marker, offset, 15, interval=0.005)
             except RuntimeError as error:
                 reply = log.read_bytes()[offset:][-1200:].decode(errors="replace")
                 raise AssertionError(f"{line!r} expected {marker!r}, got {reply!r}") from error
@@ -209,6 +209,21 @@ def verify_gameplay(server, folder):
         command(process, "setblock 12 80 12 minecraft:daylight_detector")
         sprint(40)
         block(12, 12, "daylight_detector[power=15]")
+        # The command's success message follows light propagation and neighbour
+        # updates. Measure console round trips, not the cost of a single tick.
+        for trial in range(1, 4):
+            for material in ("stone", "air"):
+                start = time.monotonic_ns()
+                check(f"fill 0 82 0 15 97 15 minecraft:{material}", "Successfully filled 4096 block(s)")
+                elapsed = (time.monotonic_ns() - start) / 1e6
+                print(f"FILL_RESULT trial={trial} blocks=4096 material={material} console_ms={elapsed:.2f}")
+                sprint(40)
+                if material == "stone":
+                    block(12, 12, "daylight_detector")
+                    check("execute unless block 12 80 12 minecraft:daylight_detector[power=15] run time query daytime",
+                          "The time is ")
+                else:
+                    block(12, 12, "daylight_detector[power=15]")
         command(process, "time set midnight")
         sprint(40)
         block(12, 12, "daylight_detector[power=0]")
