@@ -123,12 +123,10 @@ impl PortalType {
 
                         let platform_pos = BlockPos::new(100, 49, 0);
 
-                        // Ensure chunks covering the platform are loaded/generated
-                        let center_chunk =
-                            Vector2::new(platform_pos.0.x >> 4, platform_pos.0.z >> 4);
-                        dest_world
+                        // The 5x5 platform straddles the z = 0 chunk boundary.
+                        let _platform = dest_world
                             .level
-                            .get_or_fetch_chunk(center_chunk, |_| ())
+                            .load_columns(vec![Vector2::new(6, -1), Vector2::new(6, 0)])
                             .await;
 
                         // Generate/regenerate the obsidian platform (5x5 obsidian at Y=48, and 5x5x3 air above it)
@@ -237,13 +235,12 @@ impl PortalType {
                     |portal| portal.entity_pos_in_portal(pos, &dimensions),
                 );
 
-                let mut exit_portal =
-                    NetherPortal::search_for_portal(&dest_world, approximate_exit_pos).await;
+                let (mut exit_portal, mut columns) =
+                    NetherPortal::search_with_columns(&dest_world, approximate_exit_pos).await;
 
                 if exit_portal.is_none() {
-                    for chunk in NetherPortal::creation_chunks(approximate_exit_pos) {
-                        dest_world.level.get_or_fetch_chunk(chunk, |_| ()).await;
-                    }
+                    let area = NetherPortal::creation_chunks(approximate_exit_pos).collect();
+                    columns = dest_world.level.load_columns(area).await;
 
                     if let Some((build_pos, axis, is_fallback)) = NetherPortal::find_exit_location(
                         &dest_world,
@@ -271,6 +268,7 @@ impl PortalType {
                     },
                 );
 
+                drop(columns);
                 Some(TeleportTransition {
                     new_world: dest_world,
                     position: final_pos,

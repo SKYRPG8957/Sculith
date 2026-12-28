@@ -33,6 +33,9 @@ pub struct ChunkLoading {
     source_cells: HashMapType<ChunkPos, Vec<ChunkPos>>,
     distances: Option<(u64, ChunkLevel)>,
     pub pos_level: ChunkLevel,
+    // Short-lived readers keep published terrain available without adding
+    // simulation tickets or changing the generation priority of its neighbors.
+    pub(crate) terrain_readers: HashMapType<ChunkPos, usize>,
     change: HashMapType<ChunkPos, (StagedChunkEnum, StagedChunkEnum)>,
     /// Update through [`Self::add_ticket`] and [`Self::remove_ticket`] to keep the index current.
     pub ticket: HashMapType<ChunkPos, Vec<i8>>,
@@ -141,6 +144,7 @@ impl ChunkLoading {
             levels_dirty: false,
             distances: None,
             pos_level: ChunkLevel::default(),
+            terrain_readers: HashMapType::default(),
             change: HashMapType::default(),
             ticket: HashMapType::default(),
             widest_radius: 0,

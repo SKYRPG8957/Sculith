@@ -137,6 +137,40 @@ async fn round_trip(
 }
 
 #[tokio::test]
+async fn first_end_arrival_builds_both_halves_of_the_platform()
+-> Result<(), Box<dyn std::error::Error>> {
+    use std::time::Duration;
+
+    let folder = tempfile::tempdir()?;
+    let home = world(&folder);
+    let end = world_in_dimension(&folder, Dimension::THE_END);
+    let traveler = Entity::new(
+        home.clone(),
+        Vector3::new(0.5, 65.0, 0.5),
+        &EntityType::PIG,
+    );
+    let transition = tokio::time::timeout(
+        Duration::from_secs(60),
+        PortalType::End.get_portal_destination(&home, end.clone(), &traveler, None),
+    )
+    .await?
+    .ok_or("missing end arrival")?;
+    assert!(Arc::ptr_eq(&transition.new_world, &end));
+    for x in 98..=102 {
+        for z in -2..=2 {
+            let floor = BlockPos::new(x, 48, z);
+            assert_eq!(end.get_block(&floor), &Block::OBSIDIAN, "{floor:?}");
+            for y in 49..52 {
+                assert_eq!(end.get_block(&BlockPos::new(x, y, z)), &Block::AIR);
+            }
+        }
+    }
+    end.level.shutdown().await;
+    home.level.shutdown().await;
+    Ok(())
+}
+
+#[tokio::test]
 async fn partial_charge_follows_the_current_frame_and_destination()
 -> Result<(), Box<dyn std::error::Error>> {
     use super::PortalProcessor;

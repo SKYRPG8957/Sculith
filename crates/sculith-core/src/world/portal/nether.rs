@@ -1,4 +1,5 @@
 use super::poi;
+use rustc_hash::FxHashSet;
 use sculith_data::{
     Block, BlockDirection, BlockState, BlockStateId,
     block_properties::{HorizontalAxis, NetherPortalLikeProperties},
@@ -10,6 +11,7 @@ use sculith_util::math::{
 };
 use sculith_world::{
     chunk::{BlockChange, ChunkHeightmapType},
+    level::LoadedColumns,
     world::BlockFlags,
 };
 use std::sync::Arc;
@@ -645,10 +647,40 @@ impl NetherPortal {
         }
     }
 
+    fn search_columns(positions: &[BlockPos]) -> Vec<Vector2<i32>> {
+        // The nearest POI might be the only block of a large portal inside
+        // the search square. Its far post can be two chunks beyond that POI.
+        // The short side includes the player's collision and exit adjustment.
+        let span = Self::MAX_WIDTH as i32;
+        let range = |center: i32, radius: i32| {
+            (center.saturating_sub(radius) >> 4)..=(center.saturating_add(radius) >> 4)
+        };
+        let mut columns = FxHashSet::default();
+        for pos in positions {
+            for (width, depth) in [(span, 4), (4, span)] {
+                for x in range(pos.0.x, width) {
+                    for z in range(pos.0.z, depth) {
+                        columns.insert(Vector2::new(x, z));
+                    }
+                }
+            }
+        }
+        let mut columns: Vec<_> = columns.into_iter().collect();
+        columns.sort_unstable_by_key(|pos| (pos.x, pos.y));
+        columns
+    }
+
     pub async fn search_for_portal(
         world: &Arc<World>,
         target_pos: BlockPos,
     ) -> Option<PortalSearchResult> {
+        Self::search_with_columns(world, target_pos).await.0
+    }
+
+    pub(super) async fn search_with_columns(
+        world: &Arc<World>,
+        target_pos: BlockPos,
+    ) -> (Option<PortalSearchResult>, LoadedColumns) {
         tracing::debug!(
             "Searching for portal in {:?} around {:?}",
             world.dimension.minecraft_name,
@@ -666,24 +698,10 @@ impl NetherPortal {
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
             poi_storage.get_in_square(target_pos, search_radius, Some(poi::POI_TYPE_NETHER_PORTAL))
         };
-
-        let mut candidate_chunks: Vec<Vector2<i32>> = Vec::new();
-        for pos in &portal_positions {
-            let chunk = Vector2::new(pos.0.x >> 4, pos.0.z >> 4);
-            if !candidate_chunks.contains(&chunk) {
-                candidate_chunks.push(chunk);
-            }
-        }
-        for chunk in &candidate_chunks {
-            for dx in -1..=1 {
-                for dz in -1..=1 {
-                    world
-                        .level
-                        .get_or_fetch_chunk(Vector2::new(chunk.x + dx, chunk.y + dz), |_| ())
-                        .await;
-                }
-            }
-        }
+        let columns = world
+            .level
+            .load_columns(Self::search_columns(&portal_positions))
+            .await;
 
         let worldborder = world
             .worldborder
@@ -738,7 +756,7 @@ impl NetherPortal {
             }
         }
 
-        best.map(|(result, _, _)| result)
+        (best.map(|(result, _, _)| result), columns)
     }
 
     pub(super) fn creation_chunks(target: BlockPos) -> impl Iterator<Item = Vector2<i32>> {
@@ -1047,6 +1065,17 @@ impl NetherPortal {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn portal_search_covers_the_far_post_beyond_the_last_in_range_block() {
+        let edge = BlockPos::new(-1, 80, 16);
+        let columns = NetherPortal::search_columns(&[edge, edge.up()]);
+        assert!(columns.contains(&Vector2::new(1, 1)));
+        assert!(columns.contains(&Vector2::new(-1, -1)));
+        assert!(columns.contains(&Vector2::new(-2, 0)));
+        assert!(columns.contains(&Vector2::new(0, 2)));
+        assert_eq!(columns, NetherPortal::search_columns(&[edge]));
+    }
 
     #[test]
     fn creation_loads_frame_edges_across_negative_chunk_boundaries() {

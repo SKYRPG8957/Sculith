@@ -239,6 +239,32 @@ pub struct TickData {
     pub random_ticks: Vec<RandomTickSample>,
 }
 
+/// Keeps a set of columns published across a multi-chunk read or edit.
+/// This is independent of player views, simulation distance and saved force loads.
+#[must_use]
+pub struct LoadedColumns {
+    level: Arc<Level>,
+    positions: Vec<Vector2<i32>>,
+}
+
+impl Drop for LoadedColumns {
+    fn drop(&mut self) {
+        let mut loading = self
+            .level
+            .chunk_loading
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        for &pos in &self.positions {
+            if let HashEntry::Occupied(mut readers) = loading.terrain_readers.entry(pos) {
+                *readers.get_mut() -= 1;
+                if *readers.get() == 0 {
+                    readers.remove();
+                }
+            }
+        }
+    }
+}
+
 struct ForceChunkTicket<'a> {
     level: &'a Level,
     pos: Vector2<i32>,
@@ -1106,6 +1132,28 @@ impl Level {
         entity_chunks_to_remove
     }
 
+    /// An early column can otherwise be evicted while a later one is generating.
+    /// Register the whole set under the eviction lock before the first await.
+    pub async fn load_columns(self: &Arc<Self>, positions: Vec<Vector2<i32>>) -> LoadedColumns {
+        let columns = LoadedColumns {
+            level: self.clone(),
+            positions,
+        };
+        {
+            let mut loading = self
+                .chunk_loading
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            for &pos in &columns.positions {
+                *loading.terrain_readers.entry(pos).or_default() += 1;
+            }
+        }
+        futures::stream::iter(0..columns.positions.len())
+            .for_each_concurrent(8, |i| self.get_or_fetch_chunk(columns.positions[i], |_| ()))
+            .await;
+        columns
+    }
+
     pub async fn get_or_fetch_chunk<R, F: Fn(&SyncChunk) -> R>(
         self: &Arc<Self>,
         pos: Vector2<i32>,
@@ -1397,7 +1445,7 @@ impl Level {
             Err(TryLockError::Poisoned(error)) => error.into_inner(),
             Err(TryLockError::WouldBlock) => return false,
         };
-        if loading.pos_level.contains_key(&pos) {
+        if loading.pos_level.contains_key(&pos) || loading.terrain_readers.contains_key(&pos) {
             return false;
         }
         let Some(chunk) = self.loaded_chunks.try_entry(pos) else {
@@ -2255,6 +2303,35 @@ mod tests {
         assert_eq!(due.len(), 1);
         assert_eq!(due[0].position, east_source);
         assert!(!chunk.fluid_ticks.has_ticks());
+        level.shutdown().await;
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn portal_columns_stay_published_until_the_last_reader_drops() -> std::io::Result<()> {
+        let folder = TempDir::new()?;
+        let level = Level::from_root_folder(
+            &LevelConfig::default(),
+            folder.path().to_path_buf(),
+            0,
+            Dimension::THE_END,
+        );
+        let north = Vector2::new(6, -1);
+        let south = Vector2::new(6, 0);
+        for pos in [north, south] {
+            level
+                .loaded_chunks
+                .insert(pos, ChunkData::empty_sync(pos.x, pos.y));
+        }
+        let first = level.load_columns(vec![north, south, south]).await;
+        let second = level.load_columns(vec![south]).await;
+        assert!(!level.try_unpublish_unused_chunk(north));
+        assert!(!level.try_unpublish_unused_chunk(south));
+        drop(first);
+        assert!(level.try_unpublish_unused_chunk(north));
+        assert!(!level.try_unpublish_unused_chunk(south));
+        drop(second);
+        assert!(level.try_unpublish_unused_chunk(south));
         level.shutdown().await;
         Ok(())
     }
