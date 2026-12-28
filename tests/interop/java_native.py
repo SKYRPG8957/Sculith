@@ -1,15 +1,17 @@
 """Exercise all native Java codecs via one offline loopback test world."""
 import argparse
+from concurrent.futures import ThreadPoolExecutor
 import json
 from pathlib import Path
 import struct
 import tempfile
+import time
 
-from java_profiles import PROFILES, VERSIONS
+from java_profiles import PROFILES, VERSIONS, wire_id
 from prepare_flat import command, running, wait
 from teleport_chunks import confirm_position
 from shared_resources import (
-    Java, enable_fixture_modules, free_port, read_nbt, string,
+    Java, ROOT, enable_fixture_modules, free_port, read_nbt, string,
     varint, write_engine_settings,
 )
 
@@ -75,6 +77,8 @@ class NativeJava(Java):
         self.version = VERSIONS[protocol]
         self.profile = PROFILES[protocol]
         self.known = known
+        self.center = None
+        self.columns = set()
 
     def configure(self, offer=None):
         registries = {}
@@ -128,6 +132,22 @@ class NativeJava(Java):
                 return
         raise AssertionError("configuration did not finish")
 
+    def handle_view(self, packet, fields):
+        cb = self.profile["clientbound"]["play"]
+        sb = self.profile["serverbound"]["play"]
+        if packet == cb["keep_alive"]:
+            self.send(sb["keep_alive"], fields.rest())
+        elif packet == cb["player_position"]:
+            x, _, z = confirm_position(self, fields)
+            self.center = int(x // 16), int(z // 16)
+        elif packet == cb["level_chunk_with_light"]:
+            self.columns.add(struct.unpack(">ii", fields.take(8)))
+        elif packet == cb["chunk_batch_finished"]:
+            self.send(sb["chunk_batch_received"], struct.pack(">f", 10.0))
+        else:
+            return False
+        return True
+
     def join(self, *, peers=()):
         cb = self.profile["clientbound"]["play"]
         sb = self.profile["serverbound"]["play"]
@@ -150,13 +170,9 @@ class NativeJava(Java):
                 raise AssertionError(("play disconnect", read_nbt(fields)))
             if packet == cb["commands"] and self.current:
                 check_commands(fields)
-            elif packet == cb["keep_alive"]:
-                self.send(sb["keep_alive"], fields.rest())
-            elif packet == cb["player_position"]:
-                confirm_position(self, fields)
-                self.send(sb["player_loaded"])
-            elif packet == cb["chunk_batch_finished"]:
-                self.send(sb["chunk_batch_received"], struct.pack(">f", 10.0))
+            elif self.handle_view(packet, fields):
+                if packet == cb["player_position"]:
+                    self.send(sb["player_loaded"])
             elif packet == cb["pong_response"] and ping is not None and fields.rest() == ping:
                 return
             if ping is None and all(cb[name] in seen for name in (
@@ -169,14 +185,11 @@ class NativeJava(Java):
 
 def play_packets(client):
     cb = client.profile["clientbound"]["play"]
-    sb = client.profile["serverbound"]["play"]
     for _ in range(2048):
         packet, fields = client.receive()
         if packet == cb["disconnect"]:
-            raise AssertionError(("effect disconnect", read_nbt(fields)))
-        if packet == cb["keep_alive"]:
-            client.send(sb["keep_alive"], fields.rest())
-        else:
+            raise AssertionError(("play disconnect", client.name, read_nbt(fields)))
+        if not client.handle_view(packet, fields):
             yield packet, fields
 
 
@@ -254,6 +267,84 @@ def check_rules(process, log, client):
     print(f"PASS Java {client.version} game rule registry IDs")
 
 
+def flush_views(clients, marker, section=None):
+    # Fence queued traffic on each connection before starting another edit.
+    for client in clients:
+        client.send(client.profile["serverbound"]["play"]["ping_request"], marker)
+    for client in clients:
+        cb = client.profile["clientbound"]["play"]
+        for packet, fields in play_packets(client):
+            if packet == cb["pong_response"] and fields.rest() == marker:
+                break
+            if section is not None and packet == cb["section_blocks_update"]:
+                assert fields.take(8) != section, ("duplicate fill", client.name)
+        else:
+            raise AssertionError(("missing fill pong", client.name, marker))
+
+
+def receive_section(client, section):
+    update = client.profile["clientbound"]["play"]["section_blocks_update"]
+    for packet, fields in play_packets(client):
+        if packet == update and fields.take(8) == section:
+            return fields
+    raise AssertionError(("missing section update", client.name, section.hex()))
+
+
+def check_section(client, fields, state):
+    expected = wire_id(client.protocol, "block_state", state)
+    count = fields.vi()
+    assert count == 4096, ("fill count", client.name, count)
+    seen = bytearray(count)
+    for _ in range(count):
+        # The stone and air VarLongs fit in two bytes, with the same encoding
+        # as a VarInt. The low 12 bits are local X/Z/Y in arbitrary order.
+        value = fields.vi()
+        local = value & 0xfff
+        assert value >> 12 == expected, ("fill state", client.name, local, value >> 12, expected)
+        assert not seen[local], ("duplicate fill index", client.name, local)
+        seen[local] = 1
+    assert all(seen) and not fields.rest(), ("incomplete or trailing fill data", client.name)
+
+
+def fill_logged(process, log, offset):
+    wait(process, log, "Successfully filled 4096 block(s)", offset, interval=0.001)
+    return time.monotonic_ns()
+
+
+def check_fills(process, log, clients):
+    profiles = {(c.protocol, c.known) for c in clients}
+    assert profiles == {(p, known) for p in PROFILES for known in (True, False)}, profiles
+    states = {block["name"]: block["default_state_id"]
+              for block in json.loads((ROOT / "assets/blocks.json").read_text())["blocks"]
+              if block["name"] in ("stone", "air")}
+    flush_views(clients, b"fillprep")
+    # Use a player center that every observer actually received on this login.
+    shared = set.intersection(*(client.columns for client in clients))
+    column = next((c.center for c in reversed(clients) if c.center in shared), None)
+    assert column is not None, ("no shared player center", [c.center for c in clients])
+    cx, cz = column
+    x, y, z = cx * 16, 80, cz * 16
+    section = struct.pack(">Q", ((cx & 0x3fffff) << 42) | ((cz & 0x3fffff) << 20) | (y >> 4))
+    # Observe the log independently. Collect every frame before inspecting
+    # 4096 records per viewer so decoding does not inflate the receipt time.
+    with ThreadPoolExecutor(max_workers=1) as console:
+        for material, marker in (("stone", b"fillrock"), ("air", b"filldone")):
+            line = f"fill {x} {y} {z} {x + 15} {y + 15} {z + 15} minecraft:{material}"
+            offset = log.stat().st_size
+            start = time.monotonic_ns()
+            command(process, line)
+            logged = console.submit(fill_logged, process, log, offset)
+            packets = [receive_section(client, section) for client in clients]
+            received_ms = (time.monotonic_ns() - start) / 1e6
+            console_ms = (logged.result() - start) / 1e6
+            for client, fields in zip(clients, packets):
+                check_section(client, fields, states[material])
+            flush_views(clients, marker, section)
+            protocols = ",".join(map(str, sorted(PROFILES)))
+            print(f"JAVA_FILL_RESULT material={material} blocks=4096 clients={len(clients)} "
+                  f"protocols={protocols} console_ms={console_ms:.2f} all_clients_ms={received_ms:.2f}")
+
+
 def setup(root, port, extra):
     settings = {
         ("", "allow_nether"): "false", ("", "allow_end"): "false",
@@ -305,6 +396,7 @@ def main():
                 reconnected = clients[joined:]
                 check_effects(process, reconnected)
                 check_rules(process, log, next(c for c in reconnected if c.protocol == 779))
+                check_fills(process, log, reconnected)
             finally:
                 for client in clients:
                     client.socket.close()
