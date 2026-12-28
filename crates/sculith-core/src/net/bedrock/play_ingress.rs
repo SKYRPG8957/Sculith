@@ -955,6 +955,9 @@ impl BedrockClient {
 }
 
 #[cfg(test)]
+mod cloud_tests;
+
+#[cfg(test)]
 pub(super) mod tests {
     use super::*;
     use futures::future::BoxFuture;

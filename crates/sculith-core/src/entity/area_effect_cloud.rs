@@ -6,6 +6,7 @@ use crate::{
     server::Server,
 };
 use sculith_data::{effect::StatusEffect, item::Item};
+use sculith_nbt::compound::NbtCompound;
 use sculith_protocol::bedrock::client::set_actor_data::{
     CSetActorData, MetadataValue, PropertySyncData, SyncedActorDataList, entity_data_key,
 };
@@ -15,6 +16,8 @@ use sculith_util::math::vector3::Vector3;
 
 type EffectEntry = (&'static StatusEffect, i32, u8, bool, bool, bool);
 use sculith_data::item_stack::ItemStack;
+
+mod persistence;
 
 #[derive(Clone)]
 struct ParticleMeta {
@@ -182,6 +185,18 @@ impl AreaEffectCloudEntity {
         })
     }
 
+    fn is_waiting(&self) -> bool {
+        let age = *self
+            .age
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let wait = *self
+            .wait_time
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        age < wait
+    }
+
     fn bedrock_argb_color(&self) -> i32 {
         let stack = self
             .item_stack
@@ -211,6 +226,14 @@ impl AreaEffectCloudEntity {
 }
 
 impl EntityBase for AreaEffectCloudEntity {
+    fn write_custom_nbt(&self, nbt: &mut NbtCompound) {
+        self.save_cloud(nbt);
+    }
+
+    fn read_custom_nbt(&self, nbt: &NbtCompound) {
+        self.restore_cloud(nbt);
+    }
+
     fn init_data_tracker(&self) {
         // Send initial radius and particle (color) so clients render correctly
         let radius = *self
@@ -254,15 +277,9 @@ impl EntityBase for AreaEffectCloudEntity {
             radius,
         );
 
-        // Initial waiting flag
-        let wait_time = *self
-            .wait_time
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        let is_waiting = 0 < wait_time;
         self.entity.set_synced_data(
             sculith_data::tracked_data::area_effect_cloud::WAITING,
-            is_waiting,
+            self.is_waiting(),
         );
     }
 
@@ -271,16 +288,12 @@ impl EntityBase for AreaEffectCloudEntity {
             .radius
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        let wait_time = *self
-            .wait_time
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
         let color = self.bedrock_argb_color();
         let mut meta = SyncedActorDataList::new();
         meta.set(entity_data_key::DATA_RADIUS, MetadataValue::Float(radius));
         meta.set(
             entity_data_key::DATA_WAITING,
-            MetadataValue::Byte(i8::from(wait_time > 0)),
+            MetadataValue::Byte(i8::from(self.is_waiting())),
         );
         // 서버가 반경 축소와 수명을 직접 제어하므로 클라이언트 자동 축소를 비활성화한다.
         meta.set(entity_data_key::DATA_DURATION, MetadataValue::Int(i32::MAX));
@@ -300,29 +313,22 @@ impl EntityBase for AreaEffectCloudEntity {
     #[allow(clippy::too_many_lines)]
     #[allow(clippy::semicolon_outside_block)]
     fn tick(&self, _caller: &dyn EntityBase, _server: &Server) {
-        // Age & duration handling
-        {
+        let age = {
             let mut age = self
                 .age
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
-            *age += 1;
-            let duration = *self
-                .duration
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
-            if *age > duration {
-                // Remove old entities
-                self.entity.remove();
-                return;
-            }
-        }
-
-        // Get current age and waiting period
-        let age = *self
-            .age
+            *age = age.saturating_add(1);
+            *age
+        };
+        let duration = *self
+            .duration
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if age > duration {
+            self.entity.remove();
+            return;
+        }
         let wait_time = *self
             .wait_time
             .lock()
@@ -563,7 +569,7 @@ impl EntityBase for AreaEffectCloudEntity {
                     .lock()
                     .unwrap_or_else(std::sync::PoisonError::into_inner);
                 if *duration_lock != -1 {
-                    *duration_lock += duration_on_use;
+                    *duration_lock = duration_lock.saturating_add(duration_on_use);
                     if *duration_lock <= 0 {
                         drop(duration_lock);
                         self.entity.remove();
