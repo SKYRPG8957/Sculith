@@ -362,6 +362,7 @@ use crate::server::{
 use crate::world::{BlockBreakingProgress, World, chunker::ViewPublication};
 use bytes::Bytes;
 
+use super::boss::ender_dragon::EnderDragonPart;
 use super::breath::BreathManager;
 use super::combat::{
     self, AttackType, can_smash_attack, mace_smash_damage_bonus, mace_smash_knockback,
@@ -1929,6 +1930,10 @@ impl Player {
             || !self.can_interact_with_entity(victim.as_ref(), 1.0)
             || world
                 .get_entity_by_id(target.entity_id)
+                .or_else(|| {
+                    self.client.java()?;
+                    EnderDragonPart::by_id(world, target.entity_id)
+                })
                 .is_none_or(|current| !Arc::ptr_eq(&current, victim))
         {
             return;

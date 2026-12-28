@@ -1955,8 +1955,15 @@ impl Entity {
         position: Vector3<f64>,
         entity_type: &'static EntityType,
     ) -> Self {
+        // Java assigns the dragon's parts consecutive IDs immediately after the
+        // parent. Reserve the entire range before another thread can allocate.
+        let count = if entity_type == &EntityType::ENDER_DRAGON {
+            boss::ender_dragon::DRAGON_ID_COUNT
+        } else {
+            1
+        };
         Self::from_uuid_with_id(
-            CURRENT_ID.fetch_add(1, Relaxed),
+            Self::reserve_ids(count),
             entity_uuid,
             world,
             position,

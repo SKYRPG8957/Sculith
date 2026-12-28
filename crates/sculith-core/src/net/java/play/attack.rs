@@ -1,5 +1,12 @@
 #[allow(clippy::wildcard_imports)]
 use super::*;
+use crate::entity::boss::ender_dragon::EnderDragonPart;
+
+pub(super) fn attack_target(world: &World, id: i32) -> Option<Arc<dyn EntityBase>> {
+    world
+        .get_entity_by_id(id)
+        .or_else(|| EnderDragonPart::by_id(world, id))
+}
 
 impl JavaClient {
     pub fn handle_attack(&self, player: &Arc<Player>, attack: &SAttack, server: &Arc<Server>) {
@@ -20,7 +27,7 @@ impl JavaClient {
             return;
         }
 
-        let Some(target) = world.get_entity_by_id(entity_id.0) else {
+        let Some(target) = attack_target(&world, entity_id.0) else {
             // A removal and an already-sent attack can cross on the wire.
             let _ = server.plugin_manager.fire_blocking_lazy(server, || {
                 PlayerInteractUnknownEntityEvent::new(player, entity_id.0, ActionType::Attack)

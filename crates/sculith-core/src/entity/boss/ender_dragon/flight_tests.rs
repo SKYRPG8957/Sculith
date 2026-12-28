@@ -512,3 +512,96 @@ async fn crystal_attacker_must_be_visible_before_a_strafe_can_fire() -> TestResu
     server.shutdown().await;
     Ok(())
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn java_dragon_hits_recheck_part_reach_and_reloaded_identity() -> TestResult {
+    use crate::entity::r#type::load_entity_from_nbt;
+    use sculith_data::{attributes::Attributes, packet::CURRENT_MC_VERSION};
+    use sculith_nbt::compound::NbtCompound;
+    use sculith_protocol::java::server::play::{ActionType, SAttack, SInteract};
+    use sculith_protocol::{ClientPacket, MultiVersionJavaPacket, RawPacket, ServerPacket, VarInt};
+
+    let dir = tempfile::tempdir()?;
+    let (server, world) = end(&dir).await?;
+    let player = join(&server, &world, PERCH)?;
+    let client = player.client.java().ok_or("missing Java session")?;
+    client.version.store(CURRENT_MC_VERSION);
+    player
+        .living_entity
+        .set_attribute_base(&Attributes::ATTACK_DAMAGE, 8.0);
+
+    let base = Entity::new(world.clone(), PERCH, &EntityType::ENDER_DRAGON);
+    let id = base.entity_id;
+    // Interleave a normal allocation before constructing the dragon.
+    let other = Entity::new(world.clone(), PERCH, &EntityType::PIG);
+    assert!(other.entity_id > id + 8);
+    let dragon = EnderDragonEntity::new(base);
+    world.spawn_entity_non_save(dragon.clone());
+    let mut record = NbtCompound::new();
+    dragon.write_nbt(&mut record);
+    for (index, part) in dragon.parts.iter().enumerate() {
+        let part_id = id + index as i32 + 1;
+        assert_eq!(part.entity.entity_id, part_id);
+        assert!(world.get_entity_by_id(part_id).is_none());
+    }
+
+    let mut payload = Vec::new();
+    let entity_id = VarInt(id + 1);
+    SAttack { entity_id }.write_packet_data(&mut payload, &CURRENT_MC_VERSION)?;
+    let packet = RawPacket {
+        id: SAttack::to_id(CURRENT_MC_VERSION),
+        payload: payload.into(),
+    };
+    let hit_head = || {
+        client
+            .handle_play_packet(&player, &server, &packet)
+            .map_err(|err| err.to_string())
+    };
+    let health = &dragon.mob_entity.living_entity.health;
+    let before = health.load();
+    let head: Arc<dyn EntityBase> = dragon.parts[0].clone();
+    assert!(player.can_interact_with_entity(dragon.as_ref(), 1.0));
+    assert!(!player.can_interact_with_entity(head.as_ref(), 1.0));
+    hit_head()?;
+    assert_eq!(health.load(), before);
+    player.get_entity().set_pos(Vector3::new(4.5, 68.0, -8.5));
+    hit_head()?;
+    assert_eq!(health.load(), before - 8.0);
+
+    world.remove_entity(dragon.as_ref());
+    let restored = load_entity_from_nbt(&record, Vector3::default(), &world).ok_or("dragon")?;
+    world.spawn_entity_non_save(restored.clone());
+    let body = restored.get_entity();
+    assert_eq!(body.entity_uuid, dragon.get_entity().entity_uuid);
+    let living = restored.get_living_entity().ok_or("living dragon")?;
+    // Both an old packet and a retained event target must fail after removal.
+    player.last_attacked_ticks.store(100, Relaxed);
+    hit_head()?;
+    player.attack_from_client(&server, &world, &head);
+    assert_eq!(player.last_attacked_ticks.load(Relaxed), 100);
+    assert!(!head.damage(head.as_ref(), 8.0, DamageType::PLAYER_ATTACK));
+    assert_eq!(living.health.load(), before);
+    assert!(!client.is_closed());
+
+    // Older Java clients send body hits as an interaction. A body hit is
+    // weaker than a hit to the head or neck.
+    player.get_entity().set_pos(PERCH);
+    let version = JavaMinecraftVersion::V_1_21_11;
+    let mut payload = Vec::new();
+    SInteract {
+        entity_id: VarInt(body.entity_id + 3),
+        r#type: VarInt(ActionType::Attack as i32),
+        target_position: None,
+        hand: None,
+        sneaking: false,
+    }
+    .write_packet_data(&mut payload, &version)?;
+    let attack = SInteract::read(&mut payload.as_slice(), &version)?;
+    client.handle_interact(&player, &attack, &server);
+    assert_eq!(living.health.load(), before - 3.0);
+
+    world.players.store(Arc::default());
+    client.close();
+    server.shutdown().await;
+    Ok(())
+}

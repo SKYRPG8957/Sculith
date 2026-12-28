@@ -2,7 +2,9 @@ use sculith_data::damage::DamageType;
 use sculith_data::entity::EntityType;
 use sculith_data::{Block, BlockStateId};
 use sculith_protocol::{VarInt, bedrock::client::set_actor_data::entity_data_flag};
-use sculith_util::math::{position::BlockPos, vector3::Vector3, wrap_degrees};
+use sculith_util::math::{
+    boundingbox::EntityDimensions, position::BlockPos, vector3::Vector3, wrap_degrees,
+};
 use sculith_world::{chunk::ChunkHeightmapType, world::BlockFlags};
 use std::sync::atomic::{AtomicU8, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
@@ -12,6 +14,7 @@ use crate::entity::{
     living::LivingEntity,
     mob::{Mob, MobEntity},
 };
+use crate::world::World;
 
 mod flight;
 pub mod flight_history;
@@ -158,6 +161,19 @@ pub fn find_path(
     path
 }
 
+// Java creates these hitboxes locally in head, neck, body, tail and wing order.
+const PART_SIZES: [(f32, f32); 8] = [
+    (1.0, 1.0),
+    (3.0, 3.0),
+    (5.0, 3.0),
+    (2.0, 2.0),
+    (2.0, 2.0),
+    (2.0, 2.0),
+    (4.0, 2.0),
+    (4.0, 2.0),
+];
+pub(crate) const DRAGON_ID_COUNT: i32 = PART_SIZES.len() as i32 + 1;
+
 pub struct EnderDragonPart {
     pub entity: Entity,
     pub dragon_uuid: uuid::Uuid,
@@ -170,6 +186,24 @@ impl EnderDragonPart {
             dragon_uuid,
         }
     }
+
+    // Called only after a Java attack misses the ordinary actor index. The
+    // first registered predecessor must be the parent of this reserved ID.
+    pub(crate) fn by_id(world: &World, id: i32) -> Option<Arc<dyn EntityBase>> {
+        for offset in 1..DRAGON_ID_COUNT {
+            let Some(actor) = world.get_entity_by_id(id.wrapping_sub(offset)) else {
+                continue;
+            };
+            let dragon = actor.cast_any().downcast_ref::<EnderDragonEntity>()?;
+            let part = dragon.parts.get((offset - 1) as usize)?;
+            let base = &part.entity;
+            if base.entity_id != id || base.is_removed() || !dragon.is_live_in(world) {
+                return None;
+            }
+            return Some(part.clone());
+        }
+        None
+    }
 }
 
 impl EntityBase for EnderDragonPart {
@@ -177,17 +211,39 @@ impl EntityBase for EnderDragonPart {
         &self.entity
     }
 
-    fn damage(&self, source: &dyn EntityBase, amount: f32, damage_type: DamageType) -> bool {
+    fn damage_with_context(
+        &self,
+        _caller: &dyn EntityBase,
+        amount: f32,
+        damage_type: DamageType,
+        position: Option<Vector3<f64>>,
+        source: Option<&dyn EntityBase>,
+        cause: Option<&dyn EntityBase>,
+    ) -> bool {
         let world = self.entity.world.load();
-        if let Some(dragon_base) = world
-            .entities
-            .load()
-            .iter()
-            .find(|e| e.get_entity().entity_uuid == self.dragon_uuid)
-        {
-            return dragon_base.damage(source, amount, damage_type);
+        let Some(actor) = world.get_entity_by_uuid(self.dragon_uuid) else {
+            return false;
+        };
+        let Some(dragon) = actor.cast_any().downcast_ref::<EnderDragonEntity>() else {
+            return false;
+        };
+        // A reloaded dragon can have the same UUID but a new set of parts.
+        let is_hit = |part: &Arc<Self>| std::ptr::eq(part.as_ref(), self);
+        let Some(index) = dragon.parts.iter().position(is_hit) else {
+            return false;
+        };
+        if !dragon.is_live_in(&world) || self.entity.is_removed() {
+            return false;
         }
-        false
+        let damage = if index < 2 {
+            amount
+        } else {
+            amount.mul_add(0.25, amount.min(1.0))
+        };
+        if damage < 0.01 {
+            return false;
+        }
+        actor.damage_with_context(actor.as_ref(), damage, damage_type, position, source, cause)
     }
 
     fn cast_any(&self) -> &dyn std::any::Any {
@@ -248,23 +304,21 @@ impl EnderDragonEntity {
         let dragon_uuid = entity.entity_uuid;
         let world = entity.world.load_full();
 
-        let _ = Entity::reserve_ids(8);
-
-        let mut parts = Vec::new();
-        for i in 1..=8 {
+        let mut parts = Vec::with_capacity(PART_SIZES.len());
+        for (index, (width, height)) in PART_SIZES.into_iter().enumerate() {
             let part_entity = Entity::from_uuid_with_id(
-                base_id + i,
+                base_id.wrapping_add(index as i32 + 1),
                 uuid::Uuid::new_v4(),
                 world.clone(),
                 entity.pos.load(),
                 &EntityType::ENDER_DRAGON,
             );
-            let part = Arc::new(EnderDragonPart::new(part_entity, dragon_uuid));
-            // TODO: world.add_entity_silent(part.clone() as Arc<dyn EntityBase>);
-            parts.push(part);
+            let dimensions = EntityDimensions::new(width, height, height * 0.85);
+            part_entity.set_default_dimensions(dimensions);
+            parts.push(Arc::new(EnderDragonPart::new(part_entity, dragon_uuid)));
         }
 
-        Arc::new(Self {
+        let dragon = Arc::new(Self {
             mob_entity: MobEntity::new(entity),
             parts,
             flight_history: Mutex::new(DragonFlightHistory::default()),
@@ -289,7 +343,17 @@ impl EnderDragonEntity {
             phase_ticks: AtomicU32::new(0),
             flame_count: AtomicU8::new(0),
             breath_cloud: Mutex::new(None),
-        })
+        });
+        dragon.tick_parts();
+        dragon
+    }
+
+    fn is_live_in(&self, world: &World) -> bool {
+        let living = &self.mob_entity.living_entity;
+        !living.entity.is_removed()
+            && !living.is_dead_or_dying()
+            && !self.is_dying()
+            && std::ptr::eq(living.entity.world.load().as_ref(), world)
     }
 
     pub fn set_fight_origin(&self, pos: BlockPos) {
@@ -876,6 +940,11 @@ impl EnderDragonEntity {
 impl Mob for EnderDragonEntity {
     fn get_mob_entity(&self) -> &MobEntity {
         &self.mob_entity
+    }
+
+    fn mob_read_nbt(&self, _nbt: &sculith_nbt::compound::NbtCompound) {
+        // Placement is restored after construction, before the first AI tick.
+        self.tick_parts();
     }
 
     fn mob_tick(&self, _caller: &dyn EntityBase) {

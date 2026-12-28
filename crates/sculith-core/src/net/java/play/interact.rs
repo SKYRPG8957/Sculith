@@ -27,7 +27,12 @@ impl JavaClient {
 
         // Resolve the target entity for the event
         let world = player_entity.world.load_full();
-        if let Some(target) = world.get_entity_by_id(entity_id.0) {
+        let target = if action == ActionType::Attack {
+            super::attack::attack_target(&world, entity_id.0)
+        } else {
+            world.get_entity_by_id(entity_id.0)
+        };
+        if let Some(target) = target {
             if !player.can_interact_with_entity(target.as_ref(), 1.0) {
                 return;
             }
