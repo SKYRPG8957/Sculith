@@ -9,6 +9,7 @@ use std::{
     task::{Poll, Waker},
 };
 
+use bytes::Bytes;
 use tokio::{sync::mpsc::error::SendError, task::coop};
 
 #[derive(Clone, Copy)]
@@ -17,32 +18,57 @@ struct MotionBatch {
     own_id: Option<u64>,
 }
 
-struct State<T> {
-    frames: VecDeque<T>,
+// A burst occupies one FIFO slot per connection. Keep its immutable payload
+// shared until this writer actually needs the next bounded slice.
+enum Entry<T, A> {
+    Packet(T),
+    Actors { frames: Arc<[A]>, next: usize },
+}
+
+struct State<T, A> {
+    frames: VecDeque<Entry<T, A>>,
     closed: bool,
     reader: Option<Waker>,
     motion: Option<MotionBatch>,
 }
 
-impl<T> State<T> {
+impl<T: From<A>, A: Clone> State<T, A> {
     fn drain(&mut self, out: &mut Vec<T>, limit: usize) -> (usize, Option<Waker>) {
-        let n = self.frames.len().min(limit);
-        out.extend(self.frames.drain(..n));
-        // Release space for exceptional spawn bursts before disconnect.
+        let mut room = limit;
+        while room != 0 {
+            let Some(entry) = self.frames.pop_front() else {
+                break;
+            };
+            match entry {
+                Entry::Packet(frame) => {
+                    out.push(frame);
+                    room -= 1;
+                }
+                Entry::Actors { frames, next } => {
+                    let count = room.min(frames.len() - next);
+                    let end = next + count;
+                    out.extend(frames[next..end].iter().cloned().map(T::from));
+                    room -= count;
+                    if end < frames.len() {
+                        self.frames.push_front(Entry::Actors { frames, next: end });
+                    }
+                }
+            }
+        }
         if self.frames.is_empty() && self.frames.capacity() > 4 * super::MAX_BATCH_PACKETS {
             self.frames = VecDeque::new();
         }
         self.motion = None;
-        (n, self.reader.take())
+        (limit - room, self.reader.take())
     }
 }
 
-struct Shared<T> {
-    state: Mutex<State<T>>,
+struct Shared<T, A> {
+    state: Mutex<State<T, A>>,
 }
 
-impl<T> Shared<T> {
-    fn lock(&self) -> MutexGuard<'_, State<T>> {
+impl<T, A> Shared<T, A> {
+    fn lock(&self) -> MutexGuard<'_, State<T, A>> {
         self.state
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
@@ -56,10 +82,10 @@ impl<T> Shared<T> {
 }
 
 // The client owns the only sender. Producers share the client by reference.
-pub(super) struct PacketSender<T>(Arc<Shared<T>>);
-pub(super) struct PacketReceiver<T>(Arc<Shared<T>>);
+pub(super) struct PacketSender<T, A = Bytes>(Arc<Shared<T, A>>);
+pub(super) struct PacketReceiver<T, A = Bytes>(Arc<Shared<T, A>>);
 
-pub(super) fn channel<T>() -> (PacketSender<T>, PacketReceiver<T>) {
+pub(super) fn channel<T, A>() -> (PacketSender<T, A>, PacketReceiver<T, A>) {
     let shared = Arc::new(Shared {
         state: Mutex::new(State {
             frames: VecDeque::new(),
@@ -71,7 +97,7 @@ pub(super) fn channel<T>() -> (PacketSender<T>, PacketReceiver<T>) {
     (PacketSender(Arc::clone(&shared)), PacketReceiver(shared))
 }
 
-impl<T> PacketSender<T> {
+impl<T: From<A>, A: Clone> PacketSender<T, A> {
     #[cfg(test)]
     pub(super) fn send(&self, packet: T) -> Result<(), SendError<T>> {
         self.send_classified(packet, |_, _| false)
@@ -82,47 +108,53 @@ impl<T> PacketSender<T> {
         packet: T,
         ordinary: impl FnOnce(&T, Option<u64>) -> bool,
     ) -> Result<(), SendError<T>> {
-        self.append(packet, std::iter::empty(), |state, _, frame| {
-            // A motion timer is already armed. Wake immediately on other input.
+        self.append(Entry::Packet(packet), |state, _, entry| {
+            // Actors always wake a motion wait. All slots counted while the
+            // motion timer is armed are therefore individual poses.
             state.motion.is_some_and(|batch| {
-                state.frames.len() + 1 < batch.room && ordinary(frame, batch.own_id)
+                state.frames.len() + 1 < batch.room
+                    && matches!(entry, Entry::Packet(frame) if ordinary(frame, batch.own_id))
             })
         })
     }
 
-    /// Append one ordered spawn group atomically. The caller has reserved the
-    /// bytes for the whole group and will roll them back if the queue closed.
+    /// The caller reserves the byte cost of every actor before publishing.
     pub(super) fn send_actors(
         &self,
-        packets: impl IntoIterator<Item = T>,
+        frames: &Arc<[A]>,
         delivery: &mut super::ActorDelivery,
     ) -> Result<(), SendError<T>> {
-        let mut packets = packets.into_iter();
-        let Some(first) = packets.next() else {
-            return Ok(());
+        let entry = match frames.as_ref() {
+            [] => return Ok(()),
+            [frame] => Entry::Packet(T::from(frame.clone())),
+            _ => Entry::Actors {
+                frames: frames.clone(),
+                next: 0,
+            },
         };
-        self.append(first, packets, |state, reader, _| {
+        self.append(entry, |state, reader, _| {
             state.motion.is_none() && delivery.defer(reader, state.frames.is_empty())
         })
     }
 
     fn append(
         &self,
-        packet: T,
-        rest: impl Iterator<Item = T>,
-        defer: impl FnOnce(&State<T>, &Waker, &T) -> bool,
+        entry: Entry<T, A>,
+        defer: impl FnOnce(&State<T, A>, &Waker, &Entry<T, A>) -> bool,
     ) -> Result<(), SendError<T>> {
         let wake = {
             let mut state = self.0.lock();
             if state.closed {
-                return Err(SendError(packet));
+                return Err(SendError(match entry {
+                    Entry::Packet(frame) => frame,
+                    Entry::Actors { frames, next } => T::from(frames[next].clone()),
+                }));
             }
             let gathering = state
                 .reader
                 .as_ref()
-                .is_some_and(|reader| defer(&state, reader, &packet));
-            state.frames.push_back(packet);
-            state.frames.extend(rest);
+                .is_some_and(|reader| defer(&state, reader, &entry));
+            state.frames.push_back(entry);
             if gathering { None } else { state.reader.take() }
         };
         if let Some(reader) = wake {
@@ -132,7 +164,7 @@ impl<T> PacketSender<T> {
     }
 }
 
-impl<T> Drop for PacketSender<T> {
+impl<T, A> Drop for PacketSender<T, A> {
     fn drop(&mut self) {
         if let Some(reader) = self.0.close() {
             reader.wake();
@@ -142,7 +174,7 @@ impl<T> Drop for PacketSender<T> {
 
 // A second pending receive would replace the only registered waker.
 #[expect(clippy::needless_pass_by_ref_mut, reason = "receiving is exclusive")]
-impl<T> PacketReceiver<T> {
+impl<T: From<A>, A: Clone> PacketReceiver<T, A> {
     pub(super) fn is_empty(&self) -> bool {
         self.0.lock().frames.is_empty()
     }
@@ -157,7 +189,15 @@ impl<T> PacketReceiver<T> {
 
     #[cfg(test)]
     pub(super) fn len(&self) -> usize {
-        self.0.lock().frames.len()
+        self.0
+            .lock()
+            .frames
+            .iter()
+            .map(|entry| match entry {
+                Entry::Packet(_) => 1,
+                Entry::Actors { frames, next } => frames.len() - next,
+            })
+            .sum()
     }
 
     pub(super) async fn recv_many(&mut self, out: &mut Vec<T>, limit: usize) -> usize {
@@ -223,7 +263,14 @@ impl<T> PacketReceiver<T> {
     pub(super) fn try_recv(&mut self) -> Result<T, tokio::sync::mpsc::error::TryRecvError> {
         use tokio::sync::mpsc::error::TryRecvError;
         let mut state = self.0.lock();
-        state.frames.pop_front().ok_or(if state.closed {
+        let mut packet = Vec::with_capacity(1);
+        let closed = state.closed;
+        if !state.frames.is_empty() {
+            let (_, old) = state.drain(&mut packet, 1);
+            drop(state);
+            drop(old);
+        }
+        packet.pop().ok_or(if closed {
             TryRecvError::Disconnected
         } else {
             TryRecvError::Empty
@@ -231,7 +278,7 @@ impl<T> PacketReceiver<T> {
     }
 }
 
-impl<T> Drop for PacketReceiver<T> {
+impl<T, A> Drop for PacketReceiver<T, A> {
     fn drop(&mut self) {
         let remaining = {
             let mut state = self.0.lock();
@@ -245,11 +292,14 @@ impl<T> Drop for PacketReceiver<T> {
 
 #[cfg(test)]
 mod tests {
-    use super::channel;
     use std::sync::Arc;
     use std::sync::atomic::{AtomicUsize, Ordering};
     use std::task::Wake;
     use std::time::Duration;
+
+    fn channel<T>() -> (super::PacketSender<T, T>, super::PacketReceiver<T, T>) {
+        super::channel()
+    }
 
     #[derive(Default)]
     struct Counter(AtomicUsize);
@@ -395,6 +445,49 @@ mod tests {
     }
 
     #[test]
+    fn a_shared_burst_interrupts_motion_before_command_exit_and_precedes_priority()
+    -> Result<(), Box<dyn std::error::Error>> {
+        use super::super::{ActorDelivery, OutgoingPacket, with_command_spawns};
+        use bytes::Bytes;
+        use std::pin::pin;
+        use std::task::{Context, Poll, Waker};
+
+        let (tx, mut rx) = super::channel::<OutgoingPacket, Bytes>();
+        let counter = Arc::new(Counter::default());
+        let waker = Waker::from(counter.clone());
+        let mut cx = Context::from_waker(&waker);
+        let mut out = Vec::new();
+        let actors = [2, 3, 4].map(|n| Bytes::from(vec![n])).into();
+        let (sent, mut done) = tokio::sync::oneshot::channel();
+        with_command_spawns(|| -> Result<(), Box<dyn std::error::Error>> {
+            let mut pending = pin!(rx.recv_motion(&mut out, 3, Some(9)));
+            assert!(pending.as_mut().poll(&mut cx).is_pending());
+            tx.send_classified(OutgoingPacket::normal(Bytes::from_static(&[1])), |_, own| {
+                own == Some(9)
+            })?;
+            assert_eq!(counter.0.load(Ordering::Relaxed), 0);
+            let mut delivery = ActorDelivery::begin(3);
+            tx.send_actors(&actors, &mut delivery)?;
+            assert_eq!(counter.0.load(Ordering::Relaxed), 1);
+            tx.send(OutgoingPacket::priority(Bytes::from_static(&[5]), sent))?;
+            assert_eq!(pending.as_mut().poll(&mut cx), Poll::Ready(3));
+            Ok(())
+        })?;
+        assert!(out.iter().map(|p| p.data[0]).eq([1, 2, 3]));
+        assert_eq!(rx.try_recv()?.data[0], 4);
+        assert!(done.try_recv().is_err());
+        let last = rx.try_recv()?;
+        assert_eq!(last.data[0], 5);
+        last.completion
+            .ok_or("missing completion")?
+            .send(())
+            .map_err(|()| "receiver dropped")?;
+        done.try_recv()?;
+        assert!(rx.is_empty());
+        Ok(())
+    }
+
+    #[test]
     fn actor_delivery_wakes_at_capacity_and_at_command_exit()
     -> Result<(), Box<dyn std::error::Error>> {
         use super::super::spawn_wakes::{ACTORS_PER_BATCH, ActorDelivery, with_command_spawns};
@@ -410,9 +503,9 @@ mod tests {
             let received = {
                 let mut wait = pin!(rx.recv_many(&mut out, 32));
                 assert!(wait.as_mut().poll(&mut cx).is_pending());
-                tx.send_actors([0], &mut ActorDelivery::begin(1))?;
+                tx.send_actors(&[0].into(), &mut ActorDelivery::begin(1))?;
                 let mut delivery = ActorDelivery::begin(usize::from(ACTORS_PER_BATCH - 1));
-                tx.send_actors(1..ACTORS_PER_BATCH, &mut delivery)?;
+                tx.send_actors(&(1..ACTORS_PER_BATCH).collect(), &mut delivery)?;
                 assert_eq!(counter.0.load(Ordering::Relaxed), 0);
                 drop(delivery);
                 assert_eq!(counter.0.load(Ordering::Relaxed), 1);
@@ -420,7 +513,9 @@ mod tests {
             };
             assert_eq!(received, Poll::Ready(usize::from(ACTORS_PER_BATCH)));
             assert!(pin!(rx.recv_many(&mut out, 32)).poll(&mut cx).is_pending());
-            with_command_spawns(|| tx.send_actors([10], &mut ActorDelivery::begin(1)))?;
+            let single = [10].into();
+            with_command_spawns(|| tx.send_actors(&single, &mut ActorDelivery::begin(1)))?;
+            assert_eq!(Arc::strong_count(&single), 1);
             assert_eq!(counter.0.load(Ordering::Relaxed), 1);
             Ok::<_, Box<dyn std::error::Error>>(())
         })?;
@@ -436,14 +531,53 @@ mod tests {
         let (tx, mut rx) = channel();
         let mut delivery = super::super::ActorDelivery::begin(3);
         tx.send(0)?;
-        tx.send_actors([1, 2, 3], &mut delivery)?;
+        tx.send_actors(&[1, 2, 3].into(), &mut delivery)?;
         tx.send(4)?;
         rx.close();
-        assert!(tx.send_actors([5, 6], &mut delivery).is_err());
+        assert!(tx.send_actors(&[5, 6].into(), &mut delivery).is_err());
         for id in 0..5 {
             assert_eq!(rx.try_recv()?, id);
         }
         assert!(rx.is_empty());
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn slow_viewer_keeps_its_own_cursor_across_frames_and_close()
+    -> Result<(), Box<dyn std::error::Error>> {
+        use super::super::{ActorDelivery, MAX_BATCH_PACKETS};
+
+        let (first, mut slow) = channel::<usize>();
+        let (second, mut fast) = channel::<usize>();
+        let size = MAX_BATCH_PACKETS * 4;
+        let frames: Arc<[_]> = (1..=size).collect();
+        let mut delivery = ActorDelivery::begin(size);
+        first.send(0)?;
+        first.send_actors(&frames, &mut delivery)?;
+        first.send(size + 1)?;
+        second.send_actors(&frames, &mut delivery)?;
+        assert_eq!(Arc::strong_count(&frames), 3);
+        assert_eq!(slow.len(), size + 2);
+        assert_eq!(slow.0.lock().frames.len(), 3);
+        assert_eq!(fast.0.lock().frames.len(), 1);
+        let mut out = Vec::new();
+        assert_eq!(slow.recv_many(&mut out, 2).await, 2);
+        assert_eq!(out, [0, 1]);
+        assert_eq!(slow.len(), size);
+        slow.close();
+        assert!(first.send_actors(&frames, &mut delivery).is_err());
+
+        let mut full = Vec::new();
+        assert_eq!(fast.recv_many(&mut full, size * 2).await, size);
+        assert!(full.iter().copied().eq(1..=size));
+        assert_eq!(Arc::strong_count(&frames), 2);
+        while !slow.is_empty() {
+            let count = slow.recv_many(&mut out, MAX_BATCH_PACKETS).await;
+            assert_eq!(count, MAX_BATCH_PACKETS);
+        }
+        assert_eq!(slow.recv_many(&mut out, 1).await, 0);
+        assert!(out.into_iter().eq(0..=size + 1));
+        assert_eq!(Arc::strong_count(&frames), 1);
         Ok(())
     }
 
@@ -463,7 +597,7 @@ mod tests {
             let received = {
                 let mut wait = pin!(rx.recv_many(&mut out, 32));
                 assert!(wait.as_mut().poll(&mut cx).is_pending());
-                tx.send_actors([1], &mut ActorDelivery::begin(1))?;
+                tx.send_actors(&[1].into(), &mut ActorDelivery::begin(1))?;
                 tx.send(2)?;
                 assert_eq!(counter.0.load(Ordering::Relaxed), 1);
                 wait.as_mut().poll(&mut cx)
@@ -471,7 +605,7 @@ mod tests {
             assert_eq!(received, Poll::Ready(2));
             let mut wait = pin!(rx.recv_many(&mut out, 32));
             assert!(wait.as_mut().poll(&mut cx).is_pending());
-            tx.send_actors([3], &mut ActorDelivery::begin(1))?;
+            tx.send_actors(&[3].into(), &mut ActorDelivery::begin(1))?;
             drop(tx);
             assert_eq!(counter.0.load(Ordering::Relaxed), 2);
             assert_eq!(wait.as_mut().poll(&mut cx), Poll::Ready(1));

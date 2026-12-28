@@ -154,6 +154,12 @@ pub struct OutgoingPacket {
     pub completion: Option<oneshot::Sender<()>>,
 }
 
+impl From<Bytes> for OutgoingPacket {
+    fn from(data: Bytes) -> Self {
+        Self::normal(data)
+    }
+}
+
 impl OutgoingPacket {
     pub const fn normal(data: Bytes) -> Self {
         Self {
@@ -173,7 +179,7 @@ impl OutgoingPacket {
 /// Actor updates encoded once for a single native Bedrock layout. Packet
 /// boundaries stay intact for the writer's frame limits and byte accounting.
 pub(crate) struct ActorBatch {
-    frames: Vec<Bytes>,
+    frames: Arc<[Bytes]>,
     byte_len: usize,
     winter_layout: bool,
 }
@@ -2274,8 +2280,8 @@ impl BedrockClient {
             byte_len = byte_len.checked_add(packet.len())?;
             frames.push(packet);
         }
-        (!frames.is_empty()).then_some(ActorBatch {
-            frames,
+        (!frames.is_empty()).then(|| ActorBatch {
+            frames: frames.into(),
             byte_len,
             winter_layout,
         })
@@ -2328,10 +2334,9 @@ impl BedrockClient {
         let Some(bytes) = self.reserve_bytes(group.byte_len) else {
             return false;
         };
-        let packets = group.frames.iter().cloned().map(OutgoingPacket::normal);
         if let Err(err) = self
             .outgoing_packet_queue_send
-            .send_actors(packets, delivery)
+            .send_actors(&group.frames, delivery)
         {
             self.rollback_outgoing(bytes, err);
             return false;
@@ -4191,8 +4196,9 @@ mod tests {
             .prepare_initial_actors(frames.iter().map(Some))
             .ok_or("previous layout")?;
         let legacy = [actor(1, "minecraft:zombie")?, frames[1].clone()];
-        assert_eq!(old.frames, legacy);
+        assert_eq!(old.frames.as_ref(), legacy);
         assert!(client.try_enqueue_actor_batch(&old, &mut delivery));
+        assert_eq!(Arc::strong_count(&old.frames), 2);
         client.protocol_version.store(2259, Ordering::Relaxed);
         assert!(!client.try_enqueue_actor_batch(&old, &mut delivery));
         assert!(
@@ -4211,6 +4217,8 @@ mod tests {
         for data in legacy.into_iter().chain(frames) {
             assert_eq!(rx.try_recv()?.data, data);
         }
+        assert_eq!(Arc::strong_count(&old.frames), 1);
+        assert_eq!(Arc::strong_count(&new.frames), 1);
         assert!(rx.is_empty());
         client.close().await;
         Ok(())
