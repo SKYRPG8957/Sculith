@@ -4215,6 +4215,61 @@ mod tests {
         Ok(())
     }
 
+    #[tokio::test]
+    async fn batched_arrow_removals_preserve_camera_order_and_wire_bytes()
+    -> Result<(), Box<dyn std::error::Error>> {
+        use sculith_protocol::bedrock::client::CCameraInstruction;
+        use sculith_protocol::bedrock::client::remove_actor::CRemoveActor;
+        use sculith_protocol::codec::var_long::VarLong;
+
+        let folder = tempfile::tempdir()?;
+        let (_server, world, player, client) = play_input_session(&folder).await;
+        client.set_player(player);
+        let mut rx = client
+            .outgoing_packet_queue_recv
+            .lock()
+            .await
+            .take()
+            .ok_or("missing writer")?;
+        let hint = PacketObserverHint::capture(&world.server);
+        assert!(client.can_share_broadcast(hint.as_ref()));
+        let mut frames = Vec::new();
+        for id in [4, 300, 90_000] {
+            let packet = CRemoveActor::new(VarLong(i64::from(id)));
+            frames.push((id, client.serialize_packet(&packet)?));
+        }
+        let mut remove = BedrockClient::actor_removals(&frames, hint.as_ref());
+        let mut total = client.pending_bytes.load(Ordering::Acquire);
+        for protocol in [2259, 2225] {
+            client.protocol_version.store(protocol, Ordering::Relaxed);
+            remove(&client);
+            for (_, data) in &frames {
+                assert_eq!(rx.try_recv()?.data, *data);
+                total += data.len();
+            }
+            assert!(rx.is_empty());
+        }
+        let attachment = &client.activity.camera_attachment;
+        attachment.get_or_init(|| std::sync::Mutex::new(Some(300)));
+        let detach = client.serialize_packet(&CCameraInstruction::detach_from_entity())?;
+        remove(&client);
+        for (id, data) in &frames {
+            if *id == 300 {
+                assert_eq!(rx.try_recv()?.data, detach);
+                total += detach.len();
+            }
+            assert_eq!(rx.try_recv()?.data, *data);
+            total += data.len();
+        }
+        assert!(rx.is_empty());
+        assert_eq!(client.pending_bytes.load(Ordering::Acquire), total);
+        drop(remove);
+        client.clear_player();
+        client.close().await;
+        world.level.shutdown().await;
+        Ok(())
+    }
+
     #[test]
     fn raw_packet_framing_roundtrips_high_and_0xfe_packet_ids() {
         for id in [1i32, 143, 254, 300, 416, 1023] {

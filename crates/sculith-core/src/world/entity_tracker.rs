@@ -4414,10 +4414,50 @@ mod tests {
         first.send_dirty_entity_data();
         assert_eq!(java.queued_packets_for_test(), Some(java_packets + 2));
         check_grouped_viewer_departure(&world, &players[0], &entities[before..])?;
+        verify_command_removals(&server, &world, &players, &entities[before..])?;
         java.clear_player();
         world.players.store(Arc::default());
         bedrock.close().await;
         world.level.shutdown().await;
+        Ok(())
+    }
+
+    fn verify_command_removals(
+        server: &Server,
+        world: &World,
+        players: &[Arc<Player>; 2],
+        arrows: &[Arc<dyn EntityBase>],
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        let java = players[1].client.java().ok_or("missing Java viewer")?;
+        let bedrock = players[0].client.bedrock().ok_or("missing Bedrock viewer")?;
+        let before = java.queued_packets_for_test().ok_or("missing Java queue")?;
+        let mut expected_java = java.pending_bytes.load(Relaxed);
+        let mut expected_bedrock = bedrock.pending_bytes.load(Relaxed);
+        for (index, arrow) in arrows.iter().enumerate() {
+            let id = arrow.get_entity().entity_id;
+            let ids = [VarInt(id)];
+            expected_java += java.serialize_packet(&CRemoveEntities::new(&ids))?.len();
+            if index != 0 {
+                let packet = CRemoveActor::new(VarLong(i64::from(id)));
+                expected_bedrock += bedrock.serialize_packet(&packet)?.len();
+            }
+        }
+
+        assert!(!World::try_kill_arrow_group(server, &arrows[..1]));
+        assert!(World::try_kill_arrow_group(server, arrows));
+        for arrow in arrows {
+            let base = arrow.get_entity();
+            assert!(base.is_removed());
+            assert!(!world.entity_tracker.has_entity_with_id(base.entity_id));
+            assert!(world.get_entity_by_id(base.entity_id).is_none());
+        }
+        // The first arrow lost the Bedrock viewer. The rest share one group.
+        assert_eq!(java.queued_packets_for_test(), Some(before + 2));
+        assert_eq!(java.pending_bytes.load(Relaxed), expected_java);
+        assert_eq!(bedrock.pending_bytes.load(Relaxed), expected_bedrock);
+        assert!(World::try_kill_arrow_group(server, arrows));
+        assert_eq!(java.queued_packets_for_test(), Some(before + 2));
+        assert_eq!(bedrock.pending_bytes.load(Relaxed), expected_bedrock);
         Ok(())
     }
 
@@ -5186,6 +5226,9 @@ mod tests {
             .pairing_java_metadata(&java, client, Some((&server, &mut cached)))
             .ok_or("missing observer-path metadata")?;
         assert_ne!(first, observed);
+        let arrows = [actor.clone(), actor.clone()];
+        assert!(!World::try_kill_arrow_group(&server, &arrows));
+        assert!(!base.is_removed());
         assert_eq!(
             Some(observed),
             tracked.encode_pairing_java_metadata(CURRENT_MC_VERSION)
