@@ -144,6 +144,22 @@ enum ClearMode {
 
 struct ClearExecutor(ClearMode);
 
+fn clear_active_effects(target: &dyn EntityBase) -> bool {
+    let Some(living) = target.get_living_entity() else {
+        return false;
+    };
+    if living
+        .active_effects
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .is_empty()
+    {
+        return false;
+    }
+    living.reset_effects_and_attributes();
+    true
+}
+
 impl CommandExecutor for ClearExecutor {
     fn execute(&self, context: &CommandContext) -> CommandExecutorResult {
         let targets: Vec<std::sync::Arc<dyn EntityBase>> = match self.0 {
@@ -164,16 +180,7 @@ impl CommandExecutor for ClearExecutor {
             ClearMode::SelfAll | ClearMode::TargetsAll => {
                 let mut succeeded_clears = 0;
                 for target in &targets {
-                    let Some(living) = target.get_living_entity() else {
-                        continue;
-                    };
-                    if !living
-                        .active_effects
-                        .lock()
-                        .unwrap_or_else(std::sync::PoisonError::into_inner)
-                        .is_empty()
-                    {
-                        living.reset_effects_and_attributes();
+                    if clear_active_effects(target.as_ref()) {
                         succeeded_clears += 1;
                     }
                 }

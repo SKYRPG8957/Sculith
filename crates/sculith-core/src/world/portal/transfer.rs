@@ -32,7 +32,7 @@ impl Drop for Arrival {
     }
 }
 
-pub(crate) struct PortalTransfer {
+pub struct PortalTransfer {
     source: Arc<World>,
     root: Actor,
     exit: TeleportTransition,

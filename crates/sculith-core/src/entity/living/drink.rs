@@ -73,14 +73,16 @@ impl LivingEntity {
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .as_ref()
-            .is_some_and(|item| match drink {
-                Some(source) => {
-                    source.hand == hand
-                        && source.current(player)
-                        && item.uid == held.uid
-                        && item.are_equal(held)
-                }
-                None => item.are_items_and_components_equal(held),
+            .is_some_and(|item| {
+                drink.map_or_else(
+                    || item.are_items_and_components_equal(held),
+                    |source| {
+                        source.hand == hand
+                            && source.current(player)
+                            && item.uid == held.uid
+                            && item.are_equal(held)
+                    },
+                )
             })
     }
 

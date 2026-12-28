@@ -279,7 +279,7 @@ impl<T: From<A>, A: Clone> PacketReceiver<T, A> {
 }
 
 impl<T, A> PacketReceiver<T, A> {
-    fn take_unsent(&mut self) -> VecDeque<Entry<T, A>> {
+    fn take_unsent(&self) -> VecDeque<Entry<T, A>> {
         let (frames, reader) = {
             let mut state = self.0.lock();
             state.closed = true;

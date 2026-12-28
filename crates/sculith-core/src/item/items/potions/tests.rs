@@ -298,7 +298,9 @@ fn accepted(
     Ok(())
 }
 
-async fn session(run: fn(&Arc<Server>, [&Arc<Player>; 2], &Throws) -> Result<()>) -> Result<()> {
+type Scenario = fn(&Arc<Server>, [&Arc<Player>; 2], &Throws) -> Result<()>;
+
+async fn session(run: Scenario) -> Result<()> {
     let root = tempfile::tempdir()?;
     crate::content::install_for_test(&root)?;
     let (server, world, [bedrock, java], client) = mixed_content_session(&root, "auto").await;

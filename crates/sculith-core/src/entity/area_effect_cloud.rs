@@ -348,8 +348,8 @@ impl AreaEffectCloudEntity {
                 let Entry::Vacant(entry) = cooldowns.entry(base.entity_id) else {
                     continue;
                 };
-                entry.insert(age.saturating_add(delay));
-            }
+                entry.insert(age.saturating_add(delay))
+            };
 
             // The cloud source supplies half-strength instant effects at
             // every point in the disk. Only splash potions attenuate by range.

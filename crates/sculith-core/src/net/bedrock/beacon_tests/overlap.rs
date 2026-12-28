@@ -115,8 +115,8 @@ async fn a_hidden_beacon_pulse_sends_one_modify_when_the_potion_expires() -> Res
             (*id == 136 && payload.get_var_int().ok()?.0 == java.entity_id()).then_some(payload)
         });
         assert_eq!(effects.next(), Some([0, 0, 0xdb, 1, 7].as_slice()));
-        assert!(effects.next().is_none());
-    }
+        assert!(effects.next().is_none())
+    };
 
     pulses.cancel.store(true, Relaxed);
     pulse();

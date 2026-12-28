@@ -324,7 +324,7 @@ impl World {
     }
 
     /// Return true only if the caller can skip both individual block layers.
-    /// Observers must still see each UpdateBlock and any adjacent actor data.
+    /// Observers must still see each `UpdateBlock` and any adjacent actor data.
     pub(super) fn try_publish_bedrock_section<'a>(
         &self,
         updates: &[(BlockPos, BlockStateId)],
