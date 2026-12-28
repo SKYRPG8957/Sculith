@@ -72,10 +72,18 @@ async fn cross(
 ) -> Result<TeleportTransition, &'static str> {
     let traveler = Entity::new(from.clone(), pos, &EntityType::PLAYER);
     traveler.yaw.store(yaw);
-    let transition = PortalType::Nether
-        .get_portal_destination(from, to.clone(), &traveler, Some(source))
+    let (transition, rotation) = PortalType::Nether
+        .resolve_portal(from, to.clone(), &traveler, Some(source))
         .await
         .ok_or("no portal destination")?;
+    let landing = entry(to, transition.position)?;
+    let expected = match (source.axis, landing.axis) {
+        (HorizontalAxis::X, HorizontalAxis::Z) => 90.0,
+        (HorizontalAxis::Z, HorizontalAxis::X) => -90.0,
+        _ => 0.0,
+    };
+    assert_eq!(rotation, expected);
+    assert_eq!(transition.yaw, Some(yaw + expected));
     assert!(Arc::ptr_eq(&transition.new_world, to));
     Ok(transition)
 }

@@ -102,7 +102,6 @@ impl PortalType {
         }
     }
 
-    #[expect(clippy::too_many_lines)]
     pub async fn get_portal_destination(
         &self,
         current_level: &World,
@@ -110,6 +109,21 @@ impl PortalType {
         caller: &dyn crate::entity::EntityBase,
         source_portal: Option<&SourcePortalInfo>,
     ) -> Option<TeleportTransition> {
+        self.resolve_portal(current_level, dest_world, caller, source_portal)
+            .await
+            .map(|(exit, _)| exit)
+    }
+
+    // The frame axes determine the turn. An actor can look around while the
+    // destination is loading, so two heading samples cannot recover this angle.
+    #[expect(clippy::too_many_lines)]
+    pub(crate) async fn resolve_portal(
+        &self,
+        current_level: &World,
+        dest_world: Arc<World>,
+        caller: &dyn crate::entity::EntityBase,
+        source_portal: Option<&SourcePortalInfo>,
+    ) -> Option<(TeleportTransition, f32)> {
         match self {
             Self::End => {
                 let is_end_portal = dest_world.dimension == Dimension::THE_END
@@ -154,12 +168,15 @@ impl PortalType {
                             }
                         }
 
-                        Some(TeleportTransition {
-                            new_world: dest_world,
-                            position: Vector3::new(100.5f64, y, 0.5f64),
-                            yaw: Some(90.0f32),
-                            pitch: None,
-                        })
+                        Some((
+                            TeleportTransition {
+                                new_world: dest_world,
+                                position: Vector3::new(100.5f64, y, 0.5f64),
+                                yaw: Some(90.0f32),
+                                pitch: None,
+                            },
+                            0.0,
+                        ))
                     } else {
                         // Leaving the End through the exit portal: return to overworld spawn
                         if let Some(player) =
@@ -190,16 +207,19 @@ impl PortalType {
                         }
 
                         let info = dest_world.level_info.load_full();
-                        Some(TeleportTransition {
-                            new_world: dest_world,
-                            position: Vector3::new(
-                                f64::from(info.spawn_x) + 0.5,
-                                f64::from(info.spawn_y),
-                                f64::from(info.spawn_z) + 0.5,
-                            ),
-                            yaw: None,
-                            pitch: None,
-                        })
+                        Some((
+                            TeleportTransition {
+                                new_world: dest_world,
+                                position: Vector3::new(
+                                    f64::from(info.spawn_x) + 0.5,
+                                    f64::from(info.spawn_y),
+                                    f64::from(info.spawn_z) + 0.5,
+                                ),
+                                yaw: None,
+                                pitch: None,
+                            },
+                            0.0,
+                        ))
                     }
                 } else {
                     None
@@ -257,26 +277,29 @@ impl PortalType {
                     }
                 }
 
-                let (final_pos, yaw) = exit_portal.map_or_else(
-                    || (approximate_exit_pos.0.to_f64(), None),
+                let (final_pos, yaw, rotation) = exit_portal.map_or_else(
+                    || (approximate_exit_pos.0.to_f64(), None, 0.0),
                     |exit_portal| {
                         let target_pos =
                             exit_portal.calculate_exit_position(relative_offset, &dimensions);
                         let collision_free_pos =
                             exit_portal.find_open_position(&dest_world, target_pos, &dimensions);
-                        let yaw = exit_portal
-                            .calculate_teleport_yaw(current_yaw, source_portal.map(|p| p.axis));
-                        (collision_free_pos, Some(yaw))
+                        let rotation =
+                            exit_portal.calculate_teleport_yaw(0.0, source_portal.map(|p| p.axis));
+                        (collision_free_pos, Some(current_yaw + rotation), rotation)
                     },
                 );
 
                 drop(columns);
-                Some(TeleportTransition {
-                    new_world: dest_world,
-                    position: final_pos,
-                    yaw,
-                    pitch: None,
-                })
+                Some((
+                    TeleportTransition {
+                        new_world: dest_world,
+                        position: final_pos,
+                        yaw,
+                        pitch: None,
+                    },
+                    rotation,
+                ))
             }
         }
     }

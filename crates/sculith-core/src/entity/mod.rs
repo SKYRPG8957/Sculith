@@ -4059,7 +4059,6 @@ impl Entity {
                 let dest_world_opt = portal_processor.destination_world.clone();
                 let src_portal = portal_processor.source_portal.clone();
                 let entity_id = self.entity_id;
-                let yaw = self.yaw.load();
 
                 if let Some(server) = world_clone.server.upgrade() {
                     server.spawn_task(async move {
@@ -4067,7 +4066,7 @@ impl Entity {
                             return;
                         };
                         let transition = portal_type
-                            .get_portal_destination(
+                            .resolve_portal(
                                 &world_clone,
                                 dest_world_opt,
                                 entity_arc.as_ref(),
@@ -4076,14 +4075,14 @@ impl Entity {
                             .await;
 
                         // Chunk generation can outlast a disconnect or another world transfer.
-                        if let Some(transition) = transition
+                        if let Some((transition, rotation)) = transition
                             && !entity_arc.get_entity().is_removed()
                             && Arc::ptr_eq(&entity_arc.get_entity().world.load(), &world_clone)
                             && world_clone
                                 .get_entity_by_id(entity_id)
                                 .is_some_and(|current| Arc::ptr_eq(&current, &entity_arc))
                         {
-                            transition.send(world_clone, entity_arc, yaw).await;
+                            transition.send(world_clone, entity_arc, rotation).await;
                         }
                     });
                 }

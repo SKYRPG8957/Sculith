@@ -14,8 +14,8 @@ use uuid::Uuid;
 
 type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
 
-const START: BlockPos = BlockPos::new(24, 80, 24);
-const EXIT: BlockPos = BlockPos::new(3, 80, 3);
+const START: BlockPos = BlockPos::new(64, 80, 64);
+const EXIT: BlockPos = BlockPos::new(8, 80, 8);
 
 async fn session(root: &tempfile::TempDir) -> TestResult<(Arc<Server>, Arc<World>, Arc<World>)> {
     let basic = BasicConfiguration {
@@ -202,6 +202,65 @@ async fn a_busy_snapshot_defers_the_whole_tree_and_a_duplicate_rejects_it() -> T
     }
     watch(&nether, EXIT.chunk_position()).await;
     assert_tree(&nether, ids)?;
+    home.shutdown().await;
+    nether.shutdown().await;
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn saved_passenger_conflict_prevents_the_entire_portal_transfer() -> TestResult {
+    let root = tempfile::tempdir()?;
+    crate::content::install_for_test(&root)?;
+    let (server, home, nether) = session(&root).await?;
+    preload(&home, START);
+    preload(&nether, EXIT);
+    watch(&home, START.chunk_position()).await;
+    let actors = chain(&home);
+
+    let pos = EXIT.chunk_position();
+    let chunk = nether.level.get_entity_chunk(pos).await;
+    let position = EXIT.0.to_f64().add_raw(0.5, 0.0, 0.5);
+    let parent_id = Uuid::new_v4();
+    let parent = from_type(&EntityType::PIG, position, &nether, parent_id);
+    let shared = actors[2].get_entity().entity_uuid;
+    let child = from_type(&EntityType::COW, position, &nether, shared);
+    parent
+        .get_entity()
+        .add_passenger_silently(parent.clone(), child);
+    let mut record = sculith_nbt::compound::NbtCompound::new();
+    parent.write_nbt(&mut record);
+    chunk
+        .data
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .push(record);
+    assert!(!chunk.live.load(Relaxed));
+
+    TeleportTransition {
+        new_world: nether.clone(),
+        position,
+        yaw: None,
+        pitch: None,
+    }
+    .send(home.clone(), actors[0].clone(), 0.0)
+    .await;
+    nether.level.mark_chunks_as_newly_watched(&[pos]);
+    server.tick();
+    server.tick();
+    assert!(chunk.live.load(Relaxed));
+    for actor in &actors {
+        let id = actor.get_entity().entity_id;
+        let original = home.get_entity_by_id(id).ok_or("missing source actor")?;
+        assert!(Arc::ptr_eq(&original, actor));
+        assert!(nether.get_entity_by_id(id).is_none());
+    }
+    let restored = nether.get_entity_by_uuid(shared).ok_or("missing rider")?;
+    let mount = restored.get_entity().get_vehicle().ok_or("detached rider")?;
+    assert_eq!(mount.get_entity().entity_uuid, parent_id);
+    assert_eq!(restored.get_entity().entity_type, &EntityType::COW);
+    let released = nether.level.mark_chunks_as_not_watched([pos]);
+    assert_eq!(released, [pos]);
+    nether.queue_entity_chunk_changes(released);
     home.shutdown().await;
     nether.shutdown().await;
     Ok(())

@@ -46,7 +46,7 @@ struct Travelers {
 }
 
 impl TeleportTransition {
-    pub(crate) async fn send(self, source: Arc<World>, root: Actor, yaw: f32) {
+    pub(crate) async fn send(self, source: Arc<World>, root: Actor, rotation: f32) {
         if root.get_player().is_some() || Arc::ptr_eq(&source, &self.new_world) {
             root.teleport(self.position, self.yaw, self.pitch, self.new_world);
             return;
@@ -80,7 +80,7 @@ impl TeleportTransition {
         server.submit_portal_transfer(PortalTransfer {
             source,
             root,
-            rotation: self.yaw.map_or(0.0, |new| new - yaw),
+            rotation,
             exit: self,
             arrival,
         });
@@ -168,6 +168,15 @@ impl PortalTransfer {
         let Some(guards) = self.try_guards(server) else {
             return false;
         };
+        // A watched chunk may still have its passengers only on disk. Let the
+        // normal activation publish them before consulting the UUID registry.
+        let Some(chunk) = dest.level.get_entity_chunk_sync(&self.arrival.pos) else {
+            return true;
+        };
+        if !chunk.live.load(Relaxed) {
+            dest.queue_entity_chunk_changes([self.arrival.pos]);
+            return false;
+        }
         let Some(travelers) = self.travelers() else {
             return true;
         };
