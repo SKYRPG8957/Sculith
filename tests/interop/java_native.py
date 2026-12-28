@@ -171,19 +171,24 @@ def check_effects(process, clients):
     # The final, universally supported effect marks the end of the sequence
     # on each connection. No sleeps or elapsed-time assertions are needed.
     for line in ("give @a minecraft:speed 30", "give @a minecraft:freezing 45",
-                 "clear @a minecraft:freezing", "clear @a minecraft:speed", "give @a minecraft:haste 10"):
+                 "clear @a minecraft:freezing", "clear @a minecraft:speed",
+                 "give @a minecraft:saturation 1 255", "give @a minecraft:haste 10"):
         command(process, "effect " + line)
 
     for client in clients:
         cb = client.profile["clientbound"]["play"]
         sb = client.profile["serverbound"]["play"]
         own = []
+        meals = []
         for _ in range(2048):
             packet, fields = client.receive()
             if packet == cb["disconnect"]:
                 raise AssertionError(("effect disconnect", read_nbt(fields)))
             if packet == cb["keep_alive"]:
                 client.send(sb["keep_alive"], fields.rest())
+            if packet == cb["set_health"]:
+                fields.take(4)
+                meals.append((fields.vi(), struct.unpack(">f", fields.take(4))[0]))
             if packet not in (cb["update_mob_effect"], cb["remove_mob_effect"]):
                 continue
             actor, effect = fields.vi(), fields.vi()
@@ -201,7 +206,8 @@ def check_effects(process, clients):
             expected += [(40, True), (40, False)]
         expected.append((0, False))
         assert own == expected, (client.version, client.entity, own)
-        print(f"PASS Java {client.version} player effects {own}")
+        assert (20, 20.0) in meals, (client.version, "missing saturation update", meals)
+        print(f"PASS Java {client.version} instant saturation and player effects {own}")
 
 
 def check_rules(process, log, client):

@@ -1644,7 +1644,7 @@ impl LivingEntity {
             .has_tag(&tag::EntityType::MINECRAFT_INVERTED_HEALING_AND_HARM)
     }
 
-    /// Vanilla `HealOrHarmMobEffect`. False for other effects.
+    /// Applies instant food, healing and harm. False for timed effects.
     /// `scale` from splash distance or 1 when drunk, `None` for an added effect,
     /// whose heal never goes negative. With a `source`, harm is indirect magic
     /// credited to it and its owner.
@@ -1655,6 +1655,10 @@ impl LivingEntity {
         scale: Option<f64>,
         source: Option<EffectSource<'_>>,
     ) -> bool {
+        if effect_type == &StatusEffect::SATURATION {
+            super::effect::SATURATION.apply_effect_tick(self, amplifier);
+            return true;
+        }
         let is_harm = if effect_type == &StatusEffect::INSTANT_DAMAGE {
             true
         } else if effect_type == &StatusEffect::INSTANT_HEALTH {
@@ -2912,7 +2916,11 @@ impl LivingEntity {
             return;
         }
         if ground {
-            let fall_distance = self.fall_distance.swap(0.0);
+            // Both client movement and mob collision supply the final, clipped descent.
+            let mut fall_distance = self.fall_distance.swap(0.0);
+            if height_difference < 0.0 && !self.is_in_water() {
+                fall_distance -= height_difference as f32;
+            }
             if fall_distance > 0.0 {
                 self.on_changed_block(caller, self.entity.block_pos.load());
                 if let Some(player) = caller.get_player() {
@@ -7085,6 +7093,37 @@ mod player_wall_tests {
     use crate::entity::ai::test_support::world;
 
     type TestResult = Result<(), Box<dyn std::error::Error>>;
+
+    #[tokio::test]
+    async fn landing_counts_the_last_descent_once_and_keeps_the_safe_distance() -> TestResult {
+        let folder = tempfile::tempdir()?;
+        let world = world(&folder);
+        world.level.loaded_chunks.insert(
+            sculith_util::math::vector2::Vector2::new(0, 0),
+            sculith_world::chunk::ChunkData::empty_sync(0, 0),
+        );
+        world.set_block_state(
+            &BlockPos::new(8, 63, 8),
+            sculith_data::Block::STONE.default_state.id,
+            BlockFlags::UPDATE_KNOWN_SHAPE,
+        );
+        for (height, damage) in [(3.0, 0.0), (4.0, 1.0), (10.0, 7.0), (22.0, 19.0)] {
+            let living = LivingEntity::new(Entity::new(
+                world.clone(),
+                Vector3::new(8.5, 64.5, 8.5),
+                &EntityType::PLAYER,
+            ));
+            let initial = living.health.load();
+            living.fall(&living, 0.5 - height, false);
+            living.entity.set_pos(Vector3::new(8.5, 64.0, 8.5));
+            living.fall(&living, -0.5, true);
+            living.fall(&living, 0.0, true);
+            assert!((initial - living.health.load() - damage).abs() < f32::EPSILON);
+            assert!(living.fall_distance.load().abs() < f32::EPSILON);
+        }
+        world.level.shutdown().await;
+        Ok(())
+    }
 
     #[tokio::test]
     async fn pushed_player_stops_at_a_wall() -> TestResult {

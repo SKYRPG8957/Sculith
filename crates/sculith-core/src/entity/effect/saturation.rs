@@ -10,15 +10,11 @@ impl MobEffect for SaturationMobEffect {
 
     fn apply_effect_tick(&self, living: &LivingEntity, amplifier: u8) {
         let world = living.entity.world.load();
-        if let Some(entity) = world.get_entity_by_id(living.entity.entity_id)
-            && let Some(player) = entity.get_player()
-        {
-            let hunger = amplifier + 1;
-            let _abilities = player.lock_abilities_and_hunger();
-            player.hunger_manager.add_hunger(hunger);
+        if let Some(player) = world.get_player_by_id(living.entity.entity_id) {
+            let food = amplifier.saturating_add(1);
             player
                 .hunger_manager
-                .add_saturation(f32::from(hunger) * 2.0);
+                .eat(&player, food, f32::from(food) * 2.0);
         }
     }
 }
