@@ -334,6 +334,7 @@ pub struct World {
     block_updates: BlockUpdates,
     /// Persisted vanilla POI storage for portal and villager lookups.
     pub portal_poi: std::sync::Mutex<portal::PortalPoiStorage>,
+    portal_creation: tokio::sync::Mutex<()>,
     poi_chunk_receiver: std::sync::Mutex<Receiver<(ChunkPos, Weak<ChunkData>)>>,
     /// Villager job sites and their current owners.
     pub wandering_trader_spawner: wandering_trader_spawner::WanderingTraderSpawner,
@@ -677,6 +678,7 @@ impl World {
             synced_block_event_queue: std::sync::Mutex::new(Vec::new()),
             block_updates: BlockUpdates::default(),
             portal_poi: std::sync::Mutex::new(portal_poi),
+            portal_creation: tokio::sync::Mutex::new(()),
             poi_chunk_receiver: std::sync::Mutex::new(poi_chunk_receiver),
             wandering_trader_spawner: wandering_trader_spawner::WanderingTraderSpawner::default(),
             phantom_spawner: phantom_spawner::PhantomSpawner::default(),

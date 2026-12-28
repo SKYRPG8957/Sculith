@@ -677,7 +677,39 @@ impl NetherPortal {
         Self::search_with_columns(world, target_pos).await.0
     }
 
-    pub(super) async fn search_with_columns(
+    pub(super) async fn find_or_create(
+        world: &Arc<World>,
+        target: BlockPos,
+        origin: &World,
+        source: Option<&PortalSearchResult>,
+        relative: Vector3<f64>,
+        dimensions: &EntityDimensions,
+    ) -> (Option<PortalSearchResult>, LoadedColumns) {
+        let existing = Self::search_with_columns(world, target).await;
+        if existing.0.is_some() {
+            return existing;
+        }
+        drop(existing);
+
+        // Generate terrain in parallel. Two nearby crossings can both miss
+        // before generation finishes, then choose different valid build sites.
+        let area = Self::creation_chunks(target).collect();
+        let columns = world.level.load_columns(area).await;
+        let _builder = world.portal_creation.lock().await;
+        let latest = Self::search_with_columns(world, target).await;
+        if latest.0.is_some() {
+            return latest;
+        }
+
+        let frame = Self::find_exit_location(world, target, origin, source, relative, dimensions)
+            .map(|(pos, axis, fallback)| {
+                Self::build_portal_frame(world, pos, axis, fallback);
+                PortalSearchResult::new_frame(pos, axis)
+            });
+        (frame, columns)
+    }
+
+    async fn search_with_columns(
         world: &Arc<World>,
         target_pos: BlockPos,
     ) -> (Option<PortalSearchResult>, LoadedColumns) {

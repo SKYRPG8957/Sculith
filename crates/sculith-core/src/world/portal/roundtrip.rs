@@ -338,3 +338,50 @@ async fn existing_portals_still_use_distance() -> Result<(), Box<dyn std::error:
     overworld.level.shutdown().await;
     Ok(())
 }
+
+#[tokio::test]
+async fn simultaneous_arrivals_reuse_the_first_completed_frame()
+-> Result<(), Box<dyn std::error::Error>> {
+    let folder = tempfile::tempdir()?;
+    let home = world(&folder);
+    let nether = world_in_dimension(&folder, Dimension::THE_NETHER);
+    for x in [6, 12] {
+        platform(&nether, HorizontalAxis::X, x, 8);
+    }
+    preload(&nether, BlockPos::new(24, 80, 8));
+    let traveler = |x| {
+        Entity::new(
+            home.clone(),
+            Vector3::new(x, 80.0, 64.5),
+            &EntityType::PLAYER,
+        )
+    };
+    let first = traveler(48.5);
+    let second = traveler(96.5);
+    let builder = nether.portal_creation.lock().await;
+    let portal = PortalType::Nether;
+    let left = portal.get_portal_destination(&home, nether.clone(), &first, None);
+    let right = portal.get_portal_destination(&home, nether.clone(), &second, None);
+    tokio::pin!(left, right);
+    // Both tasks see an empty POI list and finish preparing their own sites.
+    assert!(futures::poll!(&mut left).is_pending());
+    assert!(futures::poll!(&mut right).is_pending());
+    drop(builder);
+    let (a, b) = tokio::join!(left, right);
+    let a = entry(&nether, a.ok_or("missing first portal")?.position)?;
+    let b = entry(&nether, b.ok_or("missing second portal")?.position)?;
+    assert_eq!(a.lower_corner, b.lower_corner);
+    let blocks = nether
+        .portal_poi
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .get_in_square(
+            BlockPos::new(8, 80, 8),
+            16,
+            Some(poi::POI_TYPE_NETHER_PORTAL),
+        );
+    assert_eq!(blocks.len(), 6);
+    nether.level.shutdown().await;
+    home.level.shutdown().await;
+    Ok(())
+}

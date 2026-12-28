@@ -257,25 +257,15 @@ impl PortalType {
                     |portal| portal.entity_pos_in_portal(pos, &dimensions),
                 );
 
-                let (mut exit_portal, mut columns) =
-                    NetherPortal::search_with_columns(&dest_world, approximate_exit_pos).await;
-
-                if exit_portal.is_none() {
-                    let area = NetherPortal::creation_chunks(approximate_exit_pos).collect();
-                    columns = dest_world.level.load_columns(area).await;
-
-                    if let Some((build_pos, axis, is_fallback)) = NetherPortal::find_exit_location(
-                        &dest_world,
-                        approximate_exit_pos,
-                        current_level,
-                        source.as_ref(),
-                        relative_offset,
-                        &dimensions,
-                    ) {
-                        NetherPortal::build_portal_frame(&dest_world, build_pos, axis, is_fallback);
-                        exit_portal = Some(PortalSearchResult::new_frame(build_pos, axis));
-                    }
-                }
+                let (exit_portal, columns) = NetherPortal::find_or_create(
+                    &dest_world,
+                    approximate_exit_pos,
+                    current_level,
+                    source.as_ref(),
+                    relative_offset,
+                    &dimensions,
+                )
+                .await;
 
                 let (final_pos, yaw, rotation) = exit_portal.map_or_else(
                     || (approximate_exit_pos.0.to_f64(), None, 0.0),
