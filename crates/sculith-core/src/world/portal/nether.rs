@@ -650,14 +650,18 @@ impl NetherPortal {
     pub(super) fn search_columns(positions: &[BlockPos]) -> Vec<Vector2<i32>> {
         // The nearest POI might be the only block of a large portal inside
         // the search square. Its far post can be two chunks beyond that POI.
-        // The short side includes the player's collision and exit adjustment.
-        let span = Self::MAX_WIDTH as i32;
+        // Include the possible one-block exit adjustment past the far post.
+        let span = Self::MAX_WIDTH as i32 + 1;
+        Self::columns_in_strips(positions, &[(span, 4), (4, span)])
+    }
+
+    fn columns_in_strips(positions: &[BlockPos], strips: &[(i32, i32)]) -> Vec<Vector2<i32>> {
         let range = |center: i32, radius: i32| {
             (center.saturating_sub(radius) >> 4)..=(center.saturating_add(radius) >> 4)
         };
         let mut columns = FxHashSet::default();
         for pos in positions {
-            for (width, depth) in [(span, 4), (4, span)] {
+            for &(width, depth) in strips {
                 for x in range(pos.0.x, width) {
                     for z in range(pos.0.z, depth) {
                         columns.insert(Vector2::new(x, z));
@@ -668,6 +672,39 @@ impl NetherPortal {
         let mut columns: Vec<_> = columns.into_iter().collect();
         columns.sort_unstable_by_key(|pos| (pos.x, pos.y));
         columns
+    }
+
+    fn needs_wide_search(world: &World, pos: &BlockPos) -> bool {
+        let (block, state) = world.get_block_and_state(pos);
+        if block != &Block::NETHER_PORTAL {
+            return false;
+        }
+        let step = match NetherPortalLikeProperties::from_state_id(state.id).axis {
+            HorizontalAxis::X => BlockDirection::East,
+            HorizontalAxis::Z => BlockDirection::South,
+        }
+        .to_offset();
+        // In any complete wide frame even the last in-range POI has a
+        // continuous row of portal blocks leading towards the far post.
+        [-1, 1].into_iter().any(|sign| {
+            (1..=2).all(|n| world.get_block_state(&pos.offset_dir(step, sign * n)).id == state.id)
+        })
+    }
+
+    async fn load_search_columns(world: &World, positions: &[BlockPos]) -> LoadedColumns {
+        // Four blocks cover both posts of a normal frame and the collision
+        // adjustment for travelers up to four blocks wide. Avoid generating
+        // distant terrain just to check two ordinary portal blocks.
+        let nearby = Self::columns_in_strips(positions, &[(4, 4)]);
+        let pinned = world.level.load_columns(nearby).await;
+        if positions.iter().any(|p| Self::needs_wide_search(world, p)) {
+            world
+                .level
+                .load_columns(Self::search_columns(positions))
+                .await
+        } else {
+            pinned
+        }
     }
 
     pub async fn search_for_portal(
@@ -730,10 +767,7 @@ impl NetherPortal {
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
             poi_storage.get_in_square(target_pos, search_radius, Some(poi::POI_TYPE_NETHER_PORTAL))
         };
-        let columns = world
-            .level
-            .load_columns(Self::search_columns(&portal_positions))
-            .await;
+        let columns = Self::load_search_columns(world, &portal_positions).await;
 
         let worldborder = world
             .worldborder
@@ -1107,6 +1141,75 @@ mod tests {
         assert!(columns.contains(&Vector2::new(-2, 0)));
         assert!(columns.contains(&Vector2::new(0, 2)));
         assert_eq!(columns, NetherPortal::search_columns(&[edge]));
+    }
+
+    #[tokio::test]
+    async fn ordinary_portal_return_stays_in_the_loaded_column()
+    -> Result<(), Box<dyn std::error::Error>> {
+        use sculith_world::chunk::ChunkData;
+        use std::time::Duration;
+
+        let folder = tempfile::tempdir()?;
+        let world = crate::entity::ai::test_support::world(&folder);
+        let center = BlockPos::new(8, 80, 8);
+        world
+            .level
+            .loaded_chunks
+            .insert(center.chunk_position(), ChunkData::empty_sync(0, 0));
+        NetherPortal::build_portal_frame(&world, center, HorizontalAxis::X, false);
+        let search = NetherPortal::search_for_portal(&world, center);
+        let found = tokio::time::timeout(Duration::from_secs(2), search).await?;
+        assert_eq!(found.map(|p| (p.lower_corner, p.width)), Some((center, 2)));
+        for pos in NetherPortal::search_columns(&[center, center.east()]) {
+            let loaded = world.level.is_chunk_loaded(&pos);
+            assert_eq!(loaded, pos == center.chunk_position());
+        }
+        world.level.shutdown().await;
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn a_single_in_range_portal_column_finds_both_maximum_width_frames()
+    -> Result<(), Box<dyn std::error::Error>> {
+        use crate::world::portal::roundtrip::preload;
+        use std::time::Duration;
+
+        let folder = tempfile::tempdir()?;
+        let world = crate::entity::ai::test_support::world(&folder);
+        for (axis, direction, at) in [
+            (HorizontalAxis::X, BlockDirection::East, -1),
+            (HorizontalAxis::Z, BlockDirection::South, 511),
+        ] {
+            let edge = BlockPos::new(at, 80, at);
+            let portal = NetherPortal {
+                axis,
+                found_portal_blocks: 0,
+                negative_direction: direction,
+                lower_conor: edge,
+                width: NetherPortal::MAX_WIDTH,
+                height: 3,
+            };
+            preload(&world, edge);
+            for (pos, state) in portal.frame() {
+                world.set_block_state(&pos, state, BlockFlags::empty());
+            }
+            portal.create(&world);
+            let far = portal.cell(20, 0);
+            preload(&world, far);
+            let radius = SEARCH_RADIUS_OVERWORLD;
+            for (pos, offset) in [(edge, -radius), (far, radius)] {
+                assert!(NetherPortal::needs_wide_search(&world, &pos));
+                let target = pos.offset_dir(direction.to_offset(), offset);
+                let search = NetherPortal::search_for_portal(&world, target);
+                let found = tokio::time::timeout(Duration::from_secs(2), search).await?;
+                assert_eq!(
+                    found.map(|p| (p.lower_corner, p.width, p.axis)),
+                    Some((edge, NetherPortal::MAX_WIDTH, axis))
+                );
+            }
+        }
+        world.level.shutdown().await;
+        Ok(())
     }
 
     #[test]
