@@ -4,6 +4,9 @@
 `--build-revision` 결과와 SHA-256을 기록한다. 서버나 플러그인을 바꾸면
 새 회차로 분리한다. 운영 월드는 중지한 상태에서 복사해 사용한다.
 
+이 후보의 네이티브 Rust 플러그인은 ABI 77을 사용한다. 서버와 같은 커밋과 Rust 버전으로
+다시 빌드한다. Wasm은 기존 0.1과 0.2 구성 요소로 각각 호환성을 확인한다.
+
 ## 서버와 테스트 클라이언트
 
 후보 검수와 성능 측정을 시작할 때 `python3 tests/interop/check_latest.py`를 실행한다.
@@ -16,6 +19,8 @@ Java 공식 정식판 목록, Bedrock Windows·Linux 정식 서버 버전과 테
 
 같은 서버 실행 파일로 `tests/interop/java_native.py`와 `tests/interop/edition_packs.py`도 실행한다.
 Java 777·778·779에서 기본 레지스트리를 아는 경우와 모르는 경우를 모두 검증한다.
+여섯 접속에서 `instant saturation` 결과를 확인한다. 허기 수치가 20 미만으로 떨어지고 포화도가 0이 된 후,
+포화 효과로 두 수치가 모두 20으로 돌아와야 한다. 접속 직후의 초기값은 제외한다.
 권한 레벨 2 이상인 플레이어로 779의 `set_game_rule` 패킷을 보내 `command_blocks_work`(ID 5)를 끈다.
 777과 778로 같은 월드에 접속해 이 값만 바뀌고 `command_block_output`(ID 6)은 유지되는지 확인한다.
 시험이 끝나면 원래 값을 복원한다. 자동 검사에서 다루지 않은 버전은 미검증으로 남긴다.
@@ -84,6 +89,68 @@ Bedrock 2225와 2259에서 먼저 들어온 플레이어와 나중에 들어온 
 화살을 제거할 때 끊기면 `MIXED_RESULT.cleanup`에서 명령 요청부터 콘솔 응답까지 걸린 시간과
 엔티티 수가 감소한 두 틱의 완료 간격을 비교한다. 이 간격에는 다음 틱의 처리 시간도 포함된다.
 `between_ticks_ms`는 앞 틱의 종료부터 다음 틱 시작까지의 시간이며 스케줄러 대기도 포함한다.
+
+### 전체 바닐라 팩의 게임플레이
+
+같은 커밋의 서버와 `sculith-vanilla.scpack`을 사용하고 `vanilla-modules=all`을 지정한다.
+다른 구동기와 비교할 때는 시드, 난이도, 게임 규칙, 좌표, 장비, 플레이어 수,
+시뮬레이션 거리와 관찰 시간을 함께 기록한다. 월드 저장 형식이 다르면 각 서버에서
+별도로 월드를 만들고 실제 지형과 구조물 위치부터 확인한다.
+
+| 확인 대상 | 검사 방법과 기록할 값 |
+| --- | --- |
+| 엔더 드래곤 | 생존 플레이어로 전투에 진입한다. 남은 수정 수와 함께 착지, 숨결, 화염구 발사 시각을 기록한다. 시뮬레이션 거리 4에서 플레이어 반대편까지 날아가도 움직이는지 확인한다. |
+| 자연 스폰 | 스포너를 배제하고 네더 요새, 전초기지, 바다 신전 안팎에서 몹 종류와 수를 기록한다. 구조물 후보 목록 검사는 자연 스폰 개체 수 비교와 구분한다. |
+| 구조물 생성 | 시드 0에서 사원이 없는 후보 다섯 곳을 기준 데이터와 대조한다. 난파선은 인접 청크의 생성 순서와 로드 상태에 따라 바닥 높이와 목재가 달라지는지 확인한다. |
+| 네더 포털 | `sixteen_nether_round_trips`로 16개 경로마다 도착점과 기둥·양면에서 다섯 번 재진입한다. 반경 끝의 입구, 더 가까운 기존 포털, 생존 모드에서 대기 시간이 끝난 직후를 별도로 검사한다. 운영 월드의 복사본에서는 출입구 좌표와 귀환한 프레임을 각각 남긴다. |
+| 폭발과 낙하 | 방어구와 저항 효과를 빼고 폭발 중심과 발 위치 사이의 실제 거리를 기록한다. 크리퍼 3칸, 엔드 수정·TNT 2칸에서 평지와 가림벽을 비교한다. 두 에디션에서 Y=130.5의 반 블록 위로 착지해 같은 거리의 TNT 피해도 확인한다. 낙하 4·10·22칸의 체력 감소 목표는 각각 1·7·19다. |
+| 신호기 | 두 플레이어가 열었을 때 결제 칸이 분리되는지 확인한다. 한 명이 결제하면 두 플레이어가 같은 효과를 받아야 한다. 취소, 지붕, 피라미드 높이 변경도 검사한다. 결제 전후에 저장하고 다시 열어 미사용 아이템이 한 개만 돌아오는지, 사용한 아이템은 소모됐는지 확인한다. |
+| 호퍼·센서 | `python3 tests/interop/content_pack.py <서버 경로>`로 임시 월드를 만든다. 저장을 켜고 월드를 멈춘 뒤 `/tick sprint`로 진행한다. `HOPPER_RESULT`에서 월드 시간 차이가 80·81·88·89틱일 때 상자 수량은 10·11·11·12개이고 호퍼와의 합은 매번 32개여야 한다. 철 다락문 진동, 양털 차단, 맑은 날 정오와 자정의 출력 15·0도 확인한다. |
+| 대량 블록 변경 | `FILL_RESULT`에서 16×16×16 영역에 돌을 채우고 비우는 작업을 3회씩 비교한다. `console_ms`는 틱이 멈춘 임시 월드에서 명령 전송부터 성공 응답 확인까지 걸린 시간이다. 5ms 간격으로 로그를 확인하므로 틱 처리 시간과 구분한다. |
+| 물약과 규칙 | 연장된 독·재생을 마셨을 때 90초인지, 포화 효과가 즉시 허기를 채우는지 확인한다. 새 기본 월드의 밀집 제한 24와 기존에 저장한 0을 재시작 후 구별한다. |
+| 지형과 이동 | 사원과 난파선은 같은 시드의 새 청크에서 지표 높이, 위치와 목재를 기록한다. 전동 레일은 네 방향에서 검사한다. 새 소와 양의 기본 이동 속성은 각각 0.20과 0.23이다. |
+
+회귀 검사는 저장된 운영 월드에 접속하지 않고 임시 월드에서 실행한다.
+
+```sh
+cargo test --locked -p sculith-core --lib -- \
+  fresh_orbit_reaches_both_attacks_without_a_crystal_hit \
+  short_view_fight_reopens_the_same_dragon_and_releases_its_chunk \
+  late_bedrock_viewers_get_active_breath_at_the_wait_boundary_and_after_reload \
+  full_pack_structure_clusters_survive_reopening_seed_zero \
+  survival_roster_samples_seed_zero_structure_monsters \
+  watched_monsters_use_slots_only_while_in_simulation \
+  sixteen_nether_round_trips \
+  reachable_edge_sites_still_beat_a_fallback \
+  existing_portals_still_use_distance \
+  completed_portal_charge_expires_before_the_return_trip \
+  mixed_survival_falls_from_teleports_count_the_same_distance \
+  floor_blasts_damage_both_survival_players_at_equal_range \
+  mixed_slab_landings_keep_the_bottom_row_of_tnt_exposure \
+  beacon_placement_payment_and_effects_on_native_protocols \
+  paid_beacon_pulses_after_cold_pump_restart_without_reopening \
+  private_offers_survive_player_saves_and_retire_with_the_paid_selection \
+  full_storage_preserves_the_cursor_and_one_deferred_offer
+cargo test --locked -p sculith-world --lib -- temple shipwreck
+```
+
+드래곤 검사는 첫 순찰 경로를 마친 시점의 공격 선택 난수만 고정한다. 착지와 화염구의 실제 빈도는 별도로 기록한다.
+시야 밖 드래곤과 신호기는 저장 후 새 서버에서 각각 UUID·체력과 결제한 효과를 확인한다.
+엔드 전투 파일에는 드래곤을 다시 찾기 위한 청크 좌표가 추가된다. 이전 빌드로 되돌릴 때는
+업데이트 전에 백업한 월드와 `.sculith-dragon-fight.json`을 함께 복원한다.
+
+구조물 검사는 시드 0의 지형과 조명을 생성하고 플레이어 위치와 스폰 난수를 고정한다.
+같은 칸의 중복 스폰, 플러그인의 스폰 취소, 월드를 다시 연 후의 스폰을 검사한다.
+표본 검사에서는 생존 플레이어 한 명을 두고 원래 가중치로 위치와 몹을 뽑는다.
+요새의 블레이즈와 위더 스켈레톤, 전초기지의 약탈자, 바다 신전의 가디언을 확인한다.
+시뮬레이션 거리 밖에 있던 적대적 몹은 다시 범위로 들어온 시점부터 한도에 포함된다.
+자연 상태에서 시간당 몇 마리가 나타나는지는 별도로 측정한다.
+
+폭발 검사는 보통 난이도에서 체력 상한을 100으로 올려 기본 체력 20을 넘는 피해까지 기록한다.
+두 플레이어를 폭발 중심 양쪽에 같은 거리로 세우고 방어구 없이 받은 피해와 체력 변화를 비교한다.
+
+자동 검사는 서버 상태와 패킷을 확인한다. 실제 앱에서 신호기 창과 결제 조작,
+드래곤 비행과 피격 표시, 폭발 뒤 체력 표시를 별도로 확인한다.
 
 ### 100명 부하 판정
 
