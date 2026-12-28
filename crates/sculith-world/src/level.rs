@@ -1347,6 +1347,24 @@ impl Level {
         receiver
     }
 
+    /// Look up saved actors without populating the cache with empty columns.
+    pub async fn get_existing_entity_chunk(
+        self: &Arc<Self>,
+        pos: Vector2<i32>,
+    ) -> Option<SyncEntityChunk> {
+        if let Some(chunk) = self.get_entity_chunk_sync(&pos) {
+            return Some(chunk);
+        }
+        if self
+            .entity_saver
+            .is_chunk_generated(&self.level_folder, pos)
+            .await
+        {
+            return Some(self.get_entity_chunk(pos).await);
+        }
+        None
+    }
+
     pub async fn get_entity_chunk(self: &Arc<Self>, pos: Vector2<i32>) -> SyncEntityChunk {
         match self.request_entity_chunks([pos]).pop() {
             Some(Ok(chunk)) => chunk,

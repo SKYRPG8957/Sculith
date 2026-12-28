@@ -116,6 +116,102 @@ fn advance(dragon: &EnderDragonEntity, server: &Server, ticks: usize) {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_legacy_end_recovers_the_fight_without_restocking_destroyed_crystals() -> TestResult {
+    use crate::world::dragon_fight::DragonFight;
+    use sculith_util::math::vector2::Vector2;
+    use std::time::Duration;
+
+    let dir = tempfile::tempdir()?;
+    let platform = Vector3::new(100.5, 65.0, 0.5);
+    let remote = Vector2::new(-5, 0);
+    let unrelated = Vector2::new(-11, 0);
+    let (id, crystal, tower) = {
+        let (server, world) = end(&dir).await?;
+        let player = join(&server, &world, platform)?;
+        let fight = world.dragon_fight.as_ref().ok_or("fight")?;
+        fight.lock().map_err(|_| "lock")?.skip_arena_loaded_check();
+        // An unrelated dragon in the same region file is outside the arena.
+        let pet = EnderDragonEntity::new(Entity::new(
+            world.clone(),
+            Vector3::new(-168.5, 90.0, 6.5),
+            &EntityType::ENDER_DRAGON,
+        ));
+        assert!(world.spawn_entity(pet.clone()));
+        // A fresh dimension starts immediately, without probing actor columns.
+        DragonFight::tick(fight, &world);
+        let selected = fight.lock().map_err(|_| "lock")?.dragon_uuid();
+        let id = selected.ok_or("id")?;
+        assert_ne!(id, pet.get_entity().entity_uuid);
+        let dragon = world.get_entity_by_uuid(id).ok_or("fresh dragon")?;
+        let start = Vector3::new(-72.5, 90.0, 6.5);
+        dragon.get_entity().set_pos(start);
+        dragon.get_living_entity().ok_or("living")?.set_health(117.0);
+        let mut crystals: Vec<_> = world
+            .entities
+            .load()
+            .iter()
+            .filter(|e| e.get_entity().entity_type == &EntityType::END_CRYSTAL)
+            .cloned()
+            .collect();
+        assert_eq!(crystals.len(), 10);
+        let survivor = crystals.pop().ok_or("crystal")?;
+        for destroyed in crystals {
+            world.remove_entity(destroyed.as_ref());
+        }
+        let crystal = survivor.get_entity().entity_uuid;
+        let tower = survivor.get_entity().chunk_pos.load();
+        world.players.store(Arc::default());
+        player.client.java().ok_or("Java session")?.close();
+        server.shutdown().await;
+        let folder = &world.level.level_folder.dim_folder;
+        std::fs::remove_file(folder.join(".sculith-dragon-fight.json"))?;
+        (id, crystal, tower)
+    };
+
+    let (server, world) = end(&dir).await?;
+    let player = join(&server, &world, platform)?;
+    let fight = world.dragon_fight.as_ref().ok_or("fight")?;
+    fight.lock().map_err(|_| "lock")?.skip_arena_loaded_check();
+    assert!(world.get_entity_by_uuid(id).is_none());
+    tokio::time::timeout(Duration::from_secs(10), async {
+        loop {
+            world.apply_entity_chunk_changes();
+            DragonFight::tick(fight, &world);
+            let scanning = fight
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .needs_state_scanning;
+            if !scanning {
+                break;
+            }
+            tokio::task::yield_now().await;
+        }
+    })
+    .await?;
+    let selected = fight.lock().map_err(|_| "lock")?.dragon_uuid();
+    assert_eq!(selected, Some(id));
+    let restored = world.get_entity_by_uuid(id).ok_or("saved dragon")?;
+    let living = restored.get_living_entity().ok_or("health")?;
+    assert_eq!(living.health.load(), 117.0);
+    assert!(world.level.is_chunk_watched(&remote));
+    assert!(world.level.get_entity_chunk_sync(&unrelated).is_none());
+    let empty = Vector2::new(-4, 0);
+    assert!(world.level.get_entity_chunk_sync(&empty).is_none());
+    assert!(actor(&world, &EntityType::END_CRYSTAL).is_none());
+    world.level.get_entity_chunk(tower).await;
+    world.level.mark_chunks_as_newly_watched(&[tower]);
+    world.queue_entity_chunk_changes([tower]);
+    world.apply_entity_chunk_changes();
+    assert!(world.get_entity_by_uuid(crystal).is_some());
+    assert_eq!(world.entities.load().len(), 2);
+
+    world.players.store(Arc::default());
+    player.client.java().ok_or("Java session")?.close();
+    server.shutdown().await;
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn short_view_fight_reopens_the_same_dragon_and_releases_its_chunk() -> TestResult {
     use crate::world::dragon_fight::DragonFight;
     use sculith_util::math::vector2::Vector2;

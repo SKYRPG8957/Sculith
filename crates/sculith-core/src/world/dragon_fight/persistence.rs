@@ -2,7 +2,7 @@
 //! entity observations and arena loading checks are rebuilt on the new server.
 use super::{BlockPos, DragonFight, DragonRespawnStage, GATEWAY_COUNT};
 use sculith_util::math::vector2::Vector2;
-use sculith_world::chunk::io::write_file_atomically;
+use sculith_world::chunk::io::{region_of, write_file_atomically};
 use serde::{Deserialize, Serialize};
 use std::{
     fs::{self, File},
@@ -75,6 +75,30 @@ fn regular(path: &Path) -> io::Result<bool> {
     }
 }
 
+// A fresh End has an empty entities folder. Check only the (at most four)
+// region names that intersect the arena, before any world activity can save it.
+fn saved_regions(folder: &Path, center: Vector2<i32>) -> io::Result<Vec<Vector2<i32>>> {
+    use sculith_world::chunk::io::converter::RegionFormat::{Anvil, Linear, Pump};
+
+    let radius = super::ARENA_SIZE_CHUNKS;
+    let first = region_of(Vector2::new(center.x - radius, center.y - radius));
+    let last = region_of(Vector2::new(center.x + radius, center.y + radius));
+    let entities = folder.join("entities");
+    let mut regions = Vec::new();
+    for x in first.x..=last.x {
+        for z in first.y..=last.y {
+            let pos = Vector2::new(x, z);
+            for format in [Anvil, Linear, Pump] {
+                if regular(&entities.join(format.file_name(pos)))? {
+                    regions.push(pos);
+                    break;
+                }
+            }
+        }
+    }
+    Ok(regions)
+}
+
 fn invalid(reason: &'static str) -> io::Error {
     io::Error::new(io::ErrorKind::InvalidData, reason)
 }
@@ -124,6 +148,15 @@ impl Snapshot {
     }
 
     pub(in crate::world) fn read(folder: &Path, seed: u64) -> io::Result<DragonFight> {
+        let mut fight = Self::read_state(folder, seed)?;
+        // Shutdown can save an as-yet unvisited legacy End before the scan runs.
+        if fight.needs_state_scanning && !fight.dragon_killed && fight.dragon_uuid.is_none() {
+            fight.legacy.regions = saved_regions(folder, fight.origin.chunk_position())?;
+        }
+        Ok(fight)
+    }
+
+    fn read_state(folder: &Path, seed: u64) -> io::Result<DragonFight> {
         let path = folder.join(FILE);
         if !regular(&path)? {
             return Ok(DragonFight::new_with_seed(seed, BlockPos::new(0, 0, 0)));

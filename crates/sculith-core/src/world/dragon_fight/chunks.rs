@@ -135,6 +135,18 @@ impl DragonChunks {
     }
 }
 
+pub(super) fn arena_positions(center: Chunk) -> Vec<Chunk> {
+    let range = -ARENA_SIZE_CHUNKS..=ARENA_SIZE_CHUNKS;
+    let mut candidates = Vec::new();
+    for x in range.clone() {
+        for z in range.clone() {
+            candidates.push(Vector2::new(center.x + x, center.y + z));
+        }
+    }
+    candidates.sort_unstable_by_key(|p| p.x.abs_diff(center.x).max(p.y.abs_diff(center.y)));
+    candidates
+}
+
 // Old saves lack a chunk hint and a moving dragon can cross a boundary during
 // a save. Look only for its UUID, once in the ticketed arena, without activating
 // other chunks or waiting for storage on the world thread.
@@ -142,15 +154,7 @@ fn find_saved(world: &World, uuid: Uuid, center: Chunk) -> oneshot::Receiver<Opt
     let (sender, result) = oneshot::channel();
     let level = world.level.clone();
     world.level.spawn_task(async move {
-        let range = -ARENA_SIZE_CHUNKS..=ARENA_SIZE_CHUNKS;
-        let mut candidates = Vec::new();
-        for x in range.clone() {
-            for z in range.clone() {
-                candidates.push(Vector2::new(center.x + x, center.y + z));
-            }
-        }
-        candidates.sort_unstable_by_key(|p| p.x.abs_diff(center.x).max(p.y.abs_diff(center.y)));
-        let mut reads = stream::iter(candidates)
+        let mut reads = stream::iter(arena_positions(center))
             .map(|pos| level.get_entity_chunk(pos))
             .buffered(8);
         while let Some(chunk) = reads.next().await {

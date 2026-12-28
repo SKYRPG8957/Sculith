@@ -79,6 +79,7 @@ pub struct DragonFight {
     pending_gateway: bool,
     arena: Option<super::end_chunks::EndChunks>,
     dragon_chunks: chunks::DragonChunks,
+    legacy: legacy::Legacy,
     pub respawn_crystals: Vec<Uuid>,
 
     // ── Transient counters & testing flags ────────────────────────────────────
@@ -125,12 +126,7 @@ impl ActiveDragon {
         if fight.dragon_killed
             || fight.respawn_stage.is_some()
             || (fight.arena.is_none() && !fight.skip_arena_loaded_check)
-            || !world.players.load().iter().any(|player| {
-                !player.is_spectator()
-                    && player.living_entity.is_alive()
-                    && fight.bossbar_players.contains(&player.gameprofile.id)
-                    && fight.in_range(player.get_entity().pos.load())
-            })
+            || !fight.has_participant(world)
         {
             return None;
         }
@@ -141,8 +137,7 @@ impl ActiveDragon {
     }
 
     const fn covers(&self, chunk: Vector2<i32>) -> bool {
-        self.center.x.abs_diff(chunk.x) <= ARENA_SIZE_CHUNKS as u32
-            && self.center.y.abs_diff(chunk.y) <= ARENA_SIZE_CHUNKS as u32
+        in_arena(self.center, chunk)
     }
 
     pub(super) fn includes(&self, actor: &dyn EntityBase, chunk: Vector2<i32>) -> bool {
@@ -166,7 +161,18 @@ impl ActiveDragon {
     }
 }
 
+const fn in_arena(center: Vector2<i32>, chunk: Vector2<i32>) -> bool {
+    center.x.abs_diff(chunk.x) <= ARENA_SIZE_CHUNKS as u32
+        && center.y.abs_diff(chunk.y) <= ARENA_SIZE_CHUNKS as u32
+}
+
+const fn on_spike(spike: &EndSpike, pos: Vector3<f64>) -> bool {
+    let (x0, y0, z0, x1, y1, z1) = spike.top_bounding_box();
+    pos.x >= x0 && pos.x <= x1 && pos.y >= y0 && pos.y <= y1 && pos.z >= z0 && pos.z <= z1
+}
+
 mod chunks;
+mod legacy;
 mod persistence;
 pub(super) use persistence::Snapshot;
 
@@ -202,6 +208,7 @@ impl DragonFight {
             pending_gateway: false,
             arena: None,
             dragon_chunks: chunks::DragonChunks::default(),
+            legacy: legacy::Legacy::default(),
             respawn_crystals: Vec::new(),
             skip_arena_loaded_check: false,
             alive_crystals: 0,
@@ -270,6 +277,15 @@ impl DragonFight {
 
     // ── Main tick ─────────────────────────────────────────────────────────────
 
+    fn has_participant(&self, world: &World) -> bool {
+        world.players.load().iter().any(|player| {
+            !player.is_spectator()
+                && player.living_entity.is_alive()
+                && self.bossbar_players.contains(&player.gameprofile.id)
+                && self.in_range(player.get_entity().pos.load())
+        })
+    }
+
     pub fn tick(fight_mutex: &Mutex<Self>, world: &Arc<World>) {
         let mut fight = fight_mutex
             .lock()
@@ -278,6 +294,7 @@ impl DragonFight {
         if !world.allows_entity(&EntityType::ENDER_DRAGON) {
             fight.arena = None;
             fight.dragon_chunks.suspend();
+            fight.legacy.suspend();
             return;
         }
         // 1. Update boss-bar recipients every 20 ticks
@@ -295,6 +312,7 @@ impl DragonFight {
         {
             fight.arena = None;
             fight.dragon_chunks.suspend();
+            fight.legacy.suspend();
             return;
         }
 
@@ -311,6 +329,9 @@ impl DragonFight {
             return;
         }
 
+        if fight.needs_state_scanning && fight.recovering_legacy(world) {
+            return;
+        }
         if let Some(active) = ActiveDragon::for_fight(world, &fight) {
             if fight.dragon_chunks.restoring(world, &active) {
                 return;
@@ -381,17 +402,16 @@ impl DragonFight {
             if self.find_exit_portal(world).is_none() {
                 self.spawn_exit_portal(world, false);
             }
-            self.spawn_crystals(world);
+            // An old fight may have both unloaded and destroyed crystals.
+            // Only create a new set when there is no evidence it ever began.
+            if self.dragon_uuid.is_none() && !self.legacy.had_crystals {
+                self.spawn_crystals(world);
+            }
         }
 
-        // Reconcile any live dragon entity.
-        let existing = {
-            let entities = world.entities.load();
-            entities
-                .iter()
-                .find(|e| e.get_entity().entity_type == &EntityType::ENDER_DRAGON)
-                .map(|e| (e.get_entity().entity_uuid, e.clone()))
-        };
+        let existing = self
+            .arena_dragon(world)
+            .map(|entity| (entity.get_entity().entity_uuid, entity));
 
         match existing {
             Some((uuid, _entity)) if !active_portal_exists => {
@@ -561,18 +581,26 @@ impl DragonFight {
 
     // ── Dragon lifecycle ──────────────────────────────────────────────────────
 
-    pub fn find_or_create_dragon(&mut self, world: &Arc<World>) {
-        let uuid = {
-            let entities = world.entities.load();
-            entities
-                .iter()
-                .find(|e| e.get_entity().entity_type == &EntityType::ENDER_DRAGON)
-                .map(|e| e.get_entity().entity_uuid)
-        };
+    fn arena_dragon(&self, world: &World) -> Option<Arc<dyn EntityBase>> {
+        let center = self.origin.chunk_position();
+        world
+            .entities
+            .load()
+            .iter()
+            .filter(|actor| {
+                let base = actor.get_entity();
+                base.entity_type == &EntityType::ENDER_DRAGON
+                    && !base.is_removed()
+                    && in_arena(center, base.chunk_pos.load())
+            })
+            .max_by_key(|actor| self.dragon_uuid == Some(actor.get_entity().entity_uuid))
+            .cloned()
+    }
 
-        if let Some(u) = uuid {
+    pub fn find_or_create_dragon(&mut self, world: &Arc<World>) {
+        if let Some(actor) = self.arena_dragon(world) {
             debug!("Haven't seen our dragon, but found another one to use.");
-            self.dragon_uuid = Some(u);
+            self.dragon_uuid = Some(actor.get_entity().entity_uuid);
             self.ticks_since_dragon_seen = 0;
         } else {
             debug!("Haven't seen the dragon, respawning it");
@@ -1221,19 +1249,9 @@ impl DragonFight {
         let spikes = Self::arena_spikes(world);
         let entities = world.entities.load();
         for spike in &spikes {
-            let bb = spike.top_bounding_box();
-            let already_has_crystal = entities.iter().any(|e| {
-                if e.get_entity().entity_type == &EntityType::END_CRYSTAL {
-                    let pos = e.get_entity().pos.load();
-                    pos.x >= bb.0
-                        && pos.x <= bb.3
-                        && pos.y >= bb.1
-                        && pos.y <= bb.4
-                        && pos.z >= bb.2
-                        && pos.z <= bb.5
-                } else {
-                    false
-                }
+            let already_has_crystal = entities.iter().any(|actor| {
+                let entity = actor.get_entity();
+                entity.entity_type == &EntityType::END_CRYSTAL && on_spike(spike, entity.pos.load())
             });
 
             if already_has_crystal {
