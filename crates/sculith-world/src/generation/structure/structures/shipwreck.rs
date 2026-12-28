@@ -207,6 +207,16 @@ impl ShipwreckPiece {
         );
     }
 
+    // Vanilla samples the original template footprint even for a rotated wreck.
+    pub(crate) fn height_footprint(&self) -> Option<BlockBox> {
+        if self.height_adjusted || self.is_too_big_to_fit_in_world_gen_region() {
+            return None;
+        }
+        let Vector3 { x, y, z } = self.template_position;
+        let size = self.template.size;
+        Some(BlockBox::new(x, y, z, x + size.x - 1, y, z + size.z - 1))
+    }
+
     fn column_height(region: &dyn GenerationCache, x: i32, z: i32, beached: bool) -> i32 {
         if beached {
             return region.top_block_wg_height_exclusive(x, z);
@@ -300,7 +310,7 @@ impl StructurePieceBase for ShipwreckPiece {
         _seed: i64,
         chunk_box: &BlockBox,
     ) {
-        if !self.height_adjusted && !self.is_too_big_to_fit_in_world_gen_region() {
+        if let Some(area) = self.height_footprint() {
             let template_size = self.template.size;
             let base_size = template_size.x * template_size.z;
             let height_at = |x, z| Self::column_height(region, x, z, self.is_beached);
@@ -311,8 +321,8 @@ impl StructurePieceBase for ShipwreckPiece {
             } else {
                 let mut min_y = i32::MAX;
                 let mut total = 0;
-                for x in self.template_position.x..self.template_position.x + template_size.x {
-                    for z in self.template_position.z..self.template_position.z + template_size.z {
+                for x in area.min.x..=area.max.x {
+                    for z in area.min.z..=area.max.z {
                         let h = height_at(x, z);
                         total += h;
                         min_y = min_y.min(h);

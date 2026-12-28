@@ -1,7 +1,9 @@
 use crate::ProtoChunk;
 use crate::generation::generator::WorldGenerator;
+use crate::generation::proto_chunk::GenerationCache;
 use crate::world::WorldPortalExt;
 use sculith_config::lighting::LightingEngineConfig;
+use sculith_util::math::block_box::BlockBox;
 
 use super::{Cache, Chunk, StagedChunkEnum};
 
@@ -61,6 +63,15 @@ pub fn generate_single_chunk_with_radius(
             break;
         }
 
+        if stage == StagedChunkEnum::Features {
+            for area in shipwreck_footprints(cache.get_center_chunk()) {
+                for x in (area.min.x >> 4)..=(area.max.x >> 4) {
+                    for z in (area.min.z >> 4)..=(area.max.z >> 4) {
+                        prepare_shipwreck_terrain(&mut cache, generator, x, z);
+                    }
+                }
+            }
+        }
         if matches!(
             stage,
             StagedChunkEnum::Biomes
@@ -85,6 +96,71 @@ pub fn generate_single_chunk_with_radius(
 
     let mid = ((cache.size * cache.size) >> 1) as usize;
     cache.chunks.swap_remove(mid)
+}
+
+// The scheduler prepares all neighboring terrain before Features. Single-chunk
+// generation normally prepares only the center. A rotated wreck can sample two
+// other chunks, and the first slice fixes the height for the entire structure.
+fn shipwreck_footprints(chunk: &ProtoChunk) -> Vec<BlockBox> {
+    use crate::generation::structure::structures::shipwreck::ShipwreckPiece;
+    use sculith_data::structures::StructureKeys::{Shipwreck, ShipwreckBeached};
+
+    let mut footprints = Vec::new();
+    for (key, collector) in &chunk.structure_references {
+        if !matches!(key, Shipwreck | ShipwreckBeached) {
+            continue;
+        }
+        let start = collector
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        for piece in &start.pieces {
+            if let Some(wreck) = piece.as_any().downcast_ref::<ShipwreckPiece>()
+                && let Some(area) = wreck.height_footprint()
+            {
+                footprints.push(area);
+            }
+        }
+    }
+    footprints
+}
+
+fn prepare_shipwreck_terrain(cache: &mut Cache, generator: &WorldGenerator, x: i32, z: i32) {
+    use super::generation_cache::SurfaceBiomeNeighborhood;
+
+    let WorldGenerator::Noise(noise) = generator else {
+        return;
+    };
+    let Some(target) = cache.get_chunk(x, z) else {
+        return;
+    };
+    if target.stage != StagedChunkEnum::StructureReferences {
+        return;
+    }
+
+    // Reuse all biome palettes in the existing region. Only missing palettes
+    // on the outer rim require a biome pass, without generating more terrain.
+    let mut biomes = SurfaceBiomeNeighborhood::new(x, z);
+    for nx in x - 1..=x + 1 {
+        for nz in z - 1..=z + 1 {
+            let dx = nx - cache.x;
+            let dz = nz - cache.z;
+            if (0..cache.size).contains(&dx) && (0..cache.size).contains(&dz) {
+                let index = (dx * cache.size + dz) as usize;
+                biomes.push_chunk(&cache.chunks[index]);
+            } else {
+                let mut neighbor = Box::new(ProtoChunk::new(nx, nz, generator));
+                neighbor.step_to_biomes(noise);
+                biomes.push_chunk(&Chunk::Proto(neighbor));
+            }
+        }
+    }
+
+    debug_assert!(biomes.is_complete());
+    if let Some(target) = cache.get_chunk_mut(x, z) {
+        target.step_to_noise(noise);
+        target.step_to_surface(noise, &biomes);
+        target.step_to_carvers(noise);
+    }
 }
 
 #[cfg(test)]
@@ -234,6 +310,65 @@ mod tests {
         }
         let expected = create_chunk_random(0, -95, -64).next_i32();
         assert_eq!(random.next_i32(), expected);
+        Ok(())
+    }
+
+    #[test]
+    fn single_chunk_shipwreck_uses_the_full_unrotated_floor() -> Result<(), &'static str> {
+        use sculith_data::Block;
+        use sculith_util::math::vector3::Vector3;
+        use sculith_util::random::{RandomImpl, hash_block_pos, legacy_rand::LegacyRand};
+
+        let world = get_world_gen(
+            Seed(0),
+            Dimension::OVERWORLD,
+            false,
+            Vec::new(),
+            String::new(),
+        );
+        // Measure the two terrain chunks independently, before any decorations.
+        let mut sum = 0;
+        for (z, rows) in [(-64, 16), (-63, 12)] {
+            let terrain = generate_single_chunk_with_radius(
+                &world,
+                &BlockRegistry,
+                -95,
+                z,
+                StagedChunkEnum::Carvers,
+                1,
+            );
+            let Chunk::Proto(chunk) = terrain else {
+                return Err("expected terrain at carvers");
+            };
+            for dx in 0..9 {
+                for dz in 0..rows {
+                    sum += chunk.ocean_floor_wg_height_exclusive(dx, dz);
+                }
+            }
+        }
+
+        // Both positions are state 0 in the upside-down degraded full wreck.
+        let y = sum / (9 * 28);
+        let seed = hash_block_pos(-1520, y, -1024);
+        let expected = match LegacyRand::from_seed(seed as u64).next_bounded_i32(8) {
+            1 => Block::JUNGLE_PLANKS.id,
+            2 | 3 => Block::DARK_OAK_PLANKS.id,
+            4..=6 => Block::SPRUCE_PLANKS.id,
+            _ => Block::OAK_PLANKS.id,
+        };
+        // Decorate the western slice first, outside both terrain chunks.
+        let stage = StagedChunkEnum::Features;
+        for (x, plank) in [
+            (-96, Vector3::new(-1522, y, -1012)),
+            (-95, Vector3::new(-1509, y + 2, -1013)),
+        ] {
+            let slice = generate_single_chunk(&world, &BlockRegistry, x, -64, stage);
+            let Chunk::Proto(chunk) = slice else {
+                return Err("expected decorated terrain");
+            };
+            let wood = chunk.get_block_state(&plank).to_block_id();
+            assert_eq!(wood, expected, "wrong plank at {plank:?}");
+        }
         Ok(())
     }
 
