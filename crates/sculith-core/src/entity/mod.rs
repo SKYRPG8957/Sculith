@@ -334,6 +334,70 @@ pub(crate) fn bedrock_actor_spawn_packet<T: EntityBase + ?Sized>(
     }
 }
 
+#[derive(Clone, Copy)]
+enum PushMode {
+    Direct,
+    PlayerCollision,
+}
+
+fn push_pair<T: EntityBase + ?Sized>(target: &T, pusher: &dyn EntityBase, mode: PushMode) {
+    // Vanilla `LivingEntity.push`: sleeping entities neither push nor get pushed here.
+    if target.get_living_entity().is_some()
+        && target.get_entity().pose.load() == EntityPose::Sleeping
+    {
+        return;
+    }
+
+    let receiver = target.get_entity();
+    let other = pusher.get_entity();
+
+    if receiver.no_physics.load(Ordering::Relaxed) || other.no_physics.load(Ordering::Relaxed) {
+        return;
+    }
+
+    let position = receiver.pos.load();
+    let origin = other.pos.load();
+    let mut dx = origin.x - position.x;
+    let mut dz = origin.z - position.z;
+    let mut d = dx.abs().max(dz.abs());
+    // Coincident actors cannot push one another. Avoid locking both
+    // vehicle chains for every pair in a crowded spawn.
+    if d >= 0.01 && !target.is_passenger_of_same_vehicle(pusher) {
+        d = d.sqrt();
+        dx /= d;
+        dz /= d;
+        let mut d2 = 1.0 / d;
+        if d2 > 1.0 {
+            d2 = 1.0;
+        }
+        dx *= d2;
+        dz *= d2;
+        dx *= PUSH_STRENGTH;
+        dz *= PUSH_STRENGTH;
+
+        let push_receiver = match mode {
+            PushMode::Direct => !receiver.has_passengers() && target.is_pushable(),
+            PushMode::PlayerCollision => {
+                // This also replaces the candidate filter. An ineligible player
+                // must suppress both halves, even when carrying passengers.
+                if !target.is_pushable() {
+                    return;
+                }
+                !receiver.has_passengers()
+            }
+        };
+        if push_receiver {
+            receiver.push_by(Vector3::new(-dx, 0.0, -dz));
+        }
+
+        // A Java client runs only the other side's `pushEntities` on its player, so
+        // the pusher's own half stays off the Bedrock impulse.
+        if !other.has_passengers() && pusher.is_pushable() {
+            other.push_back_by(Vector3::new(dx, 0.0, dz));
+        }
+    }
+}
+
 pub trait EntityBase: Send + Sync + std::any::Any {
     /// Whether the entity currently has a client representation.
     fn has_client_representation(&self) -> bool {
@@ -1145,52 +1209,7 @@ pub trait EntityBase: Send + Sync + std::any::Any {
     }
 
     fn push(&self, entity: &dyn EntityBase) {
-        // Vanilla `LivingEntity.push`: sleeping entities neither push nor get pushed here.
-        if self.get_living_entity().is_some()
-            && self.get_entity().pose.load() == EntityPose::Sleeping
-        {
-            return;
-        }
-
-        let self_entity = self.get_entity();
-        let other_entity = entity.get_entity();
-
-        if self_entity.no_physics.load(Ordering::Relaxed)
-            || other_entity.no_physics.load(Ordering::Relaxed)
-        {
-            return;
-        }
-
-        let position = self_entity.pos.load();
-        let other = other_entity.pos.load();
-        let mut dx = other.x - position.x;
-        let mut dz = other.z - position.z;
-        let mut d = dx.abs().max(dz.abs());
-        // Coincident actors cannot push one another. Avoid locking both
-        // vehicle chains for every pair in a crowded spawn.
-        if d >= 0.01 && !self.is_passenger_of_same_vehicle(entity) {
-            d = d.sqrt();
-            dx /= d;
-            dz /= d;
-            let mut d2 = 1.0 / d;
-            if d2 > 1.0 {
-                d2 = 1.0;
-            }
-            dx *= d2;
-            dz *= d2;
-            dx *= PUSH_STRENGTH;
-            dz *= PUSH_STRENGTH;
-
-            if !self_entity.has_passengers() && self.is_pushable() {
-                self_entity.push_by(Vector3::new(-dx, 0.0, -dz));
-            }
-
-            // A Java client runs only the other side's `pushEntities` on its player, so
-            // the pusher's own half stays off the Bedrock impulse
-            if !other_entity.has_passengers() && entity.is_pushable() {
-                other_entity.push_back_by(Vector3::new(dx, 0.0, dz));
-            }
-        }
+        push_pair(self, entity, PushMode::Direct);
     }
 
     #[allow(clippy::too_many_lines)]

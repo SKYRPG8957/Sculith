@@ -5385,14 +5385,28 @@ impl World {
         &self,
         aabb: &BoundingBox,
     ) -> impl Iterator<Item = Arc<dyn EntityBase>> + use<> {
-        self.entity_index
+        let (entities, players) = self.push_candidates_at_box(aabb);
+        entities.chain(players.map(|player| player as Arc<dyn EntityBase>))
+    }
+
+    /// The same broad phase as projectile hits. Keep the roster typed so a
+    /// player-only push can skip the list of filtered trait objects.
+    pub(crate) fn push_candidates_at_box(
+        &self,
+        aabb: &BoundingBox,
+    ) -> (
+        impl Iterator<Item = Arc<dyn EntityBase>> + use<>,
+        impl Iterator<Item = Arc<Player>> + use<>,
+    ) {
+        let entities = self
+            .entity_index
             .query_projectile_targets(self.entities.load_full(), *aabb)
-            .chain(
-                self.entity_index
-                    .query_players(self.players.load_full(), *aabb)
-                    .map(|player| player as Arc<dyn EntityBase>),
-            )
-            .inspect(|entity| entity_islands::check_reached(entity.get_entity().entity_id))
+            .inspect(|entity| entity_islands::check_reached(entity.get_entity().entity_id));
+        let players = self
+            .entity_index
+            .query_players(self.players.load_full(), *aabb)
+            .inspect(|player| entity_islands::check_reached(player.entity_id()));
+        (entities, players)
     }
 
     /// The concrete arrow and trident implementations are never pushable.

@@ -27,7 +27,7 @@ use super::effect::bedrock_particles::BedrockEffectParticles;
 use super::effect::regeneration::RegenerationMobEffect;
 use super::effect::{MobEffect, REGENERATION};
 use super::experience_orb::ExperienceOrbEntity;
-use super::{Entity, EntityBase, GearDamage};
+use super::{Entity, EntityBase, GearDamage, PushMode, push_pair};
 use crate::entity::NBTStorage;
 use crate::entity::attributes::Modifier;
 use crate::entity::attributes::ModifierOperation;
@@ -2467,10 +2467,35 @@ impl LivingEntity {
         let world = self.entity.world.load();
         let entity_bb = self.entity.bounding_box.load();
         let check_teams = crate::world::scoreboard::Scoreboard::any_teams_exist();
-        let mut own_team: Option<Option<crate::world::scoreboard::Team>> = None;
+        let (others, players) = world.push_candidates_at_box(&entity_bb);
+        let cramming_limit = || match world.get_game_rule(&GameRule::MaxEntityCramming) {
+            GameRuleValue::Int(value) => value,
+            GameRuleValue::Bool(_) => 0,
+        };
+        let mut player_limit = None;
+        // The indexed iterators know their lengths. Use only their upper bounds,
+        // counting the pusher too. If cramming is possible, collect as usual.
+        if !check_teams
+            && others.size_hint().1 == Some(0)
+            && let Some(count) = players.size_hint().1
+            && let Some(player) = (dyn_self as &dyn std::any::Any).downcast_ref::<Player>()
+        {
+            let limit = cramming_limit();
+            if limit == 0 || usize::try_from(limit).is_ok_and(|max| count < max) {
+                // No mob hooks, team lookups or damage between the filter and push.
+                for target in players {
+                    if target.entity_id() != self.entity.entity_id {
+                        push_pair(target.as_ref(), player, PushMode::PlayerCollision);
+                    }
+                }
+                return;
+            }
+            player_limit = Some(limit);
+        }
 
-        let pushable: Vec<Arc<dyn EntityBase>> = world
-            .projectile_targets_at_box(&entity_bb)
+        let mut own_team: Option<Option<crate::world::scoreboard::Team>> = None;
+        let pushable: Vec<Arc<dyn EntityBase>> = others
+            .chain(players.map(|player| player as Arc<dyn EntityBase>))
             .filter(|entity| {
                 let entity_ref = entity.get_entity();
                 if entity_ref.entity_id == self.entity.entity_id
@@ -2492,10 +2517,7 @@ impl LivingEntity {
         }
 
         // Entity cramming check
-        let max_cramming = match world.get_game_rule(&GameRule::MaxEntityCramming) {
-            GameRuleValue::Int(value) => value,
-            GameRuleValue::Bool(_) => 0,
-        };
+        let max_cramming = player_limit.unwrap_or_else(cramming_limit);
         if max_cramming > 0
             && pushable.len() as i64 > max_cramming - 1
             && rand::random::<u32>().is_multiple_of(4)
@@ -7286,6 +7308,7 @@ mod player_wall_tests {
     use super::LivingEntity;
     use crate::entity::Entity;
     use crate::entity::ai::test_support::world;
+    use crate::world::scoreboard::{CollisionRule, NameTagVisibility, Scoreboard, Team};
 
     type TestResult = Result<(), Box<dyn std::error::Error>>;
 
@@ -7452,23 +7475,10 @@ mod player_wall_tests {
         Ok(())
     }
 
-    #[tokio::test]
-    async fn push_entities_respects_empty_world_team_and_custom_scoreboard_rules() -> TestResult {
-        use crate::entity::EntityBase;
-        use crate::entity::passive::cow::CowEntity;
-        use crate::entity::player::CustomScoreboard;
-        use crate::net::bedrock::play_input_session;
-        use crate::world::scoreboard::{CollisionRule, NameTagVisibility, Scoreboard, Team};
+    fn make_team(name: &str, rule: CollisionRule, members: Vec<String>) -> Team {
         use sculith_util::text::{TextComponent, color::NamedColor};
 
-        fn with_sb(world: &crate::world::World, f: impl FnOnce(&mut Scoreboard)) {
-            f(&mut world
-                .scoreboard
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner));
-        }
-
-        let make_team = |name: &str, rule: CollisionRule, members: Vec<String>| Team {
+        Team {
             name: name.to_string(),
             display_name: TextComponent::text(name.to_string()),
             options: 0,
@@ -7478,7 +7488,127 @@ mod player_wall_tests {
             player_prefix: TextComponent::text(""),
             player_suffix: TextComponent::text(""),
             players: members,
+        }
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn player_only_push_matches_both_ordered_collision_halves() -> TestResult {
+        use crate::entity::{EntityBase, PushMode, push_pair};
+        use crate::net::bedrock::mixed_block_session;
+        use sculith_data::Block;
+        use sculith_data::entity::EntityPose;
+        use sculith_data::game_rules::{GameRule, GameRuleValue};
+        use sculith_util::GameMode;
+        use std::sync::Arc;
+        use std::sync::atomic::Ordering::Relaxed;
+
+        let folder = tempfile::tempdir()?;
+        let (server, world, [bedrock, java], client) = mixed_block_session(&folder).await;
+        let left = bedrock.get_entity();
+        let right = java.get_entity();
+        let state = || {
+            [left, right].map(|entity| {
+                (
+                    entity.velocity.load(),
+                    entity.push_impulse.load(),
+                    entity.velocity_dirty.load(Relaxed),
+                )
+            })
         };
+        let run = |direct: bool| {
+            for entity in [left, right] {
+                entity.velocity.store(Vector3::default());
+                entity.push_impulse.store(Vector3::default());
+                entity.velocity_dirty.store(false, Relaxed);
+            }
+            [(&bedrock, &java), (&java, &bedrock)].map(|(source, target)| {
+                if direct {
+                    push_pair(target.as_ref(), source.as_ref(), PushMode::PlayerCollision);
+                } else {
+                    source.push_entities();
+                }
+                state()
+            })
+        };
+        let compare = || {
+            // Two candidates reach this bound, but only one can pass the filter.
+            world.set_game_rule(&GameRule::MaxEntityCramming, GameRuleValue::Int(2));
+            let generic = run(false);
+            for limit in [0, 24] {
+                world.set_game_rule(&GameRule::MaxEntityCramming, GameRuleValue::Int(limit));
+                assert_eq!(run(false), generic);
+            }
+            // Another parallel test can keep the process-wide team flag set.
+            assert_eq!(run(true), generic);
+            generic
+        };
+
+        let zero = Vector3::default();
+        let idle = (zero, zero, false);
+        left.set_pos(Vector3::new(9.875, 100.0, 10.5));
+        right.set_pos(left.pos.load());
+        assert_eq!(compare(), [[idle; 2]; 2]);
+        right.set_pos(Vector3::new(10.125, 100.0, 10.625));
+        let (actors, roster) = world.push_candidates_at_box(&left.bounding_box.load());
+        assert_eq!(actors.size_hint().1, Some(0));
+        assert_eq!(roster.size_hint().1, Some(2));
+        let [first, both] = compare();
+        let [(back, _, _), (push, _, _)] = first;
+        assert!(back.x < 0.0 && push.x > 0.0);
+        assert_eq!(first, [(back, zero, true), (push, push, true)]);
+        assert_eq!(both, [(back + back, back, true), (push + push, push, true)]);
+
+        let mut board = Scoreboard::new();
+        let members = vec![java.gameprofile.name.clone()];
+        let team = make_team("solo", CollisionRule::Never, members);
+        board.add_team(&crate::world::scoreboard::NoTarget, team);
+        let viewer = java.as_java().ok_or("missing Java player")?;
+        viewer.set_scoreboard(Some(board));
+        assert_eq!(run(false), [[idle; 2]; 2]);
+        viewer.reset_scoreboard();
+
+        right.pose.store(EntityPose::Sleeping);
+        assert_eq!(compare()[0], [idle; 2]);
+        right.pose.store(EntityPose::Standing);
+        assert!(java.set_gamemode(GameMode::Spectator));
+        assert_eq!(compare(), [[idle; 2]; 2]);
+        assert!(java.set_gamemode(GameMode::Survival));
+
+        let feet = right.block_pos.load();
+        let ladder = Block::LADDER.default_state.id;
+        let flags = BlockFlags::SKIP_BLOCK_ADDED_CALLBACK | BlockFlags::UPDATE_KNOWN_SHAPE;
+        world.set_block_state(&feet, ladder, flags);
+        assert_eq!(compare(), [[idle; 2], [(back, back, true), idle]]);
+        assert!(java.set_gamemode(GameMode::Creative));
+        java.set_flying(true);
+        assert_eq!(compare(), [first, both]);
+
+        let rider = Entity::new(world.clone(), left.pos.load(), &EntityType::PIG);
+        left.add_passenger_silently(bedrock.clone(), Arc::new(rider));
+        assert_eq!(compare()[1], [idle, (push + push, push, true)]);
+        left.add_passenger_silently(bedrock.clone(), java.clone());
+        assert_eq!(compare(), [[idle; 2]; 2]);
+
+        world.players.store(Arc::default());
+        java.client.java().ok_or("missing Java session")?.close();
+        client.close().await;
+        server.shutdown().await;
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn push_entities_respects_empty_world_team_and_custom_scoreboard_rules() -> TestResult {
+        use crate::entity::EntityBase;
+        use crate::entity::passive::cow::CowEntity;
+        use crate::entity::player::CustomScoreboard;
+        use crate::net::bedrock::play_input_session;
+
+        fn with_sb(world: &crate::world::World, f: impl FnOnce(&mut Scoreboard)) {
+            f(&mut world
+                .scoreboard
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner));
+        }
 
         let folder = tempfile::tempdir()?;
         let (_server, world, player, client) = play_input_session(&folder).await;
