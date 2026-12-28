@@ -4983,6 +4983,35 @@ pub(super) mod tests {
         (server, world, [bedrock, java], bedrock_client)
     }
 
+    impl BedrockClient {
+        pub(crate) fn check_arrival_packet(
+            &self,
+            player: &Player,
+            expected: Vector3<f64>,
+        ) -> Result<(), Box<dyn std::error::Error>> {
+            let mut queue = self.outgoing_packet_queue_recv.try_lock()?;
+            let receiver = queue.as_mut().ok_or("missing Bedrock packet queue")?;
+            let runtime_id = u64::try_from(player.entity_id())?;
+            let mut targets = Vec::new();
+            while let Ok(packet) = receiver.try_recv() {
+                if let Some((id, payload)) = super::super::split_raw_packet(&packet.data)
+                    && i32::from(id) == CMovePlayer::PACKET_ID
+                {
+                    let mut bytes = payload.as_ref();
+                    let movement = CMovePlayer::read(&mut bytes)?;
+                    if movement.player_runtime_id.0 == runtime_id
+                        && movement.mode == CMovePlayer::MODE_TELEPORT
+                    {
+                        assert!(bytes.is_empty());
+                        targets.push(player.feet_from_bedrock_pos(movement.position.to_f64()));
+                    }
+                }
+            }
+            assert_eq!(targets, [expected]);
+            Ok(())
+        }
+    }
+
     fn seed_slab_floor(world: &Arc<World>, y: i32, z: i32) {
         use sculith_data::block_properties::{SlabType, WhiteWoolSlabLikeProperties};
 

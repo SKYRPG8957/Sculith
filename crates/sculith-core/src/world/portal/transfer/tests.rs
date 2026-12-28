@@ -381,6 +381,7 @@ async fn mixed_riders_remount_only_after_both_world_changes_commit() -> TestResu
     let transfer = async { tokio::join!(remount, read_java_arrival(&mut peer)) };
     let ((), received) = tokio::time::timeout(Duration::from_secs(15), transfer).await?;
     received?;
+    client.check_arrival_packet(&players[0], EXIT.0.to_f64().add_raw(0.5, 0.0, 0.5))?;
     for (player, mount) in players.iter().zip(&mounts) {
         assert!(Arc::ptr_eq(&player.world(), &arena));
         assert!(player.has_stable_world_membership());
