@@ -173,9 +173,9 @@ struct SpawnArea<'a> {
 impl SpawnArea<'_> {
     fn players_in_range(self, chunk: Vector2<i32>, ticking: bool) -> impl Iterator<Item = i32> {
         // Use the position snapshot shared with the tile index, even during a teleport.
-        self.nearby.iter().filter_map(move |player| {
-            player.in_range(chunk, ticking).then_some(player.entity_id)
-        })
+        self.nearby
+            .iter()
+            .filter_map(move |player| player.in_range(chunk, ticking).then_some(player.entity_id))
     }
 
     fn nearest(self, x: f64, y: f64, z: f64) -> Option<f64> {

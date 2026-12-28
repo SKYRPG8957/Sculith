@@ -411,7 +411,10 @@ async fn paid_beacon_pulses_after_cold_pump_restart_without_reopening() -> Resul
     crate::content::install_for_test(&root)?;
     for restarted in [false, true] {
         let (server, world, [bedrock, java], client) = mixed_content_session(&root, "auto").await;
-        assert!(matches!(server.advanced_config.world.chunk, ChunkConfig::Pump));
+        assert!(matches!(
+            server.advanced_config.world.chunk,
+            ChunkConfig::Pump
+        ));
         prepare_clients(&java, &bedrock)?;
         let java_client = java.client.java().ok_or("missing Java client")?;
         java_client.version.store(Java::V_26_4_1);
@@ -420,9 +423,11 @@ async fn paid_beacon_pulses_after_cold_pump_restart_without_reopening() -> Resul
             .version
             .store(BedrockMinecraftVersion::from_protocol(2259));
         let wire = Arc::new(JavaFrames::default());
-        server
-            .plugin_manager
-            .register::<PacketSentEvent, _>(wire.clone(), EventPriority::Normal, true);
+        server.plugin_manager.register::<PacketSentEvent, _>(
+            wire.clone(),
+            EventPriority::Normal,
+            true,
+        );
 
         let checks: Result<()> = async {
             load_pump_chunk(&world).await?;
