@@ -43,6 +43,23 @@ pub trait MobEffect: Send + Sync {
     fn on_mob_death(&self, _living: &LivingEntity, _amplifier: u8, _damage_type: &DamageType) {}
 }
 
+// Command instances of instant effects can have a duration greater than
+// one tick. Reuse the same healing, undead inversion and damage rules.
+struct InstantHealthOrDamage(&'static StatusEffect);
+
+impl MobEffect for InstantHealthOrDamage {
+    fn should_apply_effect_tick(&self, _duration: i32, _amplifier: u8) -> bool {
+        true
+    }
+
+    fn apply_effect_tick(&self, living: &LivingEntity, amplifier: u8) {
+        living.apply_instant_effect(self.0, amplifier, None, None);
+    }
+}
+
+static HEAL: InstantHealthOrDamage = InstantHealthOrDamage(&StatusEffect::INSTANT_HEALTH);
+static HARM: InstantHealthOrDamage = InstantHealthOrDamage(&StatusEffect::INSTANT_DAMAGE);
+
 pub static REGENERATION: regeneration::RegenerationMobEffect = regeneration::RegenerationMobEffect;
 pub static POISON: poison::PoisonMobEffect = poison::PoisonMobEffect;
 pub static WITHER: wither::WitherMobEffect = wither::WitherMobEffect;
@@ -66,6 +83,10 @@ pub fn get_mob_effect(effect: &'static StatusEffect) -> Option<&'static dyn MobE
         Some(&HUNGER)
     } else if effect == &StatusEffect::SATURATION {
         Some(&SATURATION)
+    } else if effect == &StatusEffect::INSTANT_HEALTH {
+        Some(&HEAL)
+    } else if effect == &StatusEffect::INSTANT_DAMAGE {
+        Some(&HARM)
     } else if effect == &StatusEffect::RAID_OMEN {
         Some(&RAID_OMEN)
     } else if effect == &StatusEffect::INFESTED {

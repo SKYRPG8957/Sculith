@@ -81,6 +81,8 @@ use sculith_util::math::vector3::Vector3;
 use sculith_util::text::TextComponent;
 use std::sync::{RwLock, RwLockReadGuard};
 
+#[cfg(test)]
+mod command_effects;
 mod food_use;
 mod hidden_effects;
 mod regional_travel;
@@ -291,6 +293,13 @@ fn is_allowed_by_team_rules(
 
     (own_rule != CollisionRule::PushOtherTeams && their_rule != CollisionRule::PushOtherTeams)
         || same_team
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum EffectDelivery {
+    Replacement,
+    Potion,
+    Command,
 }
 
 /// Who an instant effect came from: the potion or cloud, and who threw or placed it.
@@ -1790,15 +1799,28 @@ impl LivingEntity {
     }
 
     pub fn add_effect(&self, effect: Effect) {
-        self.add_effect_inner(effect, false);
+        self.add_effect_inner(effect, EffectDelivery::Replacement);
     }
 
     pub(crate) fn add_potion_effect(&self, effect: Effect) -> bool {
-        let merge = self.stacks_potion_effect(effect.effect_type);
-        self.add_effect_inner(effect, merge)
+        self.add_effect_inner(effect, EffectDelivery::Potion)
     }
 
-    fn add_effect_inner(&self, effect: Effect, merge: bool) -> bool {
+    pub(crate) fn add_command_effect(&self, effect: Effect) -> bool {
+        if effect.duration == 0
+            || self.get_effect(effect.effect_type).is_some_and(|current| {
+                current.amplifier > effect.amplifier
+                    || (current.amplifier == effect.amplifier
+                        && (current.duration == -1
+                            || (effect.duration != -1 && current.duration >= effect.duration)))
+            })
+        {
+            return false;
+        }
+        self.add_effect_inner(effect, EffectDelivery::Command)
+    }
+
+    fn add_effect_inner(&self, effect: Effect, delivery: EffectDelivery) -> bool {
         if !self.can_be_affected(&effect) {
             return false;
         }
@@ -1819,11 +1841,16 @@ impl LivingEntity {
             return false;
         }
 
-        // Like vanilla, instant effects are never sent or stored as active effects.
-        if self.apply_instant_effect(effect.effect_type, effect.amplifier, None, None) {
-            return false;
+        // A one-shot potion or plugin call stays immediate. Explicit multi-tick
+        // command effects use the ordinary effect clock, including save and clear.
+        let command = delivery == EffectDelivery::Command;
+        let pulses = command && effect.effect_type.instantaneous && effect.duration != 1;
+        if !pulses && self.apply_instant_effect(effect.effect_type, effect.amplifier, None, None) {
+            return command;
         }
 
+        let merge =
+            delivery == EffectDelivery::Potion && self.stacks_potion_effect(effect.effect_type);
         let effect_edit = self.hold_effect_edit();
         // Explicit command and plugin replacements keep their existing ordering.
         // A potion must first win against the visible effect before changing attributes.
@@ -1832,9 +1859,7 @@ impl LivingEntity {
         }
         let effect_type = effect.effect_type;
         let visible = effect.clone();
-        let (was_absent, offer_clock) = if effect_type.instantaneous {
-            (true, false)
-        } else {
+        let (was_absent, offer_clock) = {
             let passive =
                 effect.duration > 0 && crate::entity::effect::get_mob_effect(effect_type).is_none();
             let mut effects = self
@@ -3852,7 +3877,9 @@ impl LivingEntity {
                 if let Some(mob_effect) = crate::entity::effect::get_mob_effect(effect.effect_type)
                     && mob_effect.should_apply_effect_tick(tick_duration, effect.amplifier)
                 {
-                    effects_to_apply.push((mob_effect, effect.amplifier));
+                    let last_pulse = (effect.effect_type.instantaneous && effect.duration == 1)
+                        .then_some(effect.effect_type);
+                    effects_to_apply.push((mob_effect, effect.amplifier, last_pulse));
                 }
 
                 if effect.duration != -1 {
@@ -3886,8 +3913,11 @@ impl LivingEntity {
             self.remove_effect_inner(effect_type, true);
         }
 
-        for (mob_effect, amplifier) in effects_to_apply {
+        for (mob_effect, amplifier, last_pulse) in effects_to_apply {
             mob_effect.apply_effect_tick(self, amplifier);
+            if let Some(kind) = last_pulse {
+                self.remove_effect_inner(kind, true);
+            }
         }
         if offer_clock {
             self.offer_regional_effects();
