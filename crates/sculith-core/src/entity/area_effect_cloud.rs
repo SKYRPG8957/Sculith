@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, hash_map::Entry};
 use std::sync::{Arc, Mutex};
 
 use crate::{
@@ -11,8 +11,6 @@ use sculith_protocol::bedrock::client::set_actor_data::{
     CSetActorData, MetadataValue, PropertySyncData, SyncedActorDataList, entity_data_key,
 };
 use sculith_protocol::codec::var_ulong::VarULong;
-use sculith_util::math::boundingbox::BoundingBox;
-use sculith_util::math::vector3::Vector3;
 
 type EffectEntry = (&'static StatusEffect, i32, u8, bool, bool, bool);
 use sculith_data::item_stack::ItemStack;
@@ -49,7 +47,7 @@ pub struct AreaEffectCloudEntity {
     pub age: Mutex<i32>,
     /// ticks between reapplications to the same entity
     pub reapplication_delay: Mutex<i32>,
-    /// map of `entity_id` -> ticks remaining until that entity can be affected again
+    /// The first cloud age at which each runtime entity ID can be affected again.
     pub reapplication_map: Mutex<HashMap<i32, i32>>,
     /// linear radius change per tick
     pub radius_on_tick: Mutex<f32>,
@@ -68,6 +66,9 @@ impl AreaEffectCloudEntity {
     pub const DRAGON_BREATH_DURATION: i32 = 600;
     const MAX_RADIUS: f32 = 32.0;
     const MINIMAL_RADIUS: f32 = 0.5;
+    const EFFECT_INTERVAL: i32 = 5;
+    // Bedrock ParticleType.DragonBreath, confirmed in ViaBedrock for 2225 and 2259.
+    const BEDROCK_DRAGON_BREATH: i32 = 49;
 
     #[allow(clippy::new_ret_no_self)]
     pub fn new(entity: Entity) -> Arc<dyn EntityBase> {
@@ -185,7 +186,7 @@ impl AreaEffectCloudEntity {
         })
     }
 
-    fn is_waiting(&self) -> bool {
+    fn remaining_times(&self) -> (i32, i32) {
         let age = *self
             .age
             .lock()
@@ -194,7 +195,180 @@ impl AreaEffectCloudEntity {
             .wait_time
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        age < wait
+        let duration = *self
+            .duration
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        // A new viewer starts its local clock at zero. Preserve both the
+        // remaining delay and the remaining active lifetime after that delay.
+        let active_ticks = age.saturating_sub(wait).max(0);
+        let remaining = if duration == -1 {
+            i32::MAX
+        } else {
+            duration.saturating_sub(active_ticks).max(0)
+        };
+        (wait.saturating_sub(age).max(0), remaining)
+    }
+
+    fn is_dragon_breath(&self) -> bool {
+        self.item_stack
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .item
+            .id
+            == Item::DRAGON_BREATH.id
+    }
+
+    fn write_bedrock_radius(data: &mut SyncedActorDataList, radius: f32) {
+        data.set(entity_data_key::DATA_RADIUS, MetadataValue::Float(radius));
+        data.set(entity_data_key::WIDTH, MetadataValue::Float(radius * 2.0));
+    }
+
+    fn sync_radius(&self, radius: f32, notify_bedrock: bool) {
+        // Keep the half-block-high hitbox in the spatial index. Batch its
+        // Bedrock width with the radius instead of sending two size packets.
+        let width = radius * 2.0;
+        if self.entity.width() != width {
+            let _motion = self.entity.hold_actor_motion();
+            let mut dimensions = Entity::type_dimensions(self.entity.entity_type);
+            dimensions.width = width;
+            self.entity.default_dimensions.store(Some(dimensions));
+            self.entity.refresh_dimensions_into(None);
+        }
+        self.entity.set_synced_data(
+            sculith_data::tracked_data::area_effect_cloud::RADIUS,
+            radius,
+        );
+        if notify_bedrock {
+            let mut data = SyncedActorDataList::new();
+            Self::write_bedrock_radius(&mut data, radius);
+            self.send_bedrock_actor_data(data);
+        }
+    }
+
+    fn change_radius(&self, delta: f32, notify_bedrock: bool) -> bool {
+        let radius = {
+            let mut current = self
+                .radius
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            *current = (*current + delta).min(Self::MAX_RADIUS);
+            *current
+        };
+        if radius < Self::MINIMAL_RADIUS {
+            return false;
+        }
+        // Bottle collection can shrink a stationary cloud between ticks.
+        if delta != 0.0 || self.entity.width() != radius * 2.0 {
+            self.sync_radius(radius, notify_bedrock || delta == 0.0);
+        }
+        true
+    }
+
+    fn after_application(&self) -> bool {
+        let radius_change = *self
+            .radius_on_use
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if radius_change != 0.0 && !self.change_radius(radius_change, true) {
+            return false;
+        }
+        let duration_change = *self
+            .duration_on_use
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if duration_change != 0 {
+            let mut duration = self
+                .duration
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            if *duration != -1 {
+                *duration = duration.saturating_add(duration_change);
+                return *duration > 0;
+            }
+        }
+        true
+    }
+
+    fn apply_effects(&self, age: i32) {
+        self.reapplication_map
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .retain(|_, next| *next > age);
+        let effects = self
+            .effects
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone();
+        if effects.is_empty() {
+            return;
+        }
+
+        let pos = self.entity.pos.load();
+        let world = self.entity.world.load();
+        for candidate in world.get_all_at_box(&self.entity.bounding_box.load()) {
+            let Some(living) = candidate.get_living_entity() else {
+                continue;
+            };
+            let base = candidate.get_entity();
+            if base.entity_type == &sculith_data::entity::EntityType::ENDER_DRAGON
+                || !living.is_alive()
+                || candidate.is_spectator()
+            {
+                continue;
+            }
+
+            // The box already tests vertical overlap. A previous target on
+            // this pulse may have consumed some of the horizontal radius.
+            let radius = *self
+                .radius
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            let delta = base.pos.load() - pos;
+            if delta.x.mul_add(delta.x, delta.z * delta.z) > f64::from(radius * radius) {
+                continue;
+            }
+            if !effects.iter().any(|(effect, ..)| {
+                effect.id == StatusEffect::INSTANT_DAMAGE.id
+                    || effect.id == StatusEffect::INSTANT_HEALTH.id
+                    || !living.has_effect(effect)
+            }) {
+                continue;
+            }
+
+            let delay = *self
+                .reapplication_delay
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            {
+                let mut cooldowns = self
+                    .reapplication_map
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
+                let Entry::Vacant(entry) = cooldowns.entry(base.entity_id) else {
+                    continue;
+                };
+                entry.insert(age.saturating_add(delay));
+            }
+
+            // The cloud source supplies half-strength instant effects at
+            // every point in the disk. Only splash potions attenuate by range.
+            let owner = self.owner.get(&world);
+            crate::item::potion::PotionContents::apply_effects_to(
+                living,
+                effects.clone(),
+                1.0,
+                crate::item::potion::PotionApplicationSource::AreaEffectCloud,
+                Some(crate::entity::living::EffectSource {
+                    direct: self,
+                    owner: owner.as_deref(),
+                }),
+            );
+            if !self.after_application() {
+                self.entity.remove();
+                return;
+            }
+        }
     }
 
     fn bedrock_argb_color(&self) -> i32 {
@@ -240,16 +414,9 @@ impl EntityBase for AreaEffectCloudEntity {
             .radius
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        let is_dragon_breath = self
-            .item_stack
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .item
-            .id
-            == Item::DRAGON_BREATH.id;
         let color = self.bedrock_argb_color();
 
-        let meta = if is_dragon_breath {
+        let meta = if self.is_dragon_breath() {
             ParticleMeta {
                 particle_id: sculith_protocol::codec::var_int::VarInt(
                     sculith_data::particle::Particle::DragonBreath as i32,
@@ -272,14 +439,10 @@ impl EntityBase for AreaEffectCloudEntity {
             meta,
         );
 
-        self.entity.set_synced_data(
-            sculith_data::tracked_data::area_effect_cloud::RADIUS,
-            radius,
-        );
-
+        self.sync_radius(radius, false);
         self.entity.set_synced_data(
             sculith_data::tracked_data::area_effect_cloud::WAITING,
-            self.is_waiting(),
+            self.remaining_times().0 > 0,
         );
     }
 
@@ -290,13 +453,18 @@ impl EntityBase for AreaEffectCloudEntity {
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         let color = self.bedrock_argb_color();
         let mut meta = SyncedActorDataList::new();
-        meta.set(entity_data_key::DATA_RADIUS, MetadataValue::Float(radius));
-        meta.set(
-            entity_data_key::DATA_WAITING,
-            MetadataValue::Byte(i8::from(self.is_waiting())),
-        );
-        // 서버가 반경 축소와 수명을 직접 제어하므로 클라이언트 자동 축소를 비활성화한다.
-        meta.set(entity_data_key::DATA_DURATION, MetadataValue::Int(i32::MAX));
+        Self::write_bedrock_radius(&mut meta, radius);
+        let (wait, duration) = self.remaining_times();
+        // Cloudburst's codecs for 2225 and 2259 use signed integer ticks for both.
+        meta.set(entity_data_key::DATA_WAITING, MetadataValue::Int(wait));
+        meta.set(entity_data_key::DATA_DURATION, MetadataValue::Int(duration));
+        if self.is_dragon_breath() {
+            meta.set(
+                entity_data_key::DATA_PARTICLE,
+                MetadataValue::Int(Self::BEDROCK_DRAGON_BREATH),
+            );
+        }
+        // Radius changes are authoritative on the server.
         meta.set(
             entity_data_key::DATA_CHANGE_RATE,
             MetadataValue::Float(f32::from_bits(1)),
@@ -310,8 +478,6 @@ impl EntityBase for AreaEffectCloudEntity {
         Some(meta)
     }
 
-    #[allow(clippy::too_many_lines)]
-    #[allow(clippy::semicolon_outside_block)]
     fn tick(&self, _caller: &dyn EntityBase, _server: &Server) {
         let age = {
             let mut age = self
@@ -325,258 +491,36 @@ impl EntityBase for AreaEffectCloudEntity {
             .duration
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        if age > duration {
-            self.entity.remove();
-            return;
-        }
         let wait_time = *self
             .wait_time
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-
-        // When the waiting period ends, notify clients so they render full particles
-        if age == wait_time && wait_time > 0 {
+        if duration != -1 && age >= wait_time.saturating_add(duration) {
+            self.entity.remove();
+            return;
+        }
+        if age < wait_time {
+            return;
+        }
+        if age == wait_time {
             self.entity.set_synced_data(
                 sculith_data::tracked_data::area_effect_cloud::WAITING,
                 false,
             );
             let mut actor_data = SyncedActorDataList::new();
-            actor_data.set(entity_data_key::DATA_WAITING, MetadataValue::Byte(0));
+            actor_data.set(entity_data_key::DATA_WAITING, MetadataValue::Int(0));
             self.send_bedrock_actor_data(actor_data);
         }
 
-        if age < wait_time {
-            // Respect waiting/grace period
-            return;
-        }
-
-        // Update radius
-        {
-            let mut radius = self
-                .radius
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
-            let delta = *self
-                .radius_on_tick
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
-            *radius = (*radius + delta).min(Self::MAX_RADIUS);
-            let current_radius = *radius;
-            if current_radius < Self::MINIMAL_RADIUS {
-                self.entity.remove();
-                return;
-            }
-
-            // Send new radius
-            drop(radius);
-            self.entity.set_synced_data(
-                sculith_data::tracked_data::area_effect_cloud::RADIUS,
-                current_radius,
-            );
-            if age % 5 == 0 {
-                let mut actor_data = SyncedActorDataList::new();
-                actor_data.set(
-                    entity_data_key::DATA_RADIUS,
-                    MetadataValue::Float(current_radius),
-                );
-                self.send_bedrock_actor_data(actor_data);
-            }
-        }
-
-        // Tick down reapplication map
-        {
-            let mut map = self
-                .reapplication_map
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
-            map.retain(|_, v| {
-                *v -= 1;
-                *v > 0
-            });
-        }
-
-        // Apply effects to nearby entities if eligible
-        let pos = self.entity.pos.load();
-        let r = *self
-            .radius
+        let pulse = age % Self::EFFECT_INTERVAL == 0;
+        let delta = *self
+            .radius_on_tick
             .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner) as f64;
-        let min = Vector3::new(pos.x - r, pos.y - r, pos.z - r);
-        let max = Vector3::new(pos.x + r, pos.y + r, pos.z + r);
-        let aabb = BoundingBox::new(min, max);
-        let world = self.entity.world.load();
-        let lingering_potion = self
-            .item_stack
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .item
-            == &Item::LINGERING_POTION;
-
-        let mut candidates = world.get_entities_at_box(&aabb);
-        let players = world.get_players_at_box(&aabb);
-        for p in players {
-            candidates.push(p as Arc<dyn EntityBase>);
-        }
-
-        for cand in candidates {
-            let cand_clone = cand.clone();
-
-            // Skip self and other `AreaEffectCloud` entities
-            if cand_clone.get_entity().entity_id == self.get_entity().entity_id {
-                continue;
-            }
-            if *cand_clone.get_entity().entity_type
-                == sculith_data::entity::EntityType::AREA_EFFECT_CLOUD
-                || *cand_clone.get_entity().entity_type
-                    == sculith_data::entity::EntityType::ENDER_DRAGON
-                || !cand_clone.get_entity().is_alive()
-                || cand_clone.is_spectator()
-            {
-                continue;
-            }
-
-            // Determine candidate id early
-            let ent_id = cand_clone.get_entity().entity_id;
-
-            {
-                let map = self
-                    .reapplication_map
-                    .lock()
-                    .unwrap_or_else(std::sync::PoisonError::into_inner);
-                if map.contains_key(&ent_id) {
-                    continue;
-                }
-            }
-
-            let radius_f = *self
-                .radius
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
-                as f64;
-            let pos_e = cand_clone.get_entity().pos.load();
-            let dx = pos_e.x - pos.x;
-            let dy = pos_e.y - pos.y;
-            let dz = pos_e.z - pos.z;
-            let dist = (dx * dx + dy * dy + dz * dz).sqrt();
-            if dist > radius_f {
-                continue;
-            }
-
-            let scale = if lingering_potion {
-                1.0
-            } else {
-                1.0f32 - (dist as f32 / radius_f as f32)
-            };
-
-            // Decide whether this contact will actually apply an effect
-            let effs_clone = self
-                .effects
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
-                .clone();
-            let mut will_apply = false;
-
-            // Only living entities can receive effects
-            if let Some(living_ref) = cand_clone.get_living_entity() {
-                for (eff, _, _, _, _, _) in &effs_clone {
-                    // Instant effects always apply
-                    let is_instant = eff.id
-                        == sculith_data::effect::StatusEffect::INSTANT_DAMAGE.id
-                        || eff.id == sculith_data::effect::StatusEffect::INSTANT_HEALTH.id;
-                    if is_instant {
-                        will_apply = true;
-                        break;
-                    }
-
-                    // Only apply if entity does not already have that effect
-                    if !living_ref.has_effect(eff) {
-                        will_apply = true;
-                        break;
-                    }
-                }
-            }
-
-            // If nothing would be applied, skip
-            if !will_apply {
-                continue;
-            }
-
-            // Apply scaled effects
-            if let Some(living) = cand_clone.get_living_entity() {
-                let owner = self.owner.get(&world);
-                crate::item::potion::PotionContents::apply_effects_to(
-                    living,
-                    effs_clone,
-                    scale,
-                    crate::item::potion::PotionApplicationSource::AreaEffectCloud,
-                    Some(crate::entity::living::EffectSource {
-                        direct: self,
-                        owner: owner.as_deref(),
-                    }),
-                );
-            }
-
-            // Set reapplication delay for this entity
-            let delay = *self
-                .reapplication_delay
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
-            self.reapplication_map
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
-                .insert(ent_id, delay);
-
-            // Apply radius-on-use (shrink)
-            let radius_on_use = *self
-                .radius_on_use
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
-            if radius_on_use != 0.0 {
-                let mut radius_lock = self
-                    .radius
-                    .lock()
-                    .unwrap_or_else(std::sync::PoisonError::into_inner);
-                *radius_lock += radius_on_use;
-                let current_radius = *radius_lock;
-                if current_radius < 0.5 {
-                    drop(radius_lock);
-                    self.entity.remove();
-                    return;
-                }
-                drop(radius_lock);
-
-                // Send updated radius to clients
-                self.entity.set_synced_data(
-                    sculith_data::tracked_data::area_effect_cloud::RADIUS,
-                    current_radius,
-                );
-                let mut actor_data = SyncedActorDataList::new();
-                actor_data.set(
-                    entity_data_key::DATA_RADIUS,
-                    MetadataValue::Float(current_radius),
-                );
-                self.send_bedrock_actor_data(actor_data);
-            }
-
-            // Apply duration-on-use (shorten lifespan)
-            let duration_on_use = *self
-                .duration_on_use
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
-            if duration_on_use != 0 {
-                let mut duration_lock = self
-                    .duration
-                    .lock()
-                    .unwrap_or_else(std::sync::PoisonError::into_inner);
-                if *duration_lock != -1 {
-                    *duration_lock = duration_lock.saturating_add(duration_on_use);
-                    if *duration_lock <= 0 {
-                        drop(duration_lock);
-                        self.entity.remove();
-                        return;
-                    }
-                }
-            }
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if !self.change_radius(delta, pulse) {
+            self.entity.remove();
+        } else if pulse {
+            self.apply_effects(age);
         }
     }
 

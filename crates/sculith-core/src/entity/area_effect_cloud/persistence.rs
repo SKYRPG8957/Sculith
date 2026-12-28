@@ -88,9 +88,16 @@ impl AreaEffectCloudEntity {
 
     pub(super) fn restore_cloud(&self, nbt: &NbtCompound) {
         self.owner.read_nbt(nbt, "Owner");
+        if let Some(duration) = nbt.get_int("Duration") {
+            // Only the explicit infinite duration may bypass the finite bounds.
+            *field(&self.duration) = if duration == -1 {
+                -1
+            } else {
+                duration.clamp(0, MAX_TICKS)
+            };
+        }
         for (key, value, min) in [
             ("Age", &self.age, 0),
-            ("Duration", &self.duration, 0),
             ("WaitTime", &self.wait_time, 0),
             ("ReapplicationDelay", &self.reapplication_delay, 0),
             ("DurationOnUse", &self.duration_on_use, -MAX_TICKS),
@@ -201,6 +208,12 @@ mod tests {
         assert_eq!(*field(&saved.radius), 2.5);
         assert_eq!(*field(&saved.duration), 300);
         assert_eq!(field(&saved.effects).len(), MAX_EFFECTS);
+        for (input, expected) in [(-1, -1), (i32::MIN, 0), (i32::MAX, MAX_TICKS)] {
+            let mut patch = NbtCompound::new();
+            patch.put_int("Duration", input);
+            loaded.read_custom_nbt(&patch);
+            assert_eq!(*field(&saved.duration), expected);
+        }
         world.level.shutdown().await;
         Ok(())
     }
