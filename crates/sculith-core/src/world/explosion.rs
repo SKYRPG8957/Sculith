@@ -821,14 +821,25 @@ mod tests {
             Vector3::new(8.5, 80.0, 8.5),
             &EntityType::PLAYER,
         );
-        let exposure =
-            |x, y| Explosion::calculate_exposure(&Vector3::new(x, y, 8.5), &target, &world);
+        let target = crate::entity::living::LivingEntity::new(target);
+        let exposure = |x, y| {
+            Explosion::calculate_exposure(&Vector3::new(x, y, 8.5), &target.entity, &world)
+        };
         for x in 7..=12 {
             chunk.set_block_absolute_y(x, 79, 8, Block::STONE.default_state.id);
         }
         // Creeper, end crystal, then the slightly raised primed TNT centre.
-        for (x, y) in [(11.5, 80.0), (10.5, 80.0), (10.5, 80.06125)] {
-            assert!((exposure(x, y) - 1.0).abs() < f32::EPSILON);
+        for (x, y, power, expected) in [
+            (11.5, 80.0, 3.0, 16.75),
+            (10.5, 80.0, 6.0, 65.166_67),
+            (10.5, 80.06125, 4.0, 37.741_8),
+        ] {
+            let blast = Explosion::new(power, Vector3::new(x, y, 8.5), BlockInteraction::Keep);
+            let seen = exposure(x, y);
+            assert!((seen - 1.0).abs() < f32::EPSILON);
+            let damage = super::DefaultExplosionDamageCalculator
+                .get_entity_damage_amount(&blast, &target, seen);
+            assert!((damage - expected).abs() < 0.001, "power {power}: {damage}");
         }
         chunk.set_block_absolute_y(9, 80, 8, Block::STONE.default_state.id);
         let partial = exposure(11.5, 80.0);
