@@ -77,7 +77,7 @@ class NativeJava(Java):
         self.version = VERSIONS[protocol]
         self.profile = PROFILES[protocol]
         self.known = known
-        self.center = None
+        self.center = self.position = None
         self.columns = set()
 
     def configure(self, offer=None):
@@ -138,7 +138,8 @@ class NativeJava(Java):
         if packet == cb["keep_alive"]:
             self.send(sb["keep_alive"], fields.rest())
         elif packet == cb["player_position"]:
-            x, _, z = confirm_position(self, fields)
+            self.position = confirm_position(self, fields)
+            x, _, z = self.position
             self.center = int(x // 16), int(z // 16)
         elif packet == cb["level_chunk_with_light"]:
             self.columns.add(struct.unpack(">ii", fields.take(8)))
@@ -183,9 +184,11 @@ class NativeJava(Java):
         raise AssertionError(("missing play packets", seen))
 
 
-def play_packets(client):
+def play_packets(client, *, deadline=None):
     cb = client.profile["clientbound"]["play"]
     for _ in range(2048):
+        if deadline is not None and time.monotonic() >= deadline:
+            break
         packet, fields = client.receive()
         if packet == cb["disconnect"]:
             raise AssertionError(("play disconnect", client.name, read_nbt(fields)))
@@ -343,6 +346,75 @@ def check_fills(process, log, clients):
             protocols = ",".join(map(str, sorted(PROFILES)))
             print(f"JAVA_FILL_RESULT material={material} blocks=4096 clients={len(clients)} "
                   f"protocols={protocols} console_ms={console_ms:.2f} all_clients_ms={received_ms:.2f}")
+    return x + 8, y, z + 8
+
+
+def open_beacon(client, position):
+    cb = client.profile["clientbound"]["play"]
+    x, y, z = position
+    packed = (x & 0x3ffffff) << 38 | (z & 0x3ffffff) << 12 | (y & 0xfff)
+    # Main hand, top face, hit centre, neither inside the block nor against the border.
+    click = struct.pack(">BQBfffBBB", 0, packed, 1, 0.5, 1.0, 0.5, 0, 0, 1)
+    client.send(client.profile["serverbound"]["play"]["use_item_on"], click)
+    window = revision = None
+    props = {}
+    for packet, fields in play_packets(client, deadline=time.monotonic() + 10):
+        if packet == cb["open_screen"]:
+            window, menu = fields.vi(), fields.vi()
+            assert window > 0 and menu == (10 if client.current else 9), (client.name, window, menu)
+        elif packet == cb["container_set_content"] and fields.vi() == window:
+            revision = fields.vi()
+            assert fields.vi() == 37 and fields.vi() == 0, ("beacon slots", client.name)
+        elif packet == cb["container_set_data"] and fields.vi() == window:
+            key, value = struct.unpack(">hh", fields.rest())
+            props[key] = value
+        if revision is not None and props == {0: 4, 1: 0, 2: 0}:
+            return window, revision
+    raise AssertionError(("incomplete beacon", client.name, window, revision, props))
+
+
+def check_beacon(process, log, clients, position):
+    # The previous test emptied the space above this shared column.
+    x, y, z = position
+    payer = next(c for c in clients if c.protocol == 779 and not c.known)
+    offset = log.stat().st_size
+    command(process, f"fill {x-4} {y-4} {z-4} {x+4} {y-1} {z+4} minecraft:iron_block")
+    command(process, f"setblock {x} {y} {z} minecraft:beacon")
+    command(process, f"give {payer.name} minecraft:emerald 2")
+    destinations = {}
+    for i, client in enumerate(clients):
+        dx, dz = 2 * (i % 3 - 1), 2 if i >= 3 else -2
+        px, pz = x + dx + 0.5, z + dz + 0.5
+        destinations[client] = px, y, pz
+        command(process, f"tp {client.name} {px} {y} {pz}")
+    command(process, f"execute if block {x} {y} {z} minecraft:beacon run time query gametime")
+    wait(process, log, "The game time is ", offset, 10)
+    flush_views(clients, b"beacontp")
+    # Let each client acknowledge its teleport before interacting.
+    flush_views(clients, b"beaconok")
+    menus = {}
+    for client in clients:
+        assert client.position == destinations[client], (client.name, client.position)
+        menus[client] = open_beacon(client, position)
+
+    # Quick-move one emerald from the first hotbar slot. Select Speed II.
+    window, revision = menus[payer]
+    sb = payer.profile["serverbound"]["play"]
+    payer.send(sb["container_click"], varint(window) + varint(revision) + bytes([0, 28, 0, 1, 0, 0]))
+    payer.send(sb["set_beacon"], bytes([1, 0, 1, 0]))
+    for client in clients:
+        cb = client.profile["clientbound"]["play"]
+        for packet, fields in play_packets(client, deadline=time.monotonic() + 12):
+            if packet != cb["update_mob_effect"] or fields.vi() != client.entity or fields.vi() != 0:
+                continue
+            amplifier, duration, flags = fields.take(1)[0], fields.vi(), fields.take(1)[0]
+            assert (amplifier, duration, flags) == (1, 340, 7), (client.name, amplifier, duration, flags)
+            break
+        else:
+            raise AssertionError(("no beacon pulse", client.name))
+        client.send(client.profile["serverbound"]["play"]["container_close"], varint(menus[client][0]))
+    flush_views(clients, b"beacondn")
+    print(f"JAVA_BEACON_PASS clients={len(clients)} payer={payer.name} levels=4 speed=2 ticks=340")
 
 
 def setup(root, port, extra):
@@ -396,7 +468,8 @@ def main():
                 reconnected = clients[joined:]
                 check_effects(process, reconnected)
                 check_rules(process, log, next(c for c in reconnected if c.protocol == 779))
-                check_fills(process, log, reconnected)
+                position = check_fills(process, log, reconnected)
+                check_beacon(process, log, reconnected, position)
             finally:
                 for client in clients:
                     client.socket.close()
