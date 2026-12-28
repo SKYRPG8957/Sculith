@@ -43,7 +43,12 @@ fn references() -> NbtCompound {
     let remote = ChunkPos::new(i32::MAX, i32::MIN);
     refs.put(
         FORTRESS,
-        NbtTag::LongArray(vec![pack(origin()), pack(origin()), pack(remote), pack(here)]),
+        NbtTag::LongArray(vec![
+            pack(origin()),
+            pack(origin()),
+            pack(remote),
+            pack(here),
+        ]),
     );
     let mut data = NbtCompound::new();
     data.put_compound("References", refs);
@@ -62,9 +67,16 @@ fn column(pos: ChunkPos, data: NbtCompound) -> Result<ChunkData> {
     assert!(ChunkData::internal_from_pump_bytes(&saved[..saved.len() - 1], pos).is_err());
     let decoded = ChunkData::internal_from_pump_bytes(&saved, pos)?;
     let reopened = ChunkData::internal_from_bytes(&decoded.internal_to_bytes(), pos)?;
-    let tag = reopened.section.saved_structures.as_ref().ok_or("lost Java structures")?;
+    let tag = reopened
+        .section
+        .saved_structures
+        .as_ref()
+        .ok_or("lost Java structures")?;
     assert_eq!(tag.tag, data);
-    assert_eq!(reopened.get_custom_data("test", "value"), Some(NbtTag::Int(5)));
+    assert_eq!(
+        reopened.get_custom_data("test", "value"),
+        Some(NbtTag::Int(5))
+    );
     Ok(reopened)
 }
 
@@ -157,7 +169,10 @@ async fn saved_start_survives_relighting_and_another_java_save() -> Result<()> {
     };
     assert!(fortress(&chunk, BlockPos::new(-1530, 55, 25)));
     let saved = ChunkData::internal_from_bytes(&chunk.internal_to_bytes(), origin())?;
-    assert_eq!(saved.section.saved_structures.as_ref().map(|s| &s.tag), Some(&start_tag()));
+    assert_eq!(
+        saved.section.saved_structures.as_ref().map(|s| &s.tag),
+        Some(&start_tag())
+    );
     level.shutdown().await;
     Ok(())
 }
@@ -217,7 +232,11 @@ fn malformed_optional_structure_tag_preserves_the_built_column() -> Result<()> {
     let restored = ChunkData::internal_from_bytes(&nbt.write(), pos)?;
     let saved = ChunkData::internal_from_pump_bytes(&restored.internal_to_pump_bytes(), pos)?;
     assert_eq!(saved.section.get_block_absolute_y(3, 64, 7), Some(stone));
-    let empty = saved.section.saved_structures.as_ref().ok_or("missing structures")?;
+    let empty = saved
+        .section
+        .saved_structures
+        .as_ref()
+        .ok_or("missing structures")?;
     assert!(empty.tag.is_empty());
     Ok(())
 }

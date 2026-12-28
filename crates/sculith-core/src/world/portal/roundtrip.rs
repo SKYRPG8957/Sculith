@@ -152,11 +152,7 @@ async fn first_end_arrival_builds_both_halves_of_the_platform()
     let folder = tempfile::tempdir()?;
     let home = world(&folder);
     let end = world_in_dimension(&folder, Dimension::THE_END);
-    let traveler = Entity::new(
-        home.clone(),
-        Vector3::new(0.5, 65.0, 0.5),
-        &EntityType::PIG,
-    );
+    let traveler = Entity::new(home.clone(), Vector3::new(0.5, 65.0, 0.5), &EntityType::PIG);
     let transition = tokio::time::timeout(
         Duration::from_secs(60),
         PortalType::End.get_portal_destination(&home, end.clone(), &traveler, None),
@@ -204,7 +200,10 @@ async fn partial_charge_follows_the_current_frame_and_destination()
     PortalProcessor::record_contact(&mut active, &home, second.up(), nether.clone());
     let charge = active.as_ref().ok_or("missing second charge")?;
     assert_eq!(charge.portal_time, 63);
-    let source = charge.source_portal.as_ref().ok_or("missing second frame")?;
+    let source = charge
+        .source_portal
+        .as_ref()
+        .ok_or("missing second frame")?;
     assert_eq!(source.lower_corner, second);
     assert_eq!(source.axis, HorizontalAxis::Z);
     PortalProcessor::record_contact(&mut active, &home, first, end.clone());

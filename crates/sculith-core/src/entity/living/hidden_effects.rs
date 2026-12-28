@@ -155,7 +155,12 @@ impl HiddenEffects {
 
     pub(super) fn write(&self, kind: &StatusEffect, root: &mut NbtCompound) {
         let mut child = None;
-        for effect in self.0.iter().rev().filter(|entry| entry.effect_type == kind) {
+        for effect in self
+            .0
+            .iter()
+            .rev()
+            .filter(|entry| entry.effect_type == kind)
+        {
             let mut details = NbtCompound::new();
             write_effect_details(effect, &mut details);
             if let Some(next) = child {
@@ -181,8 +186,8 @@ impl HiddenEffects {
             let Some(effect) = read_effect_details(kind, child) else {
                 break;
             };
-            let wrong_id = child.get("id").is_some()
-                && child.get_string("id") != Some(kind.minecraft_name);
+            let wrong_id =
+                child.get("id").is_some() && child.get_string("id") != Some(kind.minecraft_name);
             if wrong_id || effect.amplifier >= amplifier || !outlasts(effect.duration, duration) {
                 break;
             }

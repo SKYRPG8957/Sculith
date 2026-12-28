@@ -351,7 +351,10 @@ impl PortalProcessor {
         // Charge can survive a short step out of a portal. Use the frame the
         // player actually crosses, even when the original charge has not decayed.
         if kind == PortalType::Nether
-            && charge.source_portal.as_ref().is_none_or(|p| !p.contains(pos))
+            && charge
+                .source_portal
+                .as_ref()
+                .is_none_or(|p| !p.contains(pos))
         {
             charge.source_portal = SourcePortalInfo::at(world, &pos);
         }

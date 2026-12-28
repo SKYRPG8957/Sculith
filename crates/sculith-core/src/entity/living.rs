@@ -1897,9 +1897,7 @@ impl LivingEntity {
                 .active_effects
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
-            if merge
-                && let Some(current) = effects.get(effect_type)
-            {
+            if merge && let Some(current) = effects.get(effect_type) {
                 if !self.merge_potion_effect(current, &effect) {
                     return false;
                 }
@@ -5384,7 +5382,9 @@ impl LivingEntity {
                 .clone();
             if let Some(item) = item_in_use.as_ref() {
                 if let Some(drink) = self.active_drink.load()
-                    && caller.get_player().is_none_or(|p| !drink.still_held(p, item))
+                    && caller
+                        .get_player()
+                        .is_none_or(|p| !drink.still_held(p, item))
                 {
                     self.clear_active_hand();
                     return;

@@ -22,7 +22,14 @@ type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 fn potion(player: &Player, amplifier: u8, duration: i32) {
     PotionContents::apply_effects_to(
         &player.living_entity,
-        vec![(&StatusEffect::SPEED, duration, amplifier, false, false, false)],
+        vec![(
+            &StatusEffect::SPEED,
+            duration,
+            amplifier,
+            false,
+            false,
+            false,
+        )],
         1.0,
         PotionApplicationSource::Normal,
         None,
@@ -64,7 +71,9 @@ async fn potion_and_beacon_in_either_order_resume_after_player_reload() -> Resul
             return Err("expected one visible effect".into());
         };
         assert_eq!(effect.get_string("id"), Some("minecraft:speed"));
-        let hidden = effect.get_compound("hidden_effect").ok_or("missing layer")?;
+        let hidden = effect
+            .get_compound("hidden_effect")
+            .ok_or("missing layer")?;
         assert!(hidden.get("id").is_none());
         assert_eq!(hidden.get_int("duration"), Some(500));
 

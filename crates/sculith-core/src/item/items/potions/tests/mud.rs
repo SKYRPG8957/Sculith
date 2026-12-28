@@ -1,8 +1,8 @@
 use super::{
     Arc, BlockPos, Change, EntityBase, GROUP, GameMode, Hand, Item, ItemStack,
-    MultiVersionJavaPacket, NetworkItemDescriptor, Packet, PacketWrite, Player, RawPacket,
-    Relaxed, Result, SInventoryTransaction, Server, StatisticCategory, Throws, Vector3, attempt,
-    session, stack, verify_projectile,
+    MultiVersionJavaPacket, NetworkItemDescriptor, Packet, PacketWrite, Player, RawPacket, Relaxed,
+    Result, SInventoryTransaction, Server, StatisticCategory, Throws, Vector3, attempt, session,
+    stack, verify_projectile,
 };
 use crate::item::items::glass_bottle::water_bottle;
 use sculith_data::{Block, BlockState};

@@ -158,7 +158,11 @@ mod tests {
         let oversized = [change; CUpdateSubChunkBlocks::MAX_CHANGES + 1];
         for changes in [&[][..], &[change, other], &oversized] {
             let mut buffer = Vec::new();
-            assert!(CUpdateSubChunkBlocks { changes }.write(&mut buffer).is_err());
+            assert!(
+                CUpdateSubChunkBlocks { changes }
+                    .write(&mut buffer)
+                    .is_err()
+            );
             assert!(buffer.is_empty());
         }
     }

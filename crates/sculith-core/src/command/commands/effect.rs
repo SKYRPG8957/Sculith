@@ -126,10 +126,7 @@ impl CommandExecutor for GiveExecutor {
                 TextComponent::translate_cross(
                     translation::java::COMMANDS_EFFECT_GIVE_SUCCESS_MULTIPLE,
                     translation::java::COMMANDS_EFFECT_GIVE_SUCCESS_MULTIPLE,
-                    [
-                        translation_name,
-                        TextComponent::text(successes.to_string()),
-                    ],
+                    [translation_name, TextComponent::text(successes.to_string())],
                 ),
                 true,
             );

@@ -3,9 +3,9 @@ use std::sync::atomic::{AtomicBool, AtomicUsize};
 use sculith_data::{effect::StatusEffect, potion::Effect};
 
 use super::{
-    Arc, BedrockFrames, BedrockMinecraftVersion, BoxFuture, EntityBase, EventHandler, EventPriority,
-    Java, JavaFrames, NetworkReadExt, POS, PacketSentEvent, Relaxed, Result, Server, close_clients,
-    mixed_content_session, prepare_clients,
+    Arc, BedrockFrames, BedrockMinecraftVersion, BoxFuture, EntityBase, EventHandler,
+    EventPriority, Java, JavaFrames, NetworkReadExt, POS, PacketSentEvent, Relaxed, Result, Server,
+    close_clients, mixed_content_session, prepare_clients,
 };
 use crate::{
     block::entities::beacon::BeaconBlockEntity,
@@ -53,11 +53,9 @@ async fn a_hidden_beacon_pulse_sends_one_modify_when_the_potion_expires() -> Res
     server
         .plugin_manager
         .register::<PacketSentEvent, _>(wire.clone(), EventPriority::Normal, true);
-    server.plugin_manager.register::<EntityPotionEffectEvent, _>(
-        pulses.clone(),
-        EventPriority::Normal,
-        true,
-    );
+    server
+        .plugin_manager
+        .register::<EntityPotionEffectEvent, _>(pulses.clone(), EventPriority::Normal, true);
     world
         .level_time
         .try_lock()
@@ -105,7 +103,10 @@ async fn a_hidden_beacon_pulse_sends_one_modify_when_the_potion_expires() -> Res
         .iter()
         .filter(|(id, _)| *id == target)
         .map(|(_, data)| data.as_slice());
-    assert_eq!(updates.next(), Some([2, 2, 0, 1, 0xb6, 3, 80, 1].as_slice()));
+    assert_eq!(
+        updates.next(),
+        Some([2, 2, 0, 1, 0xb6, 3, 80, 1].as_slice())
+    );
     assert!(updates.next().is_none());
     {
         let frames = wire.0.try_lock().map_err(|_| "busy Java capture")?;

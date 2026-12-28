@@ -2,10 +2,10 @@ use super::chunk_state::{Chunk, StagedChunkEnum};
 use super::generation_cache::Cache;
 use super::{ChunkPos, HashMapType, IOLock};
 use crate::ProtoChunk;
-use crate::chunk::{ChunkData, SavedStructures};
 use crate::chunk::format::LightContainer;
 use crate::chunk::io::LoadedData::Loaded;
 use crate::chunk::io::{FileIO, LoadedData, run_blocking};
+use crate::chunk::{ChunkData, SavedStructures};
 use crate::level::{Level, SaveCompletion};
 use sculith_config::lighting::LightingEngineConfig;
 use sculith_data::chunk::ChunkStatus;
@@ -518,7 +518,8 @@ mod tests {
             let path = folder.path().to_path_buf();
             let level = Level::from_root_folder(&config, path, seed, dimension);
             let decoded = ChunkData::internal_from_pump_bytes(&saved, column)?;
-            let loaded = process_loaded_chunk(Arc::new(decoded), &level, &super::SavedStarts::default());
+            let loaded =
+                process_loaded_chunk(Arc::new(decoded), &level, &super::SavedStarts::default());
             let RecvChunk::IO(Chunk::Level(chunk)) = loaded.result else {
                 return Err("lit chunk should be ready without regeneration".into());
             };

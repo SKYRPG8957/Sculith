@@ -5,8 +5,7 @@ use crate::{
     entity::{EntityBase, player::Player},
     net::bedrock::mixed_content_session,
     plugin::{
-        BoxFuture, EventHandler, EventPriority,
-        api::events::entity::entity_spawn::EntitySpawnEvent,
+        BoxFuture, EventHandler, EventPriority, api::events::entity::entity_spawn::EntitySpawnEvent,
     },
     server::Server,
 };
@@ -84,10 +83,9 @@ impl EventHandler<EntitySpawnEvent> for Throws {
                 Change::Select => player.inventory.set_selected_slot(1),
                 Change::Replace(hand) => {
                     let original = player.inventory.get_stack_in_hand(hand);
-                    player.inventory.set_stack_in_hand(
-                        hand,
-                        original.copy_with_count(original.item_count),
-                    );
+                    player
+                        .inventory
+                        .set_stack_in_hand(hand, original.copy_with_count(original.item_count));
                 }
                 Change::Mode => player.gamemode.store(GameMode::Creative),
             }
@@ -158,7 +156,8 @@ fn attempt(
     change: Change,
 ) -> Result<i32> {
     let before = hook.count.load(Relaxed);
-    hook.next.store(Some((player.get_entity().entity_id, change)));
+    hook.next
+        .store(Some((player.get_entity().entity_id, change)));
     click_air(server, player, hand)?;
     assert_eq!(hook.count.load(Relaxed), before + 1);
     Ok(hook.last.load(Relaxed))
@@ -313,9 +312,11 @@ async fn session(run: fn(&Arc<Server>, [&Arc<Player>; 2], &Throws) -> Result<()>
         .version
         .store(BedrockMinecraftVersion::from_protocol(2259));
     let hook = Arc::new(Throws::default());
-    server
-        .plugin_manager
-        .register::<EntitySpawnEvent, _>(hook.clone(), EventPriority::Normal, true);
+    server.plugin_manager.register::<EntitySpawnEvent, _>(
+        hook.clone(),
+        EventPriority::Normal,
+        true,
+    );
     let result = run(&server, [&java, &bedrock], &hook);
     connection.clear_player();
     client.clear_player();

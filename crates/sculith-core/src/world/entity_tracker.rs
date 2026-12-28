@@ -4685,8 +4685,8 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn bedrock_arrow_frames_match_raw_actor_packets()
-    -> Result<(), Box<dyn std::error::Error>> {
+    async fn bedrock_arrow_frames_match_raw_actor_packets() -> Result<(), Box<dyn std::error::Error>>
+    {
         let folder = tempfile::tempdir()?;
         let world = crate::entity::ai::test_support::world(&folder);
         let trackers = fresh_arrow_group(&world, 3);
@@ -4780,7 +4780,9 @@ mod tests {
             .ok_or("missing Java viewer")?
             .clear_player();
         let retry = {
-            let arrows = formats.prepare(&trackers).ok_or("group preparation failed")?;
+            let arrows = formats
+                .prepare(&trackers)
+                .ok_or("group preparation failed")?;
             let _first = players[0]
                 .chunk_sender
                 .lock()
@@ -4837,7 +4839,9 @@ mod tests {
             let trackers = fresh_arrow_group(&world, MAX_FORK_GROUP);
             let before = players.each_ref().map(|p| queued_arrow_bytes(p));
             let retry = {
-                let arrows = formats.prepare(&trackers).ok_or("group preparation failed")?;
+                let arrows = formats
+                    .prepare(&trackers)
+                    .ok_or("group preparation failed")?;
                 let _terrain = busy
                     .chunk_sender
                     .lock()
@@ -4907,7 +4911,9 @@ mod tests {
         }
         let formats = arrow_group::ArrowRecipients::new(&players);
         let trackers = fresh_arrow_group(&world, 4);
-        let group = formats.prepare(&trackers).ok_or("group preparation failed")?;
+        let group = formats
+            .prepare(&trackers)
+            .ok_or("group preparation failed")?;
         let deferred = group.deliver(&world, &server, &players);
         assert!(deferred.is_empty());
 

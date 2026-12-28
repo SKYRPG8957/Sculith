@@ -103,7 +103,9 @@ async fn nested_portal_riders_move_once_and_reload_only_at_the_exit() -> TestRes
     watch(&home, START.chunk_position()).await;
     watch(&nether, EXIT.chunk_position()).await;
     let actors = chain(&home);
-    let ids = actors.each_ref().map(|actor| actor.get_entity().entity_uuid);
+    let ids = actors
+        .each_ref()
+        .map(|actor| actor.get_entity().entity_uuid);
     let vehicle = actors[0].get_entity();
     vehicle.store_velocity(Vector3::new(0.0, 0.0, 0.25));
     vehicle.try_use_portal(nether.clone(), START);
@@ -189,7 +191,9 @@ async fn a_busy_snapshot_defers_the_whole_tree_and_a_duplicate_rejects_it() -> T
     nether.remove_entity(collision.as_ref());
     request().send(home.clone(), actors[0].clone(), 0.0).await;
     server.tick();
-    let ids = actors.each_ref().map(|actor| actor.get_entity().entity_uuid);
+    let ids = actors
+        .each_ref()
+        .map(|actor| actor.get_entity().entity_uuid);
     assert_tree(&nether, ids)?;
     let released = nether
         .level
@@ -255,7 +259,10 @@ async fn saved_passenger_conflict_prevents_the_entire_portal_transfer() -> TestR
         assert!(nether.get_entity_by_id(id).is_none());
     }
     let restored = nether.get_entity_by_uuid(shared).ok_or("missing rider")?;
-    let mount = restored.get_entity().get_vehicle().ok_or("detached rider")?;
+    let mount = restored
+        .get_entity()
+        .get_vehicle()
+        .ok_or("detached rider")?;
     assert_eq!(mount.get_entity().entity_uuid, parent_id);
     assert_eq!(restored.get_entity().entity_type, &EntityType::COW);
     let released = nether.level.mark_chunks_as_not_watched([pos]);
@@ -323,7 +330,9 @@ async fn mixed_riders_remount_only_after_both_world_changes_commit() -> TestResu
         assert!(Arc::ptr_eq(&seat, mount));
         let id = player.get_entity().entity_id;
         assert!(home.get_player_by_id(id).is_none());
-        let arrived = arena.get_player_by_id(id).ok_or("missing destination player")?;
+        let arrived = arena
+            .get_player_by_id(id)
+            .ok_or("missing destination player")?;
         assert!(Arc::ptr_eq(&arrived, player));
         mount.get_entity().remove_passenger_on_disconnect(id);
     }

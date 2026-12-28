@@ -1,6 +1,7 @@
 use crate::{
     entity::{
-        Entity, EntityBase, area_effect_cloud::AreaEffectCloudEntity,
+        Entity, EntityBase,
+        area_effect_cloud::AreaEffectCloudEntity,
         r#type::{from_type, load_entity_from_nbt},
     },
     net::bedrock::{BedrockClient, mixed_content_session, split_raw_packet},
@@ -45,7 +46,10 @@ async fn check_breath_packet(client: &BedrockClient, cloud: &dyn EntityBase, age
         let data = &packet.actor_data.0;
         for (key, expected) in [
             (entity_data_key::DATA_WAITING, (WAIT - age).max(0)),
-            (entity_data_key::DATA_DURATION, DURATION - (age - WAIT).max(0)),
+            (
+                entity_data_key::DATA_DURATION,
+                DURATION - (age - WAIT).max(0),
+            ),
             (entity_data_key::DATA_PARTICLE, 49),
         ] {
             let Some(MetadataValue::Int(value)) = data.get(&key) else {

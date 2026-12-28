@@ -105,7 +105,10 @@ impl SavedStructures {
         if children.len() > MAX_PIECES {
             return None;
         }
-        let mut pieces = children.iter().map(piece_bounds).collect::<Option<Vec<_>>>()?;
+        let mut pieces = children
+            .iter()
+            .map(piece_bounds)
+            .collect::<Option<Vec<_>>>()?;
         let mut bounds = BlockBox::encompass_all(pieces.iter().copied())?;
         if Structure::get(&key).terrain_adaptation != TerrainAdaptation::None {
             bounds = bounds.expand(12, 12, 12);
@@ -131,9 +134,10 @@ impl SavedStructures {
     pub(crate) fn resolve(&self, pos: ChunkPos, sources: &HashMapType<ChunkPos, Arc<Self>>) {
         self.volumes.get_or_init(|| {
             let local = TABLES.keys().filter_map(|&key| self.volume(key, pos, pos));
-            let linked = self.references(pos).into_iter().filter_map(|(key, origin)| {
-                sources.get(&origin)?.volume(key, origin, pos)
-            });
+            let linked = self
+                .references(pos)
+                .into_iter()
+                .filter_map(|(key, origin)| sources.get(&origin)?.volume(key, origin, pos));
             local.chain(linked).collect()
         });
     }

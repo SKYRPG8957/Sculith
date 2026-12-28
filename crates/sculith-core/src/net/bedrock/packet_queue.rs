@@ -507,9 +507,10 @@ mod tests {
         with_command_spawns(|| -> Result<(), Box<dyn std::error::Error>> {
             let mut pending = pin!(rx.recv_motion(&mut out, 3, Some(9)));
             assert!(pending.as_mut().poll(&mut cx).is_pending());
-            tx.send_classified(OutgoingPacket::normal(Bytes::from_static(&[1])), |_, own| {
-                own == Some(9)
-            })?;
+            tx.send_classified(
+                OutgoingPacket::normal(Bytes::from_static(&[1])),
+                |_, own| own == Some(9),
+            )?;
             assert_eq!(counter.0.load(Ordering::Relaxed), 0);
             let mut delivery = ActorDelivery::begin(3);
             tx.send_actors(&actors, &mut delivery)?;

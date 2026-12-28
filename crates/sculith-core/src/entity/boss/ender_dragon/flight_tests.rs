@@ -145,7 +145,10 @@ async fn a_legacy_end_recovers_the_fight_without_restocking_destroyed_crystals()
         let dragon = world.get_entity_by_uuid(id).ok_or("fresh dragon")?;
         let start = Vector3::new(-72.5, 90.0, 6.5);
         dragon.get_entity().set_pos(start);
-        dragon.get_living_entity().ok_or("living")?.set_health(117.0);
+        dragon
+            .get_living_entity()
+            .ok_or("living")?
+            .set_health(117.0);
         let mut crystals: Vec<_> = world
             .entities
             .load()
@@ -510,7 +513,9 @@ fn check_perched_trident_and_wind_charge(dragon: &EnderDragonEntity, player: &Pl
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn perched_dragon_scans_roars_then_breathes_on_the_ground_until_driven_off() -> TestResult {
-    use crate::entity::projectile::{ProjectileHit, arrow::ArrowEntity, hit_target_or_deflect_self};
+    use crate::entity::projectile::{
+        ProjectileHit, arrow::ArrowEntity, hit_target_or_deflect_self,
+    };
 
     let dir = tempfile::tempdir()?;
     let (server, world) = end(&dir).await?;

@@ -127,7 +127,13 @@ fn select(server: &Arc<Server>, player: &Arc<Player>, slot: u8) -> Check {
         client.select_hotbar_slot(server, player, slot, 0);
     } else {
         let client = player.client.java().ok_or("missing Java client")?;
-        client.handle_set_held_item(server, player, &SSetHeldItem { slot: i16::from(slot) });
+        client.handle_set_held_item(
+            server,
+            player,
+            &SSetHeldItem {
+                slot: i16::from(slot),
+            },
+        );
     }
     Ok(())
 }

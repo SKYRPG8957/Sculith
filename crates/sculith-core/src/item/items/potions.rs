@@ -21,9 +21,9 @@ use sculith_data::statistic::StatisticCategory;
 use sculith_data::tag::Taggable;
 use sculith_data::{Block, BlockDirection, tag};
 use sculith_inventory::player::player_inventory::PlayerInventory;
-use sculith_util::{GameMode, Hand};
 use sculith_util::math::position::BlockPos;
 use sculith_util::math::vector3::Vector3;
+use sculith_util::{GameMode, Hand};
 use sculith_world::world::BlockFlags;
 
 #[cfg(test)]
@@ -62,12 +62,7 @@ pub(crate) enum ThrownPotion {
     Lingering,
 }
 
-fn charge_throw(
-    player: &Player,
-    snapshot: &ItemUseSnapshot,
-    slot: usize,
-    mode: GameMode,
-) -> bool {
+fn charge_throw(player: &Player, snapshot: &ItemUseSnapshot, slot: usize, mode: GameMode) -> bool {
     let world = snapshot.world();
     if !player.can_tick_in(world)
         || !player.living_entity.is_alive()
