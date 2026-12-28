@@ -746,6 +746,49 @@ impl NetherPortal {
         (frame, columns)
     }
 
+    fn include_pending_portals(
+        world: &World,
+        target: BlockPos,
+        radius: i32,
+        positions: &mut Vec<BlockPos>,
+    ) {
+        // A partially indexed area may already have a farther portal. Never
+        // drain the world's scan queue or generate the entire search square.
+        if !positions.is_empty()
+            && world
+                .poi_chunk_receiver
+                .try_lock()
+                .is_ok_and(|queue| queue.is_empty())
+        {
+            return;
+        }
+        let mut seen: FxHashSet<_> = positions.iter().copied().collect();
+        let range = |center: i32| {
+            (center.saturating_sub(radius) >> 4)..=(center.saturating_add(radius) >> 4)
+        };
+        for x in range(target.0.x) {
+            for z in range(target.0.z) {
+                let column = Vector2::new(x, z);
+                let Some(chunk) = world
+                    .level
+                    .loaded_chunks
+                    .get(&column)
+                    .map(|entry| entry.value().clone())
+                else {
+                    continue;
+                };
+                crate::world::poi_scan::loaded_portals(&chunk, |pos| {
+                    if pos.0.x.abs_diff(target.0.x) <= radius as u32
+                        && pos.0.z.abs_diff(target.0.z) <= radius as u32
+                        && seen.insert(pos)
+                    {
+                        positions.push(pos);
+                    }
+                });
+            }
+        }
+    }
+
     async fn search_with_columns(
         world: &Arc<World>,
         target_pos: BlockPos,
@@ -760,13 +803,14 @@ impl NetherPortal {
 
         let search_radius = Self::search_radius(world);
 
-        let portal_positions = {
+        let mut portal_positions = {
             let mut poi_storage = world
                 .portal_poi
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
             poi_storage.get_in_square(target_pos, search_radius, Some(poi::POI_TYPE_NETHER_PORTAL))
         };
+        Self::include_pending_portals(world, target_pos, search_radius, &mut portal_positions);
         let columns = Self::load_search_columns(world, &portal_positions).await;
 
         let worldborder = world
@@ -1141,6 +1185,51 @@ mod tests {
         assert!(columns.contains(&Vector2::new(-2, 0)));
         assert!(columns.contains(&Vector2::new(0, 2)));
         assert_eq!(columns, NetherPortal::search_columns(&[edge]));
+    }
+
+    #[tokio::test]
+    async fn a_loaded_portal_beats_a_farther_indexed_frame_before_the_next_scan()
+    -> Result<(), Box<dyn std::error::Error>> {
+        use sculith_world::chunk::ChunkData;
+        use std::time::Duration;
+
+        let folder = tempfile::tempdir()?;
+        let world = crate::entity::ai::test_support::world(&folder);
+        let near = BlockPos::new(-8, 80, 8);
+        let far = BlockPos::new(88, 80, 8);
+        let target = BlockPos::new(0, 80, 8);
+        for corner in [near, far] {
+            let column = corner.chunk_position();
+            world
+                .level
+                .loaded_chunks
+                .insert(column, ChunkData::empty_sync(column.x, column.y));
+            NetherPortal::build_portal_frame(&world, corner, HorizontalAxis::X, false);
+        }
+        // Only the farther frame was in the saved index. The loader has
+        // just exposed the nearer terrain and queued its normal POI scan.
+        let mut storage = poi::PortalPoiStorage::new(folder.path().join("partial"));
+        storage.add_portal(far);
+        *world.portal_poi.lock().map_err(|_| "busy POI index")? = storage;
+        let column = near.chunk_position();
+        let loaded = world
+            .level
+            .loaded_chunks
+            .get(&column)
+            .ok_or("missing terrain")?
+            .value()
+            .clone();
+        world.level.chunk_listener.process_new_chunk(column, &loaded);
+        let resident = world.level.loaded_chunk_count();
+        for _ in 0..2 {
+            let search = NetherPortal::search_for_portal(&world, target);
+            let found = tokio::time::timeout(Duration::from_secs(2), search).await?;
+            assert_eq!(found.map(|frame| frame.lower_corner), Some(near));
+            assert_eq!(world.level.loaded_chunk_count(), resident);
+            world.process_poi_chunks();
+        }
+        world.level.shutdown().await;
+        Ok(())
     }
 
     #[tokio::test]

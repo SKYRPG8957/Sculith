@@ -37,6 +37,30 @@ fn collect_section_palette(
     found
 }
 
+/// A terrain request may finish before the world consumes its POI
+/// notification. Inspect only resident sections that contain portal blocks.
+pub(super) fn loaded_portals(chunk: &ChunkData, mut accept: impl FnMut(BlockPos)) {
+    let palettes = chunk
+        .section
+        .block_sections
+        .read()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let base = chunk.section.min_y / 16;
+    for (index, palette) in palettes.iter().enumerate() {
+        if !palette.contains_matching(|state| {
+            PoiType::from_state_id(state.as_u16()) == Some(PoiType::NetherPortal)
+        }) {
+            continue;
+        }
+        let section = base + index as i32;
+        for (pos, kind) in collect_section_palette(palette, chunk.x, section, chunk.z) {
+            if kind == PoiType::NetherPortal {
+                accept(pos);
+            }
+        }
+    }
+}
+
 pub(crate) fn scan_chunk(storage: &mut PoiStorage, chunk: &ChunkData) {
     let mut sections = Vec::new();
     {
