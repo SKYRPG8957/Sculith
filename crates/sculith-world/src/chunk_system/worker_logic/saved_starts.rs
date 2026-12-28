@@ -225,7 +225,8 @@ fn malformed_optional_structure_tag_preserves_the_built_column() -> Result<()> {
     let chunk = ChunkData::empty(pos.x, pos.y);
     let stone = sculith_data::Block::STONE.default_state.id;
     chunk.set_block_absolute_y(3, 64, 7, stone);
-    let mut cursor = std::io::Cursor::new(chunk.internal_to_bytes());
+    let bytes = chunk.internal_to_bytes();
+    let mut cursor = std::io::Cursor::new(bytes.as_ref());
     let mut reader = sculith_nbt::deserializer::NbtReadHelperJava::new(&mut cursor);
     let mut nbt = sculith_nbt::Nbt::read(&mut reader)?;
     nbt.root_tag.put_int("structures", 1);
