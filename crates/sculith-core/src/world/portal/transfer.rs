@@ -1,7 +1,7 @@
 //! Non-player travel commits under both simulation owners. A local teleport
 //! would leave the actor registered, watched and saved in the departure world.
 
-use super::{TeleportTransition, World};
+use super::{PortalProcessor, TeleportTransition, World};
 use crate::{
     entity::{
         EntityBase,
@@ -13,6 +13,7 @@ use rustc_hash::FxHashSet;
 use sculith_util::math::{pack_degrees, position::BlockPos, vector2::Vector2};
 use sculith_world::level::LoadedColumns;
 use std::sync::{Arc, PoisonError, atomic::Ordering::Relaxed};
+use tokio_util::sync::CancellationToken;
 
 #[cfg(test)]
 mod tests;
@@ -43,6 +44,47 @@ pub struct PortalTransfer {
 struct Travelers {
     actors: Vec<Actor>,
     riders: Vec<(Arc<Player>, Actor)>,
+}
+
+impl PortalProcessor {
+    pub(crate) async fn travel(self, source: Arc<World>, id: i32, stop: CancellationToken) {
+        let destination = &self.destination_world;
+        let transit = async {
+            let Some(actor) = source.get_entity_by_id(id) else {
+                return;
+            };
+            let transition = self
+                .portal_type
+                .resolve_portal(
+                    &source,
+                    destination.clone(),
+                    actor.as_ref(),
+                    self.source_portal.as_ref(),
+                )
+                .await;
+
+            // A disconnect or another transfer may have won during generation.
+            if let Some((exit, rotation)) = transition
+                && !actor.get_entity().is_removed()
+                && Arc::ptr_eq(&actor.get_entity().world.load(), &source)
+                && source
+                    .get_entity_by_id(id)
+                    .is_some_and(|current| Arc::ptr_eq(&current, &actor))
+            {
+                exit.send(source.clone(), actor, rotation).await;
+            }
+        };
+
+        // Server shutdown joins these tasks before stopping the chunk workers.
+        // Unloading just one world can also strand a pending terrain request.
+        tokio::select! {
+            biased;
+            () = stop.cancelled() => {}
+            () = source.level.cancel_token.cancelled() => {}
+            () = destination.level.cancel_token.cancelled() => {}
+            () = transit => {}
+        }
+    }
 }
 
 impl TeleportTransition {

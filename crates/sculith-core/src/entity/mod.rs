@@ -4064,53 +4064,27 @@ impl Entity {
         let Ok(mut manager_guard) = self.portal_manager.try_lock() else {
             return;
         };
-        let mut should_remove = false;
-        if let Some(portal_processor) = manager_guard.as_mut() {
-            if portal_processor.process_portal_teleportation(&self.world.load(), caller, true) {
-                // The player's cooldown can expire before a full survival charge
-                // decays. A return trip must resolve its own frame and destination.
-                should_remove = true;
-                self.portal_cooldown
-                    .store(self.default_portal_cooldown(), Ordering::Relaxed);
-
-                let world_clone = self.world.load_full();
-                let portal_type = portal_processor.portal_type;
-                let dest_world_opt = portal_processor.destination_world.clone();
-                let src_portal = portal_processor.source_portal.clone();
-                let entity_id = self.entity_id;
-
-                if let Some(server) = world_clone.server.upgrade() {
-                    server.spawn_task(async move {
-                        let Some(entity_arc) = world_clone.get_entity_by_id(entity_id) else {
-                            return;
-                        };
-                        let transition = portal_type
-                            .resolve_portal(
-                                &world_clone,
-                                dest_world_opt,
-                                entity_arc.as_ref(),
-                                src_portal.as_ref(),
-                            )
-                            .await;
-
-                        // Chunk generation can outlast a disconnect or another world transfer.
-                        if let Some((transition, rotation)) = transition
-                            && !entity_arc.get_entity().is_removed()
-                            && Arc::ptr_eq(&entity_arc.get_entity().world.load(), &world_clone)
-                            && world_clone
-                                .get_entity_by_id(entity_id)
-                                .is_some_and(|current| Arc::ptr_eq(&current, &entity_arc))
-                        {
-                            transition.send(world_clone, entity_arc, rotation).await;
-                        }
-                    });
-                }
-            } else if portal_processor.portal_time == 0 {
-                should_remove = true;
+        let Some(portal) = manager_guard.as_mut() else {
+            return;
+        };
+        let source = self.world.load_full();
+        if !portal.process_portal_teleportation(&source, caller, true) {
+            if portal.has_expired() {
+                *manager_guard = None;
             }
+            return;
         }
-        if should_remove {
-            *manager_guard = None;
+
+        // A player's cooldown can expire before a full survival charge decays.
+        // Consume this charge so a return trip must resolve its own frame.
+        self.portal_cooldown
+            .store(self.default_portal_cooldown(), Ordering::Relaxed);
+        let completed = manager_guard.take();
+        drop(manager_guard);
+        if let Some(trip) = completed
+            && let Some(server) = source.server.upgrade()
+        {
+            server.spawn_task(trip.travel(source, self.entity_id, server.stop_token.clone()));
         }
     }
 

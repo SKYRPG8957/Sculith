@@ -90,6 +90,32 @@ fn assert_tree(world: &World, ids: [Uuid; 3]) -> TestResult {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_waiting_portal_trip_stops_before_shutdown_joins_world_tasks() -> TestResult {
+    use crate::world::portal::{PortalProcessor, PortalType};
+
+    let root = tempfile::tempdir()?;
+    crate::content::install_for_test(&root)?;
+    let (server, home, nether) = session(&root).await?;
+    preload(&home, START);
+    preload(&nether, EXIT);
+    let actors = chain(&home);
+    let id = actors[0].get_entity().entity_id;
+    let builder = nether.portal_creation.lock().await;
+    let portal = PortalProcessor::new(PortalType::Nether, START, nether.clone());
+    let trip = portal.travel(home.clone(), id, server.stop_token.clone());
+    tokio::pin!(trip);
+    assert!(futures::poll!(&mut trip).is_pending());
+    server.stop();
+    assert!(futures::poll!(&mut trip).is_ready());
+    drop(builder);
+    assert!(home.get_entity_by_id(id).is_some());
+    assert!(nether.get_entity_by_id(id).is_none());
+    assert!(!nether.level.is_chunk_watched(&EXIT.chunk_position()));
+    tokio::time::timeout(Duration::from_secs(10), server.shutdown()).await?;
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn nested_portal_riders_move_once_and_reload_only_at_the_exit() -> TestResult {
     use crate::entity::EntityBase;
 
