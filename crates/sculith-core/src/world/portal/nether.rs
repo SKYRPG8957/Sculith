@@ -32,6 +32,15 @@ pub struct PortalSearchResult {
 }
 
 impl PortalSearchResult {
+    pub(super) const fn new_frame(lower_corner: BlockPos, axis: HorizontalAxis) -> Self {
+        Self {
+            lower_corner,
+            axis,
+            width: NetherPortal::MIN_WIDTH,
+            height: NetherPortal::MIN_HEIGHT,
+        }
+    }
+
     #[must_use]
     pub fn get_teleport_position(&self) -> Vector3<f64> {
         let x = f64::from(self.lower_corner.0.x);
@@ -156,6 +165,41 @@ impl PortalSearchResult {
         fallback: Vector3<f64>,
         dimensions: &EntityDimensions,
     ) -> Vector3<f64> {
+        Self::find_clear_position(fallback, dimensions, |pos| {
+            world.get_block_state(&pos).is_solid_block()
+        })
+    }
+
+    // Apply the same collision search before committing a frame. Its interior
+    // will be clear, but the surrounding obsidian may displace a wide traveler.
+    fn prospective_exit(
+        &self,
+        world: &World,
+        relative: Vector3<f64>,
+        dimensions: &EntityDimensions,
+    ) -> Vector3<f64> {
+        let fallback = self.calculate_exit_position(relative, dimensions);
+        let width = self.width as i32;
+        let height = self.height as i32;
+        Self::find_clear_position(fallback, dimensions, |pos| {
+            let delta = pos.0 - self.lower_corner.0;
+            let (along, across) = match self.axis {
+                HorizontalAxis::X => (delta.x, delta.z),
+                HorizontalAxis::Z => (delta.z, delta.x),
+            };
+            if across == 0 && (-1..=width).contains(&along) && (-1..=height).contains(&delta.y) {
+                along == -1 || along == width || delta.y == -1 || delta.y == height
+            } else {
+                world.get_block_state(&pos).is_solid_block()
+            }
+        })
+    }
+
+    fn find_clear_position(
+        fallback: Vector3<f64>,
+        dimensions: &EntityDimensions,
+        is_solid: impl Fn(BlockPos) -> bool,
+    ) -> Vector3<f64> {
         if dimensions.width > 4.0 || dimensions.height > 4.0 {
             return fallback;
         }
@@ -163,7 +207,7 @@ impl PortalSearchResult {
         let half_height = f64::from(dimensions.height) / 2.0;
         let check_pos = Vector3::new(fallback.x, fallback.y + half_height, fallback.z);
 
-        if Self::is_position_clear(world, check_pos, dimensions) {
+        if Self::is_position_clear(check_pos, dimensions, &is_solid) {
             return fallback;
         }
 
@@ -178,7 +222,7 @@ impl PortalSearchResult {
             let mut dz = -search_radius;
             while dz <= search_radius {
                 let test_pos = Vector3::new(check_pos.x + dx, check_pos.y, check_pos.z + dz);
-                if Self::is_position_clear(world, test_pos, dimensions) {
+                if Self::is_position_clear(test_pos, dimensions, &is_solid) {
                     let dist = dx * dx + dz * dz;
                     if dist < best_dist {
                         best_dist = dist;
@@ -194,9 +238,9 @@ impl PortalSearchResult {
     }
 
     fn is_position_clear(
-        world: &Arc<World>,
         center: Vector3<f64>,
         dimensions: &EntityDimensions,
+        is_solid: &impl Fn(BlockPos) -> bool,
     ) -> bool {
         let half_width = f64::from(dimensions.width) / 2.0;
         let height = f64::from(dimensions.height);
@@ -214,8 +258,7 @@ impl PortalSearchResult {
             for y in min_y..=max_y {
                 for z in min_z..=max_z {
                     let block_pos = BlockPos(Vector3::new(x, y, z));
-                    let state = world.get_block_state(&block_pos);
-                    if state.is_solid_block() {
+                    if is_solid(block_pos) {
                         return false;
                     }
                 }
@@ -594,6 +637,14 @@ impl NetherPortal {
         }
     }
 
+    const fn search_radius(world: &World) -> i32 {
+        if world.dimension.has_ceiling {
+            SEARCH_RADIUS_NETHER
+        } else {
+            SEARCH_RADIUS_OVERWORLD
+        }
+    }
+
     pub async fn search_for_portal(
         world: &Arc<World>,
         target_pos: BlockPos,
@@ -606,11 +657,7 @@ impl NetherPortal {
         let min_y = world.min_y;
         let max_y = min_y + world.dimension.height - 1;
 
-        let search_radius = if world.dimension.has_ceiling {
-            SEARCH_RADIUS_NETHER
-        } else {
-            SEARCH_RADIUS_OVERWORLD
-        };
+        let search_radius = Self::search_radius(world);
 
         let portal_positions = {
             let mut poi_storage = world
@@ -702,10 +749,65 @@ impl NetherPortal {
         chunks(target.0.x).flat_map(move |x| chunks(target.0.z).map(move |z| Vector2::new(x, z)))
     }
 
+    // Existing portals always use the ordinary POI search. Only newly built
+    // frames need this check: a 16-block corner offset can exceed 128 blocks
+    // on the way back once the traveler's position inside the frame is scaled.
+    pub(super) fn find_exit_location(
+        world: &Arc<World>,
+        target: BlockPos,
+        origin: &World,
+        source: Option<&PortalSearchResult>,
+        relative: Vector3<f64>,
+        dimensions: &EntityDimensions,
+    ) -> Option<(BlockPos, HorizontalAxis, bool)> {
+        let Some(source) = source else {
+            return Self::find_safe_location(world, target, HorizontalAxis::X);
+        };
+
+        let scale = world.dimension.coordinate_scale / origin.dimension.coordinate_scale;
+        let radius = Self::search_radius(origin);
+        let corner = source.lower_corner.0;
+        // Each column of the source interior has a POI. Reaching any one is sufficient.
+        let span = source.width.saturating_sub(1) as i32;
+        let (dx, dz) = match source.axis {
+            HorizontalAxis::X => (span, 0),
+            HorizontalAxis::Z => (0, span),
+        };
+        let range_x = corner.x - radius..=corner.x + dx + radius;
+        let range_z = corner.z - radius..=corner.z + dz + radius;
+        // Snapshot the return clamp before taking the other world's border lock.
+        let (min, max) = {
+            let border = origin
+                .worldborder
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            (
+                border.clamp_block(i32::MIN, i32::MIN),
+                border.clamp_block(i32::MAX, i32::MAX),
+            )
+        };
+        Self::find_safe_location_if(world, target, source.axis, |pos| {
+            let frame = PortalSearchResult::new_frame(pos, source.axis);
+            let exit = frame.prospective_exit(world, relative, dimensions);
+            let x = ((exit.x * scale).floor() as i32).clamp(min.0, max.0);
+            let z = ((exit.z * scale).floor() as i32).clamp(min.1, max.1);
+            range_x.contains(&x) && range_z.contains(&z)
+        })
+    }
+
     pub fn find_safe_location(
         world: &Arc<World>,
         target_pos: BlockPos,
         axis: HorizontalAxis,
+    ) -> Option<(BlockPos, HorizontalAxis, bool)> {
+        Self::find_safe_location_if(world, target_pos, axis, |_| true)
+    }
+
+    fn find_safe_location_if(
+        world: &Arc<World>,
+        target_pos: BlockPos,
+        axis: HorizontalAxis,
+        can_return: impl Fn(BlockPos) -> bool,
     ) -> Option<(BlockPos, HorizontalAxis, bool)> {
         tracing::debug!(
             "Finding safe location for portal in {:?} around {:?}",
@@ -782,7 +884,9 @@ impl NetherPortal {
                             } else {
                                 &mut acceptable_pos
                             };
-                            if best.as_ref().is_none_or(|p| distance < p.1) {
+                            if best.as_ref().is_none_or(|p| distance < p.1)
+                                && can_return(floor_pos)
+                            {
                                 *best = Some((floor_pos, distance));
                             }
                         }
@@ -803,18 +907,10 @@ impl NetherPortal {
         if lowest > highest {
             return None;
         }
-        let fallback_y = target_pos.0.y.clamp(lowest, highest);
-        let fallback_pos = BlockPos(Vector3::new(
-            target_pos.0.x - direction.to_offset().x,
-            fallback_y,
-            target_pos.0.z - direction.to_offset().z,
-        ));
-        let clamped_pos = worldborder.clamp_block(fallback_pos.0.x, fallback_pos.0.z);
-        Some((
-            BlockPos(Vector3::new(clamped_pos.0, fallback_y, clamped_pos.1)),
-            axis,
-            true,
-        ))
+        let y = target_pos.0.y.clamp(lowest, highest);
+        let fallback = target_pos.offset_dir(direction.to_offset(), -1);
+        let (x, z) = worldborder.clamp_block(fallback.0.x, fallback.0.z);
+        Some((BlockPos::new(x, y, z), axis, true))
     }
 
     const fn is_valid_portal_air(state: &BlockState) -> bool {

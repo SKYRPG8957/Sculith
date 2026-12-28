@@ -13,6 +13,8 @@ use super::World;
 pub mod end;
 pub mod nether;
 pub mod poi;
+#[cfg(test)]
+mod roundtrip;
 
 pub use nether::{NetherPortal, PortalSearchResult};
 pub use poi::PortalPoiStorage;
@@ -194,7 +196,16 @@ impl PortalType {
 
                 let approximate_exit_pos =
                     BlockPos::new(clamped_x, pos.y.floor() as i32, clamped_z);
-                let source_portal_axis = source_portal.map_or(HorizontalAxis::X, |p| p.axis);
+                let source = source_portal.map(|info| PortalSearchResult {
+                    lower_corner: info.lower_corner,
+                    axis: info.axis,
+                    width: info.width,
+                    height: info.height,
+                });
+                let relative_offset = source.as_ref().map_or_else(
+                    || Vector3::new(0.5, 0.0, 0.0),
+                    |portal| portal.entity_pos_in_portal(pos, &dimensions),
+                );
 
                 let mut exit_portal =
                     NetherPortal::search_for_portal(&dest_world, approximate_exit_pos).await;
@@ -204,36 +215,22 @@ impl PortalType {
                         dest_world.level.get_or_fetch_chunk(chunk, |_| ()).await;
                     }
 
-                    if let Some((build_pos, axis, is_fallback)) = NetherPortal::find_safe_location(
+                    if let Some((build_pos, axis, is_fallback)) = NetherPortal::find_exit_location(
                         &dest_world,
                         approximate_exit_pos,
-                        source_portal_axis,
+                        current_level,
+                        source.as_ref(),
+                        relative_offset,
+                        &dimensions,
                     ) {
                         NetherPortal::build_portal_frame(&dest_world, build_pos, axis, is_fallback);
-                        exit_portal = Some(PortalSearchResult {
-                            lower_corner: build_pos,
-                            axis,
-                            width: 2,
-                            height: 3,
-                        });
+                        exit_portal = Some(PortalSearchResult::new_frame(build_pos, axis));
                     }
                 }
 
                 let (final_pos, yaw) = exit_portal.map_or_else(
                     || (approximate_exit_pos.0.to_f64(), None),
                     |exit_portal| {
-                        let relative_offset = source_portal.map_or_else(
-                            || Vector3::new(0.5, 0.0, 0.0),
-                            |source| {
-                                let source_result = PortalSearchResult {
-                                    lower_corner: source.lower_corner,
-                                    axis: source.axis,
-                                    width: source.width,
-                                    height: source.height,
-                                };
-                                source_result.entity_pos_in_portal(pos, &dimensions)
-                            },
-                        );
                         let target_pos =
                             exit_portal.calculate_exit_position(relative_offset, &dimensions);
                         let collision_free_pos =
