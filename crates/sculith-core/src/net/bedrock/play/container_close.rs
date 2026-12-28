@@ -14,7 +14,10 @@ impl BedrockClient {
         if packet.container_id == 0 || packet.container_id == 0xff {
             self.inventory_opened.store(false, Ordering::Relaxed);
         }
-        player.on_handled_screen_closed();
+        // Bedrock sends 0xff when it rejected the open (for example, chat
+        // took focus). All other replies identify one particular window.
+        let expected = (packet.container_id != 0xff).then_some(packet.container_id);
+        let closed = player.close_screen_if_current(expected);
 
         self.try_enqueue_client_packet(&SContainerClose {
             container_id: packet.container_id,
@@ -22,6 +25,8 @@ impl BedrockClient {
             server_initiated_close: false,
         });
 
-        self.resend_player_inventory(player);
+        if closed {
+            self.resend_player_inventory(player);
+        }
     }
 }

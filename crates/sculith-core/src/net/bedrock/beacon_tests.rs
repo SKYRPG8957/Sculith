@@ -131,6 +131,11 @@ fn pay_for_speed(server: &Arc<Server>, player: &Arc<Player>) -> Result<u8> {
     // Shift-click the first hotbar stack, select Speed II and close.
     send(18, vec![window, 1, 0, 28, 0, 1, 0, 0])?;
     assert_eq!(player.inventory.held_item().item_count, 1);
+    // A late close and a wider VarInt with the same low byte are both stale.
+    send(19, vec![window - 1])?;
+    send(19, vec![window | 0x80, 2])?;
+    assert_eq!(player.open_container_pos.load(), Some(POS));
+    assert_eq!(player.inventory.held_item().item_count, 1);
     send(53, vec![1, 0, 1, 0])?;
     send(19, vec![window])?;
     Ok(window)
@@ -185,6 +190,7 @@ fn check_java(server: &Arc<Server>, player: &Arc<Player>) -> Result<()> {
 #[derive(Default)]
 struct BedrockFrames {
     opened: Vec<Bytes>,
+    closed: Vec<Bytes>,
     slots: Vec<(u32, u32, u16)>,
     actors: Vec<[i32; 3]>,
     responses: Vec<ItemStackResponseInfo>,
@@ -204,6 +210,7 @@ impl BedrockFrames {
                     .effects
                     .push((VarULong::read(&mut payload)?.0, payload.to_vec())),
                 46 => frames.opened.push(body),
+                47 => frames.closed.push(body),
                 50 => {
                     let slot = CInventorySlot::read(&mut payload)?;
                     if slot
@@ -310,6 +317,14 @@ fn check_bedrock(
         send(147, place)?;
         let payment = BedrockFrames::read(client)?.payment(-3, 1)?;
         assert!(payment > 0);
+        assert_eq!(player.inventory.held_item().item_count, 1);
+
+        let stale = vec![window - 1, 13, 0];
+        send(47, stale.clone())?;
+        let reply = BedrockFrames::read(client)?;
+        assert_eq!(reply.closed, [Bytes::from(stale)]);
+        assert!(reply.slots.is_empty());
+        assert_eq!(player.open_container_pos.load(), Some(POS));
         assert_eq!(player.inventory.held_item().item_count, 1);
 
         // BeaconPayment (Haste + Regeneration), then Destroy in the same request -5.

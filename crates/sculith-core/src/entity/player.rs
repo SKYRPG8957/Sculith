@@ -7369,10 +7369,11 @@ impl Player {
     }
 
     pub fn on_handled_screen_closed(&self) {
+        self.close_screen_if_current(None);
+    }
+
+    pub(crate) fn close_screen_if_current(&self, expected_id: Option<u8>) -> bool {
         let _screen_edit = self.hold_bedrock_inventory_edit();
-        if let Some(client) = self.client.bedrock() {
-            client.clear_cursor_drag();
-        }
         let current_screen_handler: Arc<std::sync::Mutex<dyn ScreenHandler>> = self
             .current_screen_handler
             .lock()
@@ -7383,6 +7384,14 @@ impl Player {
             let mut handler = current_screen_handler
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
+            // A close reply may arrive after the next menu opened. Check
+            // the menu that owns the cursor and any private payment first.
+            if expected_id.is_some_and(|id| id != handler.sync_id()) {
+                return false;
+            }
+            if let Some(client) = self.client.bedrock() {
+                client.clear_cursor_drag();
+            }
             let wt = handler.window_type();
             handler.on_closed(self);
             if let Some(menu) = handler.as_any().downcast_ref::<BeaconScreenHandler>() {
@@ -7421,6 +7430,7 @@ impl Player {
             self.player_screen_handler.clone();
         self.open_container_pos.store(None);
         self.bedrock_mount_screen.store(None);
+        true
     }
 
     pub fn on_screen_handler_opened<T: ScreenHandler + ?Sized>(
