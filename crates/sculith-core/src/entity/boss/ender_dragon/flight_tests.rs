@@ -492,9 +492,10 @@ async fn flying_across_the_arena_lands_on_the_pillar_and_takes_off_again() -> Te
     Ok(())
 }
 
-fn check_perched_trident_and_wind_charge(dragon: &EnderDragonEntity, player: &Player) {
+fn check_perched_projectiles(dragon: &EnderDragonEntity, player: &Player) {
     let world = dragon.get_entity().world.load_full();
     for (kind, damage) in [
+        (&EntityType::SNOWBALL, DamageType::THROWN),
         (&EntityType::TRIDENT, DamageType::TRIDENT),
         (&EntityType::WIND_CHARGE, DamageType::WIND_CHARGE),
     ] {
@@ -536,9 +537,9 @@ async fn live_projectiles_use_the_perched_head_and_miss_empty_wing_space() -> Te
         .map(|actor| actor.get_entity().entity_id)
         .collect();
     assert_eq!(targets, [parent.entity_id]);
-    let shoot = |from: Vector3<f64>, speed: f64| {
+    let shoot = |from: Vector3<f64>, speed: f64, shooter: Option<&Entity>| {
         let base = Entity::new(world.clone(), from, &EntityType::ARROW);
-        let arrow = Arc::new(ArrowEntity::new(base, None));
+        let arrow = Arc::new(ArrowEntity::new(base, shooter));
         arrow.set_velocity(0.0, 0.0, 1.0, speed, 0.0);
         assert!(world.spawn_entity(arrow.clone()));
         arrow
@@ -547,7 +548,7 @@ async fn live_projectiles_use_the_perched_head_and_miss_empty_wing_space() -> Te
     let health = &dragon.mob_entity.living_entity.health;
     let before = health.load();
     let start = center.add_raw(0.0, 0.0, -3.0);
-    let arrow = shoot(start, 5.0);
+    let arrow = shoot(start, 5.0, None);
     let end = start + arrow.get_entity().velocity.load();
     let hits = arrow.find_hit_entities(start, end);
     assert_eq!(hits.len(), 1);
@@ -566,7 +567,7 @@ async fn live_projectiles_use_the_perched_head_and_miss_empty_wing_space() -> Te
     assert!(arrow.entity.velocity.load().z < 0.0);
 
     let above = PERCH.add_raw(4.5, 6.0, -10.0);
-    let miss = shoot(above, 12.0);
+    let miss = shoot(above, 12.0, None);
     miss.tick(miss.as_ref(), &server);
     assert_eq!(miss.entity.pos.load(), above.add_raw(0.0, 0.0, 12.0));
     assert!(miss.entity.fire_ticks.load(Relaxed) <= 0);
@@ -579,13 +580,23 @@ async fn live_projectiles_use_the_perched_head_and_miss_empty_wing_space() -> Te
         .load()
         .get_center()
         .add_raw(0.0, 0.0, -3.0);
-    let piercing = shoot(from, 12.0);
+    let dispenser = shoot(from, 12.0, None);
+    dispenser.set_pierce_level(2);
+    dispenser.tick(dispenser.as_ref(), &server);
+    assert!(dispenser.flight.has_pierced(parent));
+    assert_eq!(health.load(), before);
+    world.remove_entity(dispenser.as_ref());
+
+    let player = join(&server, &world, Vector3::new(9.5, 68.0, 5.5))?;
+    let piercing = shoot(from, 12.0, Some(player.get_entity()));
     piercing.set_pierce_level(2);
     piercing.tick(piercing.as_ref(), &server);
     assert!(piercing.flight.has_pierced(parent));
     assert!(!piercing.flight.has_pierced(head));
     assert!(!piercing.entity.is_removed());
     assert!(health.load() < before);
+    world.players.store(Arc::default());
+    player.client.java().ok_or("no Java session")?.close();
     server.shutdown().await;
     Ok(())
 }
@@ -654,7 +665,7 @@ async fn perched_dragon_scans_roars_then_breathes_on_the_ground_until_driven_off
     assert!(breath.owner.matches(dragon.get_entity()));
     let spectral = shoot(&EntityType::SPECTRAL_ARROW, dragon.clone());
     assert_eq!(spectral.get_entity().fire_ticks.load(Relaxed), 20);
-    check_perched_trident_and_wind_charge(&dragon, &player);
+    check_perched_projectiles(&dragon, &player);
     assert_eq!(health.load(), perched);
     assert_eq!(dragon.current_phase(), EnderDragonPhase::SitBreathing);
     assert!(!cloud.get_entity().is_removed());

@@ -1,6 +1,9 @@
 use sculith_data::damage::DamageType;
 use sculith_data::entity::EntityType;
-use sculith_data::{Block, BlockStateId};
+use sculith_data::{
+    Block, BlockStateId,
+    tag::{self, Taggable},
+};
 use sculith_nbt::compound::NbtCompound;
 use sculith_protocol::{VarInt, bedrock::client::set_actor_data::entity_data_flag};
 use sculith_util::math::{
@@ -1075,21 +1078,36 @@ impl Mob for EnderDragonEntity {
         source: Option<&dyn EntityBase>,
         cause: Option<&dyn EntityBase>,
     ) -> Option<bool> {
-        if !self.current_phase().is_sitting() {
-            return None;
+        let phase = self.current_phase();
+        if phase == EnderDragonPhase::Dying {
+            return Some(false);
         }
-        // Java's AbstractArrow includes thrown tridents. Check the direct
-        // projectile so a player attacking in melee still drives a takeoff.
-        if let Some(projectile) = source {
-            let kind = projectile.get_entity().entity_type;
-            if kind == &EntityType::ARROW
-                || kind == &EntityType::SPECTRAL_ARROW
-                || kind == &EntityType::TRIDENT
-                || kind == &EntityType::WIND_CHARGE
-            {
+        // Java 26.4.1 adds thrown items to the projectiles deflected
+        // while perching. The older shared registry lacks this damage tag.
+        if phase.is_sitting()
+            && [
+                DamageType::ARROW.id,
+                DamageType::THROWN.id,
+                DamageType::TRIDENT.id,
+                DamageType::WIND_CHARGE.id,
+            ]
+            .contains(&damage_type.id)
+        {
+            if let Some(projectile) = source {
                 projectile.set_on_fire_for(1.0);
-                return Some(false);
             }
+            return Some(false);
+        }
+        // An unowned arrow hits a flying dragon but cannot take health.
+        // Returning true preserves piercing and ordinary projectile removal.
+        if damage_type.id != DamageType::GENERIC_KILL.id
+            && !damage_type.has_tag(&tag::DamageType::MINECRAFT_ALWAYS_HURTS_ENDER_DRAGONS)
+            && cause.or(source).and_then(EntityBase::get_player).is_none()
+        {
+            return Some(true);
+        }
+        if !phase.is_sitting() {
+            return None;
         }
         let living = &self.mob_entity.living_entity;
         let before = living.health.load();
