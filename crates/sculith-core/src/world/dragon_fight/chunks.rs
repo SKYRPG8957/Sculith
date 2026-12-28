@@ -122,7 +122,10 @@ impl DragonChunks {
             Search::Pending(result) => match result.try_recv() {
                 Err(TryRecvError::Empty) => return true,
                 Ok(found) => found,
-                Err(TryRecvError::Closed) => None,
+                Err(TryRecvError::Closed) => {
+                    self.search = Search::Idle;
+                    return true;
+                }
             },
             Search::Finished => return false,
         };
@@ -161,6 +164,11 @@ fn find_saved(world: &World, uuid: Uuid, center: Chunk) -> oneshot::Receiver<Opt
             if sender.is_closed() {
                 return;
             }
+            let Ok(chunk) = chunk else {
+                // An interrupted scan cannot authorize a replacement dragon.
+                tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+                return;
+            };
             let found = chunk
                 .data
                 .lock()

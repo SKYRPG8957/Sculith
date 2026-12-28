@@ -20,7 +20,7 @@ fn state(world: &World) -> MutexGuard<'_, Raids> {
 
 async fn watch(world: &Arc<World>) {
     let pos = CENTER.chunk_position();
-    world.level.get_entity_chunk(pos).await;
+    assert!(world.level.get_entity_chunk(pos).await.is_ok());
     world.level.mark_chunks_as_newly_watched(&[pos]);
     world.queue_entity_chunk_changes([pos]);
     world.apply_entity_chunk_changes();

@@ -147,7 +147,7 @@ async fn save(world: &Arc<World>, id: Uuid, occupied: bool) -> Check {
     world.queue_entity_chunk_changes(world.level.mark_chunks_as_not_watched([CHUNK]));
     world.apply_entity_chunk_changes();
     assert!(world.get_entity_by_uuid(id).is_none());
-    let chunk = world.level.get_entity_chunk(CHUNK).await;
+    let chunk = world.level.get_entity_chunk(CHUNK).await?;
     let data = chunk.data.lock().unwrap_or_else(PoisonError::into_inner);
     assert_eq!(data.len(), 1);
     assert_eq!(data[0].get_uuid("UUID"), Some(id));
@@ -170,7 +170,7 @@ async fn end_ship_frame_survives_unwatch_and_reopening_the_same_level() -> Check
         (id, record)
     };
     let world = world_in_dimension(&folder, Dimension::THE_END);
-    let _ = world.level.get_entity_chunk(CHUNK).await;
+    world.level.get_entity_chunk(CHUNK).await?;
     watch(&world);
     let restored = frame(&world)?;
     assert_eq!(restored.get_entity().entity_uuid, id);
@@ -207,7 +207,7 @@ async fn end_ship_partial_pack_parks_disabled_contents_but_restores_empty_frames
     );
     let id = Uuid::new_v4();
     record.put_uuid("UUID", id);
-    let chunk = world.level.get_entity_chunk(CHUNK).await;
+    let chunk = world.level.get_entity_chunk(CHUNK).await?;
     chunk
         .data
         .lock()

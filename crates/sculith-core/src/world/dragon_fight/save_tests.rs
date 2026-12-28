@@ -171,7 +171,7 @@ async fn stale_dragon_hint_finds_the_saved_uuid_without_activating_other_actors(
         );
         let mut record = NbtCompound::new();
         dragon.write_nbt(&mut record);
-        let chunk = world.level.get_entity_chunk(Vector2::new(x, 0)).await;
+        let chunk = world.level.get_entity_chunk(Vector2::new(x, 0)).await?;
         chunk.data.lock().map_err(|_| "data")?.push(record);
     }
     let active = ActiveDragon {

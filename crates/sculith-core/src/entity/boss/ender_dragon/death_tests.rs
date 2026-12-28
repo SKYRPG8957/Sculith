@@ -157,7 +157,7 @@ async fn death_completes_both_fights_with_one_egg_and_exact_xp() -> TestResult {
 async fn parked_death_reopens_at_tick_160_and_finishes_the_first_fight_once() -> TestResult {
     async fn watch_podium(world: &Arc<World>) {
         let pos = CENTER.chunk_position();
-        world.level.get_entity_chunk(pos).await;
+        assert!(world.level.get_entity_chunk(pos).await.is_ok());
         world.level.mark_chunks_as_newly_watched(&[pos]);
         world.queue_entity_chunk_changes([pos]);
         world.apply_entity_chunk_changes();

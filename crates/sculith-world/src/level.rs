@@ -1283,8 +1283,12 @@ impl Level {
             while let Some(record) = rx.recv().await {
                 let (pos, chunk) = match record {
                     LoadedData::Loaded(chunk) => (Vector2::new(chunk.x, chunk.z), chunk),
-                    LoadedData::Missing(pos) | LoadedData::Error((pos, _)) => {
-                        (pos, Self::empty_entity_chunk(pos))
+                    LoadedData::Missing(pos) => (pos, Self::empty_entity_chunk(pos)),
+                    LoadedData::Error((pos, error)) => {
+                        // Leave the request unfinished. Dropping the senders below
+                        // fails all of its readers without publishing an empty cache.
+                        error!("Cannot load saved entities at {pos:?}: {error}");
+                        continue;
                     }
                 };
                 if unfinished.remove(&pos) {
@@ -1353,28 +1357,30 @@ impl Level {
     pub async fn get_existing_entity_chunk(
         self: &Arc<Self>,
         pos: Vector2<i32>,
-    ) -> Option<SyncEntityChunk> {
+    ) -> std::io::Result<Option<SyncEntityChunk>> {
         if let Some(chunk) = self.get_entity_chunk_sync(&pos) {
-            return Some(chunk);
+            return Ok(Some(chunk));
         }
         if self
             .entity_saver
             .is_chunk_generated(&self.level_folder, pos)
             .await
         {
-            return Some(self.get_entity_chunk(pos).await);
+            return self.get_entity_chunk(pos).await.map(Some);
         }
-        None
+        Ok(None)
     }
 
-    pub async fn get_entity_chunk(self: &Arc<Self>, pos: Vector2<i32>) -> SyncEntityChunk {
-        match self.request_entity_chunks([pos]).pop() {
-            Some(Ok(chunk)) => chunk,
-            Some(Err(receive)) => receive
-                .await
-                .unwrap_or_else(|_| Self::empty_entity_chunk(pos)),
-            None => Self::empty_entity_chunk(pos),
-        }
+    pub async fn get_entity_chunk(
+        self: &Arc<Self>,
+        pos: Vector2<i32>,
+    ) -> std::io::Result<SyncEntityChunk> {
+        let loaded = match self.request_entity_chunks([pos]).pop() {
+            Some(Ok(chunk)) => Some(chunk),
+            Some(Err(receive)) => receive.await.ok(),
+            None => None,
+        };
+        loaded.ok_or_else(|| std::io::Error::other(format!("Cannot load entities at {pos:?}")))
     }
 
     pub fn get_block_state(&self, position: &BlockPos) -> BlockStateId {
@@ -1703,12 +1709,12 @@ impl Level {
         self: &Arc<Self>,
         pos: Vector2<i32>,
         f: F,
-    ) -> R {
+    ) -> std::io::Result<R> {
         if let Some(res) = self.read_entity_chunk_sync(&pos, &f) {
-            return res;
+            return Ok(res);
         }
-        let chunk = self.get_entity_chunk(pos).await;
-        f(&chunk)
+        let chunk = self.get_entity_chunk(pos).await?;
+        Ok(f(&chunk))
     }
 
     pub fn try_get_entity_chunk(
@@ -2687,7 +2693,72 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn overlapping_entity_views_publish_one_cache_entry() {
+    async fn unreadable_actor_record_never_publishes_an_empty_save()
+    -> Result<(), Box<dyn std::error::Error>> {
+        use sculith_config::chunk::{AnvilChunkConfig, ChunkConfig};
+        use std::fs;
+
+        let folder = TempDir::new()?;
+        let config = LevelConfig {
+            chunk: ChunkConfig::Anvil(AnvilChunkConfig::default()),
+            ..LevelConfig::default()
+        };
+        let open = || {
+            Level::from_root_folder(
+                &config,
+                folder.path().to_path_buf(),
+                0,
+                Dimension::OVERWORLD,
+            )
+        };
+        let pos = Vector2::new(0, 0);
+        let initial = open();
+        let path = initial.level_folder.entities_folder.join("r.0.0.mca");
+        let actors = Level::empty_entity_chunk(pos);
+        actors
+            .data
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .push(sculith_nbt::compound::NbtCompound::new());
+        actors.mark_dirty(true);
+        initial.write_entity_chunks(vec![(pos, actors)]).await;
+        initial.shutdown().await;
+        drop(initial);
+
+        let saved = fs::read(&path)?;
+        let mut damaged = saved.clone();
+        let offset = (u32::from_be_bytes(damaged[..4].try_into()?) >> 8) as usize * 4096;
+        damaged[offset + 4] = 127;
+        fs::write(&path, &damaged)?;
+        let level = open();
+        let (one, two) = timeout(Duration::from_secs(10), async {
+            tokio::join!(level.get_entity_chunk(pos), level.get_entity_chunk(pos))
+        })
+        .await?;
+        assert!(one.is_err() && two.is_err());
+        assert!(level.get_entity_chunk_sync(&pos).is_none());
+        assert!(level.get_existing_entity_chunk(pos).await.is_err());
+        level.shutdown().await;
+        drop(level);
+        assert_eq!(fs::read(&path)?, damaged);
+
+        fs::write(&path, saved)?;
+        let repaired = open();
+        let loaded = repaired.get_entity_chunk(pos).await?;
+        assert_eq!(
+            loaded
+                .data
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .len(),
+            1
+        );
+        repaired.shutdown().await;
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn overlapping_entity_views_publish_one_cache_entry() -> std::io::Result<()> {
         let folder = TempDir::new().unwrap();
         let level = Level::from_root_folder(
             &LevelConfig::default(),
@@ -2704,11 +2775,13 @@ mod tests {
             .push(sculith_nbt::compound::NbtCompound::new());
         before.mark_dirty(true);
         level.write_entity_chunks(vec![(pos, before)]).await;
-        let (one, two) = tokio::join!(level.get_entity_chunk(pos), level.get_entity_chunk(pos));
+        let (one, two) =
+            tokio::try_join!(level.get_entity_chunk(pos), level.get_entity_chunk(pos))?;
         let entry = level.get_entity_chunk_sync(&pos).unwrap();
         assert!(Arc::ptr_eq(&one, &two) && Arc::ptr_eq(&one, &entry));
         assert_eq!(entry.data.lock().unwrap().len(), 1);
         level.shutdown().await;
+        Ok(())
     }
 
     #[tokio::test]

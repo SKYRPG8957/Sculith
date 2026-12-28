@@ -201,7 +201,7 @@ async fn a_legacy_end_recovers_the_fight_without_restocking_destroyed_crystals()
     let empty = Vector2::new(-4, 0);
     assert!(world.level.get_entity_chunk_sync(&empty).is_none());
     assert!(actor(&world, &EntityType::END_CRYSTAL).is_none());
-    world.level.get_entity_chunk(tower).await;
+    world.level.get_entity_chunk(tower).await?;
     world.level.mark_chunks_as_newly_watched(&[tower]);
     world.queue_entity_chunk_changes([tower]);
     world.apply_entity_chunk_changes();
@@ -228,7 +228,7 @@ async fn short_view_fight_reopens_the_same_dragon_and_releases_its_chunk() -> Te
     let id = {
         let (server, world) = end(&dir).await?;
         let player = join(&server, &world, platform)?;
-        world.level.get_entity_chunk(remote).await;
+        world.level.get_entity_chunk(remote).await?;
         world.level.mark_chunks_as_newly_watched(&[remote]);
         world.queue_entity_chunk_changes([remote]);
         world.apply_entity_chunk_changes();

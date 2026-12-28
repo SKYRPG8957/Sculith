@@ -47,12 +47,13 @@ async fn session(root: &tempfile::TempDir) -> TestResult<(Arc<Server>, Arc<World
     Ok((server, home, nether))
 }
 
-async fn watch(world: &Arc<World>, pos: Vector2<i32>) {
+async fn watch(world: &Arc<World>, pos: Vector2<i32>) -> TestResult {
     world.level.mark_chunks_as_newly_watched(&[pos]);
-    let chunk = world.level.get_entity_chunk(pos).await;
+    let chunk = world.level.get_entity_chunk(pos).await?;
     world.queue_entity_chunk_changes([pos]);
     world.apply_entity_chunk_changes();
     assert!(chunk.live.load(Relaxed));
+    Ok(())
 }
 
 fn chain(world: &Arc<World>) -> [Actor; 3] {
@@ -129,9 +130,9 @@ async fn return_search_scales_the_last_contact_before_the_next_move() -> TestRes
     preload(&nether, exit);
     NetherPortal::build_portal_frame(&home, entrance, HorizontalAxis::X, false);
     NetherPortal::build_portal_frame(&nether, exit, HorizontalAxis::X, false);
-    watch(&home, entrance.chunk_position()).await;
+    watch(&home, entrance.chunk_position()).await?;
     let touch = Vector3::new(15.0, 80.0, 16.25);
-    watch(&nether, BlockPos::floored_v(touch).chunk_position()).await;
+    watch(&nether, BlockPos::floored_v(touch).chunk_position()).await?;
     let actor = from_type(&EntityType::PIG, touch, &nether, Uuid::new_v4());
     nether.add_entity_silent(actor.clone());
     let base = actor.get_entity();
@@ -173,8 +174,8 @@ async fn nested_portal_riders_move_once_and_reload_only_at_the_exit() -> TestRes
     preload(&nether, EXIT);
     NetherPortal::build_portal_frame(&home, START, HorizontalAxis::X, false);
     NetherPortal::build_portal_frame(&nether, EXIT, HorizontalAxis::Z, false);
-    watch(&home, START.chunk_position()).await;
-    watch(&nether, EXIT.chunk_position()).await;
+    watch(&home, START.chunk_position()).await?;
+    watch(&nether, EXIT.chunk_position()).await?;
     let actors = chain(&home);
     let ids = actors
         .each_ref()
@@ -206,8 +207,8 @@ async fn nested_portal_riders_move_once_and_reload_only_at_the_exit() -> TestRes
     drop(server);
 
     let (_reopened, home, nether) = session(&root).await?;
-    watch(&home, START.chunk_position()).await;
-    watch(&nether, EXIT.chunk_position()).await;
+    watch(&home, START.chunk_position()).await?;
+    watch(&nether, EXIT.chunk_position()).await?;
     assert_tree(&nether, ids)?;
     for id in ids {
         assert!(home.get_entity_by_uuid(id).is_none());
@@ -236,7 +237,7 @@ async fn a_busy_snapshot_defers_the_whole_tree_and_a_duplicate_rejects_it() -> T
     server.tick();
     assert!(nether.level.is_chunk_watched(&EXIT.chunk_position()));
     drop(snapshot);
-    watch(&nether, EXIT.chunk_position()).await;
+    watch(&nether, EXIT.chunk_position()).await?;
 
     let collision = from_type(
         &EntityType::PIG,
@@ -277,7 +278,7 @@ async fn a_busy_snapshot_defers_the_whole_tree_and_a_duplicate_rejects_it() -> T
     for id in ids {
         assert!(nether.get_entity_by_uuid(id).is_none());
     }
-    watch(&nether, EXIT.chunk_position()).await;
+    watch(&nether, EXIT.chunk_position()).await?;
     assert_tree(&nether, ids)?;
     home.shutdown().await;
     nether.shutdown().await;
@@ -291,11 +292,11 @@ async fn saved_passenger_conflict_prevents_the_entire_portal_transfer() -> TestR
     let (server, home, nether) = session(&root).await?;
     preload(&home, START);
     preload(&nether, EXIT);
-    watch(&home, START.chunk_position()).await;
+    watch(&home, START.chunk_position()).await?;
     let actors = chain(&home);
 
     let pos = EXIT.chunk_position();
-    let chunk = nether.level.get_entity_chunk(pos).await;
+    let chunk = nether.level.get_entity_chunk(pos).await?;
     let position = EXIT.0.to_f64().add_raw(0.5, 0.0, 0.5);
     let parent_id = Uuid::new_v4();
     let parent = from_type(&EntityType::PIG, position, &nether, parent_id);
@@ -411,8 +412,8 @@ async fn mixed_portal_arrivals(mounted: bool) -> TestResult {
     server.tick_rate_manager.set_frozen(&server, true);
     server.tick_rate_manager.tick();
     preload(&arena, EXIT);
-    watch(&home, Vector2::new(0, 0)).await;
-    watch(&arena, EXIT.chunk_position()).await;
+    watch(&home, Vector2::new(0, 0)).await?;
+    watch(&arena, EXIT.chunk_position()).await?;
     let roots = players.each_ref().map(|player| -> Actor {
         player.bedrock_spawned.store(true, Relaxed);
         if !mounted {

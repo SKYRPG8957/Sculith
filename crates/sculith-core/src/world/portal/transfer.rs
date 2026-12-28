@@ -128,7 +128,9 @@ impl TeleportTransition {
         if !first.is_empty() {
             dest.request_entity_chunks(first);
         }
-        let entities = dest.level.get_entity_chunk(pos).await;
+        let Ok(entities) = dest.level.get_entity_chunk(pos).await else {
+            return;
+        };
         if dest
             .level
             .get_entity_chunk_sync(&pos)

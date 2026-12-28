@@ -314,11 +314,14 @@ impl World {
     }
 
     pub(super) fn request_entity_chunks(self: &Arc<Self>, positions: Vec<Vector2<i32>>) {
-        let mut received = self.level.receive_entity_chunks(positions);
+        let mut received = self.level.receive_entity_chunks(positions.clone());
+        let stop = self.level.cancel_token.clone();
         let world = Arc::downgrade(self);
         self.level.spawn_task(async move {
+            let mut delivered = 0;
             let mut batch = Vec::with_capacity(64);
             while received.recv_many(&mut batch, 64).await > 0 {
+                delivered += batch.len();
                 let Some(world) = world.upgrade() else {
                     break;
                 };
@@ -327,6 +330,26 @@ impl World {
                     Some(Vector2::new(chunk.x, chunk.z))
                 }));
                 batch.clear();
+            }
+            if delivered < positions.len() {
+                // An unreadable column has no cache entry. Retry only for
+                // active watchers, without keeping the world alive.
+                tokio::select! {
+                    () = stop.cancelled() => return,
+                    () = tokio::time::sleep(std::time::Duration::from_secs(1)) => {}
+                }
+                if let Some(world) = world.upgrade() {
+                    let retry: Vec<_> = positions
+                        .into_iter()
+                        .filter(|pos| {
+                            world.level.is_chunk_watched(pos)
+                                && world.level.get_entity_chunk_sync(pos).is_none()
+                        })
+                        .collect();
+                    if !retry.is_empty() {
+                        world.request_entity_chunks(retry);
+                    }
+                }
             }
         });
     }
@@ -1000,7 +1023,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_watcher_during_capture_keeps_the_live_actor() {
+    async fn a_watcher_during_capture_keeps_the_live_actor() -> std::io::Result<()> {
         let folder = tempfile::tempdir().unwrap();
         let world = world(&folder);
         let pos = Vector2::new(10, 0);
@@ -1042,11 +1065,12 @@ mod tests {
         world.apply_entity_chunk_changes();
         assert!(actor.base.is_removed());
         assert!(world.get_entity_by_uuid(uuid).is_none());
-        let reloaded = world.level.get_entity_chunk(pos).await;
+        let reloaded = world.level.get_entity_chunk(pos).await?;
         let saved = reloaded.data.lock().unwrap().clone();
         assert_eq!(saved.len(), 1);
         assert_eq!(saved[0].get_uuid("UUID"), Some(uuid));
         world.level.shutdown().await;
+        Ok(())
     }
 
     #[tokio::test]
@@ -1474,7 +1498,7 @@ mod tests {
             pos,
             sculith_world::chunk::ChunkData::empty_sync(pos.x, pos.y),
         );
-        world.level.get_entity_chunk(pos).await;
+        world.level.get_entity_chunk(pos).await?;
         let activate = || {
             world.level.mark_chunks_as_newly_watched(&[pos]);
             world.queue_entity_chunk_changes([pos]);
@@ -1506,7 +1530,7 @@ mod tests {
         world.apply_entity_chunk_changes();
         assert!(shot.get_entity().is_removed());
         assert!(item.get_entity().is_removed());
-        world.level.get_entity_chunk(pos).await;
+        world.level.get_entity_chunk(pos).await?;
         activate();
         let restored = world
             .get_entity_by_uuid(shot.get_entity().entity_uuid)
@@ -1531,7 +1555,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_crossing_actor_retires_only_at_the_new_chunk() {
+    async fn a_crossing_actor_retires_only_at_the_new_chunk() -> std::io::Result<()> {
         let folder = tempfile::tempdir().unwrap();
         let world = world(&folder);
         let source = Vector2::new(0, 0);
@@ -1581,13 +1605,13 @@ mod tests {
             world
                 .level
                 .get_entity_chunk(source)
-                .await
+                .await?
                 .data
                 .lock()
                 .unwrap()
                 .is_empty()
         );
-        let loaded = world.level.get_entity_chunk(destination).await;
+        let loaded = world.level.get_entity_chunk(destination).await?;
         let (count, position) = {
             let saved = loaded.data.lock().unwrap();
             (saved.len(), saved.first().and_then(Entity::saved_position))
@@ -1603,5 +1627,6 @@ mod tests {
         assert_eq!(restored.get_entity().chunk_pos.load(), destination);
         assert_eq!(world.entities.load().len(), 1);
         world.level.shutdown().await;
+        Ok(())
     }
 }

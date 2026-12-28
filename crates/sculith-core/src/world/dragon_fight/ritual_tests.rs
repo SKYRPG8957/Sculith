@@ -285,7 +285,7 @@ async fn unloaded_ritual_crystals_pause_until_the_entity_chunk_returns() -> Test
         Vector2::new(0, 0),
     ];
     for pos in chunks {
-        world.level.get_entity_chunk(pos).await;
+        world.level.get_entity_chunk(pos).await?;
     }
     world.level.mark_chunks_as_newly_watched(&chunks);
     world.queue_entity_chunk_changes(chunks);
@@ -318,7 +318,7 @@ async fn unloaded_ritual_crystals_pause_until_the_entity_chunk_returns() -> Test
         assert_eq!(state.respawn_crystals, ids);
     };
     check_paused();
-    world.level.get_entity_chunk(pos).await;
+    world.level.get_entity_chunk(pos).await?;
     world.level.mark_chunks_as_newly_watched(&[pos]);
     world.queue_entity_chunk_changes([pos]);
     check_paused();

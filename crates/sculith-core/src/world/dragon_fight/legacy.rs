@@ -148,6 +148,11 @@ fn discover(
             if sender.is_closed() {
                 return;
             }
+            let Ok(chunk) = chunk else {
+                // The closed result tells the fight to retry discovery.
+                tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+                return;
+            };
             let Some(chunk) = chunk else {
                 continue;
             };
