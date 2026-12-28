@@ -240,16 +240,22 @@ impl BedrockClient {
                     .iter()
                     .any(|action| touches_unroutable_slot(&*screen_handler, action))
                 {
-                    tracing::debug!(
-                        "Item stack request targets armor/offhand outside the player screen"
-                    );
+                    tracing::debug!("Item stack request targets an unavailable screen slot");
                     result = 1;
                     request.actions.clear();
                 }
 
+                if let Some(response) =
+                    beacon_payment_response(player, &mut *screen_handler, &request)
+                {
+                    responses.push(response);
+                    continue;
+                }
+
                 for action in request.actions {
                     match action {
-                        ItemStackRequestAction::CraftCreative { .. } => {
+                        ItemStackRequestAction::CraftCreative { .. }
+                        | ItemStackRequestAction::BeaconPayment { .. } => {
                             result = 1;
                             break;
                         }
@@ -297,7 +303,11 @@ impl BedrockClient {
                                 ) {
                                     let slot =
                                         &screen_handler.get_behaviour().slots[dest_screen_slot];
-                                    if !slot.can_insert(&dest_stack) {
+                                    if !slot.can_insert(&dest_stack)
+                                        || (destination.container_name.container_name
+                                            == ContainerName::BeaconPayment
+                                            && dest_stack.item_count > 1)
+                                    {
                                         result = 1;
                                         break;
                                     }
@@ -442,6 +452,12 @@ impl BedrockClient {
                             let stack2 =
                                 get_slot_stack(&*screen_handler, &slot2, created_item.as_ref());
 
+                            if !valid_beacon_stack(&*screen_handler, &slot1, &stack2)
+                                || !valid_beacon_stack(&*screen_handler, &slot2, &stack1)
+                            {
+                                result = 1;
+                                break;
+                            }
                             update_slot_stack(player, &mut *screen_handler, &slot1, stack2.clone());
                             update_slot_stack(player, &mut *screen_handler, &slot2, stack1.clone());
 
@@ -779,67 +795,6 @@ impl BedrockClient {
                                 );
                             }
                         }
-                        ItemStackRequestAction::BeaconPayment {
-                            primary_effect_id,
-                            secondary_effect_id,
-                        } => {
-                            let Some(beacon_handler) = screen_handler
-                                .as_any_mut()
-                                .downcast_mut::<BeaconScreenHandler>()
-                            else {
-                                result = 1;
-                                break;
-                            };
-                            let Some(beacon_entity) = beacon_handler
-                                .inventory
-                                .as_any()
-                                .downcast_ref::<BeaconBlockEntity>()
-                            else {
-                                result = 1;
-                                break;
-                            };
-                            if beacon_entity
-                                .payment
-                                .lock()
-                                .unwrap_or_else(std::sync::PoisonError::into_inner)
-                                .is_empty()
-                            {
-                                result = 1;
-                                break;
-                            }
-                            let levels = beacon_entity.levels.load(Ordering::Relaxed);
-                            let primary_id =
-                                (primary_effect_id.0 > 0).then_some(primary_effect_id.0);
-                            let secondary_id =
-                                (secondary_effect_id.0 > 0).then_some(secondary_effect_id.0);
-
-                            if BeaconBlockEntity::validate_effects(primary_id, secondary_id, levels)
-                            {
-                                beacon_entity
-                                    .primary_effect
-                                    .store(primary_id.unwrap_or(-1), Ordering::Relaxed);
-                                beacon_entity
-                                    .secondary_effect
-                                    .store(secondary_id.unwrap_or(-1), Ordering::Relaxed);
-
-                                beacon_entity.remove_stack_specific(0, 1);
-                                beacon_entity.mark_dirty();
-                                let payment_stack = beacon_entity.get_stack(0);
-                                beacon_handler.sync_state();
-                                record_update(
-                                    &mut updates,
-                                    FullContainerName {
-                                        container_name: ContainerName::BeaconPayment,
-                                        dynamic_id: None,
-                                    },
-                                    0,
-                                    &payment_stack,
-                                );
-                            } else {
-                                result = 1;
-                                break;
-                            }
-                        }
                         ItemStackRequestAction::MineBlock {
                             hotbar_slot,
                             predicted_durability: _,
@@ -1046,7 +1001,78 @@ pub(super) fn build_stack_response(
     }
 }
 
-/// Whether `action` touches an armor or offhand slot that doesn't resolve on the open screen.
+pub(crate) const BEACON_PAYMENT_SLOT: u8 = 27;
+
+fn beacon_payment_response(
+    player: &Player,
+    handler: &mut dyn ScreenHandler,
+    request: &ItemStackRequest,
+) -> Option<ItemStackResponseInfo> {
+    use sculith_protocol::bedrock::server::item_stack_request::ItemStackRequestAction as Action;
+
+    let [Action::BeaconPayment {
+        primary_effect_id,
+        secondary_effect_id,
+    }, rest @ ..] = request.actions.as_slice()
+    else {
+        return None;
+    };
+    let reject = || Some(build_stack_response(request.request_id, 1, Vec::new()));
+    let Some(menu) = handler.as_any_mut().downcast_mut::<BeaconScreenHandler>() else {
+        return reject();
+    };
+
+    // The client normally follows BeaconPayment with Destroy. Validate that pair
+    // before charging the menu, and never rely on a second client action to pay.
+    let valid_tail = match rest {
+        [] => true,
+        [Action::Destroy { count: 1, source }] => {
+            source.container_name.container_name == ContainerName::BeaconPayment
+                && source.slot_id == BEACON_PAYMENT_SLOT
+        }
+        _ => false,
+    };
+    let primary = primary_effect_id.0;
+    let secondary = secondary_effect_id.0;
+    if !valid_tail
+        || primary <= 0
+        || secondary < 0
+        || !BeaconBlockEntity::confirm_effects(
+            player,
+            menu,
+            Some(primary - 1),
+            (secondary > 0).then_some(secondary - 1),
+        )
+    {
+        return reject();
+    }
+    menu.sync_state();
+    let mut updates = Vec::new();
+    record_update(
+        &mut updates,
+        FullContainerName {
+            container_name: ContainerName::BeaconPayment,
+            dynamic_id: None,
+        },
+        BEACON_PAYMENT_SLOT,
+        ItemStack::EMPTY,
+    );
+    Some(build_stack_response(request.request_id, 0, updates))
+}
+
+fn valid_beacon_stack(
+    handler: &dyn ScreenHandler,
+    slot: &ItemStackRequestSlotInfo,
+    stack: &ItemStack,
+) -> bool {
+    slot.container_name.container_name != ContainerName::BeaconPayment
+        || stack.is_empty()
+        || (handler.window_type() == Some(WindowType::Beacon)
+            && stack.item_count == 1
+            && handler.get_behaviour().slots[0].can_insert(stack))
+}
+
+/// Whether `action` touches a slot that does not resolve on the open screen.
 /// Such requests are rejected whole, before any stack changes.
 fn touches_unroutable_slot(
     screen_handler: &dyn ScreenHandler,
@@ -1072,8 +1098,10 @@ fn touches_unroutable_slot(
     };
     slots.into_iter().flatten().any(|slot| {
         let name = slot.container_name.container_name;
-        matches!(name, ContainerName::Armor | ContainerName::Offhand)
-            && map_bedrock_container_slot(screen_handler, name, slot.slot_id).is_none()
+        matches!(
+            name,
+            ContainerName::Armor | ContainerName::Offhand | ContainerName::BeaconPayment
+        ) && map_bedrock_container_slot(screen_handler, name, slot.slot_id).is_none()
     })
 }
 
@@ -1198,11 +1226,9 @@ pub(crate) fn map_bedrock_container_slot(
             Some(sculith_data::screen::WindowType::Anvil)
         )
         .then_some(2),
-        ContainerName::BeaconPayment => matches!(
-            screen_handler.window_type(),
-            Some(sculith_data::screen::WindowType::Beacon)
-        )
-        .then_some(0),
+        ContainerName::BeaconPayment => (screen_handler.window_type() == Some(WindowType::Beacon)
+            && slot_id == BEACON_PAYMENT_SLOT)
+            .then_some(0),
         ContainerName::BrewingStandResult => (matches!(
             screen_handler.window_type(),
             Some(sculith_data::screen::WindowType::BrewingStand)

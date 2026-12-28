@@ -259,6 +259,7 @@ impl BedrockPlayer<'_> {
         self.client_data().map(|d| d.graphics_mode)
     }
 }
+use crate::net::bedrock::play::item_stack_request::BEACON_PAYMENT_SLOT;
 use crate::net::bedrock::play::{
     bedrock_inventory_slot, bedrock_player_inventory_slot, send_bedrock_cursor_stack,
     send_bedrock_inventory_slot,
@@ -281,6 +282,7 @@ use sculith_data::tag::Taggable;
 use sculith_data::{
     Block, BlockState, BlockStateId, Enchantment, screen::WindowType, tag, translation,
 };
+use sculith_inventory::beacon_screen_handler::BeaconScreenHandler;
 use sculith_inventory::cartography_table_screen_handler::CartographyTableScreenHandler;
 use sculith_inventory::crafting::crafting_inventory::CraftingInventory;
 use sculith_inventory::double::DoubleInventory;
@@ -338,6 +340,7 @@ use sculith_world::world::BlockFlags;
 
 use crate::block;
 use crate::block::blocks::{chests::paired_chest_for_inventory, straw_bed::StrawBedBlock};
+use crate::block::entities::beacon::BeaconBlockEntity;
 use crate::command::context::command_source::CommandSource;
 use crate::command::node::dispatcher::CommandDispatcher;
 use crate::command::{CommandSender, client_suggestions};
@@ -540,7 +543,7 @@ const fn bedrock_container_slot(
             _ => None,
         },
         Some(WindowType::Beacon) => match slot_idx {
-            0 => Some((ContainerName::BeaconPayment, 0)),
+            0 => Some((ContainerName::BeaconPayment, BEACON_PAYMENT_SLOT)),
             _ => None,
         },
         Some(WindowType::Anvil) => match slot_idx {
@@ -618,7 +621,7 @@ const fn bedrock_mount_slot(
 
 const fn bedrock_slot_window(window: u32, window_type: Option<WindowType>) -> u32 {
     match window_type {
-        Some(WindowType::Smithing | WindowType::CartographyTable) => {
+        Some(WindowType::Smithing | WindowType::CartographyTable | WindowType::Beacon) => {
             sculith_protocol::bedrock::server::inventory_transaction::WINDOW_ID_UI as u32
         }
         _ => window,
@@ -7253,6 +7256,9 @@ impl Player {
         if !handler.can_use(self) {
             return false;
         }
+        if let Some(menu) = handler.as_any().downcast_ref::<BeaconScreenHandler>() {
+            return BeaconBlockEntity::open_beacon(self, menu).is_some();
+        }
         let Some(position) = self.open_container_pos.load() else {
             return true;
         };
@@ -10681,6 +10687,12 @@ mod tests {
             7
         );
         assert_eq!(bedrock_container_type(Some(WindowType::Merchant), None), 15);
+        assert_eq!(bedrock_container_type(Some(WindowType::Beacon), None), 13);
+        assert_eq!(super::bedrock_slot_window(7, Some(WindowType::Beacon)), 124);
+        assert_eq!(
+            bedrock_container_slot(Some(WindowType::Beacon), 0),
+            Some((ContainerName::BeaconPayment, 27))
+        );
         assert_eq!(
             bedrock_container_type(Some(WindowType::Crafter3x3), None),
             36

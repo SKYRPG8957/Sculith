@@ -1,42 +1,35 @@
-use sculith_data::data_component_impl::IDSetContent;
-use sculith_data::tag::Taggable;
-use std::any::Any;
-use std::sync::atomic::{AtomicBool, AtomicI32, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{
+    Arc,
+    atomic::{AtomicI32, Ordering::Relaxed},
+};
 
-use sculith_data::effect::StatusEffect;
-use sculith_data::item_stack::ItemStack;
+use sculith_data::{
+    Block,
+    data_component_impl::IDSetContent,
+    effect::StatusEffect,
+    item_stack::ItemStack,
+    sound::{Sound, SoundCategory},
+    tag::Taggable,
+};
+use sculith_inventory::{PropertyDelegate, beacon_screen_handler::BeaconScreenHandler};
 use sculith_nbt::compound::NbtCompound;
-use sculith_util::math::boundingbox::BoundingBox;
-use sculith_util::math::position::BlockPos;
+use sculith_util::math::{boundingbox::BoundingBox, position::BlockPos};
+use sculith_util::text::TextComponent;
+use sculith_world::chunk::ChunkHeightmapType;
 
-use crate::block::entities::BlockEntity;
-use crate::world::World;
-use sculith_inventory::{Clearable, Inventory};
+use crate::{block::entities::BlockEntity, entity::player::Player, world::World};
 
 pub struct BeaconBlockEntity {
     pub position: BlockPos,
+    // Store registry IDs on both editions. Speed is zero, so only -1 means absent.
     pub primary_effect: AtomicI32,
     pub secondary_effect: AtomicI32,
     pub levels: AtomicI32,
-    pub dirty: AtomicBool,
-    pub payment: Arc<Mutex<ItemStack>>,
-
-    // Vanilla Parity Fields
-    pub custom_name: Mutex<Option<String>>,
-    pub lock_key: Mutex<Option<String>>,
     pub metadata: super::ContainerMetadata,
-    pub last_check_y: AtomicI32,
 }
 
 impl BeaconBlockEntity {
     pub const ID: &'static str = "minecraft:beacon";
-
-    // ContainerData Property Constants
-    pub const DATA_LEVELS: usize = 0;
-    pub const DATA_PRIMARY: usize = 1;
-    pub const DATA_SECONDARY: usize = 2;
-    pub const NUM_DATA_VALUES: usize = 3;
 
     #[must_use]
     pub fn new(position: BlockPos) -> Self {
@@ -45,155 +38,151 @@ impl BeaconBlockEntity {
             primary_effect: AtomicI32::new(-1),
             secondary_effect: AtomicI32::new(-1),
             levels: AtomicI32::new(0),
-            dirty: AtomicBool::new(false),
-            payment: Arc::new(Mutex::new(ItemStack::EMPTY.clone())),
-            custom_name: Mutex::new(None),
-            lock_key: Mutex::new(None),
             metadata: super::ContainerMetadata::default(),
-            last_check_y: AtomicI32::new(position.0.y - 1),
-        }
-    }
-
-    /// Replicates the Java `ContainerData` used to sync values to the `BeaconMenu`
-    pub fn get_data(&self, id: usize) -> i32 {
-        match id {
-            Self::DATA_LEVELS => self.levels.load(Ordering::Relaxed),
-            Self::DATA_PRIMARY => self.primary_effect.load(Ordering::Relaxed),
-            Self::DATA_SECONDARY => self.secondary_effect.load(Ordering::Relaxed),
-            _ => 0,
-        }
-    }
-
-    pub fn set_data(&self, id: usize, value: i32) {
-        match id {
-            Self::DATA_LEVELS => self.levels.store(value, Ordering::Relaxed),
-            Self::DATA_PRIMARY => self.primary_effect.store(value, Ordering::Relaxed),
-            Self::DATA_SECONDARY => self.secondary_effect.store(value, Ordering::Relaxed),
-            _ => {}
-        }
-        self.mark_dirty();
-    }
-
-    #[must_use]
-    pub const fn is_valid_primary_effect(effect_id: i32, levels: i32) -> bool {
-        match effect_id {
-            // Speed (1), Haste (3)
-            1 | 3 => levels >= 1,
-            // Resistance (11), Jump Boost (8)
-            11 | 8 => levels >= 2,
-            // Strength (5)
-            5 => levels >= 3,
-            _ => false,
         }
     }
 
     #[must_use]
-    pub const fn is_valid_secondary_effect(
-        primary_id: i32,
-        secondary_id: i32,
-        levels: i32,
-    ) -> bool {
-        if secondary_id <= 0 {
-            return true;
-        }
-        if levels < 4 {
-            return false;
-        }
-        // Regeneration (10) or identical to primary
-        secondary_id == 10 || secondary_id == primary_id
+    pub const fn is_valid_primary_effect(id: i32, levels: i32) -> bool {
+        (levels >= 1
+            && (id == StatusEffect::SPEED.id as i32 || id == StatusEffect::HASTE.id as i32))
+            || (levels >= 2
+                && (id == StatusEffect::RESISTANCE.id as i32
+                    || id == StatusEffect::JUMP_BOOST.id as i32))
+            || (levels >= 3 && id == StatusEffect::STRENGTH.id as i32)
     }
 
     #[must_use]
     pub fn validate_effects(primary: Option<i32>, secondary: Option<i32>, levels: i32) -> bool {
-        let primary_id = primary.unwrap_or(0);
-        let secondary_id = secondary.unwrap_or(0);
+        let regeneration = i32::from(StatusEffect::REGENERATION.id);
+        primary.is_some_and(|id| {
+            Self::is_valid_primary_effect(id, levels)
+                && secondary
+                    .is_none_or(|other| levels == 4 && (other == id || other == regeneration))
+        })
+    }
 
-        if primary_id > 0 && !Self::is_valid_primary_effect(primary_id, levels) {
+    pub(crate) fn open_beacon(
+        player: &Player,
+        menu: &BeaconScreenHandler,
+    ) -> Option<Arc<dyn BlockEntity>> {
+        let pos = player.open_container_pos.load()?;
+        if !player.can_interact_with_block_at(&pos, 4.0) {
+            return None;
+        }
+        let entity = player.world().get_block_entity(&pos)?;
+        let delegate = entity.clone().to_property_delegate()?;
+        // Replacing the beacon at the same coordinates invalidates the old menu.
+        Arc::ptr_eq(&menu.beacon, &delegate).then_some(entity)
+    }
+
+    pub(crate) fn confirm_effects(
+        player: &Player,
+        menu: &BeaconScreenHandler,
+        primary: Option<i32>,
+        secondary: Option<i32>,
+    ) -> bool {
+        let Some(entity) = Self::open_beacon(player, menu) else {
+            return false;
+        };
+        let Some(beacon) = entity.as_any().downcast_ref::<Self>() else {
+            return false;
+        };
+        let world = player.world();
+        if player.is_spectator()
+            || !Self::validate_effects(primary, secondary, beacon.refresh_levels(&world))
+            || !menu.consume_payment()
+        {
             return false;
         }
-
-        if secondary_id > 0 && !Self::is_valid_secondary_effect(primary_id, secondary_id, levels) {
-            return false;
-        }
-
+        beacon
+            .primary_effect
+            .store(primary.unwrap_or(-1), Relaxed);
+        beacon
+            .secondary_effect
+            .store(secondary.unwrap_or(-1), Relaxed);
+        world.update_block_entity(&entity);
+        world.play_sound(
+            Sound::BlockBeaconPowerSelect,
+            SoundCategory::Blocks,
+            &beacon.position.to_centered_f64(),
+        );
         true
     }
 
-    pub fn update_base(&self, world: &Arc<World>) -> i32 {
-        let x = self.position.0.x;
-        let y = self.position.0.y;
-        let z = self.position.0.z;
-
-        let mut current_level = 0;
-
-        for level in 1..=4 {
-            let layer_y = y - level;
-            if layer_y < world.dimension.min_y {
-                break;
-            }
-
-            let mut layer_valid = true;
-            for dx in -level..=level {
-                for dz in -level..=level {
-                    let block_pos = BlockPos::new(x + dx, layer_y, z + dz);
-                    let state = world.get_block_state(&block_pos);
-                    let block = world.get_block(&block_pos);
-
-                    if !block.has_tag(&sculith_data::tag::Block::MINECRAFT_BEACON_BASE_BLOCKS) {
-                        layer_valid = false;
-                        break;
-                    }
-
-                    // Optional: Stricter block type validations can happen here
-                    let _ = state;
-                }
-                if !layer_valid {
-                    break;
-                }
-            }
-
-            if layer_valid {
-                current_level = level;
-            } else {
-                break;
-            }
+    pub(crate) fn refresh_levels(&self, world: &World) -> i32 {
+        let levels = self.update_base(world);
+        if self.levels.swap(levels, Relaxed) != levels
+            && let Some(entity) = world.get_block_entity(&self.position)
+        {
+            world.update_block_entity(&entity);
         }
-
-        current_level
+        levels
     }
 
-    pub fn apply_effects(&self, world: &Arc<World>, levels: i32) {
-        let primary_id = self.primary_effect.load(Ordering::Relaxed);
-        let secondary_id = self.secondary_effect.load(Ordering::Relaxed);
+    #[must_use]
+    pub fn update_base(&self, world: &World) -> i32 {
+        let mut levels = 0;
+        for layer in 1..=4 {
+            if self.position.0.y - layer < world.dimension.min_y {
+                break;
+            }
+            for dx in -layer..=layer {
+                for dz in -layer..=layer {
+                    let pos = self.position.add(dx, -layer, dz);
+                    let block = world.get_block(&pos);
+                    if !block.has_tag(&sculith_data::tag::Block::MINECRAFT_BEACON_BASE_BLOCKS) {
+                        return levels;
+                    }
+                }
+            }
+            levels = layer;
+        }
+        levels
+    }
 
-        if primary_id <= 0 {
+    fn beam_clear(&self, world: &World) -> bool {
+        let pos = self.position.0;
+        let top = world.get_heightmap_height(ChunkHeightmapType::WorldSurface, pos.x, pos.z);
+        // The Nether roof is the exception to the fully light-blocking rule.
+        (pos.y + 1..=top.min(world.get_top_y())).all(|y| {
+            let (block, state) = world.get_block_and_state(&BlockPos::new(pos.x, y, pos.z));
+            state.opacity < 15 || block == &Block::BEDROCK
+        })
+    }
+
+    fn effect(id: i32) -> Option<&'static StatusEffect> {
+        StatusEffect::from_id(u16::try_from(id).ok()?)
+    }
+
+    pub fn apply_effects(&self, world: &World, levels: i32) {
+        let primary_id = self.primary_effect.load(Relaxed);
+        let secondary_id = self.secondary_effect.load(Relaxed);
+        if !Self::is_valid_primary_effect(primary_id, levels) || !self.beam_clear(world) {
             return;
         }
+        let Some(primary) = Self::effect(primary_id) else {
+            return;
+        };
 
-        let primary_effect = StatusEffect::from_id(primary_id as u16);
-        let secondary_effect = StatusEffect::from_id(secondary_id as u16);
-
-        // Vanilla duration: (9 + levels * 2) * 20 ticks
-        let duration_ticks = (9 + levels * 2) * 20;
-
-        // Base amplifier: primary gets amp 1 (Level II) if secondary matches primary
-        let base_amp = i32::from(levels >= 4 && primary_id == secondary_id);
-
-        // Vanilla Range is level * 10 + 10 blocks in each horizontal direction
+        let duration = (9 + levels * 2) * 20;
+        let amplifier = u8::from(levels == 4 && primary_id == secondary_id);
         let range = f64::from(levels * 10 + 10);
         let pos = self.position.0.to_f64();
-        let box_min = [pos.x - range, pos.y - range, pos.z - range];
-        let box_max = [
-            pos.x + range + 1.0,
-            pos.y + range + 1.0 + 384.0,
-            pos.z + range + 1.0,
-        ];
-        let bounds = BoundingBox::new_array(box_min, box_max);
+        let bounds = BoundingBox::new_array(
+            [pos.x - range, pos.y - range, pos.z - range],
+            [
+                pos.x + range + 1.0,
+                pos.y + range + 1.0 + f64::from(world.dimension.height),
+                pos.z + range + 1.0,
+            ],
+        );
 
-        // Apply effect to all players in range
         let players = world.players.load();
         for player in players.iter() {
-            if !bounds.intersects(&player.living_entity.entity.bounding_box.load()) {
+            if player.is_spectator()
+                || !bounds.intersects(&player.living_entity.entity.bounding_box.load())
+            {
                 continue;
             }
 
@@ -202,34 +191,47 @@ impl BeaconBlockEntity {
                     level: levels,
                 },
             );
-
-            if let Some(effect) = primary_effect {
+            let apply = |effect_type, amplifier| {
                 player.add_effect(sculith_data::potion::Effect {
-                    effect_type: effect,
-                    duration: duration_ticks,
-                    amplifier: base_amp as u8,
+                    effect_type,
+                    duration,
+                    amplifier,
                     ambient: true,
                     show_particles: true,
                     show_icon: true,
                     blend: false,
                 });
-            }
-
-            if levels >= 4
-                && primary_id != secondary_id
-                && let Some(effect) = secondary_effect
-            {
-                player.add_effect(sculith_data::potion::Effect {
-                    effect_type: effect,
-                    duration: duration_ticks,
-                    amplifier: 0,
-                    ambient: true,
-                    show_particles: true,
-                    show_icon: true,
-                    blend: false,
-                });
+            };
+            apply(primary, amplifier);
+            if levels == 4 && secondary_id == i32::from(StatusEffect::REGENERATION.id) {
+                apply(&StatusEffect::REGENERATION, 0);
             }
         }
+    }
+}
+
+// BeaconMenu uses zero for no selection and registry ID + 1 for a selected effect.
+impl PropertyDelegate for BeaconBlockEntity {
+    fn get_property(&self, index: i32) -> i32 {
+        match index {
+            0 => self.levels.load(Relaxed),
+            1 => self.primary_effect.load(Relaxed).saturating_add(1),
+            2 => self.secondary_effect.load(Relaxed).saturating_add(1),
+            _ => 0,
+        }
+    }
+
+    fn set_property(&self, index: i32, value: i32) {
+        match index {
+            0 => self.levels.store(value.clamp(0, 4), Relaxed),
+            1 => self.primary_effect.store(value.max(0) - 1, Relaxed),
+            2 => self.secondary_effect.store(value.max(0) - 1, Relaxed),
+            _ => {}
+        }
+    }
+
+    fn get_properties_size(&self) -> i32 {
+        3
     }
 }
 
@@ -242,82 +244,35 @@ impl BlockEntity for BeaconBlockEntity {
         self.position
     }
 
-    fn from_nbt(nbt: &sculith_nbt::compound::NbtCompound, position: BlockPos) -> Self
-    where
-        Self: Sized,
-    {
-        let primary = nbt
-            .get_string("primary_effect")
-            .and_then(|s| {
-                StatusEffect::from_minecraft_name(s)
-                    .or_else(|| StatusEffect::from_name(s))
-                    .map(|e| e.id as i32)
-            })
-            .or_else(|| nbt.get_int("primary_effect"))
-            .unwrap_or(-1);
-        let secondary = nbt
-            .get_string("secondary_effect")
-            .and_then(|s| {
-                StatusEffect::from_minecraft_name(s)
-                    .or_else(|| StatusEffect::from_name(s))
-                    .map(|e| e.id as i32)
-            })
-            .or_else(|| nbt.get_int("secondary_effect"))
-            .unwrap_or(-1);
-        let levels = nbt.get_int("Levels").unwrap_or(0);
-        let custom_name = nbt
-            .get_string("CustomName")
-            .or_else(|| nbt.get_string("custom_name"))
-            .map(std::string::ToString::to_string);
-        let lock_key = nbt.get_string("Lock").map(std::string::ToString::to_string);
-
+    fn from_nbt(nbt: &NbtCompound, position: BlockPos) -> Self {
+        let read_effect = |key: &str| {
+            nbt.get_string(key)
+                .and_then(|name| {
+                    StatusEffect::from_minecraft_name(name)
+                        .or_else(|| StatusEffect::from_name(name))
+                })
+                .or_else(|| Self::effect(nbt.get_int(key)?))
+                .map_or(-1, |effect| i32::from(effect.id))
+        };
         Self {
             position,
-            primary_effect: AtomicI32::new(primary),
-            secondary_effect: AtomicI32::new(secondary),
-            levels: AtomicI32::new(levels),
-            dirty: AtomicBool::new(false),
-            payment: Arc::new(Mutex::new(ItemStack::EMPTY.clone())),
-            custom_name: Mutex::new(custom_name),
-            lock_key: Mutex::new(lock_key),
+            primary_effect: AtomicI32::new(read_effect("primary_effect")),
+            secondary_effect: AtomicI32::new(read_effect("secondary_effect")),
+            levels: AtomicI32::new(nbt.get_int("Levels").unwrap_or(0).clamp(0, 4)),
             metadata: super::ContainerMetadata::from_nbt(nbt),
-            last_check_y: AtomicI32::new(position.0.y - 1),
         }
     }
 
     fn write_nbt(&self, nbt: &mut NbtCompound) {
-        let primary = self.primary_effect.load(Ordering::Relaxed);
-        if primary >= 0 {
-            if let Some(eff) = <StatusEffect as IDSetContent>::from_id(primary as u16) {
-                nbt.put_string("primary_effect", eff.minecraft_name.to_string());
-            } else {
-                nbt.put_int("primary_effect", primary);
+        for (key, id) in [
+            ("primary_effect", &self.primary_effect),
+            ("secondary_effect", &self.secondary_effect),
+        ] {
+            if let Some(effect) = Self::effect(id.load(Relaxed)) {
+                nbt.put_string(key, effect.minecraft_name.to_string());
             }
         }
-        let secondary = self.secondary_effect.load(Ordering::Relaxed);
-        if secondary >= 0 {
-            if let Some(eff) = <StatusEffect as IDSetContent>::from_id(secondary as u16) {
-                nbt.put_string("secondary_effect", eff.minecraft_name.to_string());
-            } else {
-                nbt.put_int("secondary_effect", secondary);
-            }
-        }
-        nbt.put_int("Levels", self.levels.load(Ordering::Relaxed));
-
-        if let Some(name) = &*self
-            .custom_name
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-        {
-            nbt.put_string("CustomName", name.clone());
-        }
-        if let Some(lock) = &*self
-            .lock_key
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-        {
-            nbt.put_string("Lock", lock.clone());
-        }
+        nbt.put_int("Levels", self.levels.load(Relaxed));
         self.metadata.write_nbt(nbt);
     }
 
@@ -337,16 +292,14 @@ impl BlockEntity for BeaconBlockEntity {
         self.metadata.get_lock()
     }
 
-    fn get_custom_name(&self) -> Option<sculith_util::text::TextComponent> {
+    fn get_custom_name(&self) -> Option<TextComponent> {
         self.metadata.get_custom_name()
     }
 
     fn tick(&self, world: &Arc<World>) {
-        // Check properties every 80 ticks matching Java
-        if world.get_time_of_day() % 80 == 0 {
-            let levels = self.update_base(world);
-            self.levels.store(levels, Ordering::Relaxed);
-
+        // The daylight cycle may be paused or changed independently of game time.
+        if world.get_world_age() % 80 == 0 {
+            let levels = self.refresh_levels(world);
             if levels > 0 {
                 self.apply_effects(world, levels);
             }
@@ -355,33 +308,7 @@ impl BlockEntity for BeaconBlockEntity {
 
     fn chunk_data_nbt(&self) -> Option<NbtCompound> {
         let mut nbt = NbtCompound::new();
-        let primary = self.primary_effect.load(Ordering::Relaxed);
-        if primary >= 0 {
-            if let Some(eff) = <StatusEffect as IDSetContent>::from_id(primary as u16) {
-                nbt.put_string("primary_effect", eff.minecraft_name.to_string());
-            } else {
-                nbt.put_int("primary_effect", primary);
-            }
-        }
-        let secondary = self.secondary_effect.load(Ordering::Relaxed);
-        if secondary >= 0 {
-            if let Some(eff) = <StatusEffect as IDSetContent>::from_id(secondary as u16) {
-                nbt.put_string("secondary_effect", eff.minecraft_name.to_string());
-            } else {
-                nbt.put_int("secondary_effect", secondary);
-            }
-        }
-        nbt.put_int("Levels", self.levels.load(Ordering::Relaxed));
-        if let Ok(name) = self.custom_name.try_lock()
-            && let Some(ref name) = *name
-        {
-            nbt.put_string("CustomName", name.clone());
-        }
-        if let Ok(lock) = self.lock_key.try_lock()
-            && let Some(ref lock) = *lock
-        {
-            nbt.put_string("Lock", lock.clone());
-        }
+        self.write_nbt(&mut nbt);
         Some(nbt)
     }
 
@@ -389,100 +316,28 @@ impl BlockEntity for BeaconBlockEntity {
         &self,
         _state_id: sculith_data::BlockStateId,
     ) -> Option<NbtCompound> {
-        let name_guard = self.custom_name.lock().ok();
-        let name = name_guard.as_ref().and_then(|n| n.as_deref());
-        Some(build_beacon_actor(
+        let bedrock_id = |id: &AtomicI32| {
+            Self::effect(id.load(Relaxed))
+                .and_then(StatusEffect::to_bedrock_id)
+                .unwrap_or(0)
+        };
+        let name = self.get_custom_name().map(TextComponent::get_text);
+        let mut actor = build_beacon_actor(
             self.position,
-            self.primary_effect.load(Ordering::Relaxed),
-            self.secondary_effect.load(Ordering::Relaxed),
-            name,
-        ))
+            bedrock_id(&self.primary_effect),
+            bedrock_id(&self.secondary_effect),
+            name.as_deref(),
+        );
+        actor.put_int("Levels", self.levels.load(Relaxed));
+        Some(actor)
+    }
+
+    fn to_property_delegate(self: Arc<Self>) -> Option<Arc<dyn PropertyDelegate>> {
+        Some(self)
     }
 
     fn as_any(&self) -> &dyn std::any::Any {
         self
-    }
-}
-
-impl Inventory for BeaconBlockEntity {
-    fn size(&self) -> usize {
-        1
-    }
-
-    fn is_empty(&self) -> bool {
-        self.payment
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .is_empty()
-    }
-
-    fn get_stack(&self, slot: usize) -> ItemStack {
-        if slot == 0 {
-            self.payment
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
-                .clone()
-        } else {
-            ItemStack::EMPTY.clone()
-        }
-    }
-
-    fn remove_stack(&self, slot: usize) -> ItemStack {
-        if slot == 0 {
-            let mut removed = ItemStack::EMPTY.clone();
-            let mut guard = self
-                .payment
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
-            std::mem::swap(&mut removed, &mut *guard);
-            self.mark_dirty();
-            removed
-        } else {
-            ItemStack::EMPTY.clone()
-        }
-    }
-
-    fn remove_stack_specific(&self, slot: usize, amount: u8) -> ItemStack {
-        if slot == 0 {
-            let mut stack = self
-                .payment
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
-            if stack.is_empty() {
-                return ItemStack::EMPTY.clone();
-            }
-            let res = stack.split(amount);
-            self.mark_dirty();
-            res
-        } else {
-            ItemStack::EMPTY.clone()
-        }
-    }
-
-    fn set_stack(&self, slot: usize, stack: ItemStack) {
-        if slot == 0 {
-            *self
-                .payment
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner) = stack;
-            self.mark_dirty();
-        }
-    }
-
-    fn mark_dirty(&self) {
-        self.dirty.store(true, Ordering::Relaxed);
-    }
-
-    fn as_any(&self) -> &dyn Any {
-        self
-    }
-}
-
-impl Clearable for BeaconBlockEntity {
-    fn clear(&self) {
-        if let Ok(mut payment) = self.payment.try_lock() {
-            *payment = ItemStack::EMPTY.clone();
-        }
     }
 }
 

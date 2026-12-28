@@ -1,55 +1,93 @@
 use std::{any::Any, sync::Arc};
 
-use crate::inventory::Inventory;
-use sculith_data::{item_stack::ItemStack, screen::WindowType};
+use sculith_data::{item_stack::ItemStack, screen::WindowType, tag::Taggable};
 
 use crate::{
+    Inventory, PropertyDelegate, SimpleInventory,
     player::player_inventory::PlayerInventory,
-    screen_handler::{InventoryPlayer, ScreenHandler, ScreenHandlerBehaviour},
-    slot::NormalSlot,
+    screen_handler::{
+        InventoryPlayer, ScreenHandler, ScreenHandlerBehaviour, ScreenHandlerListener,
+        ScreenProperty,
+    },
+    slot::{NormalSlot, Slot},
 };
 
-/// Creates a beacon container screen handler.
-///
-/// Beacons feature a single payment slot and a specialized UI for selecting status effects.
-pub fn create_beacon_handler(
-    sync_id: u8,
-    player_inventory: &Arc<PlayerInventory>,
-    inventory: Arc<dyn Inventory>,
-) -> BeaconScreenHandler {
-    BeaconScreenHandler::new(sync_id, player_inventory, inventory)
-}
-
-/// Screen handler specifically for Beacon blocks.
 pub struct BeaconScreenHandler {
-    /// The beacon's inventory (contains exactly 1 slot for payment).
-    pub inventory: Arc<dyn Inventory>,
-    /// Core screen handler behavior (slots, sync ID, listeners).
+    pub beacon: Arc<dyn PropertyDelegate>,
     behaviour: ScreenHandlerBehaviour,
 }
 
+struct PaymentSlot(NormalSlot);
+
+impl Slot for PaymentSlot {
+    fn get_inventory(&self) -> Arc<dyn Inventory> {
+        self.0.get_inventory()
+    }
+
+    fn get_index(&self) -> usize {
+        0
+    }
+
+    fn set_id(&self, index: usize) {
+        self.0.set_id(index);
+    }
+
+    fn mark_dirty(&self) {
+        self.0.mark_dirty();
+    }
+
+    fn can_insert(&self, stack: &ItemStack) -> bool {
+        stack
+            .item
+            .has_tag(&sculith_data::tag::Item::MINECRAFT_BEACON_PAYMENT_ITEMS)
+    }
+
+    fn get_max_item_count(&self) -> u8 {
+        1
+    }
+}
+
+struct BeaconListener;
+
+impl ScreenHandlerListener for BeaconListener {
+    fn on_property_update(&self, screen: &ScreenHandlerBehaviour, property: u8, value: i32) {
+        if let Some(sync) = &screen.sync_handler {
+            sync.update_property(screen, i32::from(property), value);
+        }
+    }
+}
+
+#[must_use]
+pub fn create_beacon_handler(
+    sync_id: u8,
+    player_inventory: &Arc<PlayerInventory>,
+    beacon: Arc<dyn PropertyDelegate>,
+) -> BeaconScreenHandler {
+    let mut handler = BeaconScreenHandler {
+        beacon,
+        behaviour: ScreenHandlerBehaviour::new(sync_id, Some(WindowType::Beacon)),
+    };
+    for index in 0..3 {
+        handler.add_property(ScreenProperty::new(handler.beacon.clone(), index));
+    }
+    handler.add_listener(Arc::new(BeaconListener));
+
+    // Only the effects are shared. Each viewer owns a separate payment until confirmation.
+    let payment = Arc::new(SimpleInventory::new(1));
+    handler.add_slot(Arc::new(PaymentSlot(NormalSlot::new(payment, 0))));
+    let inventory: Arc<dyn Inventory> = player_inventory.clone();
+    handler.add_player_slots(&inventory);
+    handler
+}
+
 impl BeaconScreenHandler {
-    /// Creates a new beacon screen handler.
-    fn new(
-        sync_id: u8,
-        player_inventory: &Arc<PlayerInventory>,
-        inventory: Arc<dyn Inventory>,
-    ) -> Self {
-        let mut handler = Self {
-            inventory,
-            behaviour: ScreenHandlerBehaviour::new(sync_id, Some(WindowType::Beacon)),
-        };
-
-        handler.inventory.on_open();
-
-        // Add the single payment slot for the beacon (slot 0)
-        handler.add_slot(Arc::new(NormalSlot::new(handler.inventory.clone(), 0)));
-
-        // Add the player's inventory slots (27 slots + 9 hotbar)
-        let player_inventory_arc: Arc<dyn Inventory> = player_inventory.clone();
-        handler.add_player_slots(&player_inventory_arc);
-
-        handler
+    #[must_use]
+    pub fn consume_payment(&self) -> bool {
+        let slot = &self.behaviour.slots[0];
+        let stack = slot.get_stack();
+        stack.item_count == 1
+            && slot.can_insert(&stack)
+            && !slot.get_inventory().remove_stack(0).is_empty()
     }
 }
 
@@ -72,45 +110,27 @@ impl ScreenHandler for BeaconScreenHandler {
 
     fn on_closed(&mut self, player: &dyn InventoryPlayer) {
         self.default_on_closed(player);
-        self.inventory.on_close();
+        self.drop_inventory(player, self.behaviour.slots[0].get_inventory());
     }
 
-    /// Quick move logic specifically for the beacon UI.
-    ///
-    /// - From beacon payment slot (0): Move to player inventory
-    /// - From player inventory (1+): Move to beacon payment slot
     fn quick_move(&mut self, _player: &dyn InventoryPlayer, slot_index: i32) -> ItemStack {
-        let mut stack_left = ItemStack::EMPTY.clone();
-        let slot = self.get_behaviour().slots[slot_index as usize].clone();
-
-        if slot.has_stack() {
-            let mut slot_stack = slot.get_stack();
-            stack_left = slot_stack.clone();
-
-            if slot_index == 0 {
-                // Move from the single beacon slot to the player inventory (slots 1 to end)
-                if !self.insert_item(
-                    &mut slot_stack,
-                    1,
-                    self.get_behaviour().slots.len() as i32,
-                    true,
-                ) {
-                    return ItemStack::EMPTY.clone();
-                }
-            } else {
-                // Move from player inventory into the beacon payment slot (slot 0)
-                if !self.insert_item(&mut slot_stack, 0, 1, false) {
-                    return ItemStack::EMPTY.clone();
-                }
-            }
-
-            if slot_stack.is_empty() {
-                slot.set_stack(ItemStack::EMPTY.clone());
-            } else {
-                slot.set_stack(slot_stack);
-            }
+        let Some(slot) = self.behaviour.slots.get(slot_index as usize).cloned() else {
+            return ItemStack::EMPTY.clone();
+        };
+        let mut stack = slot.get_stack();
+        let original = stack.clone();
+        let moved = if slot_index == 0 {
+            self.insert_item(&mut stack, 1, self.behaviour.slots.len() as i32, true)
+        } else {
+            self.insert_item(&mut stack, 0, 1, false)
+        };
+        if !moved {
+            return ItemStack::EMPTY.clone();
         }
-
-        stack_left
+        if stack.is_empty() {
+            stack.clear();
+        }
+        slot.set_stack(stack);
+        original
     }
 }
