@@ -1,5 +1,6 @@
 use crate::block::blocks::bubble_column;
 use crate::entity::projectile::owner::ProjectileOwner;
+use crate::entity::synched_entity_data::TrackerInit;
 use std::sync::Arc;
 use std::sync::RwLock;
 use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU64, Ordering};
@@ -66,6 +67,34 @@ pub struct ArrowEntity {
     pub punch_level: AtomicU8,
     pub flight: ArrowFlight,
     pub weapon: RwLock<Option<ItemStack>>,
+}
+
+struct ArrowFields {
+    spectral: bool,
+    flags: u8,
+    pierce: u8,
+    in_ground: bool,
+}
+
+impl ArrowFields {
+    fn write(self, mut target: TrackerInit<'_>, stack: &RwLock<ItemStack>) {
+        use sculith_data::tracked_data::{arrow, spectral_arrow};
+
+        if self.spectral {
+            target.set(spectral_arrow::ID_FLAGS, self.flags);
+            target.set(spectral_arrow::PIERCE_LEVEL, self.pierce);
+            target.set(spectral_arrow::IN_GROUND, self.in_ground);
+        } else {
+            let stack = stack
+                .read()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            let color = ArrowEntity::get_effect_color(&stack);
+            target.set(arrow::ID_FLAGS, self.flags);
+            target.set(arrow::PIERCE_LEVEL, self.pierce);
+            target.set(arrow::IN_GROUND, self.in_ground);
+            target.set(arrow::ID_EFFECT_COLOR, color);
+        }
+    }
 }
 
 impl ArrowEntity {
@@ -426,6 +455,33 @@ impl ArrowEntity {
         }
     }
 
+    fn tracker_fields(&self) -> ArrowFields {
+        ArrowFields {
+            spectral: self.entity.entity_type.id == EntityType::SPECTRAL_ARROW.id,
+            flags: self.get_flags(),
+            pierce: self.pierce_level.load(Ordering::Relaxed),
+            in_ground: self.flight.is_in_ground(),
+        }
+    }
+
+    pub(crate) fn try_init_unpublished_tracker(&mut self) -> bool {
+        if !self.entity.first_tick.load(Ordering::Relaxed)
+            || self.entity.tick_count.load(Ordering::Relaxed) != 0
+            || self.entity.is_removed()
+            || self.is_on_fire()
+        {
+            return false;
+        }
+        let fields = self.tracker_fields();
+        let Some(target) =
+            TrackerInit::unpublished_arrow(&mut self.entity.synched_data, fields.spectral)
+        else {
+            return false;
+        };
+        fields.write(target, &self.item_stack);
+        true
+    }
+
     #[must_use]
     pub fn is_on_fire(&self) -> bool {
         self.entity.is_on_fire()
@@ -492,35 +548,10 @@ impl EntityBase for ArrowEntity {
     }
 
     fn init_data_tracker(&self) {
-        let entity = self.get_entity();
-        let flags = self.get_flags();
-        let pierce = self.pierce_level.load(Ordering::Relaxed);
-        let in_ground = self.flight.is_in_ground();
-
-        if entity.entity_type.id == EntityType::SPECTRAL_ARROW.id {
-            entity.set_synced_data(sculith_data::tracked_data::spectral_arrow::ID_FLAGS, flags);
-            entity.set_synced_data(
-                sculith_data::tracked_data::spectral_arrow::PIERCE_LEVEL,
-                pierce,
-            );
-            entity.set_synced_data(
-                sculith_data::tracked_data::spectral_arrow::IN_GROUND,
-                in_ground,
-            );
-        } else {
-            let item_stack = self
-                .item_stack
-                .read()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
-            let color = Self::get_effect_color(&item_stack);
-            entity.set_synced_data(sculith_data::tracked_data::arrow::ID_FLAGS, flags);
-            entity.set_synced_data(sculith_data::tracked_data::arrow::PIERCE_LEVEL, pierce);
-            entity.set_synced_data(sculith_data::tracked_data::arrow::IN_GROUND, in_ground);
-            entity.set_synced_data(sculith_data::tracked_data::arrow::ID_EFFECT_COLOR, color);
-        }
-
+        self.tracker_fields()
+            .write(TrackerInit::Shared(&self.entity), &self.item_stack);
         if self.is_on_fire() {
-            entity.set_on_fire(true);
+            self.entity.set_on_fire(true);
         }
     }
 

@@ -299,6 +299,20 @@ fn deliver<'p>(
     }
 }
 
+/// The initial spawn includes all non-default values. Finish the clean
+/// baseline before registration so later edits are never cleared by pairing.
+fn initialize_unpublished_arrow(entity: &mut Arc<dyn EntityBase>) -> bool {
+    if let Some(actor) = Arc::get_mut(entity)
+        && let Some(arrow) = (actor as &mut dyn std::any::Any).downcast_mut::<ArrowEntity>()
+        && arrow.try_init_unpublished_tracker()
+    {
+        return true;
+    }
+    entity.init_data_tracker();
+    entity.get_entity().synched_data.clear_dirty();
+    false
+}
+
 impl World {
     /// Pure command forks only. Reserve all identities before the first
     /// publication. Once a tracker exists, finish the group on every path.
@@ -325,7 +339,7 @@ impl World {
             return None;
         }
         let mut clock = crate::world::tick_phases::trace_entity_work().then(Instant::now);
-        let entities: Vec<_> = (0..count).map(|_| make()).collect();
+        let mut entities: Vec<_> = (0..count).map(|_| make()).collect();
         let mut registrations = Vec::with_capacity(count);
         for entity in &entities {
             let base = entity.get_entity();
@@ -342,12 +356,8 @@ impl World {
         let reserve_ns = phase_ns(&mut clock);
         let mut trackers = Vec::with_capacity(count);
         let mut fresh = true;
-        for entity in &entities {
-            entity.init_data_tracker();
-            // Nothing can see this arrow yet. Initial pairing includes every
-            // non-default value. Start tracking edits before registration so
-            // a later change can never be cleared by the initial send.
-            entity.get_entity().synched_data.clear_dirty();
+        for entity in &mut entities {
+            initialize_unpublished_arrow(entity);
             self.spawn_state.load().add_entity(self, entity.as_ref());
             let (tracker, new) = self.entity_tracker.register_tracker(entity, self);
             fresh &= new;
@@ -392,6 +402,9 @@ impl World {
         Some(())
     }
 }
+
+#[cfg(test)]
+mod metadata;
 
 #[cfg(test)]
 mod tests {

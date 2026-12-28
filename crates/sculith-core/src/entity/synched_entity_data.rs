@@ -122,6 +122,57 @@ pub struct SynchedEntityData {
     is_dirty: AtomicBool,
 }
 
+/// The ordinary setter must preserve dirty values on live entities. A uniquely
+/// owned command arrow can write its entire initial snapshot before publication.
+pub(super) enum TrackerInit<'a> {
+    Shared(&'a super::Entity),
+    Unpublished(&'a mut HashMap<TrackedData, DataItem>),
+}
+
+impl<'a> TrackerInit<'a> {
+    pub(super) fn unpublished_arrow(
+        data: &'a mut SynchedEntityData,
+        spectral: bool,
+    ) -> Option<Self> {
+        use sculith_data::tracked_data::entity::{DATA_AIR_SUPPLY_ID, DATA_NO_GRAVITY, DATA_SILENT};
+
+        let items = data.items.get_mut().ok()?;
+        // Summon may seed these base values even for just Tags and NoGravity.
+        // Keep existing projectile fields and other metadata on the normal path.
+        if items.len() > 3
+            || items
+                .keys()
+                .any(|key| !matches!(*key, DATA_AIR_SUPPLY_ID | DATA_NO_GRAVITY | DATA_SILENT))
+        {
+            return None;
+        }
+        items.reserve(if spectral { 3 } else { 4 });
+        for item in items.values_mut() {
+            item.dirty = false;
+        }
+        *data.is_dirty.get_mut() = false;
+        Some(Self::Unpublished(items))
+    }
+
+    pub(super) fn set<T: MetadataSerializer + Clone + Send + Sync + 'static>(
+        &mut self,
+        tracked: TrackedData,
+        value: T,
+    ) {
+        match self {
+            Self::Shared(entity) => {
+                entity.set_synced_data(tracked, value);
+            }
+            Self::Unpublished(items) => {
+                // Non-default even for zeroes. Later viewers still need this frame.
+                let mut item = DataItem::new(tracked, value, false);
+                item.dirty = false;
+                items.insert(tracked, item);
+            }
+        }
+    }
+}
+
 impl Default for SynchedEntityData {
     fn default() -> Self {
         Self::new()
