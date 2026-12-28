@@ -20,6 +20,8 @@ use crate::world::World;
 
 const SEARCH_RADIUS_NETHER: i32 = 16;
 const SEARCH_RADIUS_OVERWORLD: i32 = 128;
+// The reverse search covers 128 Overworld blocks, or 16 blocks in the Nether.
+const CREATION_RADIUS: i32 = 16;
 
 #[derive(Debug, Clone)]
 pub struct PortalSearchResult {
@@ -692,7 +694,14 @@ impl NetherPortal {
         best.map(|(result, _, _)| result)
     }
 
-    #[allow(clippy::too_many_lines)]
+    pub(super) fn creation_chunks(target: BlockPos) -> impl Iterator<Item = Vector2<i32>> {
+        // Include the frame and the two access strips at both ends of the search.
+        let chunks = |coord: i32| {
+            ((coord - CREATION_RADIUS - 1) >> 4)..=((coord + CREATION_RADIUS + 2) >> 4)
+        };
+        chunks(target.0.x).flat_map(move |x| chunks(target.0.z).map(move |z| Vector2::new(x, z)))
+    }
+
     pub fn find_safe_location(
         world: &Arc<World>,
         target_pos: BlockPos,
@@ -725,8 +734,8 @@ impl NetherPortal {
         let mut ideal_pos: Option<(BlockPos, HorizontalAxis, f64)> = None;
         let mut acceptable_pos: Option<(BlockPos, HorizontalAxis, f64)> = None;
 
-        for offset_x in -32..=32 {
-            for offset_z in -32..=32 {
+        for offset_x in -CREATION_RADIUS..=CREATION_RADIUS {
+            for offset_z in -CREATION_RADIUS..=CREATION_RADIUS {
                 let check_x = target_pos.0.x + offset_x;
                 let check_z = target_pos.0.z + offset_z;
 
@@ -745,9 +754,8 @@ impl NetherPortal {
                     check_x,
                     check_z,
                 );
-                let start_y = heightmap_y.min(top_y_limit);
-
-                let mut y = start_y;
+                // This heightmap stores the highest occupied block, not the air above it.
+                let mut y = (heightmap_y + 1).min(top_y_limit);
                 while y >= min_y {
                     let pos = BlockPos(Vector3::new(check_x, y, check_z));
                     let state = world.get_block_state(&pos);
@@ -763,34 +771,23 @@ impl NetherPortal {
                             bottom_y -= 1;
                         }
 
-                        let air_height = y - bottom_y;
-                        if air_height >= 3 && bottom_y + 4 <= top_y_limit {
-                            let floor_pos = BlockPos(Vector3::new(check_x, bottom_y, check_z));
-
-                            for check_axis in [HorizontalAxis::X, HorizontalAxis::Z] {
-                                if Self::is_valid_portal_pos(world, floor_pos, check_axis, 0) {
-                                    let dist = f64::from(target_pos.0.squared_distance_to(
-                                        floor_pos.0.x,
-                                        floor_pos.0.y,
-                                        floor_pos.0.z,
-                                    ));
-
-                                    let is_ideal =
-                                        Self::is_valid_portal_pos(world, floor_pos, check_axis, -1)
-                                            && Self::is_valid_portal_pos(
-                                                world, floor_pos, check_axis, 1,
-                                            );
-
-                                    if is_ideal {
-                                        if ideal_pos.as_ref().is_none_or(|p| dist < p.2) {
-                                            ideal_pos = Some((floor_pos, check_axis, dist));
-                                        }
-                                    } else if ideal_pos.is_none()
-                                        && acceptable_pos.as_ref().is_none_or(|p| dist < p.2)
-                                    {
-                                        acceptable_pos = Some((floor_pos, check_axis, dist));
-                                    }
-                                }
+                        let floor_pos = BlockPos::new(check_x, bottom_y, check_z);
+                        if bottom_y > min_y
+                            && bottom_y + 3 <= top_y_limit
+                            && Self::is_valid_portal_pos(world, floor_pos, axis, 0)
+                        {
+                            let distance = f64::from(target_pos.0.squared_distance_to(
+                                check_x, bottom_y, check_z,
+                            ));
+                            let is_ideal = Self::is_valid_portal_pos(world, floor_pos, axis, -1)
+                                && Self::is_valid_portal_pos(world, floor_pos, axis, 1);
+                            let best = if is_ideal {
+                                &mut ideal_pos
+                            } else {
+                                &mut acceptable_pos
+                            };
+                            if best.as_ref().is_none_or(|p| distance < p.2) {
+                                *best = Some((floor_pos, axis, distance));
                             }
                         }
                         y = bottom_y - 1;
@@ -808,8 +805,12 @@ impl NetherPortal {
             return Some((pos, result_axis, false));
         }
 
-        // Vanilla: clamp between max(bottomY, 70) and topYLimit - 9
-        let fallback_y = target_pos.0.y.clamp(min_y.max(70), top_y_limit - 9);
+        let lowest = (min_y + 1).max(70);
+        let highest = top_y_limit - 9;
+        if lowest > highest {
+            return None;
+        }
+        let fallback_y = target_pos.0.y.clamp(lowest, highest);
         let fallback_pos = BlockPos(Vector3::new(
             target_pos.0.x - direction.to_offset().x,
             fallback_y,
@@ -948,6 +949,55 @@ impl NetherPortal {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn creation_loads_frame_edges_across_negative_chunk_boundaries() {
+        let target = BlockPos::new(-16, 78, -1);
+        let chunks: Vec<_> = NetherPortal::creation_chunks(target).collect();
+        assert!(chunks.contains(&Vector2::new(-3, -2)));
+        assert!(chunks.contains(&Vector2::new(0, 1)));
+        assert_eq!(chunks.len(), 16);
+    }
+
+    #[tokio::test]
+    async fn portal_creation_uses_the_surface_and_stays_in_reverse_search_range()
+    -> Result<(), Box<dyn std::error::Error>> {
+        use sculith_world::chunk::ChunkData;
+
+        let folder = tempfile::tempdir()?;
+        let world = crate::entity::ai::test_support::world(&folder);
+        for x in -3..=2 {
+            for z in -1..=1 {
+                world
+                    .level
+                    .loaded_chunks
+                    .entry(Vector2::new(x, z))
+                    .or_insert_with(|| ChunkData::empty_sync(x, z));
+            }
+        }
+        let target = BlockPos::new(-10, 80, 8);
+        let axis = HorizontalAxis::Z;
+        let platform = |center: i32| {
+            for x in center - 1..=center + 1 {
+                for z in 7..=10 {
+                    let pos = BlockPos::new(x, 79, z);
+                    world.set_block_state(&pos, Block::STONE.default_state.id, BlockFlags::empty());
+                }
+            }
+        };
+        // A site 20 Nether blocks away would send a returning player 160 blocks off.
+        platform(10);
+        let find = || NetherPortal::find_safe_location(&world, target, axis);
+        assert!(find().is_some_and(|(_, _, fallback)| fallback));
+        platform(6);
+        let corner = BlockPos::new(6, 80, 8);
+        assert_eq!(find(), Some((corner, axis, false)));
+        NetherPortal::build_portal_frame(&world, corner, axis, false);
+        let exit = NetherPortal::search_for_portal(&world, target).await;
+        assert_eq!(exit.map(|p| (p.lower_corner, p.axis)), Some((corner, axis)));
+        world.level.shutdown().await;
+        Ok(())
+    }
 
     #[test]
     fn largest_portal_guards_all_four_sides_without_corners_on_both_axes() {

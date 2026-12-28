@@ -200,13 +200,8 @@ impl PortalType {
                     NetherPortal::search_for_portal(&dest_world, approximate_exit_pos).await;
 
                 if exit_portal.is_none() {
-                    let center_chunk =
-                        Vector2::new(approximate_exit_pos.0.x >> 4, approximate_exit_pos.0.z >> 4);
-                    for dx in -1..=1 {
-                        for dz in -1..=1 {
-                            let chunk_pos = Vector2::new(center_chunk.x + dx, center_chunk.y + dz);
-                            dest_world.level.get_or_fetch_chunk(chunk_pos, |_| ()).await;
-                        }
+                    for chunk in NetherPortal::creation_chunks(approximate_exit_pos) {
+                        dest_world.level.get_or_fetch_chunk(chunk, |_| ()).await;
                     }
 
                     if let Some((build_pos, axis, is_fallback)) = NetherPortal::find_safe_location(
