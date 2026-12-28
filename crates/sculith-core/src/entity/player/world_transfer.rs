@@ -549,7 +549,10 @@ mod tests {
             applied.try_recv()?,
             Some(AppliedWorldChange::Moved(_))
         ));
-        assert_eq!(player.get_entity().portal_cooldown.load(Ordering::Relaxed), 0);
+        assert_eq!(
+            player.get_entity().portal_cooldown.load(Ordering::Relaxed),
+            0
+        );
         // The test exercises target validity after the destination client finishes loading.
         player.set_client_loaded(true);
         player.bedrock_spawned.store(true, Ordering::Relaxed);

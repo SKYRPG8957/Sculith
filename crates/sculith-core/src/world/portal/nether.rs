@@ -1219,7 +1219,10 @@ mod tests {
             .ok_or("missing terrain")?
             .value()
             .clone();
-        world.level.chunk_listener.process_new_chunk(column, &loaded);
+        world
+            .level
+            .chunk_listener
+            .process_new_chunk(column, &loaded);
         let resident = world.level.loaded_chunk_count();
         for _ in 0..2 {
             let search = NetherPortal::search_for_portal(&world, target);
