@@ -24,7 +24,7 @@ use sculith_util::math::vector3::Vector3;
 use sculith_util::random::xoroshiro128::Xoroshiro;
 use sculith_util::random::{RandomImpl, get_seed};
 use sculith_util::shard_map::ShardMap;
-use sculith_world::chunk::{ChunkData, ChunkHeightmapType};
+use sculith_world::chunk::{ChunkData, ChunkHeightmapType, structure_spawners};
 use sculith_world::generation::proto_chunk::GenerationCache;
 use std::fmt;
 use std::sync::Arc;
@@ -1100,8 +1100,29 @@ const fn biome_spawners(biome: &Biome, id: usize) -> &'static [Spawner] {
     }
 }
 
-// Read the same biome tables as the picker. Only skip an entire pass when
-// every possible outcome is disabled, leaving mixed tables and weights intact.
+// Resolve the target column, including offsets crossing a chunk boundary, in
+// one loaded-chunk read for both the initial roll and each group member.
+fn spawn_table_at(
+    world: &World,
+    category: &MobCategory,
+    pos: &BlockPos,
+) -> Option<(&'static Biome, &'static [Spawner])> {
+    let (column, local) = pos.chunk_and_chunk_relative_position();
+    world.level.read_chunk_sync(&column, |chunk| {
+        let id = chunk
+            .section
+            .get_rough_biome_absolute_y(local.x as usize, local.y, local.z as usize)
+            .unwrap_or(0);
+        let biome = Biome::from_id(id).unwrap_or(&Biome::THE_VOID);
+        let spawners = chunk
+            .structure_spawners_at(*pos, category.id)
+            .unwrap_or_else(|| biome_spawners(biome, category.id));
+        (biome, spawners)
+    })
+}
+
+// Skip a pass only when every possible outcome is disabled, keeping
+// mixed biome and structure tables and their weights intact.
 pub(super) fn supports_spawns(content: &crate::content::Content, category: &MobCategory) -> bool {
     type SpawnTypes = [Vec<&'static EntityType>; MobCategory::SPAWNING_CATEGORIES.len()];
     static SPAWN_TYPES: std::sync::LazyLock<SpawnTypes> = std::sync::LazyLock::new(|| {
@@ -1110,6 +1131,7 @@ pub(super) fn supports_spawns(content: &crate::content::Content, category: &MobC
             for entry in Biome::ALL
                 .iter()
                 .flat_map(|biome| biome_spawners(biome, id))
+                .chain(structure_spawners(id))
             {
                 let name = entry
                     .r#type
@@ -1136,8 +1158,9 @@ pub fn can_spawn_mob_at(
     spawner_type: &'static str,
     pos: &BlockPos,
 ) -> bool {
-    let biome = world.level.get_rough_biome(pos);
-    let spawners = biome_spawners(biome, category.id);
+    let Some((_, spawners)) = spawn_table_at(world, category, pos) else {
+        return false;
+    };
     let target = spawner_type
         .strip_prefix("minecraft:")
         .unwrap_or(spawner_type);
@@ -1153,14 +1176,14 @@ pub fn get_random_spawn_mob_at(
     category: &'static MobCategory,
     block_pos: &BlockPos,
 ) -> Option<&'static Spawner> {
-    let biome = world.level.get_rough_biome(block_pos);
+    let (biome, spawners) = spawn_table_at(world, category, block_pos)?;
     if category == &MobCategory::WATER_AMBIENT
         && biome.has_tag(&MINECRAFT_REDUCE_WATER_AMBIENT_SPAWNS)
         && rng().random::<f32>() < 0.98f32
     {
         None
     } else {
-        biome_spawners(biome, category.id).choose(&mut rng())
+        spawners.choose(&mut rng())
     }
 }
 
@@ -1366,6 +1389,171 @@ mod tests {
         )
     }
 
+    // Use the real placement and reference stages, then supply a controlled
+    // floor and light in the promoted chunk instead of generating terrain.
+    fn structure_column(world: &World, pos: BlockPos) -> std::io::Result<Arc<ChunkData>> {
+        use sculith_world::ProtoChunk;
+        use sculith_world::chunk_system::{Chunk, StagedChunkEnum};
+        use sculith_world::generation::generator::WorldGenerator;
+
+        let column = pos.chunk_position();
+        let generator = world.level.world_gen();
+        let WorldGenerator::Noise(noise) = generator.as_ref() else {
+            return Err(std::io::Error::other("expected a noise generator"));
+        };
+        let mut proto = ProtoChunk::new(column.x, column.y, &generator);
+        proto.step_to_biomes(noise);
+        proto.set_structure_starts(noise);
+        proto.set_structure_references(noise);
+        proto.stage = StagedChunkEnum::Full;
+        let mut chunk = Chunk::Proto(Box::new(proto));
+        chunk.upgrade_to_level_chunk(&world.dimension, &world.get_lighting_config());
+        let Chunk::Level(chunk) = chunk else {
+            return Err(std::io::Error::other("expected a promoted chunk"));
+        };
+        world.level.loaded_chunks.insert(column, chunk.clone());
+        Ok(chunk)
+    }
+
+    fn eligible(world: &Arc<World>, pos: &BlockPos, kind: &'static EntityType) -> bool {
+        is_valid_spawn_position_for_type(
+            world,
+            pos,
+            &MobCategory::MONSTER,
+            kind,
+            kind.resource_name,
+            1600.0,
+            false,
+        )
+    }
+
+    #[tokio::test]
+    async fn fortress_spawns_respect_pieces_live_floors_and_light() -> std::io::Result<()> {
+        use crate::entity::ai::test_support::world_in_dimension;
+
+        let folder = tempfile::tempdir()?;
+        let world = world_in_dimension(&folder, Dimension::THE_NETHER);
+        // The seed-zero fortress in structure_starts.json starts at (-96, 1).
+        // Its bridge crosses the western edge of the next chunk.
+        let bridge = BlockPos::new(-1518, 55, 27);
+        let chunk = structure_column(&world, bridge)?;
+        let monsters = &MobCategory::MONSTER;
+        let (_, table) = spawn_table_at(&world, monsters, &bridge)
+            .ok_or_else(|| std::io::Error::other("missing bridge column"))?;
+        assert_eq!(table.len(), 28);
+        for (name, weight, min, max) in [
+            ("minecraft:blaze", 10, 2, 3),
+            ("minecraft:wither_skeleton", 8, 5, 5),
+        ] {
+            let matches = table.iter().filter(|entry| entry.r#type == name);
+            assert_eq!(matches.clone().count(), weight);
+            for entry in matches {
+                assert_eq!((entry.min_count, entry.max_count), (min, max));
+            }
+        }
+        assert!(!eligible(&world, &bridge, &EntityType::BLAZE));
+        chunk.set_block_absolute_y(2, 54, 11, Block::STONE.default_state.id);
+        assert!(eligible(&world, &bridge, &EntityType::BLAZE));
+        world.set_block_light_level(&bridge, 7);
+        assert!(eligible(&world, &bridge, &EntityType::WITHER_SKELETON));
+        world.set_block_light_level(&bridge, 8);
+        assert!(!eligible(&world, &bridge, &EntityType::WITHER_SKELETON));
+
+        let gap = BlockPos::new(-1506, 55, 17);
+        assert!(!can_spawn_mob_at(&world, monsters, "blaze", &gap));
+        chunk.set_block_absolute_y(14, 54, 1, Block::NETHER_BRICKS.default_state.id);
+        assert!(can_spawn_mob_at(&world, monsters, "blaze", &gap));
+        chunk.set_block_absolute_y(14, 54, 1, Block::RED_NETHER_BRICKS.default_state.id);
+        assert!(!can_spawn_mob_at(&world, monsters, "blaze", &gap));
+        world.level.shutdown().await;
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn outpost_spawns_extend_to_the_adjusted_boundary() -> std::io::Result<()> {
+        use sculith_util::world_seed::Seed;
+        use sculith_world::generation::generator::{VanillaGenerator, WorldGenerator};
+        use sculith_world::world_info::BiomeSource;
+
+        let folder = tempfile::tempdir()?;
+        let world = crate::entity::ai::test_support::world(&folder);
+        // Same tower as the jigsaw graph fixture. A fixed biome isolates the
+        // placement test from unrelated changes to biome sampling.
+        let plains = BiomeSource::Fixed {
+            biome: "minecraft:plains".to_owned(),
+            biome_type: "minecraft:fixed".to_owned(),
+        };
+        let generator = VanillaGenerator::new_with_all_settings(
+            Seed(1_782_124_772_053_846_960),
+            Dimension::OVERWORLD,
+            None,
+            Some(&plains),
+            Some(&["pillager_outposts".to_owned()]),
+        );
+        let generator = WorldGenerator::Noise(Box::new(generator));
+        world.level.set_world_gen(Arc::new(generator));
+        let edge = BlockPos::new(1228, 69, -1304);
+        let chunk = structure_column(&world, edge)?;
+        let monsters = &MobCategory::MONSTER;
+        let pick = get_random_spawn_mob_at(&world, monsters, &edge);
+        assert_eq!(pick.map(|s| s.r#type), Some("minecraft:pillager"));
+        assert!(!can_spawn_mob_at(&world, monsters, "zombie", &edge));
+        let outside = BlockPos::new(1229, 69, -1304);
+        assert!(!can_spawn_mob_at(&world, monsters, "pillager", &outside));
+        chunk.set_block_absolute_y(12, 68, 8, Block::GRASS_BLOCK.default_state.id);
+        world.set_block_light_level(&edge, 8);
+        assert!(eligible(&world, &edge, &EntityType::PILLAGER));
+        world.set_block_light_level(&edge, 9);
+        assert!(!eligible(&world, &edge, &EntityType::PILLAGER));
+        world.level.shutdown().await;
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn monument_spawns_only_guardians_in_deep_water() -> std::io::Result<()> {
+        let folder = tempfile::tempdir()?;
+        let world = crate::entity::ai::test_support::world(&folder);
+        let pos = BlockPos::new(-1128, 50, -232);
+        let chunk = structure_column(&world, pos)?;
+        let monsters = &MobCategory::MONSTER;
+        let pick = get_random_spawn_mob_at(&world, monsters, &pos);
+        let blocked = chunk.structure_spawners_at(pos, MobCategory::AXOLOTLS.id);
+        assert!(blocked.is_some_and(<[_]>::is_empty));
+        let fish = chunk.structure_spawners_at(pos, MobCategory::WATER_AMBIENT.id);
+        assert!(fish.is_none());
+        let counts = pick.map(|s| (s.r#type, s.min_count, s.max_count));
+        assert_eq!(counts, Some(("minecraft:guardian", 2, 4)));
+        assert!(!can_spawn_mob_at(&world, monsters, "drowned", &pos));
+        let above = BlockPos::new(-1128, 62, -232);
+        assert!(!can_spawn_mob_at(&world, monsters, "guardian", &above));
+        chunk.set_block_absolute_y(8, 50, 8, Block::WATER.default_state.id);
+        assert!(!eligible(&world, &pos, &EntityType::GUARDIAN));
+
+        // Every possible first group offset stays in the dark, wet column.
+        for x in 0..16 {
+            for z in 0..16 {
+                for y in 49..=50 {
+                    chunk.set_block_absolute_y(x, y, z, Block::WATER.default_state.id);
+                }
+            }
+        }
+        assert!(eligible(&world, &pos, &EntityType::GUARDIAN));
+        let players = roster(&[(-1088.0, 50.0, -232.0)]);
+        let mut state = SpawnState::empty();
+        state.set_spawnable_chunk_count(289);
+        state.local_mob_cap_calculator.active_players = Some(Arc::new(players));
+        let column = pos.chunk_position();
+        spawn_category_for_position(monsters, &world, pos, &column, &state, false);
+        let entities = world.entities.load_full();
+        let limit = EntityType::GUARDIAN.limit_per_chunk as usize;
+        assert!((1..=limit).contains(&entities.len()));
+        for entity in entities.iter() {
+            assert_eq!(entity.get_entity().entity_type, &EntityType::GUARDIAN);
+        }
+        world.level.shutdown().await;
+        Ok(())
+    }
+
     #[test]
     fn spawn_areas_match_exhaustive_distances_across_borders_and_floors() {
         let mut positions: Vec<_> = (-32..32)
@@ -1538,6 +1726,14 @@ mod tests {
                 _ => get_filtered_spawning_categories(&state, true, true, true),
             };
             assert_eq!(categories, expected, "{mode}");
+            for kind in [
+                &EntityType::BLAZE,
+                &EntityType::WITHER_SKELETON,
+                &EntityType::PILLAGER,
+                &EntityType::GUARDIAN,
+            ] {
+                assert_eq!(world.allows_entity(kind), mode == "all");
+            }
             assert!(crate::world::spawn_list_for_tick(&world, &state, false, false).is_empty());
             world.players.store(Arc::default());
             client.close().await;

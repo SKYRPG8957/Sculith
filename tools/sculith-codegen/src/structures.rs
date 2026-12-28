@@ -106,18 +106,42 @@ pub struct SpawnOverrideStruct {
     pub spawns: Vec<SpawnEntryStruct>,
 }
 
+#[derive(Deserialize, Clone, Copy)]
+#[serde(untagged)]
+enum SpawnCount {
+    Fixed(u32),
+    Uniform {
+        min_inclusive: u32,
+        max_inclusive: u32,
+    },
+}
+
 #[derive(Deserialize, Clone)]
 pub struct SpawnEntryStruct {
     #[serde(rename = "type")]
     pub entity_type: String,
-    #[serde(default = "default_spawn_count", rename = "minCount")]
+    count: Option<SpawnCount>,
+    #[serde(default = "default_spawn_count", alias = "minCount")]
     pub min_count: u32,
-    #[serde(default = "default_spawn_count", rename = "maxCount")]
+    #[serde(default = "default_spawn_count", alias = "maxCount")]
     pub max_count: u32,
     pub weight: u32,
 }
 
-fn default_spawn_count() -> u32 {
+impl SpawnEntryStruct {
+    const fn count_range(&self) -> (u32, u32) {
+        match self.count {
+            Some(SpawnCount::Fixed(count)) => (count, count),
+            Some(SpawnCount::Uniform {
+                min_inclusive,
+                max_inclusive,
+            }) => (min_inclusive, max_inclusive),
+            None => (self.min_count, self.max_count),
+        }
+    }
+}
+
+const fn default_spawn_count() -> u32 {
     1
 }
 
@@ -411,8 +435,7 @@ impl ToTokens for StructureStruct {
                     .iter()
                     .map(|entry| {
                         let et = &entry.entity_type;
-                        let min = entry.min_count;
-                        let max = entry.max_count;
+                        let (min, max) = entry.count_range();
                         let weight = entry.weight;
                         quote!(SpawnEntry {
                             entity_type: #et,
@@ -1214,4 +1237,24 @@ pub fn build() -> TokenStream {
             }
         }
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::SpawnEntryStruct;
+
+    #[test]
+    fn structure_spawn_counts_accept_providers_and_legacy_ranges() -> serde_json::Result<()> {
+        let entries: [SpawnEntryStruct; 3] = serde_json::from_str(
+            r#"[
+                {"type":"minecraft:guardian","count":{"type":"minecraft:uniform","min_inclusive":2,"max_inclusive":4},"weight":1},
+                {"type":"minecraft:wither_skeleton","count":5,"weight":8},
+                {"type":"minecraft:blaze","minCount":2,"maxCount":3,"weight":10}
+            ]"#,
+        )?;
+        assert_eq!(entries[0].count_range(), (2, 4));
+        assert_eq!(entries[1].count_range(), (5, 5));
+        assert_eq!(entries[2].count_range(), (2, 3));
+        Ok(())
+    }
 }

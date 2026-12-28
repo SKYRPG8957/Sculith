@@ -66,7 +66,9 @@ fn needs_relighting(chunk: &ChunkData, config: LightingEngineConfig) -> bool {
 fn process_loaded_chunk(chunk: Arc<ChunkData>, level: &Level) -> ChunkCompletion {
     let position = ChunkPos::new(chunk.x, chunk.z);
     let full = chunk.status == ChunkStatus::Full;
+    let generator = level.world_gen.load();
     if full && !needs_relighting(&chunk, level.lighting_config) {
+        chunk.set_structure_spawns(&generator.spawn_structure_references(chunk.x, chunk.z));
         return ChunkCompletion {
             position,
             result: RecvChunk::IO(Chunk::Level(chunk)),
@@ -75,8 +77,10 @@ fn process_loaded_chunk(chunk: Arc<ChunkData>, level: &Level) -> ChunkCompletion
     }
 
     let (fluid_ticks, custom_data) = chunk.snapshot_fluid_ticks_and_custom_data();
-    let mut proto =
-        ProtoChunk::from_chunk_data_with_fluid_ticks(&chunk, &level.world_gen.load(), fluid_ticks);
+    let mut proto = ProtoChunk::from_chunk_data_with_fluid_ticks(&chunk, &generator, fluid_ticks);
+    if proto.stage >= StagedChunkEnum::Features {
+        proto.structure_references = generator.spawn_structure_references(chunk.x, chunk.z);
+    }
 
     if full {
         debug!(
@@ -418,5 +422,53 @@ pub fn run_generation(
                 error: msg.to_string(),
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Chunk, ChunkData, Level, RecvChunk, process_loaded_chunk};
+    use sculith_config::world::LevelConfig;
+    use sculith_data::{dimension::Dimension, entity::MobCategory};
+    use sculith_util::math::position::BlockPos;
+    use std::sync::Arc;
+    use std::sync::atomic::Ordering::Relaxed;
+
+    #[tokio::test]
+    async fn restored_structure_spawns() -> Result<(), Box<dyn std::error::Error>> {
+        let pos = BlockPos::new(-1518, 55, 27);
+        let column = pos.chunk_position();
+        let chunk = ChunkData::empty(column.x, column.y);
+        chunk.light_populated.store(true, Relaxed);
+        let saved = chunk.internal_to_pump_bytes();
+
+        for (dimension, seed, enabled, expected) in [
+            (Dimension::THE_NETHER, 0, true, true),
+            (Dimension::THE_NETHER, 0, false, false),
+            (Dimension::THE_NETHER, 1, true, false),
+            (Dimension::THE_END, 0, true, false),
+        ] {
+            let folder = tempfile::tempdir()?;
+            let config = LevelConfig {
+                generate_structures: Some(enabled),
+                ..LevelConfig::default()
+            };
+            let path = folder.path().to_path_buf();
+            let level = Level::from_root_folder(&config, path, seed, dimension);
+            let decoded = ChunkData::internal_from_pump_bytes(&saved, column)?;
+            let loaded = process_loaded_chunk(Arc::new(decoded), &level);
+            let RecvChunk::IO(Chunk::Level(chunk)) = loaded.result else {
+                return Err("lit chunk should be ready without regeneration".into());
+            };
+            let table = chunk.structure_spawners_at(pos, MobCategory::MONSTER.id);
+            let fortress = table
+                .unwrap_or_default()
+                .iter()
+                .any(|entry| entry.r#type == "minecraft:blaze");
+            assert_eq!(fortress, expected);
+            assert_eq!(chunk.internal_to_pump_bytes(), saved);
+            level.shutdown().await;
+        }
+        Ok(())
     }
 }

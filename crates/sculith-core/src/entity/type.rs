@@ -463,6 +463,28 @@ pub fn self_and_passengers(entity: &Arc<dyn EntityBase>) -> Vec<Arc<dyn EntityBa
     stack
 }
 
+// Water attenuates sky light even in an uncovered column. Guardian spawning
+// checks the sky at sea level and the intervening non-liquid blocks.
+fn guardian_has_open_sky(world: &World, pos: &BlockPos) -> bool {
+    use std::ops::ControlFlow;
+
+    if pos.0.y >= world.sea_level {
+        return world.can_see_sky(pos);
+    }
+    let surface = BlockPos::new(pos.0.x, world.sea_level, pos.0.z);
+    world.can_see_sky(&surface)
+        && world
+            .for_each_non_air_block_in_box(pos.up(), surface.down(), |_, id| {
+                let state = id.to_state();
+                if state.opacity > 0 && !state.is_liquid() {
+                    ControlFlow::Break(())
+                } else {
+                    ControlFlow::Continue(())
+                }
+            })
+            .is_continue()
+}
+
 #[expect(clippy::too_many_lines)]
 pub fn check_spawn_rules(
     entity_type: &'static EntityType,
@@ -836,7 +858,7 @@ pub fn check_spawn_rules(
         {
             return false;
         }
-        return rand::random_range(0..20) == 0 || !world.can_see_sky(pos);
+        return rand::random_range(0..20) == 0 || !guardian_has_open_sky(world, pos);
     }
 
     // Generic mob spawn rules (Iron Golem, Snow Golem, Villager, Phantom, Shulker, Wandering Trader, Ender Dragon, etc.)
@@ -845,4 +867,39 @@ pub fn check_spawn_rules(
     }
 
     true
+}
+
+#[cfg(test)]
+mod tests {
+    use super::guardian_has_open_sky;
+    use sculith_data::Block;
+    use sculith_util::math::position::BlockPos;
+    use sculith_world::chunk::{ChunkData, format::LightContainer};
+
+    #[tokio::test]
+    async fn guardian_sky_check_looks_through_water_but_stops_at_a_roof() -> std::io::Result<()> {
+        let folder = tempfile::tempdir()?;
+        let world = crate::entity::ai::test_support::world(&folder);
+        let chunk = ChunkData::empty_sync(0, 0);
+        let surface = BlockPos::new(4, world.sea_level, 4);
+        let pos = BlockPos::new(4, world.sea_level - 5, 4);
+        let sky = vec![LightContainer::new_empty(0); chunk.section.count];
+        chunk
+            .light_engine
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .sky_light = sky.into_boxed_slice();
+        let column = pos.chunk_position();
+        world.level.loaded_chunks.insert(column, chunk.clone());
+        for y in pos.0.y..world.sea_level {
+            chunk.set_block_absolute_y(4, y, 4, Block::WATER.default_state.id);
+        }
+        assert!(!guardian_has_open_sky(&world, &pos));
+        world.set_sky_light_level(&surface, 15);
+        assert!(guardian_has_open_sky(&world, &pos));
+        chunk.set_block_absolute_y(4, pos.0.y + 2, 4, Block::PRISMARINE.default_state.id);
+        assert!(!guardian_has_open_sky(&world, &pos));
+        world.level.shutdown().await;
+        Ok(())
+    }
 }

@@ -16,12 +16,17 @@ pub trait GeneratorInit {
 }
 
 use rustc_hash::{FxHashMap, FxHashSet};
-use sculith_data::structures::{StructureKeys, StructurePlacementCalculator, StructureSet};
+use sculith_data::structures::{
+    Structure, StructureKeys, StructurePlacementCalculator, StructureSet,
+};
 
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 use crate::chunk_system::StagedChunkEnum;
 use crate::generation::proto_chunk::ProtoChunk;
+use crate::generation::structure::structures::StructurePiecesCollector;
+
+pub(crate) type StructureReference = (StructureKeys, Arc<Mutex<StructurePiecesCollector>>);
 
 pub mod flat;
 
@@ -124,6 +129,16 @@ impl WorldGenerator {
         }
     }
 
+    /// Reconstruct only references affecting live spawns. Completed chunks currently
+    /// carry no structure starts on disk, so this runs on the chunk loading worker.
+    pub(crate) fn spawn_structure_references(&self, x: i32, z: i32) -> Vec<StructureReference> {
+        let Self::Noise(generator) = self else {
+            return Vec::new();
+        };
+        let has_spawns = |key| !Structure::get(&key).spawn_overrides.is_empty();
+        generator.structure_references(x, z, has_spawns)
+    }
+
     #[must_use]
     pub fn global_structure_cache(
         &self,
@@ -184,6 +199,24 @@ impl VanillaGenerator {
         pos: sculith_util::math::position::BlockPos,
         wanted: &[StructureKeys],
     ) -> bool {
+        self.structure_references(pos.0.x >> 4, pos.0.z >> 4, |key| wanted.contains(&key))
+            .iter()
+            .any(|(_, collector)| {
+                collector
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .pieces
+                    .iter()
+                    .any(|piece| piece.bounding_box().contains_pos(&pos.0))
+            })
+    }
+
+    fn structure_references(
+        &self,
+        x: i32,
+        z: i32,
+        wanted: impl Fn(StructureKeys) -> bool,
+    ) -> Vec<StructureReference> {
         let dimension = &self.dimension;
         let bottom_y = dimension.min_y as i8;
         let shape = self
@@ -192,23 +225,7 @@ impl VanillaGenerator {
             .trim_height(bottom_y, (dimension.min_y + dimension.height) as u16);
         let min_y = i32::from(shape.min_y.max(bottom_y));
         let height = shape.height.min(dimension.height as u16);
-        ProtoChunk::structure_references_in_chunk(
-            self,
-            pos.0.x >> 4,
-            pos.0.z >> 4,
-            min_y,
-            height,
-            |key| wanted.contains(&key),
-        )
-        .iter()
-        .any(|(_, collector)| {
-            collector
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
-                .pieces
-                .iter()
-                .any(|piece| piece.bounding_box().contains_pos(&pos.0))
-        })
+        ProtoChunk::structure_references_in_chunk(self, x, z, min_y, height, wanted)
     }
 
     #[must_use]

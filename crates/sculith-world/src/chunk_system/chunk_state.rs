@@ -346,6 +346,9 @@ impl Chunk {
             custom_data: Mutex::new(NbtCompound::new()),
         };
 
+        if proto_chunk.stage == StagedChunkEnum::Full {
+            chunk.set_structure_spawns(&proto_chunk.structure_references);
+        }
         *self = Self::Level(Arc::new(chunk));
     }
 }

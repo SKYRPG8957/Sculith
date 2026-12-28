@@ -25,7 +25,9 @@ pub mod format;
 pub mod io;
 pub mod palette;
 mod regional_fluid;
+mod structure_spawns;
 pub use regional_fluid::{DownwardWaterTick, RegionalFluid, RegionalFluidTick, RegionalWaterTick};
+pub use structure_spawns::structure_spawners;
 
 // TODO
 pub const CHUNK_WIDTH: usize = BlockPalette::SIZE;
@@ -246,6 +248,7 @@ pub struct ChunkSections {
     pub random_tick_sections: RwLock<Option<Box<[RandomTickSectionCache]>>>,
     pub randomly_ticking_mask: std::sync::atomic::AtomicU32,
     pub biome_sections: SectionPalettes<BiomePalette>,
+    structure_spawns: std::sync::OnceLock<Box<[structure_spawns::SpawnVolume]>>,
     pub min_y: i32,
 }
 
@@ -544,6 +547,7 @@ impl ChunkSections {
             random_tick_sections: RwLock::new(random_tick_sections),
             randomly_ticking_mask: std::sync::atomic::AtomicU32::new(randomly_ticking_mask),
             biome_sections: SectionPalettes::new(biome_sections),
+            structure_spawns: std::sync::OnceLock::new(),
             min_y,
         }
     }
@@ -569,6 +573,7 @@ impl ChunkSections {
             random_tick_sections: RwLock::new(random_tick_sections),
             randomly_ticking_mask: std::sync::atomic::AtomicU32::new(randomly_ticking_mask),
             biome_sections: SectionPalettes::new(biome_sections),
+            structure_spawns: std::sync::OnceLock::new(),
             min_y,
         }
     }
