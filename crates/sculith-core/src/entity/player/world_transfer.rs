@@ -89,6 +89,17 @@ pub struct WorldTransferReservation {
 }
 
 impl WorldTransferReservation {
+    pub(crate) fn for_worlds(source: &World, destination: &World) -> Option<Self> {
+        Some(Self {
+            _source: source.try_simulation()?,
+            _destination: if std::ptr::eq(source, destination) {
+                None
+            } else {
+                Some(destination.try_simulation()?)
+            },
+        })
+    }
+
     pub(crate) const fn for_one_world(owner: OwnedMutexGuard<()>) -> Self {
         Self {
             _source: owner,
@@ -106,16 +117,7 @@ impl WorldTransfer {
         if !self.player.ready_for_world_transfer() {
             return None;
         }
-        let source = self.source.try_simulation()?;
-        let destination = if Arc::ptr_eq(&self.source, &self.destination.world) {
-            None
-        } else {
-            Some(self.destination.world.try_simulation()?)
-        };
-        Some(WorldTransferReservation {
-            _source: source,
-            _destination: destination,
-        })
+        WorldTransferReservation::for_worlds(&self.source, &self.destination.world)
     }
 
     /// Publishes one coherent destination membership between simulation ticks.

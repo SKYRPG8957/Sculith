@@ -10,7 +10,7 @@ use sculith_world::chunk::{ChunkData, ChunkSections};
 use sculith_world::world::BlockFlags;
 use std::sync::Arc;
 
-fn preload(world: &World, center: BlockPos) {
+pub(super) fn preload(world: &World, center: BlockPos) {
     for column in NetherPortal::creation_chunks(center) {
         world.level.loaded_chunks.entry(column).or_insert_with(|| {
             let mut chunk = ChunkData::empty(column.x, column.y);

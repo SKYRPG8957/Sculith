@@ -12,7 +12,7 @@ use crate::entity::player::world_transfer::{
     ArrivalPhase, WorldTransfer, WorldTransferReservation,
 };
 use crate::net::DisconnectReason;
-use crate::world::World;
+use crate::world::{World, portal::PortalTransfer};
 
 use super::Server;
 use super::player_inventory_edits::PlayerInventoryEdit;
@@ -67,6 +67,7 @@ pub(super) enum WorldOperation {
         completion: oneshot::Sender<bool>,
     },
     Transfer(Box<WorldTransfer>),
+    Portal(Box<PortalTransfer>),
     Arrival {
         world: Arc<World>,
         player: Arc<Player>,
@@ -93,6 +94,7 @@ impl WorldOperation {
                 completion, player, ..
             } => completion.is_closed() || player.client.closed(),
             Self::Transfer(transfer) => transfer.abandoned(),
+            Self::Portal(transfer) => transfer.abandoned(),
             Self::InventoryEdit(edit) => edit.claimed(),
             Self::Depart { .. } => false,
         }
@@ -107,6 +109,7 @@ impl WorldOperation {
                 .try_simulation()
                 .map(WorldTransferReservation::for_one_world),
             Self::Transfer(transfer) => transfer.try_reserve_worlds(),
+            Self::Portal(transfer) => transfer.try_reserve_worlds(),
             Self::InventoryEdit(edit) => {
                 if !edit.ready_for_world() {
                     return None;
@@ -136,6 +139,12 @@ impl WorldOperation {
                 }
             }
             Self::Transfer(transfer) => transfer.apply(server, reservation),
+            Self::Portal(transfer) => {
+                let _owner = reservation;
+                if !transfer.try_apply(server) {
+                    server.submit_world_operation(Self::Portal(transfer));
+                }
+            }
             Self::PublishInitial {
                 world,
                 player,
@@ -172,6 +181,10 @@ impl WorldOperation {
 }
 
 impl Server {
+    pub(crate) fn submit_portal_transfer(&self, transfer: PortalTransfer) {
+        self.submit_world_operation(WorldOperation::Portal(Box::new(transfer)));
+    }
+
     pub(crate) async fn publish_initial_player(&self, world: &World, player: &Arc<Player>) -> bool {
         let owner = player.world();
         if !std::ptr::eq(owner.as_ref(), world) {

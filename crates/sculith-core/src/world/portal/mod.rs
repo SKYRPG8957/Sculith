@@ -15,9 +15,11 @@ pub mod nether;
 pub mod poi;
 #[cfg(test)]
 mod roundtrip;
+mod transfer;
 
 pub use nether::{NetherPortal, PortalSearchResult};
 pub use poi::PortalPoiStorage;
+pub(crate) use transfer::PortalTransfer;
 
 #[derive(Clone)]
 pub struct SourcePortalInfo {

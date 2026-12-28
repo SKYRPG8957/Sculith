@@ -2812,7 +2812,7 @@ impl Entity {
         self.yaw.store(yaw);
     }
 
-    fn default_portal_cooldown(&self) -> u32 {
+    pub(crate) fn default_portal_cooldown(&self) -> u32 {
         if self.entity_type == &EntityType::PLAYER {
             10
         } else {
@@ -4083,22 +4083,7 @@ impl Entity {
                                 .get_entity_by_id(entity_id)
                                 .is_some_and(|current| Arc::ptr_eq(&current, &entity_arc))
                         {
-                            let dest_world = transition.new_world.clone();
-                            let yaw_val = transition.yaw;
-                            let pitch = transition.pitch;
-                            let teleport_pos = transition.position;
-
-                            // Teleport the main entity
-                            entity_arc.teleport(teleport_pos, yaw_val, pitch, dest_world.clone());
-
-                            // Teleport all passengers recursively along with the vehicle
-                            let yaw_delta = yaw_val.map(|y| y - yaw);
-                            Self::teleport_passengers_recursive(
-                                entity_arc.get_entity(),
-                                teleport_pos,
-                                yaw_delta,
-                                &dest_world,
-                            );
+                            transition.send(world_clone, entity_arc, yaw).await;
                         }
                     });
                 }
@@ -4108,43 +4093,6 @@ impl Entity {
         }
         if should_remove {
             *manager_guard = None;
-        }
-    }
-
-    /// Recursively teleports all passengers (and their passengers) to the destination
-    fn teleport_passengers_recursive(
-        entity: &Self,
-        position: Vector3<f64>,
-        yaw_delta: Option<f32>,
-        dest_world: &Arc<World>,
-    ) {
-        let passengers = entity
-            .passengers
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .clone();
-        for passenger in passengers {
-            let passenger_entity = passenger.get_entity();
-            let passenger_yaw = yaw_delta.map(|delta| passenger_entity.yaw.load() + delta);
-            passenger_entity.portal_cooldown.store(
-                passenger_entity.default_portal_cooldown(),
-                Ordering::Relaxed,
-            );
-
-            // Get nested passengers before teleporting
-            let nested_passengers = passenger_entity
-                .passengers
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
-                .clone();
-
-            passenger.teleport(position, passenger_yaw, None, dest_world.clone());
-
-            // Recursively teleport nested passengers
-            for nested in nested_passengers {
-                let nested_entity = nested.get_entity();
-                Self::teleport_passengers_recursive(nested_entity, position, yaw_delta, dest_world);
-            }
         }
     }
 
