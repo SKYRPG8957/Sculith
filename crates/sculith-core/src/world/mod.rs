@@ -7241,6 +7241,14 @@ impl World {
             );
         }
         self.broadcast_destroy_block_particles(position, broken_state_id, new_state_id, miner);
+        if let Some(player) = miner {
+            self.emit_player_block_event(
+                sculith_data::game_event::GameEvent::BlockDestroy,
+                *position,
+                broken_block,
+                player,
+            );
+        }
 
         Some(broken_state_id)
     }
