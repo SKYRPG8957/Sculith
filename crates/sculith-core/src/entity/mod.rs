@@ -4038,6 +4038,9 @@ impl Entity {
         let mut should_remove = false;
         if let Some(portal_processor) = manager_guard.as_mut() {
             if portal_processor.process_portal_teleportation(&self.world.load(), caller, true) {
+                // The player's cooldown can expire before a full survival charge
+                // decays. A return trip must resolve its own frame and destination.
+                should_remove = true;
                 self.portal_cooldown
                     .store(self.default_portal_cooldown(), Ordering::Relaxed);
 
@@ -7095,6 +7098,49 @@ impl Flag {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn completed_portal_charge_expires_before_the_return_trip()
+    -> Result<(), Box<dyn std::error::Error>> {
+        use crate::entity::ai::test_support::{world, world_in_dimension};
+
+        let folder = tempfile::tempdir()?;
+        let overworld = world(&folder);
+        let nether = world_in_dimension(&folder, Dimension::THE_NETHER);
+        let traveler = Entity::new(
+            overworld.clone(),
+            Vector3::new(0.5, 80.0, 0.5),
+            &EntityType::PLAYER,
+        );
+        let pos = BlockPos::new(0, 80, 0);
+        let manager = || traveler.portal_manager.lock().map_err(|_| "portal lock");
+        let mut charge = PortalProcessor::new(PortalType::Nether, pos, nether.clone());
+        charge.portal_time = 78;
+        *manager()? = Some(charge);
+        traveler.tick_portal(&traveler);
+        assert_eq!(manager()?.as_ref().map(|p| p.portal_time), Some(79));
+        // A partial charge still decays normally when the player steps out.
+        traveler.tick_portal(&traveler);
+        assert_eq!(manager()?.as_ref().map(|p| p.portal_time), Some(75));
+        for _ in 0..5 {
+            manager()?
+                .as_mut()
+                .ok_or("missing charge")?
+                .inside_portal_this_tick = true;
+            traveler.tick_portal(&traveler);
+        }
+        assert_eq!(traveler.portal_cooldown.load(Relaxed), 10);
+        assert!(manager()?.is_none());
+        for _ in 0..10 {
+            traveler.tick_portal(&traveler);
+        }
+        assert_eq!(traveler.portal_cooldown.load(Relaxed), 0);
+        assert!(manager()?.is_none());
+
+        nether.level.shutdown().await;
+        overworld.level.shutdown().await;
+        Ok(())
+    }
 
     #[test]
     fn equipment_break_status_maps_all_slots() {
