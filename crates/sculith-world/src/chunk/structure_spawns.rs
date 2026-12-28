@@ -9,7 +9,7 @@ use sculith_util::math::{block_box::BlockBox, position::BlockPos};
 use std::sync::LazyLock;
 
 mod saved;
-pub(crate) use saved::SavedStructures;
+pub use saved::SavedStructures;
 
 struct SpawnTable {
     category: usize,

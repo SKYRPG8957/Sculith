@@ -9,7 +9,7 @@ use std::sync::{Arc, LazyLock, OnceLock};
 const MAX_REFERENCES: usize = 32;
 const MAX_PIECES: usize = 4096;
 
-pub(crate) struct SavedStructures {
+pub struct SavedStructures {
     pub(crate) tag: NbtCompound,
     pub(super) volumes: OnceLock<Box<[SpawnVolume]>>,
 }

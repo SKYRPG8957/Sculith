@@ -64,7 +64,7 @@ impl CUpdateSubChunkBlocks<'_> {
     pub const MAX_CHANGES: usize = 128;
 }
 
-fn section_origin(pos: BlockPos) -> BlockPos {
+const fn section_origin(pos: BlockPos) -> BlockPos {
     BlockPos::new(pos.0.x & !15, pos.0.y & !15, pos.0.z & !15)
 }
 
