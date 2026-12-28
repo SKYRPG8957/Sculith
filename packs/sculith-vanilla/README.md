@@ -72,6 +72,12 @@ the server. They do not change where structures generate.
 
 `all` and explicit selections require the file. With `auto`, a missing file starts the base engine, but an invalid file fails the check. Use each selector once. For a minimal custom server, choose modules before the first start. A single item selector only adds that item. For example, use `tridents` to enable both the item and the thrown entity. World settings such as `spawn-mobs` continue to apply.
 
+## Full pack defaults
+
+With the pack installed, `auto` and `all` use the same rules for both editions. Extended Poison and Regeneration potions last 90 seconds before splash, cloud or arrow scaling. New cows and sheep use movement speeds of 0.20 and 0.23. New primary worlds start with `max_entity_cramming` set to 24. The base engine and selective module lists keep the Bedrock defaults for these settings.
+
+The server preserves saved rules, custom potion effects and saved mob attributes. To opt an existing world into crowding damage, run `/gamerule minecraft:max_entity_cramming 24` in that world. A value of `0` disables it.
+
 ## Changing an existing world
 
 To keep pigs and cows, install the matching pack. Both are included in `auto` and `all` with the pack installed. For a custom list, add only the missing names. Use `vanilla-modules=pigs,cows` to select just those two modules. Trading modules can enable meat or leather as trade goods independently of the animals.
@@ -149,5 +155,9 @@ The catalogue covers 163 entity types and 1,686 item IDs in the current engine, 
 생성 알이 없는 거인과 환술사는 `mob_giant`와 `mob_illusioner`로 선택합니다.
 [팩 파일](sculith-vanilla.scpack)에서 모듈의 `id`를 검색하면 필요한 모듈(`requires`)과 포함 항목을 볼 수 있습니다.
 적용 전에 `--check`로 실제로 켜지는 모듈을 확인하세요.
+
+팩을 설치하고 `auto` 또는 `all`로 실행하면 두 에디션에 같은 규칙을 적용합니다. 지속 시간이 연장된 독·재생 물약은 마실 때 90초간 지속됩니다. 새로 생성된 소와 양의 기본 이동 속도는 각각 0.20과 0.23입니다. 새 기본 월드의 몹 밀집 제한은 24로 시작합니다. 팩을 끄거나 일부 모듈만 선택하면 이 항목들은 베드락 기본값을 따릅니다.
+
+기존 월드에 저장된 규칙과 몹의 속성, 직접 지정한 물약 효과는 유지합니다. 기존 월드에서 몹 밀집 피해를 켜려면 해당 월드에서 `/gamerule minecraft:max_entity_cramming 24`를 실행하세요. 값을 `0`으로 두면 피해가 꺼집니다.
 
 전체 적용은 현재 엔진에 등록된 콘텐츠를 모두 사용한다는 뜻입니다. 몹의 AI, 제작법, 월드 생성, 버전별 차이와 실제 게임 화면 검증 범위는 [지원 현황](../../docs/compatibility.md)에서 확인하세요.

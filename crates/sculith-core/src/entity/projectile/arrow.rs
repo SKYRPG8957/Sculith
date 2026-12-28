@@ -817,7 +817,10 @@ impl ArrowEntity {
             .map_or(1.0, |component| component.scale);
         crate::item::potion::PotionContents::apply_effects_to(
             living,
-            crate::item::potion::PotionContents::read_potion_effects(&item_stack),
+            crate::item::potion::PotionContents::effects_for_pack(
+                &item_stack,
+                living.entity.world.load().full_vanilla,
+            ),
             scale,
             crate::item::potion::PotionApplicationSource::Arrow,
             None,

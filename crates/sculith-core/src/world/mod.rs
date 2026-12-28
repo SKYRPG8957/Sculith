@@ -328,6 +328,7 @@ pub struct World {
     /// Block Behaviour
     pub block_registry: Arc<BlockRegistry>,
     pub server: Weak<Server>,
+    pub(crate) full_vanilla: bool,
     synced_block_event_queue: std::sync::Mutex<Vec<BlockEvent>>,
     block_updates: BlockUpdates,
     /// Persisted vanilla POI storage for portal and villager lookups.
@@ -607,7 +608,9 @@ impl World {
         // Load portal POI from disk (PoiStorage::new automatically loads from disk if files exist)
         let portal_poi = portal::PortalPoiStorage::new(level.level_folder.poi_folder.clone());
         let poi_chunk_receiver = level.chunk_listener.add_global_chunk_listener();
-        let raids_enabled = Self::allows_raids(&dimension, server.upgrade().as_deref());
+        let owner = server.upgrade();
+        let raids_enabled = Self::allows_raids(&dimension, owner.as_deref());
+        let full_vanilla = owner.as_ref().is_some_and(|host| host.content.full_vanilla);
         let (raid_storage, raids) =
             raid::Storage::open(&level.level_folder.dim_folder, raids_enabled);
         let dragon_fight = Self::read_dragon_fight(&level, &dimension);
@@ -618,7 +621,7 @@ impl World {
             &level.level_folder.root_folder,
         ));
 
-        if let Some(server_arc) = server.upgrade() {
+        if let Some(server_arc) = owner {
             let _ = level.rt_handle.set(server_arc.runtime.clone());
         }
 
@@ -692,6 +695,7 @@ impl World {
             persistent_columns: ArcCell::from_pointee(FxHashSet::default()),
             game_test_chunk_forces: std::sync::Mutex::new(FxHashMap::default()),
             server,
+            full_vanilla,
             block_entities: ShardMap::new(),
             command_block_tick: std::sync::atomic::AtomicU64::new(0),
             hopper_moves: std::sync::Mutex::default(),

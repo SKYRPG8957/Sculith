@@ -1,6 +1,17 @@
 use super::*;
 
 #[test]
+fn only_a_loaded_full_pack_enables_vanilla_defaults() -> io::Result<()> {
+    let folder = tempfile::tempdir()?;
+    assert!(!Content::load(folder.path(), "auto")?.full_vanilla);
+    assert!(!Content::load(folder.path(), "none")?.full_vanilla);
+    assert!(!Content::parse(DISTRIBUTION, "pigs,cows")?.full_vanilla);
+    assert!(Content::parse(DISTRIBUTION, "auto")?.full_vanilla);
+    assert!(Content::parse(DISTRIBUTION, "all")?.full_vanilla);
+    Ok(())
+}
+
+#[test]
 fn shipped_pack_covers_every_registered_entity_and_item() -> io::Result<()> {
     let all = Content::parse(DISTRIBUTION, "all")?;
     for kind in EntityType::ALL {

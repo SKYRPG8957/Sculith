@@ -83,6 +83,7 @@ impl Enabled {
 pub struct Content {
     items: Enabled,
     entities: Enabled,
+    pub(crate) full_vanilla: bool,
     pub(crate) villager_trading: bool,
     pub(crate) snowball_knockback: bool,
     pub(crate) immune_to_freezing: HashSet<u16>,
@@ -204,6 +205,7 @@ impl Content {
         let mut result = Self::base();
         let mut selected = HashSet::new();
         let all = matches!(selection, "auto" | "all");
+        result.full_vanilla = all;
         if all {
             for id in items.values() {
                 result.items.add(*id);

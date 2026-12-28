@@ -130,7 +130,8 @@ impl EntityBase for LingeringPotionEntity {
         // Play impact particles
         world.send_entity_status(self.get_entity(), EntityStatus::Death, ActorEventID::Death);
 
-        let effects = crate::item::potion::PotionContents::read_potion_effects(&stack);
+        let effects =
+            crate::item::potion::PotionContents::effects_for_pack(&stack, world.full_vanilla);
         let color = crate::item::potion::PotionContents::blend_color(&stack, &effects);
         let has_instant = effects.iter().any(|(e, _, _, _, _, _)| {
             e.id == sculith_data::effect::StatusEffect::INSTANT_DAMAGE.id

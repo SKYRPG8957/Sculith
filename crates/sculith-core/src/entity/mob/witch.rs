@@ -303,7 +303,8 @@ impl Mob for WitchEntity {
                         ItemStack::EMPTY.clone(),
                     )]);
 
-                    let effects = crate::item::potion::PotionContents::read_potion_effects(&stack);
+                    let effects =
+                        crate::item::potion::PotionContents::effects_for_pack(&stack, world.full_vanilla);
                     crate::item::potion::PotionContents::apply_effects_to(
                         living,
                         effects,

@@ -539,8 +539,7 @@ impl LivingEntity {
                 let mut m = FxHashMap::default();
 
                 for (attr, registry_base) in entity.entity_type.attributes {
-                    let base =
-                        Self::default_entity_attribute(entity.entity_type, attr, *registry_base);
+                    let base = Self::default_entity_attribute(&entity, attr, *registry_base);
                     if attr.id == Attributes::MAX_HEALTH.id {
                         max_health = base as f32;
                     }
@@ -1620,16 +1619,17 @@ impl LivingEntity {
             .iter()
             .find(|a| a.0.id == attribute.id)
             .map_or(attribute.default_value, |a| a.1);
-        Self::default_entity_attribute(entity_type, attribute, registry_base)
+        Self::default_entity_attribute(&self.entity, attribute, registry_base)
     }
 
     fn default_entity_attribute(
-        entity_type: &EntityType,
+        entity: &Entity,
         attribute: &Attributes,
         registry_base: f64,
     ) -> f64 {
         if attribute.id == Attributes::MOVEMENT_SPEED.id
-            && (entity_type == &EntityType::COW || entity_type == &EntityType::SHEEP)
+            && (entity.entity_type == &EntityType::COW || entity.entity_type == &EntityType::SHEEP)
+            && !entity.world.load().full_vanilla
         {
             return 0.25;
         }
@@ -5340,7 +5340,10 @@ impl LivingEntity {
             .get_data_component::<sculith_data::data_component_impl::PotionContentsImpl>()
             .is_some()
         {
-            let effects = crate::item::potion::PotionContents::read_potion_effects(item);
+            let effects = crate::item::potion::PotionContents::effects_for_pack(
+                item,
+                self.entity.world.load().full_vanilla,
+            );
             crate::item::potion::PotionContents::apply_effects_to(
                 self,
                 effects,
@@ -6332,6 +6335,30 @@ mod ai_step_tests {
     use sculith_util::math::vector3::Vector3;
 
     type TestResult = Result<(), Box<dyn Error>>;
+
+    #[tokio::test]
+    async fn full_vanilla_uses_registry_speeds_until_a_saved_value_is_applied() -> TestResult {
+        let folder = tempfile::tempdir()?;
+        let mut world = world(&folder);
+        Arc::get_mut(&mut world).ok_or("shared test world")?.full_vanilla = true;
+        let speed = &Attributes::MOVEMENT_SPEED;
+        for (kind, rate) in [
+            (&EntityType::COW, 0.2_f32),
+            (&EntityType::SHEEP, 0.23),
+            (&EntityType::PIG, 0.25),
+        ] {
+            let animal = super::LivingEntity::new(Entity::new(
+                world.clone(),
+                Vector3::new(0.5, 64.0, 0.5),
+                kind,
+            ));
+            assert!((animal.get_attribute_base(speed) - f64::from(rate)).abs() < f64::EPSILON);
+            animal.set_attribute_base(speed, 0.375);
+            assert!((animal.get_attribute_value(speed) - 0.375).abs() < f64::EPSILON);
+        }
+        world.level.shutdown().await;
+        Ok(())
+    }
 
     #[tokio::test]
     async fn bedrock_livestock_movement_defaults_yield_to_saved_attributes() -> TestResult {

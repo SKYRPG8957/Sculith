@@ -190,7 +190,8 @@ impl EntityBase for SplashPotionEntity {
             sculith_protocol::bedrock::server::actor_event::ActorEventID::Death,
         );
 
-        let effects = crate::item::potion::PotionContents::read_potion_effects(&stack);
+        let effects =
+            crate::item::potion::PotionContents::effects_for_pack(&stack, world.full_vanilla);
         let color = crate::item::potion::PotionContents::blend_color(&stack, &effects);
 
         // Play splash particles

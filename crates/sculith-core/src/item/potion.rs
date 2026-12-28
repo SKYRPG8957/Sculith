@@ -85,10 +85,18 @@ impl PotionContents {
         i16::try_from(aux).ok()
     }
 
-    /// Read effects from an `ItemStack`'s `PotionContents` data component.
+    /// Read effects using the base engine's Bedrock durations.
     #[must_use]
     pub fn read_potion_effects(
         stack: &ItemStack,
+    ) -> Vec<(&'static StatusEffect, i32, u8, bool, bool, bool)> {
+        Self::effects_for_pack(stack, false)
+    }
+
+    #[must_use]
+    pub(crate) fn effects_for_pack(
+        stack: &ItemStack,
+        full_vanilla: bool,
     ) -> Vec<(&'static StatusEffect, i32, u8, bool, bool, bool)> {
         let Some(contents) = stack.get_data_component::<PotionContentsImpl>() else {
             return Vec::new();
@@ -100,11 +108,10 @@ impl PotionContents {
             .and_then(|id| u8::try_from(id).ok())
             .and_then(Potion::from_id)
         {
-            // Bedrock keeps the longer durations for these built-in variants.
-            // The shared rule applies regardless of the edition using the item.
-            let duration = match potion.name {
-                "long_poison" | "long_regeneration" => Some(2400),
-                "strong_poison" => Some(450),
+            // Resolve the world rule before splash, cloud or tipped-arrow scaling.
+            let duration = match (full_vanilla, potion.name) {
+                (false, "long_poison" | "long_regeneration") => Some(2400),
+                (false, "strong_poison") => Some(450),
                 _ => None,
             };
             effects.extend(potion.effects.iter().map(|effect| {
@@ -184,7 +191,7 @@ mod tests {
     use sculith_data::item_stack::ItemStack;
 
     #[test]
-    fn shared_potion_variants_follow_bedrock_durations() {
+    fn pack_durations_only_override_builtin_potion_effects() {
         use sculith_data::data_component_impl::StatusEffectInstance;
 
         for (potion, effect, duration, amplifier) in [
@@ -222,6 +229,14 @@ mod tests {
                 "{}",
                 potion.name
             );
+            let registered = PotionContents::effects_for_pack(&stack, true);
+            let ticks = match potion.name {
+                "long_poison" | "long_regeneration" => 1800,
+                "strong_poison" => 432,
+                _ => duration,
+            };
+            assert_eq!(registered[0], (effect, ticks, amplifier, false, true, true));
+            assert_eq!(registered[1], effects[1]);
         }
     }
 

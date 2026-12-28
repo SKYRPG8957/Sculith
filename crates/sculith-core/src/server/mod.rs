@@ -462,6 +462,10 @@ impl Server {
                         data
                     }
                 };
+                // Initialize once. An existing save may explicitly disable crowding.
+                if content.full_vanilla {
+                    default_data.game_rules.max_entity_cramming = 24;
+                }
                 if basic_config.hardcore {
                     default_data.difficulty = Difficulty::Hard;
                     default_data.difficulty_locked = true;
