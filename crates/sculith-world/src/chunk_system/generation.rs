@@ -142,6 +142,77 @@ mod tests {
     }
 
     #[test]
+    fn shipwreck_wood_uses_the_adjusted_origin_across_chunks() -> Result<(), &'static str> {
+        use crate::chunk_system::Cache;
+        use crate::generation::proto_chunk::GenerationCache;
+        use crate::generation::structure::structures::{
+            StructureGenerator, StructureGeneratorContext, create_chunk_random,
+            shipwreck::ShipwreckGenerator,
+        };
+        use sculith_data::Block;
+        use sculith_util::math::vector3::Vector3;
+        use sculith_util::random::RandomImpl;
+
+        // Seed zero's 9 x 28 wreck at (-95, -64) in structure_starts.json.
+        let start = ShipwreckGenerator { is_beached: false }
+            .get_structure_position(StructureGeneratorContext {
+                seed: 0,
+                chunk_x: -95,
+                chunk_z: -64,
+                random: create_chunk_random(0, -95, -64),
+                sea_level: 63,
+                min_y: -64,
+                height: 384,
+                height_sampler: None,
+                structure_key: None,
+            })
+            .ok_or("missing shipwreck")?;
+        let world_gen = get_world_gen(
+            Seed(0),
+            Dimension::OVERWORLD,
+            false,
+            Vec::new(),
+            String::new(),
+        );
+        let mut random = create_chunk_random(0, -95, -64);
+        let mut pieces = start
+            .collector
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+
+        // Sixteen rows at 35 and twelve at 49 give mean Y=41. The position
+        // seed for (-1520, 41, -1024) selects palette 6 (spruce, dark oak).
+        for (cx, plank) in [
+            (-95, Vector3::new(-1509, 43, -1013)),
+            (-96, Vector3::new(-1522, 41, -1012)),
+        ] {
+            let mut cache = Cache::new(cx - 1, -65, 3);
+            for x in cx - 1..=cx + 1 {
+                for z in -65..=-63 {
+                    let mut chunk = crate::ProtoChunk::new(x, z, &world_gen);
+                    let floor_y = if z == -64 { 34 } else { 48 };
+                    chunk.flat_ocean_floor_wg_height_map.fill(floor_y);
+                    cache.chunks.push(Chunk::Proto(Box::new(chunk)));
+                }
+            }
+
+            pieces.generate_in_chunk(&mut cache, &BlockRegistry, &mut random, 0);
+            let center = cache.get_center_chunk();
+            let wood = center.get_block_state(&plank).to_block_id();
+            assert_eq!(wood, Block::SPRUCE_PLANKS.id);
+            assert!(
+                center
+                    .pending_block_entities
+                    .iter()
+                    .any(|nbt| nbt.get_string("LootTable").is_some())
+            );
+        }
+        let expected = create_chunk_random(0, -95, -64).next_i32();
+        assert_eq!(random.next_i32(), expected);
+        Ok(())
+    }
+
+    #[test]
     fn nether_lighting_clears_stale_sky_light_and_preserves_block_light() {
         use crate::chunk_system::Cache;
         use sculith_config::lighting::LightingEngineConfig;

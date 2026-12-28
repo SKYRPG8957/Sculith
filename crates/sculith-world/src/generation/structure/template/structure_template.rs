@@ -9,6 +9,7 @@ use std::sync::OnceLock;
 use sculith_data::{Mirror, Rotation};
 use sculith_nbt::{compound::NbtCompound, nbt_compress::read_gzip_compound_tag, tag::NbtTag};
 use sculith_util::math::{block_box::BlockBox, vector3::Vector3};
+use sculith_util::random::{RandomImpl, hash_block_pos, legacy_rand::LegacyRand};
 use thiserror::Error;
 
 use super::processor::StructureProcessor;
@@ -182,9 +183,13 @@ impl StructurePlaceSettings {
         {
             return &palettes[idx];
         }
-        let index = ((pos.x.wrapping_add(pos.y).wrapping_add(pos.z)).unsigned_abs() as usize)
-            % palettes.len();
-        &palettes[index]
+        if palettes.len() == 1 {
+            return &palettes[0];
+        }
+        // The template's random source is separate from the chunk decorator.
+        let mut random = LegacyRand::from_seed(hash_block_pos(pos.x, pos.y, pos.z) as u64);
+        let bound = i32::try_from(palettes.len()).unwrap_or(i32::MAX);
+        &palettes[random.next_bounded_i32(bound) as usize]
     }
 }
 

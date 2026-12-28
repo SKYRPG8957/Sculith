@@ -12,13 +12,14 @@ use crate::{
     ProtoChunk,
     generation::{
         positions::chunk_pos::{get_center_x, get_center_z, start_block_x, start_block_z},
+        proto_chunk::GenerationCache,
         structure::{
             piece::StructurePieceType,
             structures::{
                 StructureGenerator, StructureGeneratorContext, StructurePiece, StructurePieceBase,
                 StructurePiecesCollector, StructurePosition, WorldPortalExt,
             },
-            template::{BlockStateResolver, StructureTemplate, get_template},
+            template::{BlockStateResolver, StructurePlaceSettings, StructureTemplate, get_template},
         },
     },
 };
@@ -257,10 +258,21 @@ impl StructurePieceBase for ShipwreckPiece {
         &mut self.piece
     }
 
-    #[expect(clippy::too_many_lines)]
     fn place(
         &mut self,
         chunk: &mut ProtoChunk,
+        block_registry: &dyn WorldPortalExt,
+        random: &mut RandomGenerator,
+        seed: i64,
+        chunk_box: &BlockBox,
+    ) {
+        self.place_in_region(chunk, block_registry, random, seed, chunk_box);
+    }
+
+    #[expect(clippy::too_many_lines)]
+    fn place_in_region(
+        &mut self,
+        region: &mut dyn GenerationCache,
         _block_registry: &dyn WorldPortalExt,
         random: &mut RandomGenerator,
         _seed: i64,
@@ -276,19 +288,24 @@ impl StructurePieceBase for ShipwreckPiece {
             let template_size = self.template.size;
             let base_size = template_size.x * template_size.z;
 
+            // ProtoChunk heightmaps use local coordinates. Read the owning
+            // chunk for each column when a generation region is available.
+            let height_at = |x: i32, z: i32| {
+                region
+                    .get_chunk(x >> 4, z >> 4)
+                    .unwrap_or_else(|| region.get_center_chunk())
+                    .get_top_y(&heightmap_type, x, z)
+            };
+
             let (mean, min_y) = if base_size == 0 {
-                let h = chunk.get_top_y(
-                    &heightmap_type,
-                    self.template_position.x,
-                    self.template_position.z,
-                );
+                let h = height_at(self.template_position.x, self.template_position.z);
                 (h, h)
             } else {
                 let mut min_y = i32::MAX;
                 let mut total = 0;
                 for x in self.template_position.x..self.template_position.x + template_size.x {
                     for z in self.template_position.z..self.template_position.z + template_size.z {
-                        let h = chunk.get_top_y(&heightmap_type, x, z);
+                        let h = height_at(x, z);
                         total += h;
                         min_y = min_y.min(h);
                     }
@@ -305,10 +322,19 @@ impl StructurePieceBase for ShipwreckPiece {
             self.adjust_position_height(target_y);
         }
 
+        // The final template origin seeds both blocks and data markers.
+        let palettes = self.template.palettes();
+        if palettes.is_empty() {
+            return;
+        }
+        let palette =
+            StructurePlaceSettings::new().get_random_palette(palettes, self.template_position);
+        let chunk = region.get_center_chunk_mut();
+
         // Place non-marker blocks
         let box_limit = self.piece.bounding_box;
-        for block in &self.template.blocks {
-            let palette_entry = &self.template.palette[block.state as usize];
+        for block in palette.blocks() {
+            let palette_entry = &block.state;
 
             if palette_entry.name == "minecraft:structure_block"
                 || palette_entry.name == "minecraft:air"
@@ -394,8 +420,8 @@ impl StructurePieceBase for ShipwreckPiece {
         }
 
         // Process data markers
-        for block in &self.template.blocks {
-            let palette_entry = &self.template.palette[block.state as usize];
+        for block in palette.blocks() {
+            let palette_entry = &block.state;
             if palette_entry.name == "minecraft:structure_block"
                 && let Some(nbt) = &block.nbt
             {

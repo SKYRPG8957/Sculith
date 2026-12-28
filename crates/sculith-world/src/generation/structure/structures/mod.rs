@@ -16,6 +16,7 @@ use crate::{
     ProtoChunk,
     generation::{
         positions::chunk_pos::{start_block_x, start_block_z},
+        proto_chunk::GenerationCache,
         structure::piece::StructurePieceType,
     },
 };
@@ -56,6 +57,25 @@ pub trait StructurePieceBase: Send + Sync {
 
     fn translate(&mut self, x: i32, y: i32, z: i32) {
         self.get_structure_piece_mut().translate(x, y, z);
+    }
+
+    /// By default a piece reads and writes only the chunk being decorated.
+    /// Pieces that sample a larger footprint can read adjacent terrain here.
+    fn place_in_region(
+        &mut self,
+        region: &mut dyn GenerationCache,
+        block_registry: &dyn WorldPortalExt,
+        random: &mut RandomGenerator,
+        seed: i64,
+        chunk_box: &BlockBox,
+    ) {
+        self.place(
+            region.get_center_chunk_mut(),
+            block_registry,
+            random,
+            seed,
+            chunk_box,
+        );
     }
 
     /// Places the blocks for this piece into the chunk.
@@ -714,11 +734,12 @@ impl StructurePiecesCollector {
     /// Iterates over all pieces and generates them if they intersect the current chunk.
     pub fn generate_in_chunk(
         &mut self,
-        chunk: &mut ProtoChunk,
+        region: &mut dyn GenerationCache,
         block_registry: &dyn WorldPortalExt,
         random: &mut RandomGenerator,
         seed: i64,
     ) {
+        let chunk = region.get_center_chunk();
         let chunk_x = start_block_x(chunk.x);
         let chunk_z = start_block_z(chunk.z);
         let chunk_box = BlockBox::new(
@@ -732,7 +753,7 @@ impl StructurePiecesCollector {
 
         for piece in &mut self.pieces {
             if piece.bounding_box().intersects(&chunk_box) {
-                piece.place(chunk, block_registry, random, seed, &chunk_box);
+                piece.place_in_region(region, block_registry, random, seed, &chunk_box);
             }
         }
     }
@@ -894,6 +915,29 @@ pub struct StructureGeneratorContext<'a> {
     pub structure_key: Option<sculith_data::structures::StructureKeys>,
 }
 
+impl StructureGeneratorContext<'_> {
+    /// Vanilla checks the unrotated temple footprint before choosing a facing.
+    fn temple_start(&mut self, width: i32, depth: i32) -> Option<BlockPos> {
+        let x = start_block_x(self.chunk_x);
+        let z = start_block_z(self.chunk_z);
+        let Some(sampler) = self.height_sampler.as_deref_mut() else {
+            // Explicit placement can run without a terrain sampler.
+            return Some(BlockPos::new(x + 8, 64, z + 8));
+        };
+
+        // The heightmap gives the first free block. Each corner's highest
+        // occupied block must be at or above sea level.
+        for (dx, dz) in [(0, 0), (0, depth), (width, 0), (width, depth)] {
+            if sampler.estimate_height(x + dx, z + dz) <= self.sea_level {
+                return None;
+            }
+        }
+
+        let surface_y = sampler.estimate_height(x + 8, z + 8) - 1;
+        Some(BlockPos::new(x + 8, surface_y, z + 8))
+    }
+}
+
 #[must_use]
 pub fn create_chunk_random(seed: i64, chunk_x: i32, chunk_z: i32) -> RandomGenerator {
     let mut seeder = LegacyRand::from_seed(seed as u64);
@@ -936,5 +980,68 @@ mod structure_random_tests {
                 372_718_864
             ]
         );
+    }
+}
+
+#[cfg(test)]
+mod temple_tests {
+    use super::*;
+
+    struct Terrain {
+        center: (i32, i32),
+        submerged: Option<(i32, i32)>,
+    }
+
+    impl HeightSampler for Terrain {
+        fn estimate_height(&mut self, x: i32, z: i32) -> i32 {
+            if self.submerged == Some((x, z)) {
+                63
+            } else if self.center == (x, z) {
+                88
+            } else {
+                64
+            }
+        }
+    }
+
+    fn check_temple(
+        generator: &impl StructureGenerator,
+        (chunk_x, chunk_z): (i32, i32),
+        (width, depth): (i32, i32),
+    ) {
+        let (x, z) = (chunk_x * 16, chunk_z * 16);
+        let start = |submerged| {
+            let mut terrain = Terrain {
+                center: (x + 8, z + 8),
+                submerged,
+            };
+            generator
+                .get_structure_position(StructureGeneratorContext {
+                    seed: 0,
+                    chunk_x,
+                    chunk_z,
+                    random: create_chunk_random(0, chunk_x, chunk_z),
+                    sea_level: 63,
+                    min_y: -64,
+                    height: 384,
+                    height_sampler: Some(&mut terrain),
+                    structure_key: None,
+                })
+                .map(|position| position.start_pos)
+        };
+
+        assert_eq!(start(None), Some(BlockPos::new(x + 8, 87, z + 8)));
+        for (dx, dz) in [(0, 0), (width, 0), (0, depth), (width, depth)] {
+            assert!(start(Some((x + dx, z + dz))).is_none());
+        }
+    }
+
+    #[test]
+    fn temples_check_all_corners_and_sample_the_chunk_center() {
+        // Seed zero candidate chunks in region (-1, -1), with controlled terrain.
+        let desert = desert_pyramid::DesertPyramidGenerator;
+        let jungle = jungle_temple::JungleTempleGenerator;
+        check_temple(&desert, (-21, -25), (21, 21));
+        check_temple(&jungle, (-16, -9), (12, 15));
     }
 }
