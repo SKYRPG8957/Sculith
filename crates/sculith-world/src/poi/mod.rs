@@ -497,8 +497,17 @@ impl PoiRegion {
         Self::decompress_chunk_data(&bytes[5..4 + length])
     }
 
+    fn file_region(path: &Path) -> Option<(i32, i32)> {
+        let stem = path.file_stem()?.to_str()?.strip_prefix("r.")?;
+        let (x, z) = stem.split_once('.')?;
+        Some((x.parse().ok()?, z.parse().ok()?))
+    }
+
     pub fn load(path: &Path) -> io::Result<Self> {
         let mut region = Self::new();
+        // A local slot repeats every 512 blocks. An entry in the wrong region
+        // would be discarded when rebuilding that slot from its real chunk.
+        let owner = Self::file_region(path);
         let Some(mut source) = PoiFile::open(path)? else {
             return Ok(region);
         };
@@ -522,7 +531,10 @@ impl PoiRegion {
                 let y = key.parse::<i32>().ok();
                 for entry in section.records {
                     let pos = SectionPos::of(&entry.pos());
-                    if Some(pos.y) != y || Self::chunk_index(pos.x, pos.z) != index {
+                    if Some(pos.y) != y
+                        || Self::chunk_index(pos.x, pos.z) != index
+                        || owner.is_some_and(|coords| coords != (pos.x >> 5, pos.z >> 5))
+                    {
                         region.read_only.insert(index);
                         continue;
                     }
@@ -1264,9 +1276,20 @@ mod tests {
     #[test]
     fn a_partial_portal_record_does_not_block_other_chunks_or_regions()
     -> Result<(), Box<dyn std::error::Error>> {
+        check_protected_slot(vec![-513, 80])
+    }
+
+    #[test]
+    fn matching_slot_in_another_region_does_not_allow_overwrite()
+    -> Result<(), Box<dyn std::error::Error>> {
+        check_protected_slot(vec![-1, 80, 31])?;
+        check_protected_slot(vec![-513, 80, -481])
+    }
+
+    fn check_protected_slot(coords: Vec<i32>) -> Result<(), Box<dyn std::error::Error>> {
         let folder = tempfile::tempdir()?;
         let path = folder.path().join("r.-2.0.mca");
-        let image = java_region(&path, vec![-513, 80])?;
+        let image = java_region(&path, coords)?;
         let mut storage = PoiStorage::new(folder.path().to_owned());
         let broken = BlockPos::new(-513, 80, 31);
         let neighbor = BlockPos::new(-540, 80, 31);
