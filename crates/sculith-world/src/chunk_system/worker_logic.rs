@@ -2,7 +2,7 @@ use super::chunk_state::{Chunk, StagedChunkEnum};
 use super::generation_cache::Cache;
 use super::{ChunkPos, HashMapType, IOLock};
 use crate::ProtoChunk;
-use crate::chunk::ChunkData;
+use crate::chunk::{ChunkData, SavedStructures};
 use crate::chunk::format::LightContainer;
 use crate::chunk::io::LoadedData::Loaded;
 use crate::chunk::io::{FileIO, LoadedData, run_blocking};
@@ -63,12 +63,61 @@ fn needs_relighting(chunk: &ChunkData, config: LightingEngineConfig) -> bool {
     !has_complex_light
 }
 
-fn process_loaded_chunk(chunk: Arc<ChunkData>, level: &Level) -> ChunkCompletion {
+type SavedStarts = HashMapType<ChunkPos, Arc<SavedStructures>>;
+
+// Read only directly referenced starts. Using the file layer here avoids
+// scheduling terrain generation or re-entering the loading graph for a
+// mutual reference. The cache lives for one terrain read batch.
+async fn read_saved_starts(chunk: &ChunkData, level: &Level, starts: &mut SavedStarts) {
+    let Some(saved) = &chunk.section.saved_structures else {
+        return;
+    };
+    let pos = ChunkPos::new(chunk.x, chunk.z);
+    starts.insert(pos, Arc::clone(saved));
+    let mut needed = saved.neighbours(pos);
+    needed.retain(|p| !starts.contains_key(p));
+    if needed.is_empty() {
+        return;
+    }
+    let Some(_access) = level.checkpoint_terrain_read().await else {
+        return;
+    };
+    // FileIO sends exactly one result per requested coordinate.
+    let (tx, mut rx) = tokio::sync::mpsc::channel(needed.len());
+    level
+        .chunk_saver
+        .fetch_chunks(&level.level_folder, &needed, tx)
+        .await;
+    while let Some(data) = rx.recv().await {
+        match data {
+            Loaded(other) => {
+                if let Some(tag) = &other.section.saved_structures {
+                    starts.insert(ChunkPos::new(other.x, other.z), Arc::clone(tag));
+                }
+            }
+            LoadedData::Missing(_) => {}
+            LoadedData::Error((at, err)) => {
+                warn!("Could not read structure start at {at:?} for {pos:?}: {err}");
+            }
+        }
+    }
+}
+
+fn process_loaded_chunk(
+    chunk: Arc<ChunkData>,
+    level: &Level,
+    starts: &SavedStarts,
+) -> ChunkCompletion {
     let position = ChunkPos::new(chunk.x, chunk.z);
     let full = chunk.status == ChunkStatus::Full;
+    if let Some(saved) = &chunk.section.saved_structures {
+        saved.resolve(position, starts);
+    }
     let generator = level.world_gen.load();
     if full && !needs_relighting(&chunk, level.lighting_config) {
-        chunk.set_structure_spawns(&generator.spawn_structure_references(chunk.x, chunk.z));
+        if chunk.section.saved_structures.is_none() {
+            chunk.set_structure_spawns(&generator.spawn_structure_references(chunk.x, chunk.z));
+        }
         return ChunkCompletion {
             position,
             result: RecvChunk::IO(Chunk::Level(chunk)),
@@ -78,7 +127,7 @@ fn process_loaded_chunk(chunk: Arc<ChunkData>, level: &Level) -> ChunkCompletion
 
     let (fluid_ticks, custom_data) = chunk.snapshot_fluid_ticks_and_custom_data();
     let mut proto = ProtoChunk::from_chunk_data_with_fluid_ticks(&chunk, &generator, fluid_ticks);
-    if proto.stage >= StagedChunkEnum::Features {
+    if proto.stage >= StagedChunkEnum::Features && proto.saved_structures.is_none() {
         proto.structure_references = generator.spawn_structure_references(chunk.x, chunk.z);
     }
 
@@ -171,6 +220,7 @@ pub(super) async fn read_chunks(
                 .await;
         });
 
+        let mut starts = Arc::new(SavedStarts::default());
         for _ in 0..batch_len {
             let Some(data) = t_recv.recv().await else {
                 break;
@@ -180,7 +230,12 @@ pub(super) async fn read_chunks(
                 Loaded(chunk) => {
                     let pos = ChunkPos::new(chunk.x, chunk.z);
                     let level = level.clone();
-                    let result = run_blocking(move || process_loaded_chunk(chunk, &level)).await;
+                    if chunk.section.saved_structures.is_some() {
+                        read_saved_starts(&chunk, &level, Arc::make_mut(&mut starts)).await;
+                    }
+                    let linked = Arc::clone(&starts);
+                    let result =
+                        run_blocking(move || process_loaded_chunk(chunk, &level, &linked)).await;
                     match result {
                         Ok(processed) => processed,
                         Err(err) => ChunkCompletion {
@@ -426,6 +481,9 @@ pub fn run_generation(
 }
 
 #[cfg(test)]
+mod saved_starts;
+
+#[cfg(test)]
 mod tests {
     use super::{Chunk, ChunkData, Level, RecvChunk, process_loaded_chunk};
     use sculith_config::world::LevelConfig;
@@ -456,7 +514,7 @@ mod tests {
             let path = folder.path().to_path_buf();
             let level = Level::from_root_folder(&config, path, seed, dimension);
             let decoded = ChunkData::internal_from_pump_bytes(&saved, column)?;
-            let loaded = process_loaded_chunk(Arc::new(decoded), &level);
+            let loaded = process_loaded_chunk(Arc::new(decoded), &level, &super::SavedStarts::default());
             let RecvChunk::IO(Chunk::Level(chunk)) = loaded.result else {
                 return Err("lit chunk should be ready without regeneration".into());
             };

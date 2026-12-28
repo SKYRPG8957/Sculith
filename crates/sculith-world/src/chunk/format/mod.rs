@@ -35,6 +35,27 @@ pub mod linear;
 pub mod pump;
 
 const CUSTOM_DATA_TAG: &str = "SculithCustomData";
+const PUMP_STRUCTURES: u8 = 1 << 5;
+
+// Pump columns may carry two independent length-prefixed compounds. Bound
+// each decoder to its own field so a bad length cannot consume the next one.
+fn read_pump_compound(buf: &mut &[u8]) -> Result<NbtCompound, ChunkParsingError> {
+    if buf.remaining() < 4 {
+        return Err(ChunkParsingError::ErrorDeserializingChunk(
+            "Missing Pump compound length".into(),
+        ));
+    }
+    let len = buf.get_u32() as usize;
+    let data = buf.get(..len).ok_or_else(|| {
+        ChunkParsingError::ErrorDeserializingChunk("Truncated Pump compound".into())
+    })?;
+    let mut cursor = std::io::Cursor::new(data);
+    let mut reader = sculith_nbt::deserializer::NbtReadHelperJava::new(&mut cursor);
+    let nbt = sculith_nbt::Nbt::read_unnamed(&mut reader)
+        .map_err(|e| ChunkParsingError::ErrorDeserializingChunk(e.to_string()))?;
+    buf.advance(len);
+    Ok(nbt.root_tag)
+}
 pub(super) const MAX_PUMP_SECTIONS: usize = 256;
 
 impl SingleChunkDataSerializer for ChunkData {
@@ -239,7 +260,7 @@ impl ChunkData {
         }
         .map_err(|e| ChunkParsingError::ErrorDeserializingChunk(e.to_string()))?;
 
-        let root_tag = nbt.root_tag;
+        let mut root_tag = nbt.root_tag;
 
         let x_pos = root_tag.get_int("xPos").ok_or_else(|| {
             ChunkParsingError::ErrorDeserializingChunk("Missing xPos".to_string())
@@ -380,7 +401,7 @@ impl ChunkData {
 
         // Assemble the ChunkSections
         let min_y = section_coords::section_to_block(i32::from(min_y_section));
-        let section = ChunkSections::from_palettes(
+        let mut section = ChunkSections::from_palettes(
             block_palettes.into_boxed_slice(),
             biome_palettes.into_boxed_slice(),
             min_y,
@@ -462,6 +483,14 @@ impl ChunkData {
             _ => ChunkStatus::Empty,
         };
 
+        if let Some(tag) = root_tag.child_tags.remove("structures") {
+            let sculith_nbt::tag::NbtTag::Compound(data) = tag else {
+                return Err(ChunkParsingError::ErrorDeserializingChunk(
+                    "Invalid Java structure data".into(),
+                ));
+            };
+            section.saved_structures = Some(super::SavedStructures::from_tag(data));
+        }
         let custom_data = root_tag
             .get_compound(CUSTOM_DATA_TAG)
             .or_else(|| root_tag.get_compound("PumpkinCustomData"))
@@ -693,6 +722,9 @@ impl ChunkData {
             self.inhabited_time.load(Ordering::Relaxed) as i64,
         );
 
+        if let Some(saved) = &self.section.saved_structures {
+            root_compound.put_compound("structures", saved.tag.clone());
+        }
         if !custom_data.is_empty() {
             root_compound.put_compound(CUSTOM_DATA_TAG, custom_data);
         }
@@ -760,6 +792,9 @@ impl ChunkData {
         }
         if has_custom {
             flags |= 1 << 4;
+        }
+        if self.section.saved_structures.is_some() {
+            flags |= PUMP_STRUCTURES;
         }
 
         let status_u8 = match self.status {
@@ -855,6 +890,11 @@ impl ChunkData {
 
         if has_custom {
             let bytes = sculith_nbt::Nbt::new(String::new(), custom_data).write_unnamed();
+            out.put_u32(bytes.len() as u32);
+            out.extend_from_slice(&bytes);
+        }
+        if let Some(saved) = &self.section.saved_structures {
+            let bytes = sculith_nbt::Nbt::new(String::new(), saved.tag.clone()).write_unnamed();
             out.put_u32(bytes.len() as u32);
             out.extend_from_slice(&bytes);
         }
@@ -994,7 +1034,7 @@ impl ChunkData {
             sky_lights.push(sky_light);
         }
 
-        let section = ChunkSections::from_palettes(
+        let mut section = ChunkSections::from_palettes(
             block_palettes.into_boxed_slice(),
             biome_palettes.into_boxed_slice(),
             min_y,
@@ -1105,27 +1145,14 @@ impl ChunkData {
         }
 
         let custom_data = if (flags & (1 << 4)) != 0 {
-            if buf.remaining() < 4 {
-                return Err(ChunkParsingError::ErrorDeserializingChunk(
-                    "Unexpected EOF reading custom data length".into(),
-                ));
-            }
-            let len = buf.get_u32() as usize;
-            if buf.remaining() < len {
-                return Err(ChunkParsingError::ErrorDeserializingChunk(
-                    "Unexpected EOF reading custom data payload".into(),
-                ));
-            }
-            let mut cursor = std::io::Cursor::new(&buf[..len]);
-            let mut reader = sculith_nbt::deserializer::NbtReadHelperJava::new(&mut cursor);
-            let nbt = sculith_nbt::Nbt::read_unnamed(&mut reader)
-                .map_err(|e| ChunkParsingError::ErrorDeserializingChunk(e.to_string()))?
-                .root_tag;
-            buf.advance(len);
-            nbt
+            read_pump_compound(&mut buf)?
         } else {
             NbtCompound::default()
         };
+        if flags & PUMP_STRUCTURES != 0 {
+            let data = read_pump_compound(&mut buf)?;
+            section.saved_structures = Some(super::SavedStructures::from_tag(data));
+        }
 
         Ok(Self {
             section,

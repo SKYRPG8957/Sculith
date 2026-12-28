@@ -28,6 +28,7 @@ pub mod palette;
 mod regional_fluid;
 mod structure_spawns;
 pub use regional_fluid::{DownwardWaterTick, RegionalFluid, RegionalFluidTick, RegionalWaterTick};
+pub(crate) use structure_spawns::SavedStructures;
 pub use structure_spawns::structure_spawners;
 
 // TODO
@@ -250,6 +251,7 @@ pub struct ChunkSections {
     pub randomly_ticking_mask: std::sync::atomic::AtomicU32,
     pub biome_sections: SectionPalettes<BiomePalette>,
     structure_spawns: std::sync::OnceLock<Box<[structure_spawns::SpawnVolume]>>,
+    pub(crate) saved_structures: Option<std::sync::Arc<SavedStructures>>,
     pub min_y: i32,
 }
 
@@ -549,6 +551,7 @@ impl ChunkSections {
             randomly_ticking_mask: std::sync::atomic::AtomicU32::new(randomly_ticking_mask),
             biome_sections: SectionPalettes::new(biome_sections),
             structure_spawns: std::sync::OnceLock::new(),
+            saved_structures: None,
             min_y,
         }
     }
@@ -575,6 +578,7 @@ impl ChunkSections {
             randomly_ticking_mask: std::sync::atomic::AtomicU32::new(randomly_ticking_mask),
             biome_sections: SectionPalettes::new(biome_sections),
             structure_spawns: std::sync::OnceLock::new(),
+            saved_structures: None,
             min_y,
         }
     }

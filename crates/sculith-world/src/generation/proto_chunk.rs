@@ -147,6 +147,7 @@ pub struct ProtoChunk {
     pub flat_ocean_floor_wg_height_map: [i16; CHUNK_AREA],
     pub flat_motion_blocking_height_map: [i16; CHUNK_AREA],
     pub flat_motion_blocking_no_leaves_height_map: [i16; CHUNK_AREA],
+    pub(crate) saved_structures: Option<Arc<crate::chunk::SavedStructures>>,
     pub(crate) structure_starts: FxHashMap<StructureKeys, StructureInstance>,
     pub(crate) structure_references: Vec<(StructureKeys, Arc<Mutex<StructurePiecesCollector>>)>,
 
@@ -262,6 +263,7 @@ impl ProtoChunk {
             flat_ocean_floor_wg_height_map: unprimed_wg_heightmap,
             flat_motion_blocking_height_map: default_heightmap,
             flat_motion_blocking_no_leaves_height_map: default_heightmap,
+            saved_structures: None,
             structure_starts: FxHashMap::default(),
             structure_references: Vec::new(),
             height,
@@ -316,6 +318,9 @@ impl ProtoChunk {
             .blending_data
             .clone_from(&chunk_data.blending_data);
         proto_chunk.fluid_ticks = fluid_ticks;
+        proto_chunk
+            .saved_structures
+            .clone_from(&chunk_data.section.saved_structures);
 
         // Chunks loaded from disk carry their block entities in the chunk data.
         // Keep them so the world can create the block entities when the chunk

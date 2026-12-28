@@ -1,0 +1,135 @@
+//! Structure starts in imported Java columns belong to the saved world.
+//! Resolve references once on the load worker, without generating a neighbour.
+use super::{BlockBox, BoundingBoxType, SpawnVolume, Structure, StructureKeys, TABLES};
+use crate::chunk_system::{ChunkPos, HashMapType};
+use sculith_data::structures::TerrainAdaptation;
+use sculith_nbt::{compound::NbtCompound, tag::NbtTag};
+use std::sync::{Arc, OnceLock};
+
+const MAX_REFERENCES: usize = 32;
+const MAX_PIECES: usize = 4096;
+
+pub(crate) struct SavedStructures {
+    pub(crate) tag: NbtCompound,
+    pub(super) volumes: OnceLock<Box<[SpawnVolume]>>,
+}
+
+fn entry<'a>(tag: &'a NbtCompound, key: StructureKeys) -> Option<&'a NbtTag> {
+    let name = key.to_name();
+    tag.get(name)
+        .or_else(|| tag.get(name.strip_prefix("minecraft:")?))
+}
+
+fn piece_bounds(piece: &NbtTag) -> Option<BlockBox> {
+    let NbtTag::Compound(data) = piece else {
+        return None;
+    };
+    let &[x, y, z, end_x, end_y, end_z] = data.get_int_array("BB")? else {
+        return None;
+    };
+    if x > end_x
+        || y > end_y
+        || z > end_z
+        || [x, z, end_x, end_z]
+            .iter()
+            .any(|v| v.unsigned_abs() > 30_001_024)
+        || y < -4096
+        || end_y > 4096
+    {
+        return None;
+    }
+    Some(BlockBox::new(x, y, z, end_x, end_y, end_z))
+}
+
+impl SavedStructures {
+    pub(crate) fn from_tag(tag: NbtCompound) -> Arc<Self> {
+        Arc::new(Self {
+            tag,
+            volumes: OnceLock::new(),
+        })
+    }
+
+    fn references(&self, pos: ChunkPos) -> Vec<(StructureKeys, ChunkPos)> {
+        let Some(refs) = self.tag.get_compound("References") else {
+            return Vec::new();
+        };
+        let mut found = Vec::new();
+        for &key in TABLES.keys() {
+            let Some(NbtTag::LongArray(coords)) = entry(refs, key) else {
+                continue;
+            };
+            for &packed in coords.iter().take(MAX_REFERENCES) {
+                let origin = ChunkPos::new(packed as i32, (packed >> 32) as i32);
+                if origin != pos
+                    && pos.x.abs_diff(origin.x) <= 8
+                    && pos.y.abs_diff(origin.y) <= 8
+                    && !found.contains(&(key, origin))
+                {
+                    found.push((key, origin));
+                    if found.len() == MAX_REFERENCES {
+                        return found;
+                    }
+                }
+            }
+        }
+        found
+    }
+
+    pub(crate) fn neighbours(&self, pos: ChunkPos) -> Vec<ChunkPos> {
+        let mut columns = Vec::new();
+        for (_, origin) in self.references(pos) {
+            if !columns.contains(&origin) {
+                columns.push(origin);
+            }
+        }
+        columns
+    }
+
+    fn volume(&self, key: StructureKeys, origin: ChunkPos, pos: ChunkPos) -> Option<SpawnVolume> {
+        let tables = TABLES.get(&key)?;
+        let NbtTag::Compound(start) = entry(self.tag.get_compound("starts")?, key)? else {
+            return None;
+        };
+        if StructureKeys::from_name(start.get_string("id")?)? != key
+            || start.get_int("ChunkX")? != origin.x
+            || start.get_int("ChunkZ")? != origin.y
+        {
+            return None;
+        }
+        let children = start.get_list("Children")?;
+        if children.len() > MAX_PIECES {
+            return None;
+        }
+        let mut pieces = children.iter().map(piece_bounds).collect::<Option<Vec<_>>>()?;
+        let mut bounds = BlockBox::encompass_all(pieces.iter().copied())?;
+        if Structure::get(&key).terrain_adaptation != TerrainAdaptation::None {
+            bounds = bounds.expand(12, 12, 12);
+        }
+        let x = pos.x.checked_mul(16)?;
+        let z = pos.y.checked_mul(16)?;
+        if !bounds.intersects_raw_xz(x, z, x + 15, z + 15) {
+            return None;
+        }
+        if tables.iter().any(|t| t.bounds == BoundingBoxType::Piece) {
+            pieces.retain(|b| b.intersects_raw_xz(x, z, x + 15, z + 15));
+        } else {
+            pieces.clear();
+        }
+        Some(SpawnVolume {
+            key,
+            bounds,
+            pieces: pieces.into_boxed_slice(),
+            tables,
+        })
+    }
+
+    pub(crate) fn resolve(&self, pos: ChunkPos, sources: &HashMapType<ChunkPos, Arc<Self>>) {
+        self.volumes.get_or_init(|| {
+            let local = TABLES.keys().filter_map(|&key| self.volume(key, pos, pos));
+            let linked = self.references(pos).into_iter().filter_map(|(key, origin)| {
+                sources.get(&origin)?.volume(key, origin, pos)
+            });
+            local.chain(linked).collect()
+        });
+    }
+}

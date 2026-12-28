@@ -8,6 +8,9 @@ use sculith_data::structures::{BoundingBoxType, Structure, StructureKeys};
 use sculith_util::math::{block_box::BlockBox, position::BlockPos};
 use std::sync::LazyLock;
 
+mod saved;
+pub(crate) use saved::SavedStructures;
+
 struct SpawnTable {
     category: usize,
     bounds: BoundingBoxType,
@@ -125,7 +128,11 @@ impl ChunkData {
         if pos.0.x >> 4 != self.x || pos.0.z >> 4 != self.z {
             return None;
         }
-        for volume in self.section.structure_spawns.get()? {
+        let volumes = match &self.section.saved_structures {
+            Some(saved) => saved.volumes.get()?,
+            None => self.section.structure_spawns.get()?,
+        };
+        for volume in volumes {
             let Some(table) = volume.tables.iter().find(|t| t.category == category) else {
                 continue;
             };

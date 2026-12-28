@@ -304,7 +304,8 @@ impl Chunk {
 
         let proto_chunk = *proto_chunk_box;
 
-        let sections = Self::build_level_sections(&proto_chunk, dimension);
+        let mut sections = Self::build_level_sections(&proto_chunk, dimension);
+        sections.saved_structures = proto_chunk.saved_structures;
         let heightmaps = Self::build_level_heightmaps(&proto_chunk, dimension.min_y);
 
         // Move the light data instead of cloning it
@@ -346,7 +347,7 @@ impl Chunk {
             custom_data: Mutex::new(NbtCompound::new()),
         };
 
-        if proto_chunk.stage == StagedChunkEnum::Full {
+        if proto_chunk.stage == StagedChunkEnum::Full && chunk.section.saved_structures.is_none() {
             chunk.set_structure_spawns(&proto_chunk.structure_references);
         }
         *self = Self::Level(Arc::new(chunk));
