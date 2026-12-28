@@ -318,9 +318,6 @@ impl ProtoChunk {
             .blending_data
             .clone_from(&chunk_data.blending_data);
         proto_chunk.fluid_ticks = fluid_ticks;
-        proto_chunk
-            .saved_structures
-            .clone_from(&chunk_data.section.saved_structures);
 
         // Chunks loaded from disk carry their block entities in the chunk data.
         // Keep them so the world can create the block entities when the chunk
@@ -433,6 +430,13 @@ impl ProtoChunk {
 
         let saved_stage = StagedChunkEnum::from(chunk_data.status);
         proto_chunk.stage = saved_stage;
+        // Only completed features own the saved bounds. Earlier stages still
+        // place structures from the generator's reconstructed references.
+        if saved_stage >= StagedChunkEnum::Features {
+            proto_chunk
+                .saved_structures
+                .clone_from(&chunk_data.section.saved_structures);
+        }
         if let super::generator::WorldGenerator::Noise(generator) = generator
             && (StagedChunkEnum::StructureStart..StagedChunkEnum::Features).contains(&saved_stage)
         {

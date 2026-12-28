@@ -484,10 +484,11 @@ impl ChunkData {
         };
 
         if let Some(tag) = root_tag.child_tags.remove("structures") {
-            let sculith_nbt::tag::NbtTag::Compound(data) = tag else {
-                return Err(ChunkParsingError::ErrorDeserializingChunk(
-                    "Invalid Java structure data".into(),
-                ));
+            // The optional structures field cannot invalidate the rest of a
+            // playable column. A present non-compound means no saved starts.
+            let data = match tag {
+                sculith_nbt::tag::NbtTag::Compound(data) => data,
+                _ => NbtCompound::new(),
             };
             section.saved_structures = Some(super::SavedStructures::from_tag(data));
         }

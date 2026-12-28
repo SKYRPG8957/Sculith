@@ -305,8 +305,8 @@ impl Chunk {
         let proto_chunk = *proto_chunk_box;
 
         let mut sections = Self::build_level_sections(&proto_chunk, dimension);
-        sections.saved_structures = proto_chunk.saved_structures;
         let heightmaps = Self::build_level_heightmaps(&proto_chunk, dimension.min_y);
+        sections.saved_structures = proto_chunk.saved_structures;
 
         // Move the light data instead of cloning it
         // By taking ownership of proto_chunk, we can move the light data directly

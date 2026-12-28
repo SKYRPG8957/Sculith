@@ -161,3 +161,63 @@ async fn saved_start_survives_relighting_and_another_java_save() -> Result<()> {
     level.shutdown().await;
     Ok(())
 }
+
+#[tokio::test]
+async fn partial_terrain_uses_newly_generated_pieces_after_promotion_and_reload() -> Result<()> {
+    let folder = tempfile::tempdir()?;
+    let config = LevelConfig {
+        generate_structures: Some(true),
+        ..LevelConfig::default()
+    };
+    let level = Level::from_root_folder(
+        &config,
+        folder.path().to_path_buf(),
+        0,
+        Dimension::THE_NETHER,
+    );
+    let pos = INSIDE.chunk_position();
+    let mut target = column(pos, NbtCompound::new())?;
+    target.status = sculith_data::chunk::ChunkStatus::Terrain;
+    let loaded = process_loaded_chunk(Arc::new(target), &level, &SavedStarts::default());
+    let RecvChunk::IO(mut state) = loaded.result else {
+        return Err("expected unfinished terrain".into());
+    };
+    let Chunk::Proto(proto) = &mut state else {
+        return Err("expected a proto chunk".into());
+    };
+    assert!(proto.saved_structures.is_none());
+    assert!(!proto.structure_references.is_empty());
+    proto.stage = StagedChunkEnum::Full;
+    state.upgrade_to_level_chunk(level.world_gen.load().dimension(), &level.lighting_config);
+    let Chunk::Level(chunk) = state else {
+        return Err("expected a completed column".into());
+    };
+    assert!(fortress(&chunk, INSIDE));
+    let saved = ChunkData::internal_from_pump_bytes(&chunk.internal_to_pump_bytes(), pos)?;
+    assert!(saved.section.saved_structures.is_none());
+    let loaded = process_loaded_chunk(Arc::new(saved), &level, &SavedStarts::default());
+    let RecvChunk::IO(Chunk::Level(reloaded)) = loaded.result else {
+        return Err("expected saved terrain".into());
+    };
+    assert!(fortress(&reloaded, INSIDE));
+    level.shutdown().await;
+    Ok(())
+}
+
+#[test]
+fn malformed_optional_structure_tag_preserves_the_built_column() -> Result<()> {
+    let pos = INSIDE.chunk_position();
+    let chunk = ChunkData::empty(pos.x, pos.y);
+    let stone = sculith_data::Block::STONE.default_state.id;
+    chunk.set_block_absolute_y(3, 64, 7, stone);
+    let mut cursor = std::io::Cursor::new(chunk.internal_to_bytes());
+    let mut reader = sculith_nbt::deserializer::NbtReadHelperJava::new(&mut cursor);
+    let mut nbt = sculith_nbt::Nbt::read(&mut reader)?;
+    nbt.root_tag.put_int("structures", 1);
+    let restored = ChunkData::internal_from_bytes(&nbt.write(), pos)?;
+    let saved = ChunkData::internal_from_pump_bytes(&restored.internal_to_pump_bytes(), pos)?;
+    assert_eq!(saved.section.get_block_absolute_y(3, 64, 7), Some(stone));
+    let empty = saved.section.saved_structures.as_ref().ok_or("missing structures")?;
+    assert!(empty.tag.is_empty());
+    Ok(())
+}

@@ -110,7 +110,9 @@ fn process_loaded_chunk(
 ) -> ChunkCompletion {
     let position = ChunkPos::new(chunk.x, chunk.z);
     let full = chunk.status == ChunkStatus::Full;
-    if let Some(saved) = &chunk.section.saved_structures {
+    if StagedChunkEnum::from(chunk.status) >= StagedChunkEnum::Features
+        && let Some(saved) = &chunk.section.saved_structures
+    {
         saved.resolve(position, starts);
     }
     let generator = level.world_gen.load();
@@ -230,7 +232,9 @@ pub(super) async fn read_chunks(
                 Loaded(chunk) => {
                     let pos = ChunkPos::new(chunk.x, chunk.z);
                     let level = level.clone();
-                    if chunk.section.saved_structures.is_some() {
+                    if chunk.section.saved_structures.is_some()
+                        && StagedChunkEnum::from(chunk.status) >= StagedChunkEnum::Features
+                    {
                         read_saved_starts(&chunk, &level, Arc::make_mut(&mut starts)).await;
                     }
                     let linked = Arc::clone(&starts);

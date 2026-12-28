@@ -4,7 +4,7 @@ use super::{BlockBox, BoundingBoxType, SpawnVolume, Structure, StructureKeys, TA
 use crate::chunk_system::{ChunkPos, HashMapType};
 use sculith_data::structures::TerrainAdaptation;
 use sculith_nbt::{compound::NbtCompound, tag::NbtTag};
-use std::sync::{Arc, OnceLock};
+use std::sync::{Arc, LazyLock, OnceLock};
 
 const MAX_REFERENCES: usize = 32;
 const MAX_PIECES: usize = 4096;
@@ -14,10 +14,15 @@ pub(crate) struct SavedStructures {
     pub(super) volumes: OnceLock<Box<[SpawnVolume]>>,
 }
 
-fn entry<'a>(tag: &'a NbtCompound, key: StructureKeys) -> Option<&'a NbtTag> {
-    let name = key.to_name();
-    tag.get(name)
-        .or_else(|| tag.get(name.strip_prefix("minecraft:")?))
+fn entry(tag: &NbtCompound, key: StructureKeys) -> Option<&NbtTag> {
+    static JAVA_KEYS: LazyLock<HashMapType<StructureKeys, String>> = LazyLock::new(|| {
+        TABLES
+            .keys()
+            .map(|&k| (k, format!("minecraft:{}", k.to_name())))
+            .collect()
+    });
+    tag.get(JAVA_KEYS.get(&key)?)
+        .or_else(|| tag.get(key.to_name()))
 }
 
 fn piece_bounds(piece: &NbtTag) -> Option<BlockBox> {
