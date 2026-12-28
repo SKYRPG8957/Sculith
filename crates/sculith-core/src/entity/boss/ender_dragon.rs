@@ -15,6 +15,7 @@ use crate::entity::{
     ai::brain::memory::codec::{block_pos_from_tag, block_pos_to_tag},
     living::LivingEntity,
     mob::{Mob, MobEntity},
+    player::Player,
 };
 use crate::world::World;
 
@@ -357,6 +358,42 @@ impl EnderDragonEntity {
             && !living.is_dead_or_dying()
             && !self.is_dying()
             && std::ptr::eq(living.entity.world.load().as_ref(), world)
+    }
+
+    /// Bedrock reports only the actor ID. Prefer the first part on the
+    /// server-side sight line, or the nearest reachable part for off-centre
+    /// touch input. The actor's enclosing box is never a damage surface.
+    pub(crate) fn melee_part(&self, player: &Player, reach: f64) -> Option<&Arc<EnderDragonPart>> {
+        if !reach.is_finite() || reach <= 0.0 || !self.is_live_in(&player.world()) {
+            return None;
+        }
+        let eye = player.eye_position();
+        let ray = player.get_looking_vector() * reach;
+        let mut aimed = None;
+        let mut first = f64::INFINITY;
+        let mut closest = None;
+        let mut distance = reach * reach;
+        for part in &self.parts {
+            if part.entity.is_removed() {
+                continue;
+            }
+            let bounds = part.entity.bounding_box.load();
+            let gap = bounds.squared_magnitude(eye);
+            if !gap.is_finite() || gap >= reach * reach {
+                continue;
+            }
+            if let Some(time) = bounds.ray_intersection(eye, ray)
+                && time < first
+            {
+                first = time;
+                aimed = Some(part);
+            }
+            if gap < distance {
+                distance = gap;
+                closest = Some(part);
+            }
+        }
+        aimed.or(closest)
     }
 
     pub fn set_fight_origin(&self, pos: BlockPos) {

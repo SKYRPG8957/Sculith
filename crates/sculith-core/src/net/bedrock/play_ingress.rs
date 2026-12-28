@@ -5206,6 +5206,72 @@ pub(super) mod tests {
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn bedrock_dragon_hits_use_reachable_parts_of_the_reported_actor()
+    -> Result<(), Box<dyn std::error::Error>> {
+        use crate::entity::boss::ender_dragon::EnderDragonEntity;
+        use sculith_data::attributes::Attributes;
+
+        let directory = tempfile::tempdir()?;
+        crate::content::install_for_test(&directory)?;
+        let (_server, world, [player, _], client) = mixed_content_session(&directory, "all").await;
+        player
+            .living_entity
+            .set_attribute_base(&Attributes::ATTACK_DAMAGE, 8.0);
+        let origin = Vector3::new(8.0, 100.0, 8.0);
+        for protocol in [2225, 2259] {
+            client.protocol_version.store(protocol, Relaxed);
+            for (eye, yaw, damage) in [
+                // Inside the enclosing box, far from every part.
+                (Vector3::new(15.5, 107.5, 15.5), 0.0, 0.0),
+                // Exactly four blocks from the neck is outside survival reach.
+                (Vector3::new(8.0, 101.5, -3.0), 0.0, 0.0),
+                (Vector3::new(8.0, 101.5, -2.875), 0.0, 8.0),
+                // Between neck and body, looking at each in turn.
+                (Vector3::new(8.0, 101.5, 4.75), 180.0, 8.0),
+                (Vector3::new(8.0, 101.5, 4.75), 0.0, 3.0),
+                // A touch away from the crosshair selects the nearer body.
+                (Vector3::new(8.0, 101.5, 4.75), 90.0, 3.0),
+            ] {
+                let base = Entity::new(world.clone(), origin, &EntityType::ENDER_DRAGON);
+                base.set_rotation(0.0, 0.0);
+                let id = base.entity_id;
+                let dragon = EnderDragonEntity::new(base);
+                world.spawn_entity_non_save(dragon.clone());
+                let health = &dragon.mob_entity.living_entity.health;
+                let before = health.load();
+                let entity = player.get_entity();
+                entity.set_pos(Vector3::new(eye.x, eye.y - entity.get_eye_height(), eye.z));
+                entity.set_rotation(yaw, 0.0);
+                player.last_attacked_ticks.store(100, Relaxed);
+
+                let mut payload = vec![0, 0, 3, 0];
+                VarULong(u64::try_from(id)?).write(&mut payload)?;
+                VarInt(1).write(&mut payload)?;
+                VarInt(0).write(&mut payload)?;
+                payload.push(0);
+                NetworkItemDescriptor::default().write(&mut payload)?;
+                payload.extend_from_slice(&[0; 24]);
+                client.enqueue_play_input(
+                    &player,
+                    RawPacket {
+                        id: SInventoryTransaction::PACKET_ID,
+                        payload: payload.into(),
+                    },
+                );
+                client.drain_world_input(&player, None, Some(&world), 1);
+                assert!(!client.has_waiting_input());
+                assert_eq!(health.load(), before - damage, "{protocol} {eye:?} {yaw}");
+                assert_eq!(player.last_attacked_ticks.load(Relaxed) == 0, damage > 0.0);
+                world.remove_entity(dragon.as_ref());
+            }
+        }
+        world.players.store(Arc::default());
+        client.close().await;
+        world.level.shutdown().await;
+        Ok(())
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn mixed_players_share_java_reach_and_actor_picking()
     -> Result<(), Box<dyn std::error::Error>> {
         use sculith_data::attributes::Attributes;

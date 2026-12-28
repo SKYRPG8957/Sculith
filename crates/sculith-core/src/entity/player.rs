@@ -362,7 +362,7 @@ use crate::server::{
 use crate::world::{BlockBreakingProgress, World, chunker::ViewPublication};
 use bytes::Bytes;
 
-use super::boss::ender_dragon::EnderDragonPart;
+use super::boss::ender_dragon::{EnderDragonEntity, EnderDragonPart};
 use super::breath::BreathManager;
 use super::combat::{
     self, AttackType, can_smash_attack, mace_smash_damage_bonus, mace_smash_knockback,
@@ -1927,7 +1927,6 @@ impl Player {
                 .is_some_and(LivingEntity::is_dead_or_dying)
             || !Arc::ptr_eq(world, &self.world())
             || !Arc::ptr_eq(world, &target.world.load())
-            || !self.can_interact_with_entity(victim.as_ref(), 1.0)
             || world
                 .get_entity_by_id(target.entity_id)
                 .or_else(|| {
@@ -1936,6 +1935,18 @@ impl Player {
                 })
                 .is_none_or(|current| !Arc::ptr_eq(&current, victim))
         {
+            return;
+        }
+
+        if target.entity_type == &EntityType::ENDER_DRAGON
+            && let Some(dragon) = victim.cast_any().downcast_ref::<EnderDragonEntity>()
+        {
+            if let Some(part) = dragon.melee_part(self, self.entity_interaction_range() + 1.0) {
+                self.attack(&(part.clone() as Arc<dyn EntityBase>));
+            }
+            return;
+        }
+        if !self.can_interact_with_entity(victim.as_ref(), 1.0) {
             return;
         }
 
@@ -5578,6 +5589,11 @@ impl Player {
 
     pub fn can_interact_with_entity(&self, target: &dyn EntityBase, additional_range: f64) -> bool {
         let d = self.entity_interaction_range() + additional_range;
+        if target.get_entity().entity_type == &EntityType::ENDER_DRAGON
+            && let Some(dragon) = target.cast_any().downcast_ref::<EnderDragonEntity>()
+        {
+            return dragon.melee_part(self, d).is_some();
+        }
         target
             .get_entity()
             .bounding_box
