@@ -1,7 +1,8 @@
 use crate::block::PathComputationType;
 use crate::entity::EntityBase;
-use crate::entity::mob::spawn::finalize_spawn;
+use crate::entity::mob::spawn::{EntitySpawnReason, SpawnGroupData, finalize_spawn};
 use crate::entity::r#type::{check_spawn_rules, from_type};
+use crate::plugin::api::events::entity::creature_spawn::CreatureSpawnReason;
 use crate::world::World;
 use rand::seq::IndexedRandom;
 use rand::{RngExt, rng};
@@ -664,6 +665,7 @@ pub fn spawn_for_chunk(
                         spawn_state,
                         is_thundering,
                         area,
+                        &mut rng(),
                     );
                 }
             }
@@ -785,7 +787,7 @@ pub fn spawn_mobs_for_chunk_generation(
                         world,
                         &check_pos,
                         false,
-                        crate::entity::mob::spawn::EntitySpawnReason::ChunkGeneration,
+                        EntitySpawnReason::ChunkGeneration,
                     ) {
                         let entity = from_type(entity_type, spawn_pos_f64, world, Uuid::new_v4());
                         entity
@@ -794,7 +796,7 @@ pub fn spawn_mobs_for_chunk_generation(
                         group_data = finalize_spawn(
                             &entity,
                             world,
-                            crate::entity::mob::spawn::EntitySpawnReason::ChunkGeneration,
+                            EntitySpawnReason::ChunkGeneration,
                             group_data,
                         );
                         world.spawn_entity_non_save(entity);
@@ -914,11 +916,27 @@ pub fn spawn_category_for_position(
             spawn_state,
             is_thundering,
             area,
+            &mut rng(),
         );
     }
 }
 
+// Both cancellable events run before group state changes or a mob queues riders.
+fn spawn_natural(
+    world: &Arc<World>,
+    entity: &Arc<dyn EntityBase>,
+    group_data: &mut Option<SpawnGroupData>,
+) -> bool {
+    let commit = || {
+        let previous = group_data.take();
+        *group_data = finalize_spawn(entity, world, EntitySpawnReason::Natural, previous);
+        true
+    };
+    world.spawn_creature_if(entity.clone(), CreatureSpawnReason::Natural, None, commit)
+}
+
 #[allow(clippy::too_many_lines)]
+#[expect(clippy::too_many_arguments, reason = "share the player snapshot")]
 fn spawn_cluster(
     category: &'static MobCategory,
     world: &Arc<World>,
@@ -927,9 +945,9 @@ fn spawn_cluster(
     spawn_state: &SpawnState,
     is_thundering: bool,
     area: Option<SpawnArea<'_>>,
+    random: &mut impl rand::Rng,
 ) {
     let y_start = pos.0.y;
-    let mut random = rng();
     let mut cluster_size = 0;
 
     for _ in 0..3 {
@@ -962,7 +980,7 @@ fn spawn_cluster(
                 )
             {
                 if current_spawner.is_none() {
-                    let Some(spawner) = get_random_spawn_mob_at(world, category, &check_pos) else {
+                    let Some(spawner) = choose_spawner(world, category, &check_pos, random) else {
                         break;
                     };
                     current_spawner = Some(spawner);
@@ -1006,19 +1024,15 @@ fn spawn_cluster(
                             && mob.remove_when_far_away(player_distance_sq))
                     });
 
-                    if is_valid_for_mob {
-                        group_data = finalize_spawn(
-                            &entity,
-                            world,
-                            crate::entity::mob::spawn::EntitySpawnReason::Natural,
-                            group_data,
-                        );
+                    if is_valid_for_mob
+                        && world.is_unobstructed(entity.get_entity())
+                        && spawn_natural(world, &entity, &mut group_data)
+                    {
                         cluster_size += 1;
                         group_size += 1;
                         let max_group_size_reached = entity
                             .get_mob()
                             .is_some_and(|mob| mob.is_max_group_size_reached(group_size));
-                        world.spawn_entity_non_save(entity);
                         if cluster_size >= entity_type.limit_per_chunk {
                             return;
                         }
@@ -1176,14 +1190,23 @@ pub fn get_random_spawn_mob_at(
     category: &'static MobCategory,
     block_pos: &BlockPos,
 ) -> Option<&'static Spawner> {
+    choose_spawner(world, category, block_pos, &mut rng())
+}
+
+fn choose_spawner(
+    world: &World,
+    category: &'static MobCategory,
+    block_pos: &BlockPos,
+    random: &mut impl rand::Rng,
+) -> Option<&'static Spawner> {
     let (biome, spawners) = spawn_table_at(world, category, block_pos)?;
     if category == &MobCategory::WATER_AMBIENT
         && biome.has_tag(&MINECRAFT_REDUCE_WATER_AMBIENT_SPAWNS)
-        && rng().random::<f32>() < 0.98f32
+        && random.random::<f32>() < 0.98f32
     {
         None
     } else {
-        spawners.choose(&mut rng())
+        spawners.choose(random)
     }
 }
 
@@ -1218,7 +1241,7 @@ pub fn is_valid_spawn_position_for_type(
         world,
         block_pos,
         is_thundering,
-        crate::entity::mob::spawn::EntitySpawnReason::Natural,
+        EntitySpawnReason::Natural,
     ) {
         return false;
     }
@@ -1378,10 +1401,13 @@ fn is_burning_block(block: &Block) -> bool {
 }
 
 #[cfg(test)]
+mod structure_tests;
+
+#[cfg(test)]
 mod tests {
     use super::*;
 
-    fn roster(players: &[(f64, f64, f64)]) -> SpawnRoster {
+    pub(super) fn roster(players: &[(f64, f64, f64)]) -> SpawnRoster {
         SpawnRoster::new(
             players
                 .iter()
@@ -1420,7 +1446,7 @@ mod tests {
         Ok(chunk)
     }
 
-    fn eligible(world: &Arc<World>, pos: &BlockPos, kind: &'static EntityType) -> bool {
+    pub(super) fn eligible(world: &Arc<World>, pos: &BlockPos, kind: &'static EntityType) -> bool {
         is_valid_spawn_position_for_type(
             world,
             pos,
@@ -1537,28 +1563,9 @@ mod tests {
         assert!(!can_spawn_mob_at(&world, monsters, "guardian", &above));
         chunk.set_block_absolute_y(8, 50, 8, Block::WATER.default_state.id);
         assert!(!eligible(&world, &pos, &EntityType::GUARDIAN));
-
-        // Every possible first group offset stays in the dark, wet column.
-        for x in 0..16 {
-            for z in 0..16 {
-                for y in 49..=50 {
-                    chunk.set_block_absolute_y(x, y, z, Block::WATER.default_state.id);
-                }
-            }
-        }
+        chunk.set_block_absolute_y(8, 49, 8, Block::WATER.default_state.id);
+        chunk.set_block_absolute_y(8, 52, 8, Block::PRISMARINE.default_state.id);
         assert!(eligible(&world, &pos, &EntityType::GUARDIAN));
-        let players = roster(&[(-1088.0, 50.0, -232.0)]);
-        let mut state = SpawnState::empty();
-        state.set_spawnable_chunk_count(289);
-        state.local_mob_cap_calculator.active_players = Some(Arc::new(players));
-        let column = pos.chunk_position();
-        spawn_category_for_position(monsters, &world, pos, &column, &state, false);
-        let entities = world.entities.load_full();
-        let limit = EntityType::GUARDIAN.limit_per_chunk as usize;
-        assert!((1..=limit).contains(&entities.len()));
-        for entity in entities.iter() {
-            assert_eq!(entity.get_entity().entity_type, &EntityType::GUARDIAN);
-        }
         world.level.shutdown().await;
         Ok(())
     }

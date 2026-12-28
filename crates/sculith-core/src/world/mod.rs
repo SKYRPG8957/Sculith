@@ -6242,24 +6242,28 @@ impl World {
         player: Option<Arc<Player>>,
         commit: impl FnOnce() -> bool,
     ) -> bool {
+        use crate::plugin::api::events::entity::creature_spawn::CreatureSpawnEvent;
+
         let base = entity.get_entity();
-        if !self.allows_entity(base.entity_type) {
+        if let Some(server) = self.server.upgrade()
+            && (!server.content.entity(base.entity_type)
+                || server
+                    .plugin_manager
+                    .fire_blocking_lazy(&server, || {
+                        CreatureSpawnEvent::new(
+                            base.entity_id,
+                            base.entity_type.resource_name.to_string(),
+                            base.pos.load(),
+                            self.clone(),
+                            reason,
+                            player,
+                        )
+                    })
+                    .is_some_and(|event| event.cancelled))
+        {
             return false;
         }
-        let mut event = crate::plugin::api::events::entity::creature_spawn::CreatureSpawnEvent::new(
-            base.entity_id,
-            base.entity_type.resource_name.to_string(),
-            base.pos.load(),
-            self.clone(),
-            reason,
-            player,
-        );
-        if let Some(server) = self.server.upgrade() {
-            server.plugin_manager.fire_blocking(&server, &mut event);
-        }
-        if event.cancelled {
-            return false;
-        }
+
         self.spawn_entity_with_init(entity, commit, EntityBase::init_data_tracker)
     }
 
