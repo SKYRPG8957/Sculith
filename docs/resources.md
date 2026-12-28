@@ -424,6 +424,11 @@ ABI 76 also changed recipe results, map storage, cartography and protocol versio
 Rebuild plugins from ABI 76 or earlier with the same Rust toolchain and revision as the
 server. Stop the server before replacing the binaries. The Wasm interface is unchanged.
 
+For natural biome and structure spawns, `CreatureSpawnEvent` has `spawn_reason`
+`"natural"` and `player = None`. Add `Natural` to exhaustive matches on
+`CreatureSpawnReason`. Cancelling this event prevents `EntitySpawnEvent` from
+firing. Cancelling either event prevents tracking and leaves the mob cap unchanged.
+
 In native recipes, replace result struct literals with `OwnedRecipeResult::new(item_id, count)`.
 For a named item or other custom components, configure the stack first, then use
 `OwnedRecipeResult::from(&stack)`. The recipe keeps a snapshot of the stack.
