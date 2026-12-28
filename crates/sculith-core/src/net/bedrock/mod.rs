@@ -100,7 +100,8 @@ mod spawn_status;
 mod spawn_wakes;
 #[cfg(test)]
 pub(crate) use play_ingress::tests::{
-    mixed_block_session, mixed_content_session, mixed_session_with_links, play_input_session,
+    mixed_block_session, mixed_content_session, mixed_session_with_java, mixed_session_with_links,
+    play_input_session,
 };
 pub(crate) use spawn_wakes::{ActorDelivery, with_command_spawns};
 pub mod versions;

@@ -273,14 +273,44 @@ async fn saved_passenger_conflict_prevents_the_entire_portal_transfer() -> TestR
     Ok(())
 }
 
+async fn read_java_arrival(peer: &mut tokio::io::DuplexStream) -> TestResult {
+    use sculith_data::packet::CURRENT_MC_VERSION;
+    use sculith_protocol::{
+        MultiVersionJavaPacket, ServerPacket,
+        java::{
+            client::play::{CPlayerPosition, CRespawn},
+            packet_decoder::TCPNetworkDecoder,
+        },
+    };
+
+    let mut decoder = TCPNetworkDecoder::new(peer);
+    let mut respawns = 0;
+    loop {
+        let packet = decoder.get_raw_packet().await?;
+        if packet.id == CRespawn::to_id(CURRENT_MC_VERSION) {
+            respawns += 1;
+        } else if packet.id == CPlayerPosition::to_id(CURRENT_MC_VERSION) {
+            let mut bytes = packet.payload.as_ref();
+            let arrival = CPlayerPosition::read(&mut bytes, &CURRENT_MC_VERSION)?;
+            assert!(bytes.is_empty());
+            assert_eq!(respawns, 1);
+            assert_eq!(arrival.position, EXIT.0.to_f64().add_raw(3.5, 0.0, 0.5));
+            return Ok(());
+        }
+    }
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn mixed_riders_remount_only_after_both_world_changes_commit() -> TestResult {
     use crate::entity::EntityBase;
 
     let folder = tempfile::tempdir()?;
     crate::content::install_for_test(&folder)?;
+    let (stream, mut peer) = tokio::io::duplex(4096);
     let (server, home, players, client) =
-        crate::net::bedrock::mixed_content_session(&folder, "all").await;
+        crate::net::bedrock::mixed_session_with_java(&folder, "all", false, Some(stream)).await;
+    let java = players[1].client.java().ok_or("missing Java")?;
+    java.set_player(players[1].clone());
     let arena = server.try_create_world("arena".into(), Dimension::OVERWORLD)?;
     assert_ne!(home.uuid, arena.uuid);
     server.tick_rate_manager.set_frozen(&server, true);
@@ -315,14 +345,16 @@ async fn mixed_riders_remount_only_after_both_world_changes_commit() -> TestResu
     for player in &players {
         assert!(!player.get_entity().has_vehicle());
     }
-    tokio::time::timeout(Duration::from_secs(15), async {
+    let remount = async {
         let mut ticks = tokio::time::interval(Duration::from_millis(5));
         while players.iter().any(|p| !p.get_entity().has_vehicle()) {
             ticks.tick().await;
             server.tick();
         }
-    })
-    .await?;
+    };
+    let transfer = async { tokio::join!(remount, read_java_arrival(&mut peer)) };
+    let ((), received) = tokio::time::timeout(Duration::from_secs(15), transfer).await?;
+    received?;
     for (player, mount) in players.iter().zip(&mounts) {
         assert!(Arc::ptr_eq(&player.world(), &arena));
         assert!(player.has_stable_world_membership());
@@ -337,7 +369,8 @@ async fn mixed_riders_remount_only_after_both_world_changes_commit() -> TestResu
         mount.get_entity().remove_passenger_on_disconnect(id);
     }
     arena.players.store(Arc::default());
-    players[1].client.java().ok_or("missing Java")?.close();
+    java.clear_player();
+    java.close();
     client.close().await;
     home.level.shutdown().await;
     arena.level.shutdown().await;

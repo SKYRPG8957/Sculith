@@ -4893,26 +4893,21 @@ pub(super) mod tests {
         }
     }
 
-    pub async fn mixed_block_session(
-        directory: &tempfile::TempDir,
-    ) -> (
+    type MixedSession = (
         Arc<Server>,
         Arc<World>,
         [Arc<Player>; 2],
         Arc<BedrockClient>,
-    ) {
+    );
+
+    pub async fn mixed_block_session(directory: &tempfile::TempDir) -> MixedSession {
         mixed_content_session(directory, "auto").await
     }
 
     pub async fn mixed_content_session(
         directory: &tempfile::TempDir,
         modules: &str,
-    ) -> (
-        Arc<Server>,
-        Arc<World>,
-        [Arc<Player>; 2],
-        Arc<BedrockClient>,
-    ) {
+    ) -> MixedSession {
         mixed_session_with_links(directory, modules, false).await
     }
 
@@ -4920,23 +4915,30 @@ pub(super) mod tests {
         directory: &tempfile::TempDir,
         modules: &str,
         allow_links: bool,
-    ) -> (
-        Arc<Server>,
-        Arc<World>,
-        [Arc<Player>; 2],
-        Arc<BedrockClient>,
-    ) {
+    ) -> MixedSession {
+        mixed_session_with_java(directory, modules, allow_links, None).await
+    }
+
+    pub async fn mixed_session_with_java(
+        directory: &tempfile::TempDir,
+        modules: &str,
+        allow_links: bool,
+        stream: Option<tokio::io::DuplexStream>,
+    ) -> MixedSession {
         use crate::net::java::{JavaClient, pending::PendingConnection};
         use sculith_util::permission::PermissionLvl;
 
         let (server, world, bedrock, bedrock_client) =
             play_session_with_links(directory, modules, allow_links).await;
-        let (stream, _peer) = tokio::io::duplex(4096);
+        // Queue inspection tests own the receiver. A world transfer waits
+        // for the connection writer to frame the respawn before proceeding.
+        let connected = stream.is_some();
+        let stream = stream.unwrap_or_else(|| tokio::io::duplex(4096).0);
         let (read, write) = tokio::io::split(stream);
         let pending = PendingConnection::from_transport(
             Box::new(read),
             Box::new(write),
-            "127.0.0.1:0".parse().unwrap(),
+            std::net::SocketAddr::from(([127, 0, 0, 1], 0)),
             2,
             PacketRateLimiter::new(false, 0.0, 0.0),
             Arc::downgrade(&server),
@@ -4947,8 +4949,14 @@ pub(super) mod tests {
             properties: sculith_util::arc_cell::ArcCell::default(),
             profile_actions: None,
         };
-        let java_client =
+        let mut java_client =
             JavaClient::from_pending(pending, profile.clone(), PlayerConfig::default());
+        if connected {
+            java_client
+                .connection_state
+                .store(sculith_protocol::ConnectionState::Play);
+            java_client.start_outgoing_packet_task();
+        }
         let java = Arc::new(Player::new(
             Arc::new(ClientPlatform::Java(java_client)),
             profile,
