@@ -278,15 +278,60 @@ impl<T: From<A>, A: Clone> PacketReceiver<T, A> {
     }
 }
 
-impl<T, A> Drop for PacketReceiver<T, A> {
-    fn drop(&mut self) {
-        let remaining = {
+impl<T, A> PacketReceiver<T, A> {
+    fn take_unsent(&mut self) -> VecDeque<Entry<T, A>> {
+        let (frames, reader) = {
             let mut state = self.0.lock();
             state.closed = true;
             (std::mem::take(&mut state.frames), state.reader.take())
         };
         // Completions can wake other tasks. Drop abandoned frames without the lock.
-        drop(remaining);
+        drop(reader);
+        frames
+    }
+}
+
+impl<T, A> Drop for PacketReceiver<T, A> {
+    fn drop(&mut self) {
+        drop(self.take_unsent());
+    }
+}
+
+/// A failed write or cancelled task can leave frames both in flight and in the
+/// queue. Deferred game handlers hold independent reservations on the client.
+pub(super) struct PendingWrites<'a> {
+    pub(super) receiver: PacketReceiver<super::OutgoingPacket>,
+    pub(super) packets: Vec<super::OutgoingPacket>,
+    pub(super) sent: usize,
+    pending: &'a std::sync::atomic::AtomicUsize,
+}
+
+impl<'a> PendingWrites<'a> {
+    pub(super) fn new(
+        receiver: PacketReceiver<super::OutgoingPacket>,
+        pending: &'a std::sync::atomic::AtomicUsize,
+    ) -> Self {
+        Self {
+            receiver,
+            packets: Vec::with_capacity(64),
+            sent: 0,
+            pending,
+        }
+    }
+}
+
+impl Drop for PendingWrites<'_> {
+    fn drop(&mut self) {
+        let mut abandoned: usize = self.packets[self.sent..].iter().map(|p| p.data.len()).sum();
+        for entry in self.receiver.take_unsent() {
+            abandoned += match entry {
+                Entry::Packet(packet) => packet.data.len(),
+                Entry::Actors { frames, next } => frames[next..].iter().map(Bytes::len).sum(),
+            };
+        }
+        if abandoned != 0 {
+            super::decrement_pending_bytes(self.pending, abandoned);
+        }
     }
 }
 
@@ -540,6 +585,43 @@ mod tests {
         }
         assert!(rx.is_empty());
         Ok(())
+    }
+
+    #[tokio::test]
+    async fn writer_exit_releases_inflight_and_queued_bytes_but_not_other_reservations() {
+        use super::super::{ActorDelivery, MAX_BATCH_PACKETS, OutgoingPacket};
+        use bytes::Bytes;
+
+        let size = MAX_BATCH_PACKETS + 7;
+        let frames: Arc<[_]> = vec![Bytes::from_static(b"abc"); size].into();
+        let mut delivery = ActorDelivery::begin(size);
+        for consumed in [None, Some(0), Some(11), Some(MAX_BATCH_PACKETS)] {
+            let unrelated = 19;
+            let pending = AtomicUsize::new(unrelated + size * 3 + 4);
+            let (sender, receiver) = super::channel();
+            let mut writer = super::PendingWrites::new(receiver, &pending);
+            let (done, completion) = tokio::sync::oneshot::channel();
+            assert!(sender.send_actors(&frames, &mut delivery).is_ok());
+            assert!(
+                sender
+                    .send(OutgoingPacket::priority(Bytes::from_static(b"done"), done))
+                    .is_ok()
+            );
+            if let Some(count) = consumed {
+                let drained = writer
+                    .receiver
+                    .recv_many(&mut writer.packets, MAX_BATCH_PACKETS)
+                    .await;
+                assert_eq!(drained, MAX_BATCH_PACKETS);
+                super::super::decrement_pending_bytes(&pending, count * 3);
+                writer.sent = count;
+            }
+            drop(writer);
+            assert!(completion.await.is_err());
+            assert_eq!(pending.load(Ordering::Acquire), unrelated);
+            assert_eq!(Arc::strong_count(&frames), 1);
+            assert!(sender.send_actors(&frames, &mut delivery).is_err());
+        }
     }
 
     #[tokio::test]

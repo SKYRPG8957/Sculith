@@ -778,15 +778,17 @@ impl BedrockClient {
     pub fn start_outgoing_packet_task(self: &Arc<Self>) {
         let client = self.clone();
         self.spawn_task(async move {
-            let Some(mut receiver) = client.outgoing_packet_queue_recv.lock().await.take() else { return; };
+            let Some(receiver) = client.outgoing_packet_queue_recv.lock().await.take() else { return; };
+            let mut writer = packet_queue::PendingWrites::new(receiver, &client.pending_bytes);
+            let receiver = &mut writer.receiver;
+            let packets = &mut writer.packets;
             let mut interval = tokio::time::interval(std::time::Duration::from_millis(100));
-            let mut packets = Vec::with_capacity(64);
             let mut frames = Vec::with_capacity(64);
             let mut encoded = Vec::new();
             let mut last_motion_batch: Option<Instant> = None;
             loop {
                 let count = tokio::select! {
-                    count = receiver.recv_many(&mut packets, MAX_BATCH_PACKETS) => count,
+                    count = receiver.recv_many(packets, MAX_BATCH_PACKETS) => count,
                     () = client.closing.wait(), if !receiver.is_closed() => {
                         receiver.close();
                         continue;
@@ -805,39 +807,41 @@ impl BedrockClient {
                 let can_wait = |packet: &OutgoingPacket| ordinary_pose(packet, own_id);
                 if count < MAX_BATCH_PACKETS && packets.iter().all(can_wait) {
                     let idle = last_motion_batch.map_or(Duration::MAX, |at| at.elapsed());
-                    gather_outgoing_packets(&mut receiver, &mut packets, remote_pose_wait(idle), own_id).await;
+                    gather_outgoing_packets(receiver, packets, remote_pose_wait(idle), own_id).await;
                     last_motion_batch = Some(Instant::now());
                 }
-                let mut next = 0;
                 let mut may_refill = own_id.is_some() && packets.len() < MAX_BATCH_PACKETS;
-                while next < packets.len() {
+                while writer.sent < packets.len() {
+                    let next = writer.sent;
                     let (frame_len, queued) = outgoing_frame(&packets[next..]);
                     let end = next + frame_len;
                     let group = &mut packets[next..end];
                     let sent = client.send_batch(group, own_id, &mut frames, &mut encoded).await;
                     decrement_pending_bytes(&client.pending_bytes, queued);
+                    writer.sent = end;
                     match sent {
                         Ok(true) => for packet in group {
                             if let Some(done) = packet.completion.take() { let _ = done.send(()); }
                         },
                         Ok(false) => {}
                         Err(error) => {
-                            decrement_pending_bytes(&client.pending_bytes, packets[end..].iter().map(|p| p.data.len()).sum());
+                            drop(writer);
                             warn!("Failed to send Bedrock batch to {}: {error}", client.address);
                             client.closing.close();
                             client.finish_close().await;
                             return;
                         }
                     }
-                    next = end;
                     if may_refill && !client.closing.is_closed()
-                        && refill_ready_actor_spawns(&mut receiver, &mut packets, next)
+                        && refill_ready_actor_spawns(receiver, packets, end)
                     {
                         may_refill = false;
                     }
                 }
+                writer.sent = 0;
                 packets.clear();
             }
+            drop(writer);
             // Synchronous kicks queue the final disconnect, then request a drain.
             if client.closing.is_closed() && !client.session.is_closed() {
                 let _ = client.session.flush_reliable(std::time::Duration::from_secs(1)).await;
