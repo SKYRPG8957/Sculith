@@ -318,7 +318,7 @@ impl PoiRegion {
     }
 
     /// Decompress chunk data from bytes
-    fn decompress_chunk_data(compressed: &[u8]) -> std::io::Result<PoiChunkData> {
+    fn decompress_chunk_data(compressed: &[u8]) -> io::Result<(PoiChunkData, bool)> {
         let decoder = ZlibDecoder::new(compressed);
         let mut uncompressed = Vec::new();
         decoder
@@ -341,42 +341,48 @@ impl PoiRegion {
         let data_version = nbt.get_int("DataVersion").unwrap_or(DATA_VERSION);
         let mut sections = FxHashMap::default();
 
-        if let Some(sec_tag) = nbt.get_compound("Sections") {
-            for (sec_key, tag) in &sec_tag.child_tags {
-                if let sculith_nbt::tag::NbtTag::Compound(sec_comp) = tag {
-                    let mut valid = sec_comp.get_byte("Valid").unwrap_or(0);
-                    let mut records = Vec::new();
-                    if let Some(sculith_nbt::tag::NbtTag::List(rec_list)) = sec_comp.get("Records")
-                    {
-                        for rec_t in rec_list {
-                            if let sculith_nbt::tag::NbtTag::Compound(rc) = rec_t
-                                && let Some(entry) = PoiEntry::from_record(rc)
-                            {
-                                records.push(entry);
-                            } else {
-                                // Do not invent a portal at the origin for a malformed record.
-                                valid = 0;
-                            }
-                        }
-                    }
-                    sections.insert(sec_key.to_string(), PoiSectionData { valid, records });
+        let mut complete = true;
+        let Some(sec_tag) = nbt.get_compound("Sections") else {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "missing POI sections",
+            ));
+        };
+        for (key, tag) in &sec_tag.child_tags {
+            let sculith_nbt::tag::NbtTag::Compound(section) = tag else {
+                complete = false;
+                continue;
+            };
+            let Some(list) = section.get_list("Records") else {
+                complete = false;
+                continue;
+            };
+            let mut valid = section.get_byte("Valid").unwrap_or(0);
+            let mut records = Vec::new();
+            for record in list {
+                if let sculith_nbt::tag::NbtTag::Compound(data) = record
+                    && let Some(entry) = PoiEntry::from_record(data)
+                {
+                    records.push(entry);
+                } else {
+                    // Read good neighbors but never replace a partially decoded slot.
+                    complete = false;
+                    valid = 0;
                 }
             }
+            sections.insert(key.to_string(), PoiSectionData { valid, records });
         }
 
-        Ok(PoiChunkData {
-            data_version,
-            sections,
-        })
+        Ok((
+            PoiChunkData {
+                data_version,
+                sections,
+            },
+            complete,
+        ))
     }
 
     fn write_slot(&self, x: i32, z: i32) -> io::Result<Option<Vec<u8>>> {
-        if self.read_only.contains(&Self::chunk_index(x, z)) {
-            return Err(io::Error::new(
-                io::ErrorKind::InvalidData,
-                format!("cannot overwrite unreadable POI chunk ({x}, {z})"),
-            ));
-        }
         let Some(chunk) = self.get_chunk_data(x, z) else {
             return Ok(None);
         };
@@ -401,8 +407,25 @@ impl PoiRegion {
         }
         let mut source = PoiFile::open(path)?;
         let mut changed = FxHashMap::default();
+        let mut blocked = None;
         for &(x, z) in &self.dirty_chunks {
-            changed.insert(Self::chunk_index(x, z), (x, z));
+            let slot = Self::chunk_index(x, z);
+            if self.read_only.contains(&slot) {
+                blocked = Some((x, z));
+            } else {
+                changed.insert(slot, (x, z));
+            }
+        }
+        let blocked_error = |(x, z)| {
+            io::Error::new(
+                io::ErrorKind::InvalidData,
+                format!("cannot overwrite unreadable POI chunk ({x}, {z})"),
+            )
+        };
+        if let Some(pos) = blocked
+            && (changed.is_empty() || source.is_none())
+        {
+            return Err(blocked_error(pos));
         }
         if source.is_none() {
             for pos in self.sections.keys() {
@@ -454,11 +477,16 @@ impl PoiRegion {
         } else if existed {
             std::fs::remove_file(path)?;
         }
+        if let Some(pos) = blocked {
+            self.dirty_chunks
+                .retain(|&(x, z)| self.read_only.contains(&Self::chunk_index(x, z)));
+            return Err(blocked_error(pos));
+        }
         self.mark_clean();
         Ok(())
     }
 
-    fn decode_slot(bytes: &[u8]) -> io::Result<PoiChunkData> {
+    fn decode_slot(bytes: &[u8]) -> io::Result<(PoiChunkData, bool)> {
         let length = u32::from_be_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]) as usize;
         if bytes[4] != COMPRESSION_ZLIB || length < 1 || length > bytes.len() - 4 {
             return Err(io::Error::new(
@@ -478,7 +506,7 @@ impl PoiRegion {
             let Some(bytes) = source.read_slot(index)? else {
                 continue;
             };
-            let chunk = match Self::decode_slot(&bytes) {
+            let (chunk, complete) = match Self::decode_slot(&bytes) {
                 Ok(chunk) => chunk,
                 Err(err) => {
                     warn!("Failed to parse POI chunk at index {index}: {err}");
@@ -486,6 +514,9 @@ impl PoiRegion {
                     continue;
                 }
             };
+            if !complete {
+                region.read_only.insert(index);
+            }
             region.versions.insert(index, chunk.data_version);
             for (key, section) in chunk.sections {
                 let y = key.parse::<i32>().ok();
@@ -1022,18 +1053,24 @@ impl PoiStorage {
         std::fs::create_dir_all(&self.folder)?;
 
         let mut saved = 0;
+        let mut failure = None;
         for ((rx, rz), region) in &mut self.regions {
             if region.is_dirty() {
                 let path = self.folder.join(format!("r.{rx}.{rz}.mca"));
-                region.save(&path)?;
-                saved += 1;
+                match region.save(&path) {
+                    Ok(()) => saved += 1,
+                    Err(err) => {
+                        warn!("Failed to save POI region {}: {err}", path.display());
+                        failure.get_or_insert(err);
+                    }
+                }
             }
         }
 
         if saved > 0 {
             info!("Saved {saved} POI region(s)");
         }
-        Ok(())
+        failure.map_or(Ok(()), Err)
     }
 
     /// Get count of loaded regions
@@ -1110,11 +1147,11 @@ mod tests {
         );
     }
 
-    fn java_region(path: &Path) -> io::Result<Vec<u8>> {
+    fn java_region(path: &Path, coords: Vec<i32>) -> io::Result<Vec<u8>> {
         use sculith_nbt::{compound::NbtCompound, tag::NbtTag};
 
         let mut portal = NbtCompound::new();
-        portal.put("pos", NbtTag::IntArray(vec![-513, 80, 31]));
+        portal.put("pos", NbtTag::IntArray(coords));
         portal.put_string("type", POI_TYPE_NETHER_PORTAL.to_owned());
         let mut old = NbtCompound::new();
         old.put_int("x", -514);
@@ -1157,7 +1194,7 @@ mod tests {
 
         let folder = tempfile::tempdir()?;
         let path = folder.path().join("r.-2.0.mca");
-        let image = java_region(&path)?;
+        let image = java_region(&path, vec![-513, 80, 31])?;
         let mut storage = PoiStorage::new(folder.path().to_owned());
         let pos = BlockPos::new(-513, 80, 31);
         let home = BlockPos::new(-514, 81, 31);
@@ -1225,10 +1262,38 @@ mod tests {
     }
 
     #[test]
+    fn a_partial_portal_record_does_not_block_other_chunks_or_regions()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let folder = tempfile::tempdir()?;
+        let path = folder.path().join("r.-2.0.mca");
+        let image = java_region(&path, vec![-513, 80])?;
+        let mut storage = PoiStorage::new(folder.path().to_owned());
+        let broken = BlockPos::new(-513, 80, 31);
+        let neighbor = BlockPos::new(-540, 80, 31);
+        let remote = BlockPos::new(512, 80, 31);
+        let home = BlockPos::new(-514, 81, 31);
+        assert_eq!(storage.get_type(&home), Some(PoiType::Home));
+        for pos in [broken, neighbor, remote] {
+            storage.add_portal(pos);
+        }
+        assert!(storage.save_all().is_err());
+        let mut saved = PoiFile::open(&path)?.ok_or("missing region")?;
+        assert_eq!(saved.read_slot(63)?.as_deref(), Some(&image[HEADER_SIZE..]));
+        let mut reopened = PoiStorage::new(folder.path().to_owned());
+        let portals = Some(POI_TYPE_NETHER_PORTAL);
+        assert!(reopened.get_in_square(broken, 0, portals).is_empty());
+        assert_eq!(reopened.get_type(&home), Some(PoiType::Home));
+        for pos in [neighbor, remote] {
+            assert_eq!(reopened.get_in_square(pos, 0, portals), [pos]);
+        }
+        Ok(())
+    }
+
+    #[test]
     fn unsupported_portal_slots_fail_before_replacing_the_region() -> io::Result<()> {
         let folder = tempfile::tempdir()?;
         let path = folder.path().join("r.-2.0.mca");
-        let mut image = java_region(&path)?;
+        let mut image = java_region(&path, vec![-513, 80, 31])?;
         image[HEADER_SIZE + 4] = 127;
         std::fs::write(&path, &image)?;
         let mut storage = PoiStorage::new(folder.path().to_owned());
