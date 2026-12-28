@@ -20,8 +20,7 @@ use sculith_util::math::position::BlockPos;
 use super::super::block_receives_redstone_power;
 use super::RailProperties;
 use super::common::{
-    can_place_rail_at, compute_placed_rail_shape, rail_placement_is_valid,
-    update_flanking_rails_shape,
+    can_place_rail_at, compute_placed_rail_shape, connect_placed_rail, rail_placement_is_valid,
 };
 
 #[sculith_block("minecraft:activator_rail")]
@@ -43,7 +42,7 @@ impl BlockBehaviour for ActivatorRailBlock {
     }
 
     fn placed(&self, args: PlacedArgs<'_>) {
-        update_flanking_rails_shape(args.world, args.block, args.state_id, args.position);
+        connect_placed_rail(&args);
         self.update_powered_state(args.world, args.block, args.position);
     }
 
@@ -243,7 +242,10 @@ impl ActivatorRailBlock {
     }
 
     fn update_powered_state(&self, world: &Arc<World>, block: &Block, pos: &BlockPos) {
-        let state_id = world.get_block_state_id(pos);
+        let (current, state_id) = world.get_block_and_state_id(pos);
+        if current != block {
+            return;
+        }
         let mut rail_props = RailProperties::new(state_id, block);
         let current_powered = rail_props.is_powered();
 

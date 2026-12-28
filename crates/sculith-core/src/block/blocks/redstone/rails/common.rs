@@ -7,8 +7,11 @@ use sculith_data::{
 use sculith_util::math::position::BlockPos;
 use sculith_world::world::{BlockAccessor, BlockFlags};
 
+use crate::block::PlacedArgs;
 use crate::world::World;
 
+use super::super::block_receives_redstone_power;
+use super::rail::compute_curved_rail_shape;
 use super::{HorizontalFacingRailExt, Rail, RailElevation, RailProperties, StraightRailShapeExt};
 
 pub(super) fn rail_placement_is_valid(world: &World, block: &Block, pos: &BlockPos) -> bool {
@@ -45,6 +48,14 @@ pub(super) fn compute_placed_rail_shape(
     block_pos: &BlockPos,
     player_facing: HorizontalFacing,
 ) -> RailShapeStraight {
+    straight_rail_shape(world, block_pos, player_facing.to_rail_shape_flat())
+}
+
+fn straight_rail_shape(
+    world: &World,
+    block_pos: &BlockPos,
+    fallback: RailShapeStraight,
+) -> RailShapeStraight {
     let north = Rail::find_if_unlocked(world, block_pos, HorizontalFacing::North);
     let south = Rail::find_if_unlocked(world, block_pos, HorizontalFacing::South);
     let west = Rail::find_if_unlocked(world, block_pos, HorizontalFacing::West);
@@ -58,7 +69,7 @@ pub(super) fn compute_placed_rail_shape(
     } else if has_east_or_west && !has_north_or_south {
         RailShapeStraight::EastWest
     } else {
-        player_facing.to_rail_shape_flat()
+        fallback
     };
 
     if shape == RailShapeStraight::NorthSouth {
@@ -78,6 +89,34 @@ pub(super) fn compute_placed_rail_shape(
     }
 
     shape
+}
+
+/// Commands and structure placement skip the item placement preview. Resolve
+/// the new rail first so that even a default north-south rail can turn its
+/// unconnected neighbour to the east or west. Strict writes skip this hook.
+pub(super) fn connect_placed_rail(args: &PlacedArgs<'_>) {
+    let world = args.world;
+    let pos = args.position;
+    let mut rail = RailProperties::new(args.state_id, args.block);
+    match &mut rail {
+        RailProperties::Rail(props) => {
+            let powered = block_receives_redstone_power(world, pos);
+            props.shape = compute_curved_rail_shape(world, pos, props.shape, powered);
+        }
+        RailProperties::StraightRail(props) => {
+            props.shape = straight_rail_shape(world, pos, props.shape);
+        }
+    }
+    let mut state_id = rail.to_state_id(args.block);
+    if state_id != args.state_id {
+        world.set_block_state(pos, state_id, BlockFlags::NOTIFY_ALL);
+        let (block, current) = world.get_block_and_state_id(pos);
+        if block != args.block {
+            return;
+        }
+        state_id = current;
+    }
+    update_flanking_rails_shape(world, args.block, state_id, pos);
 }
 
 pub(super) fn update_flanking_rails_shape(
@@ -200,4 +239,50 @@ fn compute_flanking_rail_new_shape(
     }
 
     rail.get_new_rail_shape(new_neighbor_directions[0], new_neighbor_directions[1])
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use sculith_world::chunk::ChunkData;
+
+    #[tokio::test]
+    async fn default_rail_writes_connect_both_ends_before_power_updates()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let folder = tempfile::tempdir()?;
+        let world = crate::entity::ai::test_support::world(&folder);
+        let origin = BlockPos::new(3, 90, 2);
+        world
+            .level
+            .loaded_chunks
+            .insert(origin.chunk_position(), ChunkData::empty_sync(0, 0));
+        for (z, block, powered) in [
+            (2, &Block::POWERED_RAIL, true),
+            (5, &Block::ACTIVATOR_RAIL, true),
+            (8, &Block::DETECTOR_RAIL, false),
+            (11, &Block::RAIL, false),
+        ] {
+            let start = BlockPos::new(3, 90, z);
+            let flags = BlockFlags::NOTIFY_ALL;
+            for pos in [start, start.east(), start.east().east()] {
+                world.set_block_state(&pos.down(), Block::REDSTONE_BLOCK.default_state.id, flags);
+                world.set_block_state(&pos, block.default_state.id, flags);
+            }
+            for pos in [start, start.east(), start.east().east()] {
+                let (actual, state) = world.get_block_and_state_id(&pos);
+                assert_eq!(actual, block);
+                let props = RailProperties::new(state, block);
+                assert_eq!(props.shape(), RailShape::EastWest);
+                assert_eq!(props.is_powered(), powered);
+            }
+        }
+        let strict = BlockFlags::SKIP_BLOCK_ADDED_CALLBACK | BlockFlags::UPDATE_KNOWN_SHAPE;
+        let end = origin.west();
+        world.set_block_state(&end.down(), Block::REDSTONE_BLOCK.default_state.id, strict);
+        let north_south = Block::POWERED_RAIL.default_state.id;
+        world.set_block_state(&end, north_south, strict);
+        assert_eq!(world.get_block_state_id(&end), north_south);
+        world.level.shutdown().await;
+        Ok(())
+    }
 }

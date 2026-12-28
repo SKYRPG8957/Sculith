@@ -18,13 +18,15 @@ use crate::world::World;
 
 use super::super::block_receives_redstone_power;
 use super::StraightRailShapeExt;
-use super::common::{can_place_rail_at, rail_placement_is_valid, update_flanking_rails_shape};
+use super::common::{
+    can_place_rail_at, connect_placed_rail, rail_placement_is_valid, update_flanking_rails_shape,
+};
 use super::{HorizontalFacingRailExt, Rail, RailElevation, RailProperties};
 
 #[sculith_block("minecraft:rail")]
 pub struct RailBlock;
 
-fn compute_curved_rail_shape(
+pub(super) fn compute_curved_rail_shape(
     world: &World,
     block_pos: &BlockPos,
     default_flat: RailShape,
@@ -159,7 +161,7 @@ impl BlockBehaviour for RailBlock {
     }
 
     fn placed(&self, args: PlacedArgs<'_>) {
-        update_flanking_rails_shape(args.world, args.block, args.state_id, args.position);
+        connect_placed_rail(&args);
     }
 
     fn get_state_for_neighbor_update(

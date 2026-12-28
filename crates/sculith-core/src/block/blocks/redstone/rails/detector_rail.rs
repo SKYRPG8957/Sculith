@@ -31,8 +31,7 @@ use crate::world::World;
 use super::RailProperties;
 use super::StraightRailShapeExt;
 use super::common::{
-    can_place_rail_at, compute_placed_rail_shape, rail_placement_is_valid,
-    update_flanking_rails_shape,
+    can_place_rail_at, compute_placed_rail_shape, connect_placed_rail, rail_placement_is_valid,
 };
 use sculith_data::block_properties::DetectorRailProperties;
 
@@ -130,8 +129,11 @@ impl BlockBehaviour for DetectorRailBlock {
     }
 
     fn placed(&self, args: PlacedArgs<'_>) {
-        update_flanking_rails_shape(args.world, args.block, args.state_id, args.position);
-        self.check_pressed(args.world, args.position, args.block, args.state_id);
+        connect_placed_rail(&args);
+        let (block, state_id) = args.world.get_block_and_state_id(args.position);
+        if block == args.block {
+            self.check_pressed(args.world, args.position, block, state_id);
+        }
     }
 
     fn get_state_for_neighbor_update(
