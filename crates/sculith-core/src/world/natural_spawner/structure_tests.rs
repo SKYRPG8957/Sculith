@@ -546,3 +546,132 @@ async fn full_pack_structure_clusters_survive_reopening_seed_zero() -> TestResul
     reopened.shutdown().await;
     Ok(())
 }
+
+// Only the player's platform is loaded during the reset. Every mob is within
+// 32 blocks, so neither distance nor the random despawn roll can free a slot.
+fn fill_monster_cap(world: &Arc<World>, player: &Player) -> TestResult {
+    use crate::entity::mob::zombie::zombie_villager::ZombieVillagerEntity;
+    use sculith_util::text::TextComponent;
+
+    let chunk = tests::structure_column(world, player.get_entity().block_pos.load())?;
+    for x in 0..16 {
+        for z in 0..16 {
+            chunk.set_block_absolute_y(x, 63, z, Block::STONE.default_state.id);
+        }
+    }
+    let position = |i: i32| {
+        let x = f64::from(i % 12) + 1.5;
+        let z = f64::from(i / 12) - 6.5;
+        player.position() + Vector3::new(x, 0.0, z)
+    };
+    let patient = ZombieVillagerEntity::new(Entity::new(
+        world.clone(),
+        position(0),
+        &EntityType::ZOMBIE_VILLAGER,
+    ));
+    patient.start_converting(None, 200);
+    assert!(patient.is_converting());
+    world.add_entity_silent(patient);
+
+    let mut kinds = [
+        &EntityType::BLAZE,
+        &EntityType::WITHER_SKELETON,
+        &EntityType::GUARDIAN,
+        &EntityType::PILLAGER,
+        &EntityType::WARDEN,
+        &EntityType::HOGLIN,
+        &EntityType::PIGLIN_BRUTE,
+        &EntityType::ZOMBIFIED_PIGLIN,
+        &EntityType::PIGLIN,
+        &EntityType::SHULKER,
+    ]
+    .into_iter();
+    let cap = MobCategory::MONSTER.max;
+    for i in 1..cap {
+        let kind = kinds.next().unwrap_or(&EntityType::ZOMBIE);
+        world.add_entity_silent(from_type(kind, position(i), world, Uuid::new_v4()));
+    }
+    let named = from_type(&EntityType::ZOMBIE, position(cap), world, Uuid::new_v4());
+    let name = TextComponent::text("Keeper");
+    named.get_entity().set_custom_name(name);
+    named
+        .get_mob()
+        .ok_or("expected a zombie")?
+        .get_mob_entity()
+        .set_persistence_required();
+    world.add_entity_silent(named);
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn peaceful_tick_releases_the_monster_cap_for_fortress_spawns() -> TestResult {
+    use sculith_util::Difficulty;
+
+    let directory = tempfile::tempdir()?;
+    crate::content::install_for_test(&directory)?;
+    let server = open(&directory).await?;
+    let world = server.get_world_from_dimension(&Dimension::THE_NETHER);
+    let player = survival_player(&server, &world, FORTRESS)?;
+    fill_monster_cap(&world, &player)?;
+    let monsters = &MobCategory::MONSTER;
+    let initial = world.entities.load_full();
+    let full = world.spawn_state.load_full();
+    assert!(world.should_spawn_monsters());
+    assert_eq!(initial.len(), monsters.max as usize + 1);
+    assert_eq!(monster_count(&world), monsters.max);
+    assert!(!full.can_spawn_for_category_global(monsters));
+    let local = full.can_spawn_for_category_local(&world, monsters, FORTRESS);
+    assert!(!local);
+
+    server.set_difficulty(Difficulty::Peaceful, true);
+    world.tick(&server);
+    assert!(!world.should_spawn_monsters());
+    assert!(!player.get_entity().is_removed());
+    for actor in initial.iter() {
+        let base = actor.get_entity();
+        let kind = base.entity_type;
+        let kept = kind == &EntityType::PIGLIN || kind == &EntityType::SHULKER;
+        let tracked = world.entity_tracker.has_entity_with_id(base.entity_id);
+        assert_eq!(base.is_removed(), !kept, "{}", kind.resource_name);
+        assert_eq!(tracked, kept);
+    }
+    assert_eq!(monster_count(&world), 2);
+    assert_eq!(world.spawn_state.load().ticking_monsters.load(Relaxed), 2);
+
+    server.set_difficulty(Difficulty::Normal, true);
+    world.tick(&server);
+    assert!(world.should_spawn_monsters());
+    let state = world.spawn_state.load_full();
+    assert!(state.can_spawn_for_category_global(monsters));
+    let local = state.can_spawn_for_category_local(&world, monsters, FORTRESS);
+    assert!(local);
+
+    // Load the bridge after the random pass so no earlier group can take the site.
+    let chunk = lit_column(&world, FORTRESS)?;
+    let bridge = spawn_site(&world, &chunk, &EntityType::WITHER_SKELETON)?;
+    spawn_cluster(
+        monsters,
+        &world,
+        bridge,
+        FORTRESS,
+        &state,
+        false,
+        state.local_mob_cap_calculator.area(FORTRESS),
+        &mut FixedRoll(0x40),
+    );
+    let live = world.entities.load_full();
+    let blaze = live
+        .iter()
+        .map(|actor| actor.get_entity())
+        .find(|base| base.entity_type == &EntityType::BLAZE)
+        .ok_or("missing fortress blaze after leaving Peaceful")?;
+    assert_eq!(blaze.block_pos.load(), bridge);
+    assert_eq!(blaze.tick_count.load(Relaxed), 0);
+    world.tick(&server);
+    assert_eq!(blaze.tick_count.load(Relaxed), 1);
+    assert!(!blaze.is_removed());
+    world.players.store(Arc::default());
+    player.client.java().ok_or("missing Java client")?.close();
+    server.shutdown().await;
+    Ok(())
+}

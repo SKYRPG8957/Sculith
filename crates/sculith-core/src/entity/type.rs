@@ -141,6 +141,15 @@ use sculith_data::Block;
 use sculith_nbt::compound::NbtCompound;
 use tracing::{debug, warn};
 
+// The 26.4.1 EntityTypes.notInPeaceful registrations match the Enemy
+// marker with these three exceptions. Some mounts also share the monster cap.
+pub(crate) const fn is_allowed_in_peaceful(kind: &EntityType) -> bool {
+    !kind.is_enemy
+        || kind.id == EntityType::PIGLIN.id
+        || kind.id == EntityType::SHULKER.id
+        || kind.id == EntityType::ENDER_DRAGON.id
+}
+
 #[expect(clippy::too_many_lines)]
 pub fn from_type(
     entity_type: &'static EntityType,
@@ -871,10 +880,29 @@ pub fn check_spawn_rules(
 
 #[cfg(test)]
 mod tests {
-    use super::guardian_has_open_sky;
+    use super::{guardian_has_open_sky, is_allowed_in_peaceful};
     use sculith_data::Block;
+    use sculith_data::entity::{EntityType, MobCategory};
     use sculith_util::math::position::BlockPos;
     use sculith_world::chunk::{ChunkData, format::LightContainer};
+
+    #[test]
+    fn peaceful_permissions_cover_the_registered_entity_types() {
+        let exceptions = [
+            &EntityType::CAMEL_HUSK,
+            &EntityType::ENDER_DRAGON,
+            &EntityType::PIGLIN,
+            &EntityType::SHULKER,
+            &EntityType::SULFUR_CUBE,
+            &EntityType::ZOMBIE_HORSE,
+            &EntityType::ZOMBIE_NAUTILUS,
+        ];
+        for &kind in EntityType::ALL {
+            let allowed = kind.category != &MobCategory::MONSTER || exceptions.contains(&kind);
+            let name = kind.resource_name;
+            assert_eq!(is_allowed_in_peaceful(kind), allowed, "{name}");
+        }
+    }
 
     #[tokio::test]
     async fn guardian_sky_check_looks_through_water_but_stops_at_a_roof() -> std::io::Result<()> {
