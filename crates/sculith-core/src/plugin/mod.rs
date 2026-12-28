@@ -40,8 +40,8 @@ pub use api::*;
 
 pub type BoxFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
 
-/// Bump this whenever the public plugin API or any shared type layout changes in a way
-/// that makes old binary plugins incompatible.
+/// Bump for incompatible public API or shared layout changes.
+///
 /// Version 79 records the final portal contact in `Entity`'s portal processor.
 pub const PLUGIN_API_VERSION: u32 = 79;
 
