@@ -7125,10 +7125,16 @@ mod player_wall_tests {
 
     type TestResult = Result<(), Box<dyn std::error::Error>>;
 
-    #[tokio::test]
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn landing_counts_the_last_descent_once_and_keeps_the_safe_distance() -> TestResult {
+        use crate::net::bedrock::play_input_session;
+        use std::sync::atomic::Ordering::Relaxed;
+
         let folder = tempfile::tempdir()?;
-        let world = world(&folder);
+        crate::content::install_for_test(&folder)?;
+        // Applying a hit to health requires the server's damage and PvP settings.
+        let (server, world, _player, client) = play_input_session(&folder).await;
+        assert!(world.full_vanilla);
         world.level.loaded_chunks.insert(
             sculith_util::math::vector2::Vector2::new(0, 0),
             sculith_world::chunk::ChunkData::empty_sync(0, 0),
@@ -7163,16 +7169,21 @@ mod player_wall_tests {
                 living.fall(&living, next - y, next <= 64.0);
                 y = next;
             }
+            assert_eq!(living.last_damage_taken.swap(0.0), damage, "drop {height}");
+            assert_eq!(living.fall_distance.load(), 0.0);
+            // Repeating a grounded packet must not deal a second hit even with
+            // the invulnerability window removed.
+            living.hurt_cooldown.store(0, Relaxed);
             living.fall(&living, 0.0, true);
+            assert_eq!(living.last_damage_taken.load(), 0.0);
             let lost = initial - living.health.load();
             assert!(
                 (lost - damage).abs() < f32::EPSILON,
-                "fall {height} blocks: expected {damage}, lost {lost}, raw hit {}",
-                living.last_damage_taken.load()
+                "fall {height} blocks: expected {damage}, lost {lost}"
             );
-            assert!(living.fall_distance.load().abs() < f64::EPSILON);
         }
-        world.level.shutdown().await;
+        client.close().await;
+        server.shutdown().await;
         Ok(())
     }
 
