@@ -884,8 +884,7 @@ impl NetherPortal {
                             } else {
                                 &mut acceptable_pos
                             };
-                            if best.as_ref().is_none_or(|p| distance < p.1)
-                                && can_return(floor_pos)
+                            if best.as_ref().is_none_or(|p| distance < p.1) && can_return(floor_pos)
                             {
                                 *best = Some((floor_pos, distance));
                             }
