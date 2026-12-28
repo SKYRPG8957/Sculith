@@ -1,6 +1,7 @@
 use sculith_data::damage::DamageType;
 use sculith_data::entity::EntityType;
 use sculith_data::{Block, BlockStateId};
+use sculith_nbt::compound::NbtCompound;
 use sculith_protocol::{VarInt, bedrock::client::set_actor_data::entity_data_flag};
 use sculith_util::math::{
     boundingbox::EntityDimensions, position::BlockPos, vector3::Vector3, wrap_degrees,
@@ -11,6 +12,7 @@ use std::sync::{Arc, Mutex};
 
 use crate::entity::{
     Entity, EntityBase,
+    ai::brain::memory::codec::{block_pos_from_tag, block_pos_to_tag},
     living::LivingEntity,
     mob::{Mob, MobEntity},
 };
@@ -27,6 +29,7 @@ pub const NODE_COUNT: usize = 24;
 pub const NODE_Y: i32 = 105;
 pub const NODE_REACH_SQ: f64 = 100.0;
 pub const DEATH_TIMER_MAX: i32 = 200;
+const DEATH_TARGET: &str = "sculith:death_target";
 const GROWL_COOLDOWN_BASE: i32 = 200;
 const FLAP_SPEED: f32 = 0.2;
 pub const FLY_ACCEL: f64 = 0.1;
@@ -942,7 +945,40 @@ impl Mob for EnderDragonEntity {
         &self.mob_entity
     }
 
-    fn mob_read_nbt(&self, _nbt: &sculith_nbt::compound::NbtCompound) {
+    fn mob_write_nbt(&self, nbt: &mut NbtCompound) {
+        if self.is_dying() {
+            let elapsed = *self
+                .dragon_death_time
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            nbt.put_int("DragonPhase", EnderDragonPhase::Dying.network_id());
+            nbt.put_int("DragonDeathTime", elapsed);
+            if let Some(goal) = self.flight_target() {
+                nbt.put(DEATH_TARGET, block_pos_to_tag(BlockPos::floored_v(goal)));
+            }
+        }
+    }
+
+    fn mob_read_nbt(&self, nbt: &NbtCompound) {
+        // Health is authoritative. Stale phase data must never kill a live boss.
+        if self.mob_entity.living_entity.health.load() <= 0.0 {
+            // Older saves recorded no dragon timer. Finish the fight without
+            // replaying XP installments that may already have been paid.
+            let elapsed = nbt
+                .get_int("DragonDeathTime")
+                .filter(|&ticks| ticks >= 0)
+                .unwrap_or(DEATH_TIMER_MAX - 1)
+                .min(DEATH_TIMER_MAX);
+            self.set_phase(EnderDragonPhase::Dying);
+            *self
+                .dragon_death_time
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner) = elapsed;
+            // Only an unfinished approach has a target. The rising animation
+            // must not turn back toward the podium after a reload.
+            let goal = nbt.get(DEATH_TARGET).and_then(block_pos_from_tag);
+            self.set_flight_target(goal.map(|pos| pos.to_f64()));
+        }
         // Placement is restored after construction, before the first AI tick.
         self.tick_parts();
     }
@@ -979,6 +1015,19 @@ impl Mob for EnderDragonEntity {
     ) -> Option<bool> {
         if !self.current_phase().is_sitting() {
             return None;
+        }
+        // Java's AbstractArrow includes thrown tridents. Check the direct
+        // projectile so a player attacking in melee still drives a takeoff.
+        if let Some(projectile) = source {
+            let kind = projectile.get_entity().entity_type;
+            if kind == &EntityType::ARROW
+                || kind == &EntityType::SPECTRAL_ARROW
+                || kind == &EntityType::TRIDENT
+                || kind == &EntityType::WIND_CHARGE
+            {
+                projectile.set_on_fire_for(1.0);
+                return Some(false);
+            }
         }
         let living = &self.mob_entity.living_entity;
         let before = living.health.load();

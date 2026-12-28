@@ -489,8 +489,29 @@ async fn flying_across_the_arena_lands_on_the_pillar_and_takes_off_again() -> Te
     Ok(())
 }
 
+fn check_perched_trident_and_wind_charge(dragon: &EnderDragonEntity, player: &Player) {
+    let world = dragon.get_entity().world.load_full();
+    for (kind, damage) in [
+        (&EntityType::TRIDENT, DamageType::TRIDENT),
+        (&EntityType::WIND_CHARGE, DamageType::WIND_CHARGE),
+    ] {
+        let shot = crate::entity::r#type::from_type(kind, PERCH, &world, uuid::Uuid::new_v4());
+        assert!(!dragon.damage_with_context(
+            dragon,
+            51.0,
+            damage,
+            None,
+            Some(shot.as_ref()),
+            Some(player),
+        ));
+        assert_eq!(shot.get_entity().fire_ticks.load(Relaxed), 20);
+    }
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn perched_dragon_scans_roars_then_breathes_on_the_ground_until_driven_off() -> TestResult {
+    use crate::entity::projectile::{ProjectileHit, arrow::ArrowEntity, hit_target_or_deflect_self};
+
     let dir = tempfile::tempdir()?;
     let (server, world) = end(&dir).await?;
     let dragon = spawn(&world, PERCH)?;
@@ -500,9 +521,34 @@ async fn perched_dragon_scans_roars_then_breathes_on_the_ground_until_driven_off
         Block::END_STONE.default_state.id,
         BlockFlags::NOTIFY_LISTENERS,
     );
+    let shoot = |kind: &'static EntityType, target: Arc<dyn EntityBase>| {
+        let hit_pos = target.get_entity().pos.load();
+        let base = Entity::new(world.clone(), hit_pos, kind);
+        let arrow = Arc::new(ArrowEntity::new(base, Some(player.get_entity())));
+        arrow.set_velocity(0.0, 0.0, 1.0, 3.0, 0.0);
+        assert!(world.spawn_entity(arrow.clone()));
+        let hit = ProjectileHit::Entity {
+            entity: target,
+            hit_pos,
+            normal: Vector3::new(0.0, 0.0, -1.0),
+        };
+        hit_target_or_deflect_self(arrow.as_ref(), hit, &server);
+        arrow
+    };
+    let health = &dragon.mob_entity.living_entity.health;
+    let airborne = health.load();
+    let arrow = shoot(&EntityType::ARROW, dragon.parts[0].clone());
+    assert!(arrow.get_entity().is_removed());
+    let perched = health.load();
+    assert!(perched < airborne);
+
     dragon.set_phase(EnderDragonPhase::Landing);
     advance(&dragon, &server, 25);
     assert_eq!(dragon.current_phase(), EnderDragonPhase::SitScanning);
+    let arrow = shoot(&EntityType::ARROW, dragon.parts[0].clone());
+    assert_eq!(arrow.get_entity().fire_ticks.load(Relaxed), 20);
+    assert!(arrow.get_entity().velocity.load().z < 0.0);
+    assert_eq!(health.load(), perched);
     advance(&dragon, &server, 1);
     assert_eq!(dragon.current_phase(), EnderDragonPhase::SitAttacking);
     check_clients(&dragon, 7, true)?;
@@ -522,6 +568,12 @@ async fn perched_dragon_scans_roars_then_breathes_on_the_ground_until_driven_off
         .downcast_ref::<AreaEffectCloudEntity>()
         .ok_or("wrong cloud type")?;
     assert!(breath.owner.matches(dragon.get_entity()));
+    let spectral = shoot(&EntityType::SPECTRAL_ARROW, dragon.clone());
+    assert_eq!(spectral.get_entity().fire_ticks.load(Relaxed), 20);
+    check_perched_trident_and_wind_charge(&dragon, &player);
+    assert_eq!(health.load(), perched);
+    assert_eq!(dragon.current_phase(), EnderDragonPhase::SitBreathing);
+    assert!(!cloud.get_entity().is_removed());
     let before = player.living_entity.health.load();
     for _ in 0..19 {
         cloud.tick(cloud.as_ref(), &server);

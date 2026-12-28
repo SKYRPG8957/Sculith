@@ -154,6 +154,107 @@ async fn death_completes_both_fights_with_one_egg_and_exact_xp() -> TestResult {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn parked_death_reopens_at_tick_160_and_finishes_the_first_fight_once() -> TestResult {
+    async fn watch_podium(world: &Arc<World>) {
+        let pos = CENTER.chunk_position();
+        world.level.get_entity_chunk(pos).await;
+        world.level.mark_chunks_as_newly_watched(&[pos]);
+        world.queue_entity_chunk_changes([pos]);
+        world.apply_entity_chunk_changes();
+    }
+
+    let folder = tempfile::tempdir()?;
+    let id = {
+        let (server, world) = end(&folder).await?;
+        watch_podium(&world).await;
+        let dragon = kill_at_podium(&world)?;
+        let id = dragon.get_entity().entity_uuid;
+        for _ in 0..160 {
+            dragon.tick(dragon.as_ref(), &server);
+        }
+        // Two payments, on ticks 155 and 160, are already in the same chunk.
+        assert_eq!(experience(&world), 1_920);
+        let pos = CENTER.chunk_position();
+        let retired = world.level.mark_chunks_as_not_watched([pos]);
+        world.queue_entity_chunk_changes(retired);
+        world.apply_entity_chunk_changes();
+        assert!(world.get_entity_by_uuid(id).is_none());
+        assert_eq!(experience(&world), 0);
+        server.shutdown().await;
+        id
+    };
+
+    let (server, world) = end(&folder).await?;
+    watch_podium(&world).await;
+    let actor = world.get_entity_by_uuid(id).ok_or("missing boss")?;
+    let dragon = actor
+        .cast_any()
+        .downcast_ref::<EnderDragonEntity>()
+        .ok_or("wrong actor")?;
+    assert!(dragon.is_dying());
+    assert!(dragon.flight_target().is_none());
+    assert_eq!(experience(&world), 1_920);
+    for _ in 161..DEATH_TIMER_MAX {
+        dragon.tick(dragon, &server);
+    }
+    assert!(!dragon.get_entity().is_removed());
+    assert_eq!(experience(&world), 8_640);
+    assert_eq!(world.get_block(&EXIT), &Block::AIR);
+    dragon.tick(dragon, &server);
+    assert!(dragon.get_entity().is_removed());
+    assert_eq!(experience(&world), 12_000);
+    assert_eq!(world.get_block(&EGG), &Block::DRAGON_EGG);
+    assert_eq!(world.get_block(&EXIT), &Block::END_PORTAL);
+    assert_eq!(
+        world.get_block(&BlockPos::new(96, 75, 0)),
+        &Block::END_GATEWAY
+    );
+    world.set_block_state(
+        &EGG,
+        Block::AIR.default_state.id,
+        BlockFlags::NOTIFY_LISTENERS,
+    );
+    dragon.tick(dragon, &server);
+    assert_eq!(world.get_block(&EGG), &Block::AIR);
+    assert_eq!(experience(&world), 12_000);
+    server.shutdown().await;
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn death_saves_preserve_the_approach_and_respect_restored_health() -> TestResult {
+    let folder = tempfile::tempdir()?;
+    let (server, world) = end(&folder).await?;
+    let dragon = kill_at_podium(&world)?;
+    dragon.get_entity().set_pos(Vector3::new(8.5, 100.0, 8.5));
+    dragon.tick(dragon.as_ref(), &server);
+    let goal = dragon.flight_target().ok_or("no approach")?;
+    let mut record = NbtCompound::new();
+    dragon.write_nbt(&mut record);
+    assert_eq!(record.get_int("DragonPhase"), Some(9));
+    assert_eq!(record.get_int("DragonDeathTime"), Some(1));
+    let restore = |nbt: &NbtCompound| {
+        let base = Entity::new(world.clone(), CENTER.to_f64(), &EntityType::ENDER_DRAGON);
+        let actor = EnderDragonEntity::new(base);
+        actor.read_nbt_non_mut(nbt);
+        actor
+    };
+    let resumed = restore(&record);
+    assert_eq!(resumed.flight_target(), Some(goal));
+    record.put_float("Health", 120.0);
+    assert!(!restore(&record).is_dying());
+
+    let mut legacy = NbtCompound::new();
+    legacy.put_float("Health", 0.0);
+    let dead = restore(&legacy);
+    assert!(dead.is_dying());
+    let elapsed = *dead.dragon_death_time.lock().map_err(|_| "timer")?;
+    assert_eq!(elapsed, DEATH_TIMER_MAX - 1);
+    server.shutdown().await;
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn no_mob_drops_suppresses_dragon_xp_but_keeps_exit() -> TestResult {
     let folder = tempfile::tempdir()?;
     let (server, world) = end(&folder).await?;
