@@ -5205,6 +5205,26 @@ pub(super) mod tests {
         Ok(())
     }
 
+    fn critical_actors(client: &BedrockClient) -> Result<Vec<u64>, Box<dyn std::error::Error>> {
+        use sculith_protocol::bedrock::server::animate::{AnimateAction, SAnimate};
+
+        let mut queue = client.outgoing_packet_queue_recv.try_lock()?;
+        let receiver = queue.as_mut().ok_or("missing outgoing packets")?;
+        let mut actors = Vec::new();
+        while let Ok(packet) = receiver.try_recv() {
+            let (id, bytes) = super::super::split_raw_packet(&packet.data).ok_or("frame")?;
+            if i32::from(id) == SAnimate::PACKET_ID {
+                let mut data = bytes.as_ref();
+                let animation = SAnimate::read(&mut data)?;
+                assert!(data.is_empty());
+                if animation.action == AnimateAction::CriticalHit {
+                    actors.push(animation.target_actor_runtime_id.0);
+                }
+            }
+        }
+        Ok(actors)
+    }
+
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn bedrock_dragon_hits_use_reachable_parts_of_the_reported_actor()
     -> Result<(), Box<dyn std::error::Error>> {
@@ -5288,6 +5308,7 @@ pub(super) mod tests {
             swing(id)?;
             assert_eq!(player.living_entity.last_attacking_id.load(Relaxed), id);
             assert_eq!(player.living_entity.fall_distance.load(), 0.0);
+            assert_eq!(critical_actors(&client)?, [u64::try_from(id)?]);
             player.inventory.set_held_item(saved);
             world.remove_entity(dragon.as_ref());
         }
