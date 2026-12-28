@@ -1,3 +1,4 @@
+mod java;
 mod recovery;
 
 use super::{

@@ -7725,6 +7725,11 @@ impl Player {
     pub fn on_slot_click(self: &Arc<Self>, packet: SClickSlot, server: &Arc<Server>) {
         self.update_last_action_time();
 
+        let clicked_screen = self
+            .current_screen_handler
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone();
         let (
             sync_id,
             can_use,
@@ -7736,12 +7741,7 @@ impl Player {
             smithing_click,
             table_click,
         ) = {
-            let screen_handler_arc = self
-                .current_screen_handler
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
-                .clone();
-            let screen_handler = screen_handler_arc
+            let screen_handler = clicked_screen
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
 
@@ -7763,7 +7763,7 @@ impl Player {
 
             let window_type = screen_handler.window_type();
             let smithing_click = if packet.slot == 3 {
-                smithing::OutputClick::capture(self, &screen_handler_arc, &*screen_handler)
+                smithing::OutputClick::capture(self, &clicked_screen, &*screen_handler)
             } else {
                 None
             };
@@ -7777,7 +7777,7 @@ impl Player {
                 cursor_item,
                 window_type,
                 smithing_click,
-                cartography::TableClick::capture(self, &screen_handler_arc, &*screen_handler),
+                cartography::TableClick::capture(self, &clicked_screen, &*screen_handler),
             )
         };
 
@@ -7919,7 +7919,7 @@ impl Player {
         }
 
         let craft_result = match window_type {
-            Some(WindowType::Smithing) => false,
+            Some(WindowType::Beacon | WindowType::Smithing) => false,
             Some(WindowType::CartographyTable) => {
                 slot == 2
                     && matches!(
@@ -8061,6 +8061,19 @@ impl Player {
         let mut screen_handler = screen_handler_arc
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
+
+        // Reopening the same beacon gives the viewer a new payment slot.
+        // The numeric window ID can wrap while click callbacks are running.
+        if (window_type == Some(WindowType::Beacon)
+            || screen_handler.window_type() == Some(WindowType::Beacon))
+            && (!Arc::ptr_eq(&clicked_screen, &screen_handler_arc)
+                || i32::from(screen_handler.sync_id()) != packet.sync_id.0
+                || self.is_spectator()
+                || !self.can_use_screen(&*screen_handler))
+        {
+            screen_handler.sync_state();
+            return;
+        }
 
         // A click on another menu must not turn into a map craft after a plugin reopens the UI.
         if table_click.as_ref().map_or_else(
