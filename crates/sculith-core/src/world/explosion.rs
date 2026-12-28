@@ -824,7 +824,7 @@ mod tests {
         let target = crate::entity::living::LivingEntity::new(target);
         let exposure =
             |x, y| Explosion::calculate_exposure(&Vector3::new(x, y, 8.5), &target.entity, &world);
-        for x in 7..=12 {
+        for x in 7..=14 {
             chunk.set_block_absolute_y(x, 79, 8, Block::STONE.default_state.id);
         }
         // Creeper, end crystal, then the slightly raised primed TNT centre.
@@ -841,10 +841,13 @@ mod tests {
             assert!((damage - expected).abs() < 0.001, "power {power}: {damage}");
         }
         chunk.set_block_absolute_y(9, 80, 8, Block::STONE.default_state.id);
-        let partial = exposure(11.5, 80.0);
-        assert!(partial > 0.0 && partial < 1.0);
+        // At three blocks even the highest ray crosses the far edge of the
+        // wall (x = 10) below y = 81. At five blocks the top row clears it.
+        assert!(exposure(11.5, 80.0).abs() < f32::EPSILON);
+        assert!((exposure(13.5, 80.0) - 0.2).abs() < f32::EPSILON);
         chunk.set_block_absolute_y(9, 81, 8, Block::STONE.default_state.id);
         assert!(exposure(11.5, 80.0).abs() < f32::EPSILON);
+        assert!(exposure(13.5, 80.0).abs() < f32::EPSILON);
         world.level.shutdown().await;
         Ok(())
     }
