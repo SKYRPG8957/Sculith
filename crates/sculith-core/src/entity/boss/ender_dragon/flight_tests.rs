@@ -799,6 +799,7 @@ async fn java_dragon_hits_recheck_part_reach_and_reloaded_identity() -> TestResu
     player.get_entity().set_pos(Vector3::new(4.5, 68.0, -8.5));
     hit_head()?;
     assert_eq!(health.load(), before - 8.0);
+    assert_eq!(player.living_entity.last_attacking_id.load(Relaxed), id);
 
     world.remove_entity(dragon.as_ref());
     let restored = load_entity_from_nbt(&record, Vector3::default(), &world).ok_or("dragon")?;
@@ -831,6 +832,10 @@ async fn java_dragon_hits_recheck_part_reach_and_reloaded_identity() -> TestResu
     let attack = SInteract::read(&mut payload.as_slice(), &version)?;
     client.handle_interact(&player, &attack, &server);
     assert_eq!(living.health.load(), before - 3.0);
+    assert_eq!(
+        player.living_entity.last_attacking_id.load(Relaxed),
+        body.entity_id
+    );
 
     world.players.store(Arc::default());
     client.close();

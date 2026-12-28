@@ -1942,7 +1942,7 @@ impl Player {
             && let Some(dragon) = victim.cast_any().downcast_ref::<EnderDragonEntity>()
         {
             if let Some(part) = dragon.melee_part(self, self.entity_interaction_range() + 1.0) {
-                self.attack(&(part.clone() as Arc<dyn EntityBase>));
+                self.attack_at(victim, part.as_ref());
             }
             return;
         }
@@ -1988,8 +1988,22 @@ impl Player {
         damage.max(0.0)
     }
 
-    #[expect(clippy::too_many_lines)]
     pub fn attack(&self, victim: &Arc<dyn EntityBase>) {
+        if victim.get_entity().entity_type == &EntityType::ENDER_DRAGON
+            && let Some(part) = victim.cast_any().downcast_ref::<EnderDragonPart>()
+        {
+            if let Some(dragon) = self.world().get_entity_by_uuid(part.dragon_uuid) {
+                self.attack_at(&dragon, part);
+            }
+            return;
+        }
+        self.attack_at(victim, victim.as_ref());
+    }
+
+    // A part owns the damage multiplier. Animations, weapon effects and
+    // combat history must reference the live actor shared by both editions.
+    #[expect(clippy::too_many_lines)]
+    fn attack_at(&self, victim: &Arc<dyn EntityBase>, hit: &dyn EntityBase) {
         let world = self.world();
         let Some(server) = world.server.upgrade() else {
             return;
@@ -2099,7 +2113,7 @@ impl Player {
             base_damage * damage_multiplier + extra_ench_damage * attack_cooldown_progress,
         );
 
-        let pos = victim_entity.pos.load();
+        let pos = hit.get_entity().pos.load();
         let attack_type = AttackType::new(self, attack_cooldown_progress as f32);
 
         let is_mace_smash = item_stack.item.id == sculith_data::item::Item::MACE.id
@@ -2122,8 +2136,8 @@ impl Player {
         }
 
         let old_movement = victim_entity.velocity.load();
-        if !victim.damage_with_context(
-            victim.as_ref(),
+        if !hit.damage_with_context(
+            hit,
             damage as f32,
             if is_mace_smash {
                 DamageType::MACE_SMASH

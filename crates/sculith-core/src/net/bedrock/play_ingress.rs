@@ -5220,6 +5220,24 @@ pub(super) mod tests {
         let origin = Vector3::new(8.0, 100.0, 8.0);
         for protocol in [2225, 2259] {
             client.protocol_version.store(protocol, Relaxed);
+            let swing = |id| -> Result<(), Box<dyn std::error::Error>> {
+                let mut payload = vec![0, 0, 3, 0];
+                VarULong(u64::try_from(id)?).write(&mut payload)?;
+                VarInt(1).write(&mut payload)?;
+                VarInt(0).write(&mut payload)?;
+                payload.push(0);
+                NetworkItemDescriptor::default().write(&mut payload)?;
+                payload.extend_from_slice(&[0; 24]);
+                client.enqueue_play_input(
+                    &player,
+                    RawPacket {
+                        id: SInventoryTransaction::PACKET_ID,
+                        payload: payload.into(),
+                    },
+                );
+                client.drain_world_input(&player, None, Some(&world), 1);
+                Ok(())
+            };
             for (eye, yaw, damage) in [
                 // Inside the enclosing box, far from every part.
                 (Vector3::new(15.5, 107.5, 15.5), 0.0, 0.0),
@@ -5244,26 +5262,32 @@ pub(super) mod tests {
                 entity.set_rotation(yaw, 0.0);
                 player.last_attacked_ticks.store(100, Relaxed);
 
-                let mut payload = vec![0, 0, 3, 0];
-                VarULong(u64::try_from(id)?).write(&mut payload)?;
-                VarInt(1).write(&mut payload)?;
-                VarInt(0).write(&mut payload)?;
-                payload.push(0);
-                NetworkItemDescriptor::default().write(&mut payload)?;
-                payload.extend_from_slice(&[0; 24]);
-                client.enqueue_play_input(
-                    &player,
-                    RawPacket {
-                        id: SInventoryTransaction::PACKET_ID,
-                        payload: payload.into(),
-                    },
-                );
-                client.drain_world_input(&player, None, Some(&world), 1);
+                swing(id)?;
                 assert!(!client.has_waiting_input());
                 assert_eq!(health.load(), before - damage, "{protocol} {eye:?} {yaw}");
                 assert_eq!(player.last_attacked_ticks.load(Relaxed) == 0, damage > 0.0);
+                let attacked = player.living_entity.last_attacking_id.load(Relaxed) == id;
+                assert_eq!(attacked, damage > 0.0);
                 world.remove_entity(dragon.as_ref());
             }
+
+            let base = Entity::new(world.clone(), origin, &EntityType::ENDER_DRAGON);
+            base.set_rotation(0.0, 0.0);
+            let id = base.entity_id;
+            let dragon = EnderDragonEntity::new(base);
+            world.spawn_entity_non_save(dragon.clone());
+            player.get_entity().set_pos(Vector3::new(8.0, 100.0, 4.75));
+            player.get_entity().set_rotation(0.0, 0.0);
+            let saved = player.inventory.held_item();
+            player.inventory.set_held_item(ItemStack::new(1, &Item::MACE));
+            player.get_entity().on_ground.store(false, Relaxed);
+            player.living_entity.fall_distance.store(3.0);
+            player.last_attacked_ticks.store(100, Relaxed);
+            swing(id)?;
+            assert_eq!(player.living_entity.last_attacking_id.load(Relaxed), id);
+            assert_eq!(player.living_entity.fall_distance.load(), 0.0);
+            player.inventory.set_held_item(saved);
+            world.remove_entity(dragon.as_ref());
         }
         world.players.store(Arc::default());
         client.close().await;
