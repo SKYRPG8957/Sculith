@@ -2356,8 +2356,11 @@ impl World {
         }
         let cache_clear_done = sample_player_phase();
         // The networking-only tick never enters world simulation.
-        for player in players.iter().filter(|player| player.can_simulate_in(self)) {
-            player.push_entities();
+        {
+            let mut pushes = crate::entity::PlayerPushes::default();
+            for player in players.iter().filter(|player| player.can_simulate_in(self)) {
+                player.push_entities_with(&mut pushes);
+            }
         }
         let push_done = sample_player_phase();
         // One player after another, before entities move, like vanilla `doTick` after the

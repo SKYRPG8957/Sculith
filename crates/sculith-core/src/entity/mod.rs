@@ -334,13 +334,40 @@ pub(crate) fn bedrock_actor_spawn_packet<T: EntityBase + ?Sized>(
     }
 }
 
-#[derive(Clone, Copy)]
-enum PushMode {
-    Direct,
-    PlayerCollision,
+/// Valid only for consecutive player collisions in one world's push phase.
+/// Each half changes velocity, never the vehicle chain or the block at the feet.
+#[derive(Default)]
+pub(crate) struct PlayerPushes {
+    by_player: rustc_hash::FxHashMap<i32, PushCheck>,
 }
 
-fn push_pair<T: EntityBase + ?Sized>(target: &T, pusher: &dyn EntityBase, mode: PushMode) {
+#[derive(Clone, Copy)]
+struct PushCheck {
+    root: i32,
+    pushable: bool,
+    receives: bool,
+}
+
+impl PlayerPushes {
+    fn check<T: EntityBase + ?Sized>(&mut self, player: &T) -> PushCheck {
+        let entity = player.get_entity();
+        *self.by_player.entry(entity.entity_id).or_insert_with(|| {
+            let pushable = player.is_pushable();
+            PushCheck {
+                root: player.root_vehicle_id(),
+                pushable,
+                receives: pushable && !entity.has_passengers(),
+            }
+        })
+    }
+}
+
+enum PushMode<'a> {
+    Direct,
+    PlayerCollision(&'a mut PlayerPushes),
+}
+
+fn push_pair<T: EntityBase + ?Sized>(target: &T, pusher: &dyn EntityBase, mode: PushMode<'_>) {
     // Vanilla `LivingEntity.push`: sleeping entities neither push nor get pushed here.
     if target.get_living_entity().is_some()
         && target.get_entity().pose.load() == EntityPose::Sleeping
@@ -362,7 +389,28 @@ fn push_pair<T: EntityBase + ?Sized>(target: &T, pusher: &dyn EntityBase, mode: 
     let mut d = dx.abs().max(dz.abs());
     // Coincident actors cannot push one another. Avoid locking both
     // vehicle chains for every pair in a crowded spawn.
-    if d >= 0.01 && !target.is_passenger_of_same_vehicle(pusher) {
+    if d >= 0.01 {
+        let (push_receiver, push_back) = match mode {
+            PushMode::Direct => {
+                if target.is_passenger_of_same_vehicle(pusher) {
+                    return;
+                }
+                (!receiver.has_passengers() && target.is_pushable(), None)
+            }
+            PushMode::PlayerCollision(checks) => {
+                // This also replaces the candidate filter. An ineligible player
+                // must suppress both halves, even when carrying passengers.
+                let recipient = checks.check(target);
+                if !recipient.pushable {
+                    return;
+                }
+                let source = checks.check(pusher);
+                if source.root == recipient.root {
+                    return;
+                }
+                (recipient.receives, Some(source.receives))
+            }
+        };
         d = d.sqrt();
         dx /= d;
         dz /= d;
@@ -375,24 +423,13 @@ fn push_pair<T: EntityBase + ?Sized>(target: &T, pusher: &dyn EntityBase, mode: 
         dx *= PUSH_STRENGTH;
         dz *= PUSH_STRENGTH;
 
-        let push_receiver = match mode {
-            PushMode::Direct => !receiver.has_passengers() && target.is_pushable(),
-            PushMode::PlayerCollision => {
-                // This also replaces the candidate filter. An ineligible player
-                // must suppress both halves, even when carrying passengers.
-                if !target.is_pushable() {
-                    return;
-                }
-                !receiver.has_passengers()
-            }
-        };
         if push_receiver {
             receiver.push_by(Vector3::new(-dx, 0.0, -dz));
         }
 
         // A Java client runs only the other side's `pushEntities` on its player, so
         // the pusher's own half stays off the Bedrock impulse.
-        if !other.has_passengers() && pusher.is_pushable() {
+        if push_back.unwrap_or_else(|| !other.has_passengers() && pusher.is_pushable()) {
             other.push_back_by(Vector3::new(dx, 0.0, dz));
         }
     }

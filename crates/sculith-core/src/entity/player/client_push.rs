@@ -10,7 +10,7 @@ use std::sync::atomic::Ordering;
 use sculith_util::math::vector3::Vector3;
 
 use super::Player;
-use crate::entity::EntityBase;
+use crate::entity::{EntityBase, PlayerPushes};
 
 /// Most ticks a Bedrock motion and the answering `PlayerAuthInput` take together.
 const MAX_ROUND_TRIP_TICKS: u32 = 9;
@@ -66,9 +66,13 @@ fn bedrock_round_trip_ticks(ping_ms: u32) -> u32 {
 impl Player {
     /// Vanilla `LivingEntity.pushEntities` for a player, run after all player ticks.
     pub fn push_entities(&self) {
+        self.push_entities_with(&mut PlayerPushes::default());
+    }
+
+    pub(crate) fn push_entities_with(&self, checks: &mut PlayerPushes) {
         let living = &self.living_entity;
         if !living.dead.load(Ordering::Relaxed) && living.health.load() > 0.0 {
-            living.push_entities(self);
+            living.push_entities_with(self, checks);
         }
     }
 

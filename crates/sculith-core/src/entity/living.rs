@@ -27,7 +27,7 @@ use super::effect::bedrock_particles::BedrockEffectParticles;
 use super::effect::regeneration::RegenerationMobEffect;
 use super::effect::{MobEffect, REGENERATION};
 use super::experience_orb::ExperienceOrbEntity;
-use super::{Entity, EntityBase, GearDamage, PushMode, push_pair};
+use super::{Entity, EntityBase, GearDamage, PlayerPushes, PushMode, push_pair};
 use crate::entity::NBTStorage;
 use crate::entity::attributes::Modifier;
 use crate::entity::attributes::ModifierOperation;
@@ -2414,6 +2414,10 @@ impl LivingEntity {
     }
 
     pub(crate) fn push_entities(&self, dyn_self: &dyn EntityBase) {
+        self.push_entities_with(dyn_self, &mut PlayerPushes::default());
+    }
+
+    pub(super) fn push_entities_with(&self, dyn_self: &dyn EntityBase, checks: &mut PlayerPushes) {
         if dyn_self.get_mob().is_some_and(|mob| !mob.pushes_entities()) {
             return;
         }
@@ -2438,7 +2442,7 @@ impl LivingEntity {
                 // No mob hooks, team lookups or damage between the filter and push.
                 for target in players {
                     if target.entity_id() != self.entity.entity_id {
-                        push_pair(target.as_ref(), player, PushMode::PlayerCollision);
+                        push_pair(target.as_ref(), player, PushMode::PlayerCollision(checks));
                     }
                 }
                 return;
@@ -2448,6 +2452,8 @@ impl LivingEntity {
             None
         };
 
+        // The general path can run hooks or deal cramming damage.
+        checks.by_player.clear();
         let mut own_team: Option<Option<crate::world::scoreboard::Team>> = None;
         let pushable: Vec<Arc<dyn EntityBase>> = others
             .chain(players.map(|player| player as Arc<dyn EntityBase>))
@@ -7462,8 +7468,50 @@ mod player_wall_tests {
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn cramming_path_discards_player_push_checks_before_a_remount() -> TestResult {
+        use crate::entity::{EntityBase, PlayerPushes, PushMode, push_pair};
+        use crate::net::bedrock::mixed_block_session;
+        use sculith_data::game_rules::{GameRule, GameRuleValue};
+        use std::sync::Arc;
+
+        let folder = tempfile::tempdir()?;
+        let (server, world, [bedrock, java], client) = mixed_block_session(&folder).await;
+        let left = bedrock.get_entity();
+        let right = java.get_entity();
+        left.set_pos(Vector3::new(9.875, 100.0, 10.5));
+        right.set_pos(Vector3::new(10.125, 100.0, 10.625));
+        let collide = |checks: &mut PlayerPushes| {
+            push_pair(
+                java.as_ref(),
+                bedrock.as_ref(),
+                PushMode::PlayerCollision(checks),
+            );
+        };
+        let mut checks = PlayerPushes::default();
+        collide(&mut checks);
+        assert_eq!(checks.by_player.len(), 2);
+
+        // The pusher counts toward the upper bound but cannot damage itself here.
+        world.set_game_rule(&GameRule::MaxEntityCramming, GameRuleValue::Int(2));
+        bedrock.push_entities_with(&mut checks);
+        assert!(checks.by_player.is_empty());
+
+        left.add_passenger_silently(bedrock.clone(), java.clone());
+        let motion = || [left, right].map(|e| (e.velocity.load(), e.push_impulse.load()));
+        let before = motion();
+        collide(&mut checks);
+        assert_eq!(motion(), before);
+
+        world.players.store(Arc::default());
+        java.client.java().ok_or("missing Java session")?.close();
+        client.close().await;
+        server.shutdown().await;
+        Ok(())
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn player_only_push_matches_both_ordered_collision_halves() -> TestResult {
-        use crate::entity::{EntityBase, PushMode, push_pair};
+        use crate::entity::{EntityBase, PlayerPushes, PushMode, push_pair};
         use crate::net::bedrock::mixed_block_session;
         use sculith_data::Block;
         use sculith_data::entity::EntityPose;
@@ -7491,11 +7539,16 @@ mod player_wall_tests {
                 entity.push_impulse.store(Vector3::default());
                 entity.velocity_dirty.store(false, Relaxed);
             }
+            let mut checks = PlayerPushes::default();
             [(&bedrock, &java), (&java, &bedrock)].map(|(source, target)| {
                 if direct {
-                    push_pair(target.as_ref(), source.as_ref(), PushMode::PlayerCollision);
+                    push_pair(
+                        target.as_ref(),
+                        source.as_ref(),
+                        PushMode::PlayerCollision(&mut checks),
+                    );
                 } else {
-                    source.push_entities();
+                    source.push_entities_with(&mut checks);
                 }
                 state()
             })
