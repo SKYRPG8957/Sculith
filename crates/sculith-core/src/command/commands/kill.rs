@@ -24,8 +24,16 @@ impl CommandExecutor for TargetsExecutor {
         let removal = start.map(|_| std::time::Instant::now());
         let target_count = targets.len();
         let kill_targets = || {
-            for target in &targets {
-                target.kill(target.as_ref());
+            for group in targets.chunks(sculith_command::node::MAX_FORK_GROUP) {
+                if group.len() > 1
+                    && let Some(server) = context.source.server.as_ref()
+                    && crate::world::World::try_kill_arrow_group(server, group)
+                {
+                    continue;
+                }
+                for target in group {
+                    target.kill(target.as_ref());
+                }
             }
         };
         let run = || {

@@ -6309,6 +6309,15 @@ impl World {
         entity: &dyn EntityBase,
         transfer: impl FnOnce(&mut dyn FnMut() -> bool),
     ) -> bool {
+        self.remove_with_notification(entity, transfer, |tracked| tracked.broadcast_removed(self))
+    }
+
+    fn remove_with_notification(
+        &self,
+        entity: &dyn EntityBase,
+        transfer: impl FnOnce(&mut dyn FnMut() -> bool),
+        notify: impl FnOnce(&entity_tracker::TrackedEntity),
+    ) -> bool {
         // Entity::remove passes its base projection; retain the registered living owner.
         let id = entity.get_entity().entity_id;
         let registered = self
@@ -6356,7 +6365,7 @@ impl World {
 
         self.spawn_state.load().remove_entity(self, entity);
         let start = tick_phases::RemovalPhases::start();
-        self.entity_tracker.remove_entity(entity, self);
+        self.entity_tracker.remove_and_notify(entity, self, notify);
         let split = start.map(|_| std::time::Instant::now());
         entity_index::remove_from_registry(self, base_entity.entity_uuid);
         tick_phases::RemovalPhases::record(start, split, |totals, tracker, registry| {

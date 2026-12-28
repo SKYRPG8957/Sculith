@@ -66,6 +66,7 @@ use super::tick_phases::{self, Profile, ReadyChunks, TrackerPhases, TrackerVisib
 use visibility::{ChunkView, ChunkViews, ViewBounds};
 
 mod arrow_group;
+mod arrow_removal;
 mod visibility;
 
 const MIN_MOVE_DISTANCE_SQUARED: f32 = 7.629_394_5e-6;
@@ -1957,15 +1958,17 @@ impl TrackedEntity {
         }
     }
 
+    fn take_removal_viewers(&self) -> (Viewers, u32) {
+        let mut guard = self
+            .seen_by
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let bedrock_count = self.bedrock_watchers.swap(0, Relaxed);
+        (std::mem::take(&mut *guard), bedrock_count)
+    }
+
     pub fn broadcast_removed(&self, world: &World) {
-        let (viewers, bedrock_count) = {
-            let mut guard = self
-                .seen_by
-                .write()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
-            let bedrock_count = self.bedrock_watchers.swap(0, Relaxed);
-            (std::mem::take(&mut *guard), bedrock_count)
-        };
+        let (viewers, bedrock_count) = self.take_removal_viewers();
         // An unchanged arrow group shares the same immutable recipients. Pairing
         // edits detach its cache. Avoid building a fresh index for a lone actor.
         let shared =
@@ -3189,6 +3192,15 @@ impl EntityTracker {
     }
 
     pub fn remove_entity(&self, entity: &dyn EntityBase, world: &World) {
+        self.remove_and_notify(entity, world, |tracked| tracked.broadcast_removed(world));
+    }
+
+    pub(super) fn remove_and_notify(
+        &self,
+        entity: &dyn EntityBase,
+        world: &World,
+        notify: impl FnOnce(&TrackedEntity),
+    ) {
         let entity_id = entity.get_entity().entity_id;
         if let Some(player) = entity.get_player() {
             for tracked in self.tracked_entities() {
@@ -3198,7 +3210,7 @@ impl EntityTracker {
 
         if let Some((_, tracked)) = self.entity_map.remove(&entity_id) {
             world.entity_index.player_columns.tracking_changed();
-            tracked.broadcast_removed(world);
+            notify(&tracked);
         }
     }
 

@@ -91,7 +91,7 @@ impl<'a> InitialArrow<'a> {
 #[derive(Default)]
 struct SpawnPackets {
     java: JavaByVersion<Option<SharedJavaPackets>>,
-    bedrock: [Option<crate::net::bedrock::InitialActors>; 2],
+    bedrock: [Option<crate::net::bedrock::ActorBatch>; 2],
 }
 
 impl SpawnPackets {
@@ -143,7 +143,7 @@ impl SpawnPackets {
                 }
                 cached
                     .as_ref()
-                    .is_some_and(|packets| client.try_enqueue_initial_actors(packets, delivery))
+                    .is_some_and(|packets| client.try_enqueue_actor_batch(packets, delivery))
             }
         };
         if !queued {

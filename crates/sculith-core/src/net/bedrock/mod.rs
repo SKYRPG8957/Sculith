@@ -168,9 +168,9 @@ impl OutgoingPacket {
     }
 }
 
-/// Actor spawns encoded once for a single native Bedrock layout. Packet
+/// Actor updates encoded once for a single native Bedrock layout. Packet
 /// boundaries stay intact for the writer's frame limits and byte accounting.
-pub(crate) struct InitialActors {
+pub(crate) struct ActorBatch {
     frames: Vec<Bytes>,
     byte_len: usize,
     winter_layout: bool,
@@ -2096,19 +2096,24 @@ impl BedrockClient {
         packet: Bytes,
         hint: Option<&PacketObserverHint<'_>>,
     ) -> bool {
+        if self.can_share_broadcast(hint) {
+            return self.queue_translated_packet(packet, Vec::new());
+        }
+        self.try_enqueue_packet_data(packet)
+    }
+
+    fn can_share_broadcast(&self, hint: Option<&PacketObserverHint<'_>>) -> bool {
         // A stale audience may contain a player that already changed worlds.
         // Only bypass hooks for a live owner with the same current handler map.
-        if self.is_current_protocol()
-            && let Some(hint) = hint
+        let Some(hint) = hint else {
+            return false;
+        };
+        self.is_current_protocol()
             && self.player.load().as_deref().is_some_and(|player| {
                 let world = player.living_entity.entity.world.load();
                 world.server.strong_count() != 0
                     && hint.has_packet_observers(&world.server) == Some(false)
             })
-        {
-            return self.queue_translated_packet(packet, Vec::new());
-        }
-        self.try_enqueue_packet_data(packet)
     }
 
     /// `false` when the packet was dropped instead of queued.
@@ -2246,31 +2251,71 @@ impl BedrockClient {
     pub(crate) fn prepare_initial_actors<'a>(
         &self,
         data: impl Iterator<Item = Option<&'a Bytes>>,
-    ) -> Option<InitialActors> {
+    ) -> Option<ActorBatch> {
+        self.prepare_actor_batch(data, is_actor_spawn)
+    }
+
+    fn prepare_actor_batch<'a>(
+        &self,
+        data: impl Iterator<Item = Option<&'a Bytes>>,
+        accepts: fn(&[u8]) -> bool,
+    ) -> Option<ActorBatch> {
         let winter_layout = self.uses_26_70_layout();
         let mut frames = Vec::with_capacity(data.size_hint().0);
         let mut byte_len = 0usize;
         for frame in data {
             let frame = frame?;
-            if !is_actor_spawn(frame) {
+            if !accepts(frame) {
                 return None;
             }
             let packet = self.encode_native_frame(frame.clone());
             byte_len = byte_len.checked_add(packet.len())?;
             frames.push(packet);
         }
-        (!frames.is_empty()).then_some(InitialActors {
+        (!frames.is_empty()).then_some(ActorBatch {
             frames,
             byte_len,
             winter_layout,
         })
     }
 
+    /// Keep the individual RemoveActor frames in command order. An attached
+    /// camera must detach immediately before its own actor leaves the client.
+    pub(crate) fn actor_removals(
+        frames: &[(i32, Bytes)],
+        hint: Option<&PacketObserverHint<'_>>,
+    ) -> impl FnMut(&Self) {
+        let mut layouts = [None, None];
+        let mut delivery = ActorDelivery::begin(frames.len());
+        move |client| {
+            if client.activity.camera_attachment.get().is_none()
+                && client.can_share_broadcast(hint)
+            {
+                let cached = &mut layouts[usize::from(client.uses_26_70_layout())];
+                if cached.is_none() {
+                    *cached = client.prepare_actor_batch(
+                        frames.iter().map(|(_, data)| Some(data)),
+                        is_canonical_actor_removal,
+                    );
+                }
+                if let Some(group) = cached
+                    && client.try_enqueue_actor_batch(group, &mut delivery)
+                {
+                    return;
+                }
+            }
+            for (id, frame) in frames {
+                client.retire_camera_attachment(Some(*id));
+                client.try_enqueue_broadcast(frame.clone(), hint);
+            }
+        }
+    }
+
     /// Observer-free fanout only. A traced connection takes the regular path
     /// so it still gets one timing record for every actor.
-    pub(crate) fn try_enqueue_initial_actors(
+    pub(crate) fn try_enqueue_actor_batch(
         &self,
-        group: &InitialActors,
+        group: &ActorBatch,
         delivery: &mut ActorDelivery,
     ) -> bool {
         if !self.is_current_protocol()
@@ -4146,9 +4191,9 @@ mod tests {
             .ok_or("previous layout")?;
         let legacy = [actor(1, "minecraft:zombie")?, frames[1].clone()];
         assert_eq!(old.frames, legacy);
-        assert!(client.try_enqueue_initial_actors(&old, &mut delivery));
+        assert!(client.try_enqueue_actor_batch(&old, &mut delivery));
         client.protocol_version.store(2259, Ordering::Relaxed);
-        assert!(!client.try_enqueue_initial_actors(&old, &mut delivery));
+        assert!(!client.try_enqueue_actor_batch(&old, &mut delivery));
         assert!(
             client
                 .prepare_initial_actors([Some(&frames[0]), None].into_iter())
@@ -4157,9 +4202,9 @@ mod tests {
         let new = client
             .prepare_initial_actors(frames.iter().map(Some))
             .ok_or("current layout")?;
-        assert!(client.try_enqueue_initial_actors(&new, &mut delivery));
+        assert!(client.try_enqueue_actor_batch(&new, &mut delivery));
         rx.close();
-        assert!(!client.try_enqueue_initial_actors(&new, &mut delivery));
+        assert!(!client.try_enqueue_actor_batch(&new, &mut delivery));
         let expected = legacy.iter().chain(&frames).map(Bytes::len).sum::<usize>();
         assert_eq!(client.pending_bytes.load(Ordering::Acquire), expected);
         for data in legacy.into_iter().chain(frames) {
