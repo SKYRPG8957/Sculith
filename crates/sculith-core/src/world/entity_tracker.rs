@@ -4429,7 +4429,10 @@ mod tests {
         arrows: &[Arc<dyn EntityBase>],
     ) -> Result<(), Box<dyn std::error::Error>> {
         let java = players[1].client.java().ok_or("missing Java viewer")?;
-        let bedrock = players[0].client.bedrock().ok_or("missing Bedrock viewer")?;
+        let bedrock = players[0]
+            .client
+            .bedrock()
+            .ok_or("missing Bedrock viewer")?;
         let before = java.queued_packets_for_test().ok_or("missing Java queue")?;
         let mut expected_java = java.pending_bytes.load(Relaxed);
         let mut expected_bedrock = bedrock.pending_bytes.load(Relaxed);

@@ -2288,8 +2288,7 @@ impl BedrockClient {
         let mut layouts = [None, None];
         let mut delivery = ActorDelivery::begin(frames.len());
         move |client| {
-            if client.activity.camera_attachment.get().is_none()
-                && client.can_share_broadcast(hint)
+            if client.activity.camera_attachment.get().is_none() && client.can_share_broadcast(hint)
             {
                 let cached = &mut layouts[usize::from(client.uses_26_70_layout())];
                 if cached.is_none() {

@@ -89,7 +89,9 @@ fn publish(world: &World, group: &[(i32, Viewers)]) {
         client.try_enqueue_shared_with_observer_hint(packets, hint.as_ref());
     }
     let split = start.map(|_| Instant::now());
-    let mut clients = players.values().filter_map(|player| player.client.bedrock());
+    let mut clients = players
+        .values()
+        .filter_map(|player| player.client.bedrock());
     if let Some(first) = clients.next() {
         let frames: Vec<_> = group
             .iter()
