@@ -172,24 +172,28 @@ impl EntityBase for LingeringPotionEntity {
             }
         }
 
+        // A direct hit centers the cloud at the victim's feet. The
+        // particles still mark the projectile's point of impact.
+        let origin = match &hit {
+            crate::entity::projectile::ProjectileHit::Entity { entity, .. } => {
+                entity.get_entity().pos.load()
+            }
+            _ => hit_pos,
+        };
         let cloud_entity = crate::entity::Entity::from_uuid(
             Uuid::new_v4(),
             world.clone(),
-            hit_pos,
+            origin,
             &sculith_data::entity::EntityType::AREA_EFFECT_CLOUD,
         );
-        let cloud = crate::entity::area_effect_cloud::AreaEffectCloudEntity::create(
-            cloud_entity,
-            stack,
-            effects,
-            600,
-            3.0,
-            20,
-            20,
-            -0.5,
-            -100,
+        let shooter = self.thrown.owner.get(&world);
+        let owner = shooter
+            .as_deref()
+            .and_then(EntityBase::get_living_entity)
+            .map(|living| &living.entity);
+        let cloud = crate::entity::area_effect_cloud::AreaEffectCloudEntity::lingering(
+            cloud_entity, stack, effects, owner,
         );
-
         world.spawn_entity(cloud);
     }
 }

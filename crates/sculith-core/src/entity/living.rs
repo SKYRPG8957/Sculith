@@ -1768,28 +1768,28 @@ impl LivingEntity {
     }
 
     // canBeAffected, with the mob overrides folded in
-    fn can_be_affected(&self, effect: &Effect) -> bool {
-        if effect.effect_type == &StatusEffect::FREEZING && self.entity.is_freeze_immune() {
+    pub(super) fn can_be_affected_by(&self, effect_type: &StatusEffect) -> bool {
+        if effect_type == &StatusEffect::FREEZING && self.entity.is_freeze_immune() {
             return false;
         }
         let entity_type = self.entity.entity_type;
         if (entity_type == &EntityType::WITHER_SKELETON || entity_type == &EntityType::WITHER)
-            && effect.effect_type == &StatusEffect::WITHER
+            && effect_type == &StatusEffect::WITHER
         {
             return false;
         }
         if (entity_type == &EntityType::NAUTILUS || entity_type == &EntityType::ZOMBIE_NAUTILUS)
-            && effect.effect_type == &StatusEffect::POISON
+            && effect_type == &StatusEffect::POISON
         {
             return false;
         }
 
-        if (effect.effect_type == &StatusEffect::POISON
-            || effect.effect_type == &StatusEffect::WEAKNESS)
+        if (effect_type == &StatusEffect::POISON
+            || effect_type == &StatusEffect::WEAKNESS)
             && let Some(server) = self.entity.world.load().server.upgrade()
         {
             let rules = &server.content;
-            let immune = if effect.effect_type == &StatusEffect::POISON {
+            let immune = if effect_type == &StatusEffect::POISON {
                 &rules.immune_to_poison
             } else {
                 &rules.immune_to_weakness
@@ -1800,12 +1800,12 @@ impl LivingEntity {
         }
 
         if entity_type.has_tag(&tag::EntityType::MINECRAFT_IMMUNE_TO_INFESTED) {
-            effect.effect_type != &StatusEffect::INFESTED
+            effect_type != &StatusEffect::INFESTED
         } else if entity_type.has_tag(&tag::EntityType::MINECRAFT_IMMUNE_TO_OOZING) {
-            effect.effect_type != &StatusEffect::OOZING
+            effect_type != &StatusEffect::OOZING
         } else if entity_type.has_tag(&tag::EntityType::MINECRAFT_IGNORES_POISON_AND_REGEN) {
-            effect.effect_type != &StatusEffect::REGENERATION
-                && effect.effect_type != &StatusEffect::POISON
+            effect_type != &StatusEffect::REGENERATION
+                && effect_type != &StatusEffect::POISON
         } else {
             true
         }
@@ -1845,7 +1845,7 @@ impl LivingEntity {
     }
 
     fn add_effect_inner(&self, effect: Effect, delivery: EffectDelivery) -> bool {
-        if !self.can_be_affected(&effect) {
+        if !self.can_be_affected_by(effect.effect_type) {
             return false;
         }
 

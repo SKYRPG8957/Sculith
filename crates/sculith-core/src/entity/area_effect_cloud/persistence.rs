@@ -46,6 +46,7 @@ fn read_effect(tag: &NbtTag) -> Option<EffectEntry> {
 
 impl AreaEffectCloudEntity {
     pub(super) fn save_cloud(&self, nbt: &mut NbtCompound) {
+        nbt.put_float("potion_duration_scale", self.potion_duration_scale());
         self.owner.write_nbt(nbt, "Owner");
         for (key, value) in [
             ("Age", &self.age),
@@ -73,7 +74,6 @@ impl AreaEffectCloudEntity {
         let mut contents = NbtCompound::new();
         contents.put("custom_effects", NbtTag::List(effects));
         // Even a zero-count marker selects breath collection or potion potency.
-        // Only the marker and custom color are needed from the original stack.
         let stack = field(&self.item_stack);
         contents.put("sculith:source", stack.item.registry_key);
         contents.put_int("sculith:count", i32::from(stack.item_count));
@@ -134,6 +134,14 @@ impl AreaEffectCloudEntity {
         };
         let count = contents.get_int("sculith:count").unwrap_or(0).clamp(0, 99);
         let mut stack = ItemStack::new(count as u8, item);
+        if let Some(scale) = nbt
+            .get_float("potion_duration_scale")
+            .filter(|scale| scale.is_finite() && *scale >= 0.0)
+        {
+            stack.set_data_component(sculith_data::data_component_impl::PotionDurationScaleImpl {
+                scale,
+            });
+        }
         if let Some(color) = contents.get_int("custom_color") {
             stack.set_data_component(PotionContentsImpl {
                 potion_id: None,
@@ -164,6 +172,9 @@ mod tests {
         let pos = Vector3::default();
         let cloud_entity = || Entity::new(world.clone(), pos, &EntityType::AREA_EFFECT_CLOUD);
         let mut stack = ItemStack::new(0, &Item::LINGERING_POTION);
+        stack.set_data_component(sculith_data::data_component_impl::PotionDurationScaleImpl {
+            scale: 0.75,
+        });
         stack.set_data_component(PotionContentsImpl {
             potion_id: None,
             custom_color: Some(0x123456),
@@ -184,6 +195,7 @@ mod tests {
         );
         let mut record = NbtCompound::new();
         cloud.write_custom_nbt(&mut record);
+        assert_eq!(record.get_float("potion_duration_scale"), Some(0.75));
         let loaded = AreaEffectCloudEntity::new(cloud_entity());
         loaded.read_custom_nbt(&record);
         let mut actual = NbtCompound::new();

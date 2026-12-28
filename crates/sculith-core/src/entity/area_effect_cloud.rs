@@ -70,26 +70,17 @@ impl AreaEffectCloudEntity {
 
     #[allow(clippy::new_ret_no_self)]
     pub fn new(entity: Entity) -> Arc<dyn EntityBase> {
-        entity
-            .no_physics
-            .store(true, std::sync::atomic::Ordering::Relaxed);
-        let cloud = Self {
+        Self::create(
             entity,
-            item_stack: Mutex::new(ItemStack::new(0, &sculith_data::item::Item::GLASS_BOTTLE)),
-            effects: Mutex::new(Vec::new()),
-            radius: Mutex::new(3.0),
-            duration: Mutex::new(600), // default for lingering potions
-            age: Mutex::new(0),
-            reapplication_delay: Mutex::new(20),
-            reapplication_map: Mutex::new(HashMap::new()),
-            radius_on_tick: Mutex::new(-3.0 / 600.0), // default for lingering potions
-            radius_on_use: Mutex::new(0.0),
-            duration_on_use: Mutex::new(0),
-            wait_time: Mutex::new(20),
-            owner: EntityReference::none(),
-        };
-
-        Arc::new(cloud)
+            ItemStack::new(0, &Item::GLASS_BOTTLE),
+            Vec::new(),
+            600,
+            3.0,
+            20,
+            20,
+            0.0,
+            0,
+        )
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -104,26 +95,49 @@ impl AreaEffectCloudEntity {
         radius_on_use_in: f32,
         duration_on_use_in: i32,
     ) -> Arc<dyn EntityBase> {
+        let mut cloud = Self::potion_cloud(entity, item_stack, effects_in, duration_in, radius_in, None);
+        cloud.reapplication_delay = Mutex::new(reapplication_delay_in);
+        cloud.wait_time = Mutex::new(wait_time_in);
+        cloud.radius_on_use = Mutex::new(radius_on_use_in);
+        cloud.duration_on_use = Mutex::new(duration_on_use_in);
+        Arc::new(cloud)
+    }
+
+    pub(crate) fn lingering(
+        entity: Entity,
+        stack: ItemStack,
+        effects: Vec<EffectEntry>,
+        owner: Option<&Entity>,
+    ) -> Arc<dyn EntityBase> {
+        Arc::new(Self::potion_cloud(entity, stack, effects, 600, 3.0, owner))
+    }
+
+    fn potion_cloud(
+        entity: Entity,
+        stack: ItemStack,
+        effects: Vec<EffectEntry>,
+        duration: i32,
+        radius: f32,
+        owner: Option<&Entity>,
+    ) -> Self {
         entity
             .no_physics
             .store(true, std::sync::atomic::Ordering::Relaxed);
-        let cloud = Self {
+        Self {
             entity,
-            item_stack: Mutex::new(item_stack),
-            effects: Mutex::new(effects_in),
-            radius: Mutex::new(radius_in),
-            duration: Mutex::new(duration_in),
+            item_stack: Mutex::new(stack),
+            effects: Mutex::new(effects),
+            radius: Mutex::new(radius),
+            duration: Mutex::new(duration),
             age: Mutex::new(0),
-            reapplication_delay: Mutex::new(reapplication_delay_in),
+            reapplication_delay: Mutex::new(20),
             reapplication_map: Mutex::new(HashMap::new()),
-            radius_on_tick: Mutex::new(-radius_in / (duration_in as f32).max(1.0)),
-            radius_on_use: Mutex::new(radius_on_use_in),
-            duration_on_use: Mutex::new(duration_on_use_in),
-            wait_time: Mutex::new(wait_time_in),
-            owner: EntityReference::none(),
-        };
-
-        Arc::new(cloud)
+            radius_on_tick: Mutex::new(-radius / (duration as f32).max(1.0)),
+            radius_on_use: Mutex::new(-0.5),
+            duration_on_use: Mutex::new(0),
+            wait_time: Mutex::new(10),
+            owner: EntityReference::new(owner),
+        }
     }
 
     /// Creates a Dragon's Breath cloud matching `DragonFireball.onHit`:
@@ -288,6 +302,25 @@ impl AreaEffectCloudEntity {
         true
     }
 
+    fn potion_duration_scale(&self) -> f32 {
+        let stack = self
+            .item_stack
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        // Older worlds only recorded the item marker. Creeper clouds also
+        // use a lingering potion with a zero count.
+        let default = if stack.item == &Item::LINGERING_POTION {
+            0.25
+        } else {
+            1.0
+        };
+        stack
+            .get_data_component::<sculith_data::data_component_impl::PotionDurationScaleImpl>()
+            .map(|component| component.scale)
+            .filter(|scale| scale.is_finite() && *scale >= 0.0)
+            .unwrap_or(default)
+    }
+
     fn apply_effects(&self, age: i32) {
         self.reapplication_map
             .lock()
@@ -304,12 +337,15 @@ impl AreaEffectCloudEntity {
 
         let pos = self.entity.pos.load();
         let world = self.entity.world.load();
+        let duration_scale = self.potion_duration_scale();
+        let owner = self.owner.get(&world);
         for candidate in world.get_all_at_box(&self.entity.bounding_box.load()) {
             let Some(living) = candidate.get_living_entity() else {
                 continue;
             };
             let base = candidate.get_entity();
             if base.entity_type == &sculith_data::entity::EntityType::ENDER_DRAGON
+                || base.entity_type == &sculith_data::entity::EntityType::ARMOR_STAND
                 || !living.is_alive()
                 || candidate.is_spectator()
             {
@@ -326,11 +362,12 @@ impl AreaEffectCloudEntity {
             if delta.x.mul_add(delta.x, delta.z * delta.z) > f64::from(radius * radius) {
                 continue;
             }
-            if !effects.iter().any(|(effect, ..)| {
-                effect.id == StatusEffect::INSTANT_DAMAGE.id
-                    || effect.id == StatusEffect::INSTANT_HEALTH.id
-                    || !living.has_effect(effect)
-            }) {
+            // An existing effect can be refreshed after the reapplication
+            // delay. Only eligible targets consume radius.
+            if !effects
+                .iter()
+                .any(|(effect, ..)| living.can_be_affected_by(effect))
+            {
                 continue;
             }
 
@@ -351,16 +388,14 @@ impl AreaEffectCloudEntity {
 
             // The cloud source supplies half-strength instant effects at
             // every point in the disk. Only splash potions attenuate by range.
-            let owner = self.owner.get(&world);
-            crate::item::potion::PotionContents::apply_effects_to(
+            crate::item::potion::PotionContents::apply_cloud_to(
                 living,
-                effects.clone(),
-                1.0,
-                crate::item::potion::PotionApplicationSource::AreaEffectCloud,
-                Some(crate::entity::living::EffectSource {
+                &effects,
+                duration_scale,
+                crate::entity::living::EffectSource {
                     direct: self,
                     owner: owner.as_deref(),
-                }),
+                },
             );
             if !self.after_application() {
                 self.entity.remove();

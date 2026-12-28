@@ -172,3 +172,78 @@ async fn both_water_bottles_extinguish_nearby_actors_and_douse_the_struck_face()
     world.level.shutdown().await;
     Ok(())
 }
+
+#[tokio::test]
+async fn lingering_potion_tracks_the_owner_and_refreshes_at_ticks_ten_and_thirty() -> Check {
+    use crate::entity::area_effect_cloud::AreaEffectCloudEntity;
+
+    let folder = tempfile::tempdir()?;
+    crate::content::install_for_test(&folder)?;
+    let (server, world, players, client) = mixed_block_session(&folder).await;
+    for (index, target) in players.iter().enumerate() {
+        let shooter = players[1 - index].get_entity();
+        let center = hit().hit_pos();
+        shooter.set_pos(center.add_raw(-5.0, 0.0, 0.0));
+        target.get_entity().set_pos(center);
+        let impact = center.add_raw(0.3, 1.5, 0.0);
+        let projectile = Entity::new(world.clone(), impact, &EntityType::LINGERING_POTION);
+        let lingering = LingeringPotionEntity::new_shot(projectile, shooter);
+        let mut speed = stack(&Item::LINGERING_POTION, &Potion::SWIFTNESS);
+        if index == 1 {
+            speed.set_data_component(PotionDurationScaleImpl { scale: 0.5 });
+        }
+        lingering.set_item_stack(speed);
+        lingering.on_hit(ProjectileHit::Entity {
+            entity: target.clone(),
+            hit_pos: impact,
+            normal: Vector3::default(),
+        });
+        let actor = world
+            .entities
+            .load()
+            .iter()
+            .find(|actor| {
+                let entity = actor.get_entity();
+                entity.entity_type == &EntityType::AREA_EFFECT_CLOUD && !entity.is_removed()
+            })
+            .cloned()
+            .ok_or("missing lingering potion")?;
+        let cloud = actor
+            .cast_any()
+            .downcast_ref::<AreaEffectCloudEntity>()
+            .ok_or("wrong cloud type")?;
+        assert_eq!(cloud.get_entity().pos.load(), center);
+        assert_eq!(cloud.owner.uuid(), Some(shooter.entity_uuid));
+        let advance = |ticks| {
+            for _ in 0..ticks {
+                actor.tick(actor.as_ref(), &server);
+            }
+        };
+        let living = &target.living_entity;
+        let speed = || living.get_effect(&StatusEffect::SPEED).map(|e| e.duration);
+        let expected = [900, 1800][index];
+        advance(9);
+        assert_eq!(speed(), None);
+        advance(1);
+        assert_eq!(speed(), Some(expected));
+        let mut old = living.get_effect(&StatusEffect::SPEED).ok_or("no speed")?;
+        old.duration = 40;
+        living.add_effect(old);
+        advance(19);
+        assert_eq!(speed(), Some(40));
+        advance(1);
+        assert_eq!(speed(), Some(expected));
+        assert_eq!(
+            *cloud
+                .duration
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner),
+            600
+        );
+        assert!(living.remove_effect(&StatusEffect::SPEED));
+        world.remove_entity(actor.as_ref());
+    }
+    client.close().await;
+    world.level.shutdown().await;
+    Ok(())
+}

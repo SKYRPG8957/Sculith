@@ -159,6 +159,21 @@ impl PotionContents {
         );
     }
 
+    pub(crate) fn apply_cloud_to(
+        target: &LivingEntity,
+        effects: &[(&'static StatusEffect, i32, u8, bool, bool, bool)],
+        duration_scale: f32,
+        source: EffectSource<'_>,
+    ) {
+        Self::apply_scaled(
+            target,
+            effects.iter().copied(),
+            Some(0.5),
+            |duration| Some(((duration as f32) * duration_scale).max(1.0) as i32),
+            Some(source),
+        );
+    }
+
     pub(crate) fn apply_splash_to(
         target: &LivingEntity,
         effects: &[(&'static StatusEffect, i32, u8, bool, bool, bool)],
