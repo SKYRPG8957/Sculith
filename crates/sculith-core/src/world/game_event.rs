@@ -1,3 +1,5 @@
+use std::sync::atomic::Ordering::Acquire;
+
 use sculith_data::{
     Block, BlockDirection,
     game_event::GameEvent,
@@ -132,6 +134,9 @@ impl World {
 
     /// Regional commits may elide a game event only if no sensor could hear it.
     pub(crate) fn sensor_may_hear(&self, center: BlockPos) -> bool {
+        if self.live_sensor_count.load(Acquire) == 0 {
+            return false;
+        }
         sensor_chunks(center).any(|chunk| {
             let shard = self.block_entities.try_get(&chunk);
             match shard {
@@ -150,7 +155,7 @@ impl World {
         position: Vector3<f64>,
         context: &GameEventContext<'_>,
     ) {
-        if event.vibration_frequency() == 0 {
+        if self.live_sensor_count.load(Acquire) == 0 || event.vibration_frequency() == 0 {
             return;
         }
         let center = BlockPos::floored_v(position);
@@ -211,5 +216,69 @@ impl World {
                 listener.handle_game_event(self, event, context, position);
             });
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+
+    use super::*;
+    use crate::{
+        block::entities::{
+            calibrated_sculk_sensor::CalibratedSculkSensorBlockEntity,
+            sculk_sensor::SculkSensorBlockEntity,
+        },
+        entity::ai::test_support::world,
+        world::WorldPortal,
+    };
+    use sculith_world::{chunk::ChunkData, world::WorldPortalExt};
+
+    #[tokio::test]
+    async fn sensor_count_tracks_live_slots_across_worlds_and_chunk_eviction()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let first_root = tempfile::tempdir()?;
+        let second_root = tempfile::tempdir()?;
+        let first = world(&first_root);
+        let second = world(&second_root);
+        let pos = BlockPos::new(2, 64, 6);
+        let chunk_pos = pos.chunk_position();
+        let chunk = ChunkData::empty_sync(0, 0);
+        first.level.loaded_chunks.insert(chunk_pos, chunk.clone());
+        first.add_block_entity(Arc::new(SculkSensorBlockEntity::new(pos)));
+        assert_eq!(first.live_sensor_count.load(Acquire), 1);
+        assert!(first.sensor_may_hear(pos));
+        assert!(!first.sensor_may_hear(pos.add(12, 0, 0)));
+
+        // A shard writer would force the regional path to yield if it had to look.
+        let writer = second.block_entities.entry(chunk_pos).or_default();
+        assert!(!second.sensor_may_hear(pos));
+        drop(writer);
+
+        let old = first.get_block_entity(&pos).ok_or("missing sensor")?;
+        first.add_block_entity(Arc::new(CalibratedSculkSensorBlockEntity::new(pos)));
+        assert_eq!(first.live_sensor_count.load(Acquire), 1);
+        assert!(first.sensor_may_hear(pos.add(12, 0, 0)));
+
+        WorldPortal(first.clone()).save_evicted_block_entities(chunk_pos, &chunk);
+        assert_eq!(first.live_sensor_count.load(Acquire), 0);
+        assert!(!first.sensor_may_hear(pos));
+        first.migrate_pending_block_entities(chunk_pos);
+        assert_eq!(first.live_sensor_count.load(Acquire), 1);
+        assert!(first.sensor_may_hear(pos.add(12, 0, 0)));
+        first.remove_block_entity(&pos);
+        first.remove_block_entity(&pos);
+        assert_eq!(first.live_sensor_count.load(Acquire), 0);
+        assert!(first.get_block_entity(&pos).is_none());
+
+        first.add_block_entity(old);
+        assert_eq!(first.live_sensor_count.load(Acquire), 1);
+        let weak = Arc::downgrade(&first);
+        first.level.shutdown().await;
+        drop(first);
+        assert!(weak.upgrade().is_none());
+        assert_eq!(second.live_sensor_count.load(Acquire), 0);
+        second.level.shutdown().await;
+        Ok(())
     }
 }

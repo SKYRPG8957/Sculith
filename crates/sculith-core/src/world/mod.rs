@@ -3,6 +3,7 @@ use crate::block::entities::{
     brushable_block::BrushableBlockBlockEntity,
     campfire::CampfireBlockEntity,
     command_block::{CommandBlockEntity, PENDING_COMMANDS_TAG, REPEAT_COUNTDOWN_TAG},
+    sculk_sensor::sensor_listener,
     trial_spawner::TrialSpawnerBlockEntity,
     vault::VaultBlockEntity,
 };
@@ -365,7 +366,10 @@ pub struct World {
     pub(crate) game_test_chunk_forces: std::sync::Mutex<FxHashMap<Vector2<i32>, usize>>,
     /// Block entities indexed by chunk, so ticking only visits the currently
     /// active chunks instead of scanning every loaded block entity each tick.
+    /// Use `replace_live_block_entity` to keep the sensor count in sync.
     pub block_entities: ShardMap<Vector2<i32>, FxHashMap<BlockPos, Arc<dyn BlockEntity>>>,
+    /// Counts live sensor slots, independent of outstanding references to old actors.
+    live_sensor_count: std::sync::atomic::AtomicUsize,
     command_block_tick: std::sync::atomic::AtomicU64,
     /// Orders hopper mutations whose source or destination inventories can overlap.
     pub(crate) hopper_moves: std::sync::Mutex<()>,
@@ -700,6 +704,7 @@ impl World {
             server,
             full_vanilla,
             block_entities: ShardMap::new(),
+            live_sensor_count: std::sync::atomic::AtomicUsize::new(0),
             command_block_tick: std::sync::atomic::AtomicU64::new(0),
             hopper_moves: std::sync::Mutex::default(),
             player_admission: std::sync::Mutex::new(open),
@@ -8450,6 +8455,37 @@ impl World {
         })
     }
 
+    /// Updates the slot and the sensor count under the same shard guard, including
+    /// when a lazy load races another installation. Returns whether a slot existed.
+    fn replace_live_block_entity(
+        &self,
+        pos: BlockPos,
+        replacement: Option<Arc<dyn BlockEntity>>,
+    ) -> bool {
+        let chunk = pos.chunk_position();
+        let mut entries = if replacement.is_some() {
+            self.block_entities.entry(chunk).or_default()
+        } else {
+            let Some(entries) = self.block_entities.get_mut(&chunk) else {
+                return false;
+            };
+            entries
+        };
+        let new_sensor = replacement.as_deref().and_then(sensor_listener).is_some();
+        let previous = match replacement {
+            Some(actor) => entries.insert(pos, actor),
+            None => entries.remove(&pos),
+        };
+        let old_sensor = previous.as_deref().and_then(sensor_listener).is_some();
+        if new_sensor && !old_sensor {
+            self.live_sensor_count.fetch_add(1, Ordering::Release);
+        } else if old_sensor && !new_sensor {
+            self.live_sensor_count.fetch_sub(1, Ordering::Release);
+        }
+        drop(entries);
+        previous.is_some()
+    }
+
     pub fn get_block_entity(&self, block_pos: &BlockPos) -> Option<Arc<dyn BlockEntity>> {
         let chunk_pos = block_pos.chunk_position();
         if let Some(entity) = self
@@ -8483,10 +8519,7 @@ impl World {
         if let Some(weak) = self.weak_self() {
             entity.set_world(weak);
         }
-        self.block_entities
-            .entry(chunk_pos)
-            .or_default()
-            .insert(*block_pos, entity.clone());
+        self.replace_live_block_entity(*block_pos, Some(entity.clone()));
         Some(entity)
     }
 
@@ -8583,10 +8616,7 @@ impl World {
         let block_pos = block_entity.get_position();
         let chunk_pos = block_pos.chunk_position();
         let install = || {
-            self.block_entities
-                .entry(chunk_pos)
-                .or_default()
-                .insert(block_pos, block_entity.clone());
+            self.replace_live_block_entity(block_pos, Some(block_entity.clone()));
         };
         if self
             .level
@@ -8621,11 +8651,7 @@ impl World {
 
     pub fn remove_block_entity(&self, block_pos: &BlockPos) {
         let chunk_pos = block_pos.chunk_position();
-        let remove_live = || {
-            self.block_entities
-                .get_mut(&chunk_pos)
-                .is_some_and(|mut entities| entities.remove(block_pos).is_some())
-        };
+        let remove_live = || self.replace_live_block_entity(*block_pos, None);
         let removed = self
             .level
             .read_chunk_sync(&chunk_pos, |chunk| {
@@ -9902,10 +9928,18 @@ impl WorldPortalExt for WorldPortal {
         let Some((_, live)) = self.0.block_entities.remove(&pos) else {
             return;
         };
+        // Detaching a whole chunk bypasses individual slot removals.
+        let mut sensors = 0;
         let saved: Vec<_> = live
             .into_iter()
-            .map(|(pos, entity)| (pos, self.0.block_entity_save_data(entity.as_ref())))
+            .map(|(pos, entity)| {
+                sensors += usize::from(sensor_listener(entity.as_ref()).is_some());
+                (pos, self.0.block_entity_save_data(entity.as_ref()))
+            })
             .collect();
+        if sensors != 0 {
+            self.0.live_sensor_count.fetch_sub(sensors, Ordering::Release);
+        }
         chunk
             .pending_block_entities
             .lock()
