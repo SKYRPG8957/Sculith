@@ -5205,6 +5205,28 @@ pub(super) mod tests {
         Ok(())
     }
 
+    fn select_dragon_weapon(
+        player: &Arc<Player>,
+        client: &Arc<BedrockClient>,
+        slot: u8,
+        expected_damage: f64,
+    ) {
+        use sculith_data::attributes::Attributes;
+
+        client.enqueue_play_input(
+            player,
+            RawPacket {
+                id: SPlayerHotbar::PACKET_ID,
+                payload: vec![slot, 0, 1].into(),
+            },
+        );
+        client.drain_world_input(player, None, Some(&player.world()), 1);
+        assert_eq!(player.inventory.get_selected_slot(), slot);
+        let attack = &Attributes::ATTACK_DAMAGE;
+        let damage = player.living_entity.get_attribute_value(attack);
+        assert_eq!(damage, expected_damage);
+    }
+
     fn critical_actors(client: &BedrockClient) -> Result<Vec<u64>, Box<dyn std::error::Error>> {
         use sculith_protocol::bedrock::server::animate::{AnimateAction, SAnimate};
 
@@ -5238,6 +5260,8 @@ pub(super) mod tests {
         player
             .living_entity
             .set_attribute_base(&Attributes::ATTACK_DAMAGE, 8.0);
+        player.set_client_loaded(true);
+        player.inventory.set_slot(1, ItemStack::new(1, &Item::MACE));
         let origin = Vector3::new(8.0, 100.0, 8.0);
         for protocol in [2225, 2259] {
             client.protocol_version.store(protocol, Relaxed);
@@ -5248,7 +5272,8 @@ pub(super) mod tests {
                 let mut payload = vec![0, 0, 3, 0];
                 VarULong(u64::try_from(id)?).write(&mut payload)?;
                 VarInt(1).write(&mut payload)?;
-                VarInt(0).write(&mut payload)?;
+                let selected = player.inventory.get_selected_slot();
+                VarInt(i32::from(selected)).write(&mut payload)?;
                 payload.push(0);
                 NetworkItemDescriptor::for_protocol(reported, protocol == 2225)
                     .write(&mut payload)?;
@@ -5303,10 +5328,7 @@ pub(super) mod tests {
             world.spawn_entity_non_save(dragon.clone());
             player.get_entity().set_pos(Vector3::new(8.0, 100.0, 4.75));
             player.get_entity().set_rotation(0.0, 0.0);
-            let saved = player.inventory.held_item();
-            player
-                .inventory
-                .set_held_item(ItemStack::new(1, &Item::MACE));
+            select_dragon_weapon(&player, &client, 1, 13.0);
             player.get_entity().on_ground.store(false, Relaxed);
             player.living_entity.fall_distance.store(3.0);
             player.last_attacked_ticks.store(100, Relaxed);
@@ -5320,7 +5342,7 @@ pub(super) mod tests {
             assert_eq!(player.living_entity.last_attacking_id.load(Relaxed), id);
             assert_eq!(player.living_entity.fall_distance.load(), 0.0);
             assert_eq!(critical_actors(&client)?, [u64::try_from(id)?]);
-            player.inventory.set_held_item(saved);
+            select_dragon_weapon(&player, &client, 0, 8.0);
             world.remove_entity(dragon.as_ref());
         }
         world.players.store(Arc::default());
