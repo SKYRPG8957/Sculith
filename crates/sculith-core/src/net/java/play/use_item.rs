@@ -80,6 +80,7 @@ impl JavaClient {
         if item_id != Item::GOAT_HORN.id
             && item_id != Item::FIREWORK_ROCKET.id
             && item_id != Item::FISHING_ROD.id
+            && server.item_registry.thrown_potion(item_id).is_none()
         {
             player.increment_stat(StatisticCategory::Used, item_id as i32, 1);
         }

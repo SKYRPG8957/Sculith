@@ -283,6 +283,7 @@ impl BedrockClient {
                         && held.item.id != Item::GOAT_HORN.id
                         && held.item.id != Item::FIREWORK_ROCKET.id
                         && held.item.id != Item::FISHING_ROD.id
+                        && server.item_registry.thrown_potion(held.item.id).is_none()
                     {
                         player.increment_stat(
                             sculith_data::statistic::StatisticCategory::Used,

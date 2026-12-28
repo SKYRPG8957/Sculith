@@ -4,7 +4,7 @@ use std::sync::Arc;
 use crate::block::registry::BlockActionResult;
 use crate::entity::Entity;
 use crate::entity::EntityBase;
-use crate::entity::player::Player;
+use crate::entity::player::{ItemUseSnapshot, Player};
 use crate::entity::projectile::{
     lingering_potion::LingeringPotionEntity, splash_potion::SplashPotionEntity,
 };
@@ -20,10 +20,14 @@ use sculith_data::sound::{Sound, SoundCategory};
 use sculith_data::statistic::StatisticCategory;
 use sculith_data::tag::Taggable;
 use sculith_data::{Block, BlockDirection, tag};
-use sculith_util::GameMode;
+use sculith_inventory::player::player_inventory::PlayerInventory;
+use sculith_util::{GameMode, Hand};
 use sculith_util::math::position::BlockPos;
 use sculith_util::math::vector3::Vector3;
 use sculith_world::world::BlockFlags;
+
+#[cfg(test)]
+mod tests;
 
 pub struct PotionItem;
 pub struct SplashPotionItem;
@@ -51,6 +55,127 @@ const ROLL: f32 = -20.0;
 const POWER: f32 = 0.5;
 const DIVERGENCE: f32 = 1.0;
 const THROW_SOUND_VOLUME: f32 = 0.5;
+
+#[derive(Clone, Copy)]
+pub(crate) enum ThrownPotion {
+    Splash,
+    Lingering,
+}
+
+fn charge_throw(
+    player: &Player,
+    snapshot: &ItemUseSnapshot,
+    slot: usize,
+    mode: GameMode,
+) -> bool {
+    let world = snapshot.world();
+    if !player.can_tick_in(world)
+        || !player.living_entity.is_alive()
+        || !snapshot.unchanged(player)
+        || world
+            .get_player_by_uuid(player.gameprofile.id)
+            .is_none_or(|active| !std::ptr::eq(active.as_ref(), player))
+    {
+        return false;
+    }
+    if mode == GameMode::Creative {
+        return true;
+    }
+    let mut remaining = snapshot.stack.clone();
+    remaining.decrement_unless_creative(mode, 1);
+    player
+        .inventory
+        .replace_slot_if_unchanged(slot, &snapshot.stack, remaining)
+}
+
+impl ThrownPotion {
+    /// Return success to the registry so only a committed throw starts a cooldown.
+    pub(crate) fn launch(
+        self,
+        player: &Player,
+        hand: Hand,
+        yaw: f32,
+        pitch: f32,
+        expected: Option<&ItemStack>,
+    ) -> bool {
+        let (item, entity_type, sound, category) = match self {
+            Self::Splash => (
+                &Item::SPLASH_POTION,
+                &EntityType::SPLASH_POTION,
+                Sound::EntitySplashPotionThrow,
+                SoundCategory::Players,
+            ),
+            Self::Lingering => (
+                &Item::LINGERING_POTION,
+                &EntityType::LINGERING_POTION,
+                Sound::EntityLingeringPotionThrow,
+                SoundCategory::Neutral,
+            ),
+        };
+        let snapshot = ItemUseSnapshot::new(player, hand);
+        let world = snapshot.world();
+        let mode = player.gamemode.load();
+        if snapshot.stack.is_empty()
+            || snapshot.stack.item.id != item.id
+            || expected.is_some_and(|stack| {
+                stack.uid != snapshot.stack.uid || !stack.are_equal(&snapshot.stack)
+            })
+            || mode == GameMode::Spectator
+            || !player.living_entity.is_alive()
+        {
+            snapshot.correct(player);
+            return false;
+        }
+
+        let slot = match hand {
+            Hand::Right => usize::from(player.inventory.get_selected_slot()),
+            Hand::Left => PlayerInventory::OFF_HAND_SLOT,
+        };
+        let position = player.position();
+        let entity = Entity::new(world.clone(), position, entity_type);
+        let payload = snapshot.stack.copy_with_count(1);
+        let projectile: Arc<dyn EntityBase> = match self {
+            Self::Splash => {
+                let splash = SplashPotionEntity::new_shot(entity, player.get_entity());
+                splash.set_item_stack(payload);
+                splash
+                    .thrown
+                    .set_velocity_from(pitch, yaw, ROLL, POWER, DIVERGENCE);
+                Arc::new(splash)
+            }
+            Self::Lingering => {
+                let lingering = LingeringPotionEntity::new_shot(entity, player.get_entity());
+                lingering.set_item_stack(payload);
+                lingering
+                    .thrown
+                    .set_velocity_from(pitch, yaw, ROLL, POWER, DIVERGENCE);
+                Arc::new(lingering)
+            }
+        };
+
+        // Spawn observers can replace an identical stack, change hands or move
+        // the player. Validate again after approval and before publication.
+        if !world.spawn_entity_with_init(
+            projectile,
+            || charge_throw(player, &snapshot, slot, mode),
+            EntityBase::init_data_tracker,
+        ) {
+            snapshot.correct(player);
+            return false;
+        }
+
+        world.play_sound_fine(
+            sound,
+            category,
+            &position,
+            THROW_SOUND_VOLUME,
+            0.4 / (rng().random::<f32>() * 0.4 + 0.8),
+        );
+        player.increment_stat(StatisticCategory::Used, i32::from(item.id), 1);
+        player.sync_hand_slot(slot, player.inventory.get_slot(slot));
+        true
+    }
+}
 
 fn try_convert_to_mud(
     item: &mut ItemStack,
@@ -155,7 +280,7 @@ impl ItemBehaviour for SplashPotionItem {
 
     fn normal_use(&self, item: &Item, player: &Player) {
         let (yaw, pitch) = player.rotation();
-        self.normal_use_with_hand(item, player, yaw, pitch, sculith_util::Hand::Right);
+        self.normal_use_with_hand(item, player, yaw, pitch, Hand::Right);
     }
 
     fn normal_use_with_hand(
@@ -164,44 +289,9 @@ impl ItemBehaviour for SplashPotionItem {
         player: &Player,
         yaw: f32,
         pitch: f32,
-        hand: sculith_util::Hand,
+        hand: Hand,
     ) {
-        let mut stack = match hand {
-            sculith_util::Hand::Right => player.inventory.held_item(),
-            sculith_util::Hand::Left => player.inventory.off_hand_item(),
-        };
-        if stack.is_empty() || stack.item.id != Item::SPLASH_POTION.id {
-            return;
-        }
-
-        let position = player.position();
-        let world = player.world();
-        world.play_sound_fine(
-            Sound::EntitySplashPotionThrow,
-            SoundCategory::Players,
-            &position,
-            THROW_SOUND_VOLUME,
-            0.4 / (rng().random::<f32>() * 0.4 + 0.8),
-        );
-        let entity = Entity::new(world.clone(), position, &EntityType::SPLASH_POTION);
-        let splash = SplashPotionEntity::new_shot(entity, player.get_entity());
-        splash.set_item_stack(stack.copy_with_count(1));
-
-        splash
-            .thrown
-            .set_velocity_from(pitch, yaw, ROLL, POWER, DIVERGENCE);
-
-        world.spawn_entity(Arc::new(splash));
-
-        let item_id = stack.item.id;
-        stack.decrement_unless_creative(player.gamemode.load(), 1);
-        match hand {
-            sculith_util::Hand::Right => player.inventory.set_held_item(stack),
-            sculith_util::Hand::Left => player
-                .inventory
-                .set_stack_in_hand(sculith_util::Hand::Left, stack),
-        }
-        player.increment_stat(StatisticCategory::Used, i32::from(item_id), 1);
+        ThrownPotion::Splash.launch(player, hand, yaw, pitch, None);
     }
 
     fn as_any(&self) -> &dyn std::any::Any {
@@ -225,7 +315,7 @@ impl ItemBehaviour for LingeringPotionItem {
 
     fn normal_use(&self, item: &Item, player: &Player) {
         let (yaw, pitch) = player.rotation();
-        self.normal_use_with_hand(item, player, yaw, pitch, sculith_util::Hand::Right);
+        self.normal_use_with_hand(item, player, yaw, pitch, Hand::Right);
     }
 
     fn normal_use_with_hand(
@@ -234,43 +324,9 @@ impl ItemBehaviour for LingeringPotionItem {
         player: &Player,
         yaw: f32,
         pitch: f32,
-        hand: sculith_util::Hand,
+        hand: Hand,
     ) {
-        let mut stack = match hand {
-            sculith_util::Hand::Right => player.inventory.held_item(),
-            sculith_util::Hand::Left => player.inventory.off_hand_item(),
-        };
-        if stack.is_empty() || stack.item.id != Item::LINGERING_POTION.id {
-            return;
-        }
-
-        let position = player.position();
-        let world = player.world();
-        world.play_sound_fine(
-            Sound::EntityLingeringPotionThrow,
-            SoundCategory::Neutral,
-            &position,
-            THROW_SOUND_VOLUME,
-            0.4 / (rng().random::<f32>() * 0.4 + 0.8),
-        );
-        let entity = Entity::new(world.clone(), position, &EntityType::LINGERING_POTION);
-        let ling = LingeringPotionEntity::new_shot(entity, player.get_entity());
-        ling.set_item_stack(stack.copy_with_count(1));
-
-        ling.thrown
-            .set_velocity_from(pitch, yaw, ROLL, POWER, DIVERGENCE);
-
-        world.spawn_entity(Arc::new(ling));
-
-        let item_id = stack.item.id;
-        stack.decrement_unless_creative(player.gamemode.load(), 1);
-        match hand {
-            sculith_util::Hand::Right => player.inventory.set_held_item(stack),
-            sculith_util::Hand::Left => player
-                .inventory
-                .set_stack_in_hand(sculith_util::Hand::Left, stack),
-        }
-        player.increment_stat(StatisticCategory::Used, i32::from(item_id), 1);
+        ThrownPotion::Lingering.launch(player, hand, yaw, pitch, None);
     }
 
     fn as_any(&self) -> &dyn std::any::Any {

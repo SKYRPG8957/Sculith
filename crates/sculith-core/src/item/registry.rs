@@ -13,6 +13,7 @@ use sculith_util::math::position::BlockPos;
 use sculith_util::math::vector3::Vector3;
 use std::sync::Arc;
 
+use super::items::potions::{LingeringPotionItem, SplashPotionItem, ThrownPotion};
 use super::{ItemBehaviour, ItemMetadata};
 
 pub(crate) const fn should_try_block_placement(result: &BlockActionResult) -> bool {
@@ -31,6 +32,21 @@ impl ItemRegistry {
         for i in T::ids() {
             self.items.insert(i, val.clone());
         }
+    }
+
+    /// Native thrown potions report success after the spawn event. A replacement
+    /// behaviour retains the ordinary item dispatch and statistic handling.
+    pub(crate) fn thrown_potion(&self, item_id: u16) -> Option<ThrownPotion> {
+        if item_id != Item::SPLASH_POTION.id && item_id != Item::LINGERING_POTION.id {
+            return None;
+        }
+        let behaviour = self.item_behaviour(item_id)?.as_any();
+        if behaviour.is::<SplashPotionItem>() {
+            return Some(ThrownPotion::Splash);
+        }
+        behaviour
+            .is::<LingeringPotionItem>()
+            .then_some(ThrownPotion::Lingering)
     }
 
     pub fn on_use(&self, stack: &ItemStack, player: &Player, hand: Hand) {
@@ -56,7 +72,11 @@ impl ItemRegistry {
             return;
         }
 
-        if let Some(item_behaviour) = self.item_behaviour(item.id) {
+        if let Some(potion) = self.thrown_potion(item.id) {
+            if !potion.launch(player, hand, yaw, pitch, Some(stack)) {
+                return;
+            }
+        } else if let Some(item_behaviour) = self.item_behaviour(item.id) {
             item_behaviour.normal_use_with_hand(item, player, yaw, pitch, hand);
         } else if stack
             .get_data_component::<sculith_data::data_component_impl::KineticWeaponImpl>()
