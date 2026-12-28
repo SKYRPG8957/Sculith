@@ -227,3 +227,50 @@ async fn a_rejected_or_stale_selection_keeps_the_payment_until_close() -> Result
     world.level.shutdown().await;
     Ok(())
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn blocked_beam_keeps_the_last_tier_and_downgrades_preserve_paid_powers() -> Result<()> {
+    let root = tempfile::tempdir()?;
+    crate::content::install_for_test(&root)?;
+    let (server, world, [_, java], client) = mixed_content_session(&root, "all").await;
+    build(&world, 4);
+    let roof = |block: &Block| world.level.set_block_state(&POS.up(), block.default_state.id);
+    roof(&Block::STONE);
+    let menu = open(&java, &server)?;
+    pay(&java, &menu)?;
+    select_java(&java, &[1, 4, 1, 4])?; // Strength II
+    assert_eq!(state(&menu)?, ([0, 0, 0], 1));
+
+    roof(&Block::GLASS);
+    tick(&world, 80)?;
+    assert_eq!(state(&menu)?, ([4, 0, 0], 1));
+    roof(&Block::STONE);
+    world
+        .level
+        .set_block_state(&POS.add(2, -2, 2), Block::AIR.default_state.id);
+    tick(&world, 160)?;
+    // The menu still offers tier four. Payment changes the selection, but
+    // the beam must be unobstructed before a player receives any effect.
+    select_java(&java, &[1, 4, 1, 4])?;
+    assert_eq!(state(&menu)?, ([4, 5, 5], 0));
+    tick(&world, 240)?;
+    assert!(!java.has_effect(&StatusEffect::STRENGTH));
+
+    roof(&Block::AIR);
+    tick(&world, 320)?;
+    assert_eq!(state(&menu)?, ([1, 5, 5], 0));
+    let effect = java
+        .get_effect(&StatusEffect::STRENGTH)
+        .ok_or("no strength")?;
+    assert_eq!((effect.amplifier, effect.duration), (0, 220));
+    pay(&java, &menu)?;
+    select_java(&java, &[1, 4, 0])?;
+    assert_eq!(state(&menu)?, ([1, 5, 5], 1));
+    java.close_handled_screen();
+    assert_eq!(java.inventory.count(&Item::EMERALD), 3);
+    world.players.store(Arc::default());
+    java.client.java().ok_or("missing Java client")?.close();
+    client.close().await;
+    world.level.shutdown().await;
+    Ok(())
+}

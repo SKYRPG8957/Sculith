@@ -89,10 +89,11 @@ impl BeaconBlockEntity {
             return false;
         };
         let world = player.world();
-        if player.is_spectator()
-            || !Self::validate_effects(primary, secondary, beacon.refresh_levels(&world))
-            || !menu.consume_payment()
-        {
+        if player.is_spectator() {
+            return false;
+        }
+        let (levels, clear) = beacon.refresh_levels(&world);
+        if !Self::validate_effects(primary, secondary, levels) || !menu.consume_payment() {
             return false;
         }
         beacon.primary_effect.store(primary.unwrap_or(-1), Relaxed);
@@ -100,22 +101,29 @@ impl BeaconBlockEntity {
             .secondary_effect
             .store(secondary.unwrap_or(-1), Relaxed);
         world.update_block_entity(&entity);
-        world.play_sound(
-            Sound::BlockBeaconPowerSelect,
-            SoundCategory::Blocks,
-            &beacon.position.to_centered_f64(),
-        );
+        if clear {
+            world.play_sound(
+                Sound::BlockBeaconPowerSelect,
+                SoundCategory::Blocks,
+                &beacon.position.to_centered_f64(),
+            );
+        }
         true
     }
 
-    pub(crate) fn refresh_levels(&self, world: &World) -> i32 {
+    /// Return the menu tier and whether the beam is clear. While obstructed, the
+    /// beacon keeps its last visible tier, including zero before the first scan.
+    pub(crate) fn refresh_levels(&self, world: &World) -> (i32, bool) {
+        if !self.beam_clear(world) {
+            return (self.levels.load(Relaxed), false);
+        }
         let levels = self.update_base(world);
         if self.levels.swap(levels, Relaxed) != levels
             && let Some(entity) = world.get_block_entity(&self.position)
         {
             world.update_block_entity(&entity);
         }
-        levels
+        (levels, true)
     }
 
     #[must_use]
@@ -154,9 +162,17 @@ impl BeaconBlockEntity {
     }
 
     pub fn apply_effects(&self, world: &World, levels: i32) {
+        if levels > 0 && self.beam_clear(world) {
+            self.apply_active_effects(world, levels);
+        }
+    }
+
+    fn apply_active_effects(&self, world: &World, levels: i32) {
         let primary_id = self.primary_effect.load(Relaxed);
         let secondary_id = self.secondary_effect.load(Relaxed);
-        if !Self::is_valid_primary_effect(primary_id, levels) || !self.beam_clear(world) {
+        // A smaller pyramid reduces range, duration and amplification. Only a
+        // new payment checks the selected primary against the current tier.
+        if !Self::is_valid_primary_effect(primary_id, 4) {
             return;
         }
         let Some(primary) = Self::effect(primary_id) else {
@@ -297,9 +313,9 @@ impl BlockEntity for BeaconBlockEntity {
     fn tick(&self, world: &Arc<World>) {
         // The daylight cycle may be paused or changed independently of game time.
         if world.get_world_age() % 80 == 0 {
-            let levels = self.refresh_levels(world);
-            if levels > 0 {
-                self.apply_effects(world, levels);
+            let (levels, clear) = self.refresh_levels(world);
+            if clear && levels > 0 {
+                self.apply_active_effects(world, levels);
             }
         }
     }
