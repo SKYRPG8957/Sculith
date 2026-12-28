@@ -309,6 +309,7 @@ impl Phase {
 struct State {
     phase: Phase,
     revision: u64,
+    writer: Option<tokio::task::JoinHandle<()>>,
 }
 
 #[derive(Default)]
@@ -431,6 +432,28 @@ impl TransferCheckpoints {
         }
     }
 
+    /// A sprint can reach the next hopper transfer before the previous one is
+    /// durable. Wait only for a dispatched writer, never for a collection or a
+    /// retry that needs another tick. Normal ticks keep asynchronous saves.
+    pub(super) fn join_writer(&self, server: &Server) {
+        let writer = {
+            let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+            state.writer.take()
+        };
+        if let Some(writer) = writer {
+            server.runtime.block_on(async {
+                tokio::select! {
+                    result = writer => {
+                        if let Err(err) = result {
+                            error!("Inventory checkpoint task stopped: {err}");
+                        }
+                    }
+                    () = server.stop_token.cancelled() => {}
+                }
+            });
+        }
+    }
+
     pub(super) fn finish_tick(&self, server: &Arc<Server>) {
         let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
         let fence = &server.player_data_storage.checkpoint;
@@ -460,16 +483,19 @@ impl TransferCheckpoints {
                 };
                 let data = data.clone();
                 state.phase = Phase::Writing(data.revision);
+                drop(state);
                 (data, access)
             }
             _ => return,
         };
 
         let task = server.clone();
-        server.spawn_task(async move {
+        let writer = server.spawn_task(async move {
             let _access = access;
             let _ = task.storage_checkpoint.transfers.write(&task, data).await;
         });
+        let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+        state.writer = Some(writer);
     }
 
     /// A manual save can retry the same image immediately after acquiring the storage fence.

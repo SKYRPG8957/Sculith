@@ -148,6 +148,7 @@ def verify_gameplay(server, folder):
             command(process, line)
             try:
                 wait(process, log, marker, offset, 15, interval=0.005)
+                return log.read_bytes()[offset:].decode(errors="replace")
             except RuntimeError as error:
                 reply = log.read_bytes()[offset:][-1200:].decode(errors="replace")
                 raise AssertionError(f"{line!r} expected {marker!r}, got {reply!r}") from error
@@ -171,67 +172,91 @@ def verify_gameplay(server, folder):
             raise AssertionError("hopper chunk did not load")
 
         check("tick freeze", "The game is frozen")
-        command(process, "setblock 8 80 8 minecraft:chest")
-        command(process, "setblock 8 81 8 minecraft:hopper")
-        command(process, "item replace block 8 81 8 container.0 with minecraft:stone 32")
 
-        def count(y, expected):
-            check(f"data get block 8 {y} 8 Items[0].count 1",
-                  f"on block 8, {y}, 8 after scale factor of 1.00 is {expected}")
+        def number(line, prefix):
+            reply = check(line, prefix)
+            result = re.search(re.escape(prefix) + r"(\d+)\b", reply)
+            assert result, (line, reply)
+            return int(result[1])
 
-        count(81, 32)
-        # The first transfer is on tick 1. After tick 80 the next is due on tick 81.
-        for ticks, moved in ((80, 10), (1, 11), (7, 11), (1, 12)):
-            sprint(ticks)
-            count(80, moved)
-            count(81, 32 - moved)
-        print("PASS hopper transfer counts at sprint ticks 80, 81, 88 and 89")
+        def hopper():
+            def count(y):
+                return number(f"data get block 8 {y} 8 Items[0].count 1",
+                              f"on block 8, {y}, 8 after scale factor of 1.00 is ")
 
-        # Power an actual trapdoor four blocks from the sensor. Its opening
-        # should register after travel, then clear. Wool blocks the return trip.
-        command(process, "setblock 2 80 2 minecraft:sculk_sensor")
-        command(process, "setblock 6 80 2 minecraft:iron_trapdoor")
-        command(process, "setblock 7 80 2 minecraft:redstone_block")
-        sprint(8)
-        block(6, 2, "iron_trapdoor[open=true]")
-        block(2, 2, "sculk_sensor[sculk_sensor_phase=active,power=8]")
-        sprint(40)
-        block(2, 2, "sculk_sensor[sculk_sensor_phase=inactive,power=0]")
-        command(process, "setblock 4 80 2 minecraft:white_wool")
-        command(process, "setblock 7 80 2 minecraft:air")
-        sprint(8)
-        block(6, 2, "iron_trapdoor[open=false]")
-        block(2, 2, "sculk_sensor[sculk_sensor_phase=inactive,power=0]")
-        print("PASS sculk sensor, cooldown and wool occlusion")
+            def age():
+                return number("time query gametime", "The game time is ")
 
-        command(process, "weather clear")
-        command(process, "time set noon")
-        command(process, "setblock 12 80 12 minecraft:daylight_detector")
-        sprint(40)
-        block(12, 12, "daylight_detector[power=15]")
-        # The command's success message follows light propagation and neighbour
-        # updates. Measure console round trips, not the cost of a single tick.
-        for trial in range(1, 4):
-            for material in ("stone", "air"):
-                start = time.monotonic_ns()
-                check(f"fill 0 82 0 15 97 15 minecraft:{material}", "Successfully filled 4096 block(s)")
-                elapsed = (time.monotonic_ns() - start) / 1e6
-                print(f"FILL_RESULT trial={trial} blocks=4096 material={material} console_ms={elapsed:.2f}")
-                sprint(40)
-                if material == "stone":
-                    block(12, 12, "daylight_detector")
-                    check("execute unless block 12 80 12 minecraft:daylight_detector[power=15] run time query daytime",
-                          "The time is ")
-                else:
-                    block(12, 12, "daylight_detector[power=15]")
-        command(process, "time set midnight")
-        sprint(40)
-        block(12, 12, "daylight_detector[power=0]")
-        print("PASS daylight detector at noon and midnight")
+            command(process, "setblock 8 80 8 minecraft:chest")
+            command(process, "setblock 8 81 8 minecraft:hopper")
+            command(process, "item replace block 8 81 8 container.0 with minecraft:stone 32")
+            assert count(81) == 32
+            start = age()
+            # The first transfer is on tick 1. Tick 81 starts the next cycle.
+            for ticks, elapsed, moved in ((80, 80, 10), (1, 81, 11), (7, 88, 11), (1, 89, 12)):
+                sprint(ticks)
+                actual = age() - start, count(80), count(81)
+                print(f"HOPPER_RESULT ticks={actual[0]} chest={actual[1]} hopper={actual[2]}")
+                assert actual == (elapsed, moved, 32 - moved), (actual, elapsed, moved)
+            print("PASS hopper transfer counts at sprint ticks 80, 81, 88 and 89")
+
+        def sensor():
+            # Power an actual trapdoor four blocks from the sensor. Its opening
+            # should register after travel, then clear. Wool blocks the return trip.
+            command(process, "setblock 2 80 2 minecraft:sculk_sensor")
+            command(process, "setblock 6 80 2 minecraft:iron_trapdoor")
+            command(process, "setblock 7 80 2 minecraft:redstone_block")
+            sprint(8)
+            block(6, 2, "iron_trapdoor[open=true]")
+            block(2, 2, "sculk_sensor[sculk_sensor_phase=active,power=8]")
+            sprint(40)
+            block(2, 2, "sculk_sensor[sculk_sensor_phase=inactive,power=0]")
+            command(process, "setblock 4 80 2 minecraft:white_wool")
+            command(process, "setblock 7 80 2 minecraft:air")
+            sprint(8)
+            block(6, 2, "iron_trapdoor[open=false]")
+            block(2, 2, "sculk_sensor[sculk_sensor_phase=inactive,power=0]")
+            print("PASS sculk sensor, cooldown and wool occlusion")
+
+        def daylight():
+            command(process, "weather clear")
+            command(process, "time set noon")
+            command(process, "setblock 12 80 12 minecraft:daylight_detector")
+            sprint(40)
+            block(12, 12, "daylight_detector[power=15]")
+            # The command's success message follows light propagation and neighbour
+            # updates. Measure console round trips, not the cost of a single tick.
+            for trial in range(1, 4):
+                for material in ("stone", "air"):
+                    start = time.monotonic_ns()
+                    check(f"fill 0 82 0 15 97 15 minecraft:{material}", "Successfully filled 4096 block(s)")
+                    elapsed = (time.monotonic_ns() - start) / 1e6
+                    print(f"FILL_RESULT trial={trial} blocks=4096 material={material} console_ms={elapsed:.2f}")
+                    sprint(40)
+                    if material == "stone":
+                        block(12, 12, "daylight_detector")
+                        check("execute unless block 12 80 12 minecraft:daylight_detector[power=15] run time query daytime",
+                              "The time is ")
+                    else:
+                        block(12, 12, "daylight_detector[power=15]")
+            command(process, "time set midnight")
+            sprint(40)
+            block(12, 12, "daylight_detector[power=0]")
+            print("PASS daylight detector at noon and midnight")
+
+        errors = []
+        for scenario in (hopper, sensor, daylight):
+            try:
+                scenario()
+            except AssertionError as error:
+                errors.append(f"{scenario.__name__}: {error}")
+                print(f"FAIL {errors[-1]}")
     with running(server, folder, log) as process:
         command(process, f"gamerule {rule}")
         wait(process, log, "max_entity_cramming is currently set to 0")
     print("PASS full pack starts at 24 and preserves a saved crowding limit of 0")
+    if errors:
+        raise AssertionError("\n".join(errors))
 
 
 if __name__ == "__main__":

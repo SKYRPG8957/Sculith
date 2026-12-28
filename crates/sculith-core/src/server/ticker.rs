@@ -181,6 +181,7 @@ impl Ticker {
 
             if sprinting {
                 manager.start_sprint_tick_work();
+                server.storage_checkpoint.transfers.join_writer(server);
                 worlds.tick_coordinated(server);
 
                 if manager.end_sprint_tick_work() {
