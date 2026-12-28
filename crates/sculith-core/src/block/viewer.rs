@@ -1,5 +1,6 @@
 use std::sync::{Arc, atomic::Ordering};
 
+use sculith_data::game_event::GameEvent;
 use sculith_util::math::position::BlockPos;
 
 use crate::{block::entities::BlockEntity, world::World};
@@ -20,14 +21,13 @@ impl ViewerCountTrackerExt for ViewerCountTracker {
         let current = self.current.load(Ordering::Relaxed);
         let old = self.old.swap(current, Ordering::Relaxed);
         if old != current {
-            match (old, current) {
-                (n, 0) if n > 0 => {
-                    entity.on_container_close(world, position);
-                }
-                (0, n) if n > 0 => {
-                    entity.on_container_open(world, position);
-                }
-                _ => {} // Ignore
+            // A second viewer changes trapped chest power without moving the lid.
+            if current == 0 {
+                entity.on_container_close(world, position);
+                world.emit_game_event(GameEvent::ContainerClose.name(), position.to_centered_f64());
+            } else if old == 0 {
+                entity.on_container_open(world, position);
+                world.emit_game_event(GameEvent::ContainerOpen.name(), position.to_centered_f64());
             }
 
             entity.on_viewer_count_update(world, position, old, current);

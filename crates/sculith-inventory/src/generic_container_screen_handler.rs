@@ -188,7 +188,8 @@ impl ScreenHandler for GenericContainerScreenHandler {
 
     fn on_closed(&mut self, player: &dyn InventoryPlayer) {
         self.default_on_closed(player);
-        if !self.is_spectator && !player.is_spectator() {
+        // Match on_open even when the player changed game mode with the menu open.
+        if !self.is_spectator {
             self.inventory.on_close();
         }
     }

@@ -338,3 +338,53 @@ async fn mixed_players_place_break_and_step_near_a_sensor() -> Result<()> {
     world.level.shutdown().await;
     Ok(())
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn chest_lid_vibrates_only_for_first_and_last_non_spectator() -> Result<()> {
+    use sculith_inventory::generic_container_screen_handler::create_generic_9x3;
+    use sculith_inventory::screen_handler::ScreenHandler;
+    use sculith_util::GameMode;
+
+    let root = tempfile::tempdir()?;
+    crate::content::install_for_test(&root)?;
+    let (_server, world, [bedrock, java], client) = mixed_content_session(&root, "all").await;
+    let pos = BlockPos::new(5, 100, 12);
+    let target = pos.add(4, 0, 0);
+    place_sensor(&world, pos);
+    world.set_block_state(
+        &target,
+        Block::CHEST.default_state.id,
+        BlockFlags::FORCE_STATE,
+    );
+    let chest = world.get_block_entity(&target).ok_or("missing chest")?;
+    let slots = chest.clone().get_inventory().ok_or("missing chest slots")?;
+    let advance = |phase, power, frequency| -> Result<()> {
+        chest.tick(&world);
+        tick(&world, pos, 4)?;
+        assert_output(&world, pos, phase, power, frequency);
+        tick(&world, pos, 40)
+    };
+
+    java.gamemode.store(GameMode::Spectator);
+    let mut observer = create_generic_9x3(1, &java.inventory, slots.clone(), java.as_ref());
+    advance(SculkSensorPhase::Inactive, 0, 0)?;
+    java.gamemode.store(GameMode::Survival);
+    observer.on_closed(java.as_ref());
+    bedrock.gamemode.store(GameMode::Survival);
+    let mut first = create_generic_9x3(1, &bedrock.inventory, slots.clone(), bedrock.as_ref());
+    advance(SculkSensorPhase::Active, 8, 10)?;
+    let mut second = create_generic_9x3(2, &java.inventory, slots, java.as_ref());
+    advance(SculkSensorPhase::Inactive, 0, 0)?;
+    first.on_closed(bedrock.as_ref());
+    advance(SculkSensorPhase::Inactive, 0, 0)?;
+
+    java.gamemode.store(GameMode::Spectator);
+    second.on_closed(java.as_ref());
+    advance(SculkSensorPhase::Active, 8, 9)?;
+
+    world.players.store(Arc::default());
+    java.client.java().ok_or("missing Java client")?.close();
+    client.close().await;
+    world.level.shutdown().await;
+    Ok(())
+}
