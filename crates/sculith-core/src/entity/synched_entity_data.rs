@@ -134,7 +134,9 @@ impl<'a> TrackerInit<'a> {
         data: &'a mut SynchedEntityData,
         spectral: bool,
     ) -> Option<Self> {
-        use sculith_data::tracked_data::entity::{DATA_AIR_SUPPLY_ID, DATA_NO_GRAVITY, DATA_SILENT};
+        use sculith_data::tracked_data::entity::{
+            DATA_AIR_SUPPLY_ID, DATA_NO_GRAVITY, DATA_SILENT,
+        };
 
         let items = data.items.get_mut().ok()?;
         // Summon may seed these base values even for just Tags and NoGravity.

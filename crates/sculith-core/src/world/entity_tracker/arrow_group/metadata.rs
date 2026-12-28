@@ -107,7 +107,11 @@ fn check_pair(
             assert_eq!(fields.get(&key), Some(&value));
         }
         if actual.get_entity().entity_type == &EntityType::ARROW {
-            let color = if colored { StatusEffect::POISON.color } else { -1 };
+            let color = if colored {
+                StatusEffect::POISON.color
+            } else {
+                -1
+            };
             assert_eq!(
                 fields.get(&arrow::ID_EFFECT_COLOR.get(&version)),
                 Some(&(MetaDataType::INT.id(version), color))
@@ -118,7 +122,10 @@ fn check_pair(
     for current in [false, true] {
         let fields = bedrock_fields(actual, current)?;
         assert_eq!(fields, bedrock_fields(ordinary, current)?);
-        assert_eq!(fields.contains_key(&entity_data_key::CUSTOM_DISPLAY), colored);
+        assert_eq!(
+            fields.contains_key(&entity_data_key::CUSTOM_DISPLAY),
+            colored
+        );
     }
     Ok(())
 }
