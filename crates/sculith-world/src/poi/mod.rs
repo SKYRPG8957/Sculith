@@ -134,7 +134,10 @@ impl PoiFile {
             return Ok(None);
         }
         if sector < 2 || count == 0 {
-            return Err(io::Error::new(io::ErrorKind::InvalidData, "bad POI location"));
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "bad POI location",
+            ));
         }
         self.file
             .seek(SeekFrom::Start(u64::from(sector) * SECTOR_SIZE as u64))?;

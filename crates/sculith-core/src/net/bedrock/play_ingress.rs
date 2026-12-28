@@ -5279,7 +5279,9 @@ pub(super) mod tests {
             player.get_entity().set_pos(Vector3::new(8.0, 100.0, 4.75));
             player.get_entity().set_rotation(0.0, 0.0);
             let saved = player.inventory.held_item();
-            player.inventory.set_held_item(ItemStack::new(1, &Item::MACE));
+            player
+                .inventory
+                .set_held_item(ItemStack::new(1, &Item::MACE));
             player.get_entity().on_ground.store(false, Relaxed);
             player.living_entity.fall_distance.store(3.0);
             player.last_attacked_ticks.store(100, Relaxed);
