@@ -8,6 +8,7 @@ use sculith_util::math::boundingbox::BoundingBox;
 use uuid::Uuid;
 
 use crate::entity::EntityBase;
+use crate::entity::boss::ender_dragon::EnderDragonEntity;
 use crate::entity::mob::has_game_event_listener;
 use crate::entity::player::Player;
 use crate::entity::projectile::{arrow::ArrowEntity, trident::TridentEntity};
@@ -147,6 +148,9 @@ struct Index {
     bounds: Vec<AtomicCell<BoundingBox>>,
     types: Vec<&'static EntityType>,
     excluded_projectiles: Vec<bool>,
+    // Parts move independently of the parent's spatial cells. They have no
+    // registry slots of their own and must not affect push or block queries.
+    dragons: Vec<usize>,
     /// Mobs in registry order. A block update can use this after releasing the index lock.
     mobs: Arc<[usize]>,
     /// Mobs with game event listeners, in list order.
@@ -168,6 +172,7 @@ impl Index {
         self.oversized = CellMembers::default();
         self.types.clear();
         self.excluded_projectiles.clear();
+        self.dragons.clear();
         self.bounds.clear();
         self.listeners.clear();
         let mut mobs = Vec::new();
@@ -177,6 +182,9 @@ impl Index {
             // The first in list order wins, like a linear search.
             self.uuids.entry(entity.entity_uuid).or_insert(slot);
             self.types.push(entity.entity_type);
+            if entity.entity_type.id == EntityType::ENDER_DRAGON.id {
+                self.dragons.push(slot);
+            }
             // These concrete projectiles inherit can_hit and is_pushable = false.
             // An entity with the same type ID can still be hit or pushed.
             let concrete = registered.as_ref() as &dyn std::any::Any;
@@ -260,6 +268,22 @@ impl Index {
         };
         self.oversized.slots(false).any(overlaps)
             || range.any_bucket(&self.cells, |members| members.slots(false).any(overlaps))
+    }
+
+    fn dragon_parts_at<'a>(
+        &'a self,
+        registry: &'a Registry,
+        area: &'a BoundingBox,
+    ) -> impl Iterator<Item = usize> + 'a {
+        self.dragons.iter().copied().filter(move |&slot| {
+            let actor = registry[slot].as_ref() as &dyn std::any::Any;
+            let Some(dragon) = actor.downcast_ref::<EnderDragonEntity>() else {
+                return false;
+            };
+            dragon.parts.iter().any(|part| {
+                !part.entity.is_removed() && area.intersects(&part.entity.bounding_box.load())
+            })
+        })
     }
 
     /// Slots in registry order whose type passes `matches` and whose bounds intersect `area`.
@@ -805,6 +829,24 @@ impl EntityIndex {
         self.query_members(registry, area, true, |_| true)
     }
 
+    pub(super) fn query_flight_targets(
+        &self,
+        registry: Arc<Registry>,
+        area: BoundingBox,
+        skip_arrows: bool,
+    ) -> impl Iterator<Item = Arc<dyn EntityBase>> + use<> {
+        let slots = self.with_index(&registry, |index| {
+            let mut slots = index.candidates(&area, skip_arrows, |_| true);
+            for slot in index.dragon_parts_at(&registry, &area) {
+                if let Err(at) = slots.binary_search(&slot) {
+                    slots.insert(at, slot);
+                }
+            }
+            slots
+        });
+        slots.into_iter().map(move |slot| registry[slot].clone())
+    }
+
     fn query_members<F: Fn(&'static EntityType) -> bool>(
         &self,
         registry: Arc<Registry>,
@@ -1005,6 +1047,11 @@ impl EntityIndex {
         let Some(&own_slot) = index.slots.get(&entity_id) else {
             return;
         };
+        // An isolated throw must not pass through a head or tail outside
+        // the parent box. Resolve that contact on the owning world tick.
+        if index.dragon_parts_at(&entities, &swept).next().is_some() {
+            return;
+        }
         let next_range = Index::entity_range(&bounds);
         if (listener_clearance.is_none() || index.listeners.is_empty())
             && let Some(swept_range) = Index::entity_range(&swept)
@@ -1042,6 +1089,7 @@ impl EntityIndex {
             return;
         };
         if index.any_intersects(&swept, Some(own_slot))
+            || index.dragon_parts_at(&entities, &swept).next().is_some()
             || player_index.any_intersects(&player_clearance, None)
             || listener_clearance.is_some_and(|area| {
                 index
@@ -2330,7 +2378,7 @@ mod tests {
         assert_eq!(ids(&world, &area), all_ids);
         let targets = || {
             world
-                .projectile_targets_at_box(&area)
+                .projectile_targets_at_box(&area, true)
                 .map(|entity| entity.get_entity().entity_id)
                 .collect::<Vec<_>>()
         };

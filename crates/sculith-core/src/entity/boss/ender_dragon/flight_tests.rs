@@ -512,6 +512,81 @@ fn check_perched_trident_and_wind_charge(dragon: &EnderDragonEntity, player: &Pl
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn live_projectiles_use_the_perched_head_and_miss_empty_wing_space() -> TestResult {
+    use crate::entity::projectile::{
+        ProjectileHit, abstract_arrow::AbstractArrow, arrow::ArrowEntity,
+        get_hit_result_on_move_vector,
+    };
+    use sculith_util::math::boundingbox::BoundingBox;
+    use sculith_world::clip::ClipBlock;
+
+    let dir = tempfile::tempdir()?;
+    let (server, world) = end(&dir).await?;
+    let dragon = spawn(&world, PERCH)?;
+    let parent = dragon.get_entity();
+    parent.set_rotation(0.0, 0.0);
+    dragon.set_phase(EnderDragonPhase::SitScanning);
+    dragon.tick_parts();
+    let head = &dragon.parts[0].entity;
+    let center = head.bounding_box.load().get_center();
+    let inside = BoundingBox::new(center, center).expand_all(0.1);
+    assert!(!parent.bounding_box.load().intersects(&inside));
+    let targets: Vec<_> = world
+        .projectile_targets_at_box(&inside, true)
+        .map(|actor| actor.get_entity().entity_id)
+        .collect();
+    assert_eq!(targets, [parent.entity_id]);
+    let shoot = |from: Vector3<f64>, speed: f64| {
+        let base = Entity::new(world.clone(), from, &EntityType::ARROW);
+        let arrow = Arc::new(ArrowEntity::new(base, None));
+        arrow.set_velocity(0.0, 0.0, 1.0, speed, 0.0);
+        assert!(world.spawn_entity(arrow.clone()));
+        arrow
+    };
+
+    let health = &dragon.mob_entity.living_entity.health;
+    let before = health.load();
+    let start = center.add_raw(0.0, 0.0, -3.0);
+    let arrow = shoot(start, 5.0);
+    let end = start + arrow.get_entity().velocity.load();
+    let hits = arrow.find_hit_entities(start, end);
+    assert_eq!(hits.len(), 1);
+    assert_eq!(hits[0].0.get_entity().entity_id, head.entity_id);
+    let hit = get_hit_result_on_move_vector(
+        arrow.as_ref(),
+        |e| e.can_be_hit_by_projectile(),
+        ClipBlock::Collider,
+    );
+    let Some(ProjectileHit::Entity { entity, .. }) = hit else {
+        return Err("nearest projectile trace missed the head".into());
+    };
+    assert_eq!(entity.get_entity().entity_id, head.entity_id);
+    arrow.tick(arrow.as_ref(), &server);
+    assert_eq!(arrow.entity.fire_ticks.load(Relaxed), 20);
+    assert!(arrow.entity.velocity.load().z < 0.0);
+
+    let above = PERCH.add_raw(4.5, 6.0, -10.0);
+    let miss = shoot(above, 12.0);
+    miss.tick(miss.as_ref(), &server);
+    assert_eq!(miss.entity.pos.load(), above.add_raw(0.0, 0.0, 12.0));
+    assert!(miss.entity.fire_ticks.load(Relaxed) <= 0);
+    assert_eq!(health.load(), before);
+
+    dragon.set_phase(EnderDragonPhase::Circling);
+    dragon.tick_parts();
+    let from = head.bounding_box.load().get_center().add_raw(0.0, 0.0, -3.0);
+    let piercing = shoot(from, 12.0);
+    piercing.set_pierce_level(2);
+    piercing.tick(piercing.as_ref(), &server);
+    assert!(piercing.flight.has_pierced(parent));
+    assert!(!piercing.flight.has_pierced(head));
+    assert!(!piercing.entity.is_removed());
+    assert!(health.load() < before);
+    server.shutdown().await;
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn perched_dragon_scans_roars_then_breathes_on_the_ground_until_driven_off() -> TestResult {
     use crate::entity::projectile::{
         ProjectileHit, arrow::ArrowEntity, hit_target_or_deflect_self,

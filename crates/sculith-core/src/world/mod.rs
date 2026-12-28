@@ -5388,17 +5388,25 @@ impl World {
             .collect()
     }
 
-    /// Candidates for arrow and trident hits, with players after other entities.
+    /// Multi-part actors appear once. Players follow the other targets.
     pub(crate) fn projectile_targets_at_box(
         &self,
         aabb: &BoundingBox,
+        skip_arrows: bool,
     ) -> impl Iterator<Item = Arc<dyn EntityBase>> + use<> {
-        let (entities, players) = self.push_candidates_at_box(aabb);
-        entities.chain(players.map(|player| player as Arc<dyn EntityBase>))
+        let actors = self
+            .entity_index
+            .query_flight_targets(self.entities.load_full(), *aabb, skip_arrows);
+        let players = self
+            .entity_index
+            .query_players(self.players.load_full(), *aabb);
+        actors
+            .chain(players.map(|player| player as Arc<dyn EntityBase>))
+            .inspect(|actor| entity_islands::check_reached(actor.get_entity().entity_id))
     }
 
-    /// The same broad phase as projectile hits. Keep the roster typed so a
-    /// player-only push can skip the list of filtered trait objects.
+    /// Keep the roster typed so a player-only push can skip the list of
+    /// filtered trait objects. Pushes use the body of a multi-part actor.
     pub(crate) fn push_candidates_at_box(
         &self,
         aabb: &BoundingBox,
@@ -5420,7 +5428,10 @@ impl World {
     /// The concrete arrow and trident implementations are never pushable.
     #[cfg(test)]
     pub(crate) fn push_targets_at_box(&self, aabb: &BoundingBox) -> Vec<Arc<dyn EntityBase>> {
-        self.projectile_targets_at_box(aabb).collect()
+        let (entities, players) = self.push_candidates_at_box(aabb);
+        entities
+            .chain(players.map(|player| player as Arc<dyn EntityBase>))
+            .collect()
     }
 
     /// Non-player entities at a box whose type passes `matches`, in list order.

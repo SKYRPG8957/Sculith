@@ -404,18 +404,20 @@ pub fn get_many_entity_hit_result(
         .expand_all(1.0);
     let margin = compute_margin(projectile);
     let mut hits = Vec::new();
-    for candidate in world.projectile_targets_at_box(&search_box) {
+    for candidate in world.projectile_targets_at_box(&search_box, true) {
         if candidate.get_entity().entity_id == projectile.entity_id || !can_hit(candidate.as_ref())
         {
             continue;
         }
-        let bounding_box = candidate.get_entity().bounding_box.load();
-        if let Some(hit) = bounding_box.clip(from, to) {
-            hits.push((candidate, hit));
-        } else if margin > 0.0
-            && let Some(outside) = bounding_box.expand_all(margin).clip(from, to)
-        {
-            let mut towards = bounding_box.get_center();
+        let clip = |bounds: BoundingBox| {
+            if let Some(hit) = bounds.clip(from, to) {
+                return Some(hit);
+            }
+            if margin <= 0.0 {
+                return None;
+            }
+            let outside = bounds.expand_all(margin).clip(from, to)?;
+            let mut towards = bounds.get_center();
             let (block_hit, _) = world.clip_including_border(&ClipContext::new(
                 outside,
                 towards,
@@ -425,9 +427,10 @@ pub fn get_many_entity_hit_result(
             if block_hit.is_hit() {
                 towards = block_hit.location;
             }
-            if bounding_box.clip(outside, towards).is_some() {
-                hits.push((candidate, outside));
-            }
+            bounds.clip(outside, towards).map(|_| outside)
+        };
+        if let Some(hit) = super::clip_target(candidate, from, clip) {
+            hits.push(hit);
         }
     }
     hits
@@ -449,7 +452,7 @@ pub fn get_entity_hit_result(
         .expand_all(1.0);
     super::nearest_entity_hit(
         projectile,
-        world.projectile_targets_at_box(&search_box),
+        world.projectile_targets_at_box(&search_box, true),
         from,
         to,
         can_hit,

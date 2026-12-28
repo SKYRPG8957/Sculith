@@ -351,7 +351,7 @@ impl EnderDragonEntity {
         dragon
     }
 
-    fn is_live_in(&self, world: &World) -> bool {
+    pub(crate) fn is_live_in(&self, world: &World) -> bool {
         let living = &self.mob_entity.living_entity;
         !living.entity.is_removed()
             && !living.is_dead_or_dying()

@@ -1,5 +1,6 @@
 use super::{Entity, EntityBase, living::LivingEntity};
 use crate::block::blocks::bubble_column;
+use crate::entity::boss::ender_dragon::{EnderDragonEntity, EnderDragonPart};
 use crate::entity::projectile_deflection::{ProjectileDeflection, deflect};
 use crate::plugin::entity::projectile_hit::ProjectileHitEvent;
 use crate::server::Server;
@@ -249,7 +250,7 @@ fn arrow_hit_event(actor: &Entity, hit: &ProjectileHit) -> Option<ProjectileHitE
     let server = actor.world.load().server.upgrade()?;
     server.plugin_manager.fire_blocking_lazy(&server, || {
         let victim = match hit {
-            ProjectileHit::Entity { entity, .. } => Some(entity.get_entity().entity_id),
+            ProjectileHit::Entity { entity, .. } => Some(hit_actor_id(entity.as_ref())),
             ProjectileHit::Block { .. } => None,
         };
         ProjectileHitEvent::new(actor.entity_id, hit.hit_pos(), victim)
@@ -671,7 +672,7 @@ pub fn get_hit_result_on_move_vector(
         .expand_all(1.0);
     if let Some((entity, hit_pos)) = nearest_entity_hit(
         entity,
-        entities_in(&world, &search_box),
+        world.projectile_targets_at_box(&search_box, false),
         from,
         to,
         can_hit_entity,
@@ -685,16 +686,51 @@ pub fn get_hit_result_on_move_vector(
     hit
 }
 
-/// Every entity and player whose box touches `search_box`.
-fn entities_in(world: &World, search_box: &BoundingBox) -> Vec<Arc<dyn EntityBase>> {
-    let mut candidates = world.get_entities_at_box(search_box);
-    candidates.extend(
-        world
-            .get_players_at_box(search_box)
-            .into_iter()
-            .map(|player| player as Arc<dyn EntityBase>),
-    );
-    candidates
+/// Keep piercing and plugin events tied to the registered actor. Dragon
+/// parts have wire IDs but are not separate entities in the world registry.
+fn hit_actor_id(target: &dyn EntityBase) -> i32 {
+    let entity = target.get_entity();
+    if entity.entity_type == &sculith_data::entity::EntityType::ENDER_DRAGON
+        && let Some(part) = target.cast_any().downcast_ref::<EnderDragonPart>()
+        && let Some(actor) = entity.world.load().get_entity_by_uuid(part.dragon_uuid)
+    {
+        return actor.get_entity().entity_id;
+    }
+    entity.entity_id
+}
+
+/// Owner and piercing rules apply to the parent. Only the first physical
+/// part on the clipped segment can take damage from this crossing.
+fn clip_target(
+    candidate: Arc<dyn EntityBase>,
+    from: Vector3<f64>,
+    clip: impl Fn(BoundingBox) -> Option<Vector3<f64>>,
+) -> Option<(Arc<dyn EntityBase>, Vector3<f64>)> {
+    let base = candidate.get_entity();
+    if base.entity_type == &sculith_data::entity::EntityType::ENDER_DRAGON
+        && let Some(dragon) = candidate.cast_any().downcast_ref::<EnderDragonEntity>()
+    {
+        if !dragon.is_live_in(&base.world.load()) {
+            return None;
+        }
+        let mut nearest = None;
+        let mut distance = f64::MAX;
+        for part in &dragon.parts {
+            if part.entity.is_removed() {
+                continue;
+            }
+            if let Some(hit) = clip(part.entity.bounding_box.load()) {
+                let next = from.squared_distance_to_vec(&hit);
+                if next < distance {
+                    nearest = Some((part, hit));
+                    distance = next;
+                }
+            }
+        }
+        return nearest.map(|(part, hit)| (part.clone() as Arc<dyn EntityBase>, hit));
+    }
+    let location = clip(base.bounding_box.load())?;
+    Some((candidate, location))
 }
 
 /// The candidate the segment enters first, its box grown by the projectile's age.
@@ -713,16 +749,12 @@ fn nearest_entity_hit(
         {
             continue;
         }
-        let bounding_box = candidate
-            .get_entity()
-            .bounding_box
-            .load()
-            .expand_all(margin);
-        if let Some(location) = bounding_box.clip(from, to) {
+        let clip = |bounds: BoundingBox| bounds.expand_all(margin).clip(from, to);
+        if let Some((target, location)) = clip_target(candidate, from, clip) {
             let distance = from.squared_distance_to_vec(&location);
             if distance < nearest_distance {
                 nearest_distance = distance;
-                nearest = Some((candidate, location));
+                nearest = Some((target, location));
             }
         }
     }

@@ -753,6 +753,7 @@ impl ArrowEntity {
 
         let pierce = self.pierce_level.load(Ordering::Relaxed);
         if pierce > 0 {
+            let actor_id = super::hit_actor_id(target.as_ref());
             let mut pierced = self
                 .flight
                 .pierced
@@ -763,7 +764,7 @@ impl ArrowEntity {
                 entity.remove();
                 return;
             }
-            pierced.push(target.get_entity().entity_id);
+            pierced.push(actor_id);
         }
 
         if self.is_critical.load(Ordering::Relaxed) {
