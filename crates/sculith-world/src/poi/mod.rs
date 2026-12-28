@@ -406,6 +406,12 @@ impl PoiRegion {
             return Ok(());
         }
         let mut source = PoiFile::open(path)?;
+        if source.is_none() && !self.read_only.is_empty() {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "cannot reconstruct a missing POI region with unreadable slots",
+            ));
+        }
         let mut changed = FxHashMap::default();
         let mut blocked = None;
         for &(x, z) in &self.dirty_chunks {
@@ -512,8 +518,17 @@ impl PoiRegion {
             return Ok(region);
         };
         for index in 0..CHUNK_COUNT {
-            let Some(bytes) = source.read_slot(index)? else {
-                continue;
+            // Each slot has its own absolute offset. Keep searching after an
+            // invalid extent, but never publish a replacement file unless the
+            // original bytes of every untouched slot can be copied.
+            let bytes = match source.read_slot(index) {
+                Ok(Some(bytes)) => bytes,
+                Ok(None) => continue,
+                Err(err) => {
+                    warn!("Failed to read POI chunk at index {index}: {err}");
+                    region.read_only.insert(index);
+                    continue;
+                }
             };
             let (chunk, complete) = match Self::decode_slot(&bytes) {
                 Ok(chunk) => chunk,
@@ -1308,6 +1323,34 @@ mod tests {
         assert_eq!(reopened.get_type(&home), Some(PoiType::Home));
         for pos in [neighbor, remote] {
             assert_eq!(reopened.get_in_square(pos, 0, portals), [pos]);
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn bad_poi_extent_keeps_nearby_portals_visible_and_edits_pending() -> io::Result<()> {
+        let folder = tempfile::tempdir()?;
+        let path = folder.path().join("r.-2.0.mca");
+        let portal = BlockPos::new(-513, 80, 31);
+        let neighbor = BlockPos::new(-540, 80, 31);
+        let filter = Some(POI_TYPE_NETHER_PORTAL);
+        for entry in [[0, 0, 1, 1], [0, 0, 3, 1]] {
+            let intact = java_region(&path, vec![-513, 80, 31])?;
+            let mut broken = intact.clone();
+            broken[..4].copy_from_slice(&entry);
+            std::fs::write(&path, &broken)?;
+            let mut storage = PoiStorage::new(folder.path().to_owned());
+            assert_eq!(storage.get_in_square(portal, 0, filter), [portal]);
+            storage.add_portal(neighbor);
+            assert!(storage.save_all().is_err());
+            assert_eq!(std::fs::read(&path)?, broken);
+
+            std::fs::write(&path, intact)?;
+            storage.save_all()?;
+            let mut reopened = PoiStorage::new(folder.path().to_owned());
+            for pos in [portal, neighbor] {
+                assert_eq!(reopened.get_in_square(pos, 0, filter), [pos]);
+            }
         }
         Ok(())
     }
