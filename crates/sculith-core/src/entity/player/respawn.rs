@@ -546,7 +546,7 @@ impl Player {
             invalid,
         };
         if !self
-            .apply_world_change(server, source, &destination, Some(respawn))
+            .apply_world_change(server, change, &destination, Some(respawn))
             .await
         {
             if self.client.closed() || server.stop_token.is_cancelled() || !request.applies_to(self)
@@ -566,7 +566,7 @@ impl Player {
                 invalid: None,
             };
             if !self
-                .apply_world_change(server, source, &destination, Some(fallback))
+                .apply_world_change(server, change, &destination, Some(fallback))
                 .await
             {
                 return false;

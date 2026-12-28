@@ -91,8 +91,22 @@ impl PortalProcessor {
 
 impl TeleportTransition {
     pub(crate) async fn send(self, source: Arc<World>, root: Actor, rotation: f32) {
-        if root.get_player().is_some() || Arc::ptr_eq(&source, &self.new_world) {
+        if Arc::ptr_eq(&source, &self.new_world) {
             root.teleport(self.position, self.yaw, self.pitch, self.new_world);
+            return;
+        }
+        if let Some(player) = root.get_player() {
+            if let Some(current) = source.get_player_by_id(root.get_entity().entity_id)
+                && std::ptr::eq(current.as_ref(), player)
+            {
+                current.start_world_teleport(
+                    self.new_world,
+                    self.position,
+                    self.yaw,
+                    self.pitch,
+                    Some(&source),
+                );
+            }
             return;
         }
         let Some(server) = source.server.upgrade() else {
@@ -353,13 +367,18 @@ impl PortalTransfer {
             if !Arc::ptr_eq(&player.world(), &source) || player.get_entity().has_vehicle() {
                 return;
             }
-            let rider = player.get_entity();
-            rider
-                .portal_cooldown
-                .store(rider.default_portal_cooldown(), Relaxed);
-            player
-                .teleport_world(arrival.world.clone(), position, Some(yaw), None)
-                .await;
+            let Some(task) = player.start_world_teleport(
+                arrival.world.clone(),
+                position,
+                Some(yaw),
+                None,
+                Some(&source),
+            ) else {
+                return;
+            };
+            if task.await.is_err() {
+                return;
+            }
             let Some(host) = arrival.world.server.upgrade() else {
                 return;
             };

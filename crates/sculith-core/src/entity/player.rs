@@ -5345,7 +5345,7 @@ impl Player {
                     yaw,
                     pitch,
                 };
-                if !self.apply_world_change(&server, &current_world, &destination, None).await {
+                if !self.apply_world_change(&server, &change, &destination, None).await {
                     return;
                 }
 

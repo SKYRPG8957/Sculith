@@ -375,6 +375,15 @@ async fn read_java_arrival(peer: &mut tokio::io::DuplexStream) -> TestResult {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn mixed_riders_remount_only_after_both_world_changes_commit() -> TestResult {
+    mixed_portal_arrivals(true).await
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn delayed_portal_arrivals_refresh_both_players_at_commit() -> TestResult {
+    mixed_portal_arrivals(false).await
+}
+
+async fn mixed_portal_arrivals(mounted: bool) -> TestResult {
     use crate::entity::EntityBase;
 
     let folder = tempfile::tempdir()?;
@@ -391,8 +400,11 @@ async fn mixed_riders_remount_only_after_both_world_changes_commit() -> TestResu
     preload(&arena, EXIT);
     watch(&home, Vector2::new(0, 0)).await;
     watch(&arena, EXIT.chunk_position()).await;
-    let mounts = players.each_ref().map(|player| {
+    let roots = players.each_ref().map(|player| -> Actor {
         player.bedrock_spawned.store(true, Relaxed);
+        if !mounted {
+            return player.clone();
+        }
         let mount = from_type(&EntityType::PIG, player.position(), &home, Uuid::new_v4());
         home.add_entity_silent(mount.clone());
         mount
@@ -401,26 +413,37 @@ async fn mixed_riders_remount_only_after_both_world_changes_commit() -> TestResu
         mount
     });
 
-    for (index, mount) in mounts.iter().enumerate() {
+    for (index, root) in roots.iter().enumerate() {
         TeleportTransition {
             new_world: arena.clone(),
             position: EXIT.0.to_f64().add_raw(0.5 + 3.0 * index as f64, 0.0, 0.5),
             yaw: Some(90.0),
             pitch: None,
         }
-        .send(home.clone(), mount.clone(), 90.0)
+        .send(home.clone(), root.clone(), 90.0)
         .await;
     }
-    server.tick();
-    for mount in &mounts {
-        assert!(Arc::ptr_eq(&mount.get_entity().world.load(), &arena));
-    }
+    // The original cooldown expired during travel. Queueing the transfer
+    // must not refresh it in the departing world.
     for player in &players {
-        assert!(!player.get_entity().has_vehicle());
+        assert_eq!(player.get_entity().portal_cooldown.load(Relaxed), 0);
+    }
+    server.tick();
+    if mounted {
+        for mount in &roots {
+            assert!(Arc::ptr_eq(&mount.get_entity().world.load(), &arena));
+        }
+        for player in &players {
+            assert!(!player.get_entity().has_vehicle());
+        }
     }
     let remount = async {
         let mut ticks = tokio::time::interval(Duration::from_millis(5));
-        while players.iter().any(|p| !p.get_entity().has_vehicle()) {
+        while players.iter().any(|p| {
+            !Arc::ptr_eq(&p.world(), &arena)
+                || !p.has_stable_world_membership()
+                || (mounted && !p.get_entity().has_vehicle())
+        }) {
             ticks.tick().await;
             server.tick();
         }
@@ -429,18 +452,26 @@ async fn mixed_riders_remount_only_after_both_world_changes_commit() -> TestResu
     let ((), received) = tokio::time::timeout(Duration::from_secs(15), transfer).await?;
     received?;
     client.check_arrival_packet(&players[0], EXIT.0.to_f64().add_raw(0.5, 0.0, 0.5))?;
-    for (player, mount) in players.iter().zip(&mounts) {
+    for (player, root) in players.iter().zip(&roots) {
         assert!(Arc::ptr_eq(&player.world(), &arena));
         assert!(player.has_stable_world_membership());
-        let seat = player.get_entity().get_vehicle().ok_or("rider detached")?;
-        assert!(Arc::ptr_eq(&seat, mount));
+        let entity = player.get_entity();
+        assert_eq!(entity.portal_cooldown.load(Relaxed), 10);
+        if mounted {
+            let seat = entity.get_vehicle().ok_or("rider detached")?;
+            assert!(Arc::ptr_eq(&seat, root));
+        } else {
+            assert!(!entity.has_vehicle());
+        }
         let id = player.get_entity().entity_id;
         assert!(home.get_player_by_id(id).is_none());
         let arrived = arena
             .get_player_by_id(id)
             .ok_or("missing destination player")?;
         assert!(Arc::ptr_eq(&arrived, player));
-        mount.get_entity().remove_passenger_on_disconnect(id);
+        if mounted {
+            root.get_entity().remove_passenger_on_disconnect(id);
+        }
     }
     arena.players.store(Arc::default());
     java.clear_player();

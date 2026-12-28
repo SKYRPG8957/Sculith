@@ -41,6 +41,7 @@ pub enum ArrivalPhase {
 pub struct PendingWorldChange {
     player: Arc<Player>,
     pub(super) source: Arc<World>,
+    portal_destination: Option<Arc<World>>,
 }
 
 struct WorldDeparture {
@@ -79,6 +80,7 @@ pub struct WorldTransfer {
     player: Arc<Player>,
     source: Arc<World>,
     destination: WorldPosition,
+    portal_arrival: bool,
     respawn: Option<RespawnCommit>,
     completion: oneshot::Sender<Option<AppliedWorldChange>>,
 }
@@ -272,6 +274,13 @@ impl WorldTransfer {
             player.change_world_chunks(&self.source.level, destination);
             player.bedrock_spawned.store(false, Ordering::Relaxed);
             entity.set_world(destination.clone());
+            // Terrain loading and plugin callbacks can outlast the original
+            // cooldown. Start it again at the committed exit, before respawn.
+            if self.portal_arrival {
+                entity
+                    .portal_cooldown
+                    .store(entity.default_portal_cooldown(), Ordering::Relaxed);
+            }
         } else {
             player.set_client_loaded(false);
         }
@@ -303,15 +312,19 @@ impl Player {
     pub(super) async fn apply_world_change(
         self: &Arc<Self>,
         server: &Server,
-        source: &Arc<World>,
+        change: &PendingWorldChange,
         destination: &WorldPosition,
         respawn: Option<RespawnCommit>,
     ) -> bool {
         let (completion, applied) = oneshot::channel();
         server.submit_world_transfer(WorldTransfer {
             player: self.clone(),
-            source: source.clone(),
+            source: change.source.clone(),
             destination: destination.clone(),
+            portal_arrival: change
+                .portal_destination
+                .as_ref()
+                .is_some_and(|target| Arc::ptr_eq(target, &destination.world)),
             respawn,
             completion,
         });
@@ -398,6 +411,7 @@ impl Player {
         let change = PendingWorldChange {
             player: self.clone(),
             source: source.clone(),
+            portal_destination: None,
         };
         if self.client.closed()
             || !Arc::ptr_eq(&self.world(), source)
@@ -440,7 +454,7 @@ impl Player {
         yaw: Option<f32>,
         pitch: Option<f32>,
     ) {
-        self.start_world_teleport(destination, position, yaw, pitch);
+        self.start_world_teleport(destination, position, yaw, pitch, None);
     }
 
     /// Moves the player between worlds. Calls from a simulation thread schedule the move.
@@ -458,23 +472,28 @@ impl Player {
                 .upgrade()
                 .as_deref()
                 .is_some_and(can_wait_for_world_change);
-        if let Some(task) = self.start_world_teleport(destination, position, yaw, pitch)
+        if let Some(task) = self.start_world_teleport(destination, position, yaw, pitch, None)
             && wait
         {
             let _ = task.await;
         }
     }
 
-    fn start_world_teleport(
+    pub(crate) fn start_world_teleport(
         self: &Arc<Self>,
         destination: Arc<World>,
         position: Vector3<f64>,
         yaw: Option<f32>,
         pitch: Option<f32>,
+        portal_source: Option<&Arc<World>>,
     ) -> Option<JoinHandle<()>> {
         let source = self.world();
+        if portal_source.is_some_and(|origin| !Arc::ptr_eq(origin, &source)) {
+            return None;
+        }
         let server = source.server.upgrade()?;
-        let change = self.reserve_world_change(&source)?;
+        let mut change = self.reserve_world_change(&source)?;
+        change.portal_destination = portal_source.map(|_| destination.clone());
         let player = self.clone();
         self.spawn_task(async move {
             player
@@ -518,6 +537,7 @@ mod tests {
                 yaw: 0.0,
                 pitch: 0.0,
             },
+            portal_arrival: false,
             respawn: None,
             completion,
         };
@@ -529,6 +549,7 @@ mod tests {
             applied.try_recv()?,
             Some(AppliedWorldChange::Moved(_))
         ));
+        assert_eq!(player.get_entity().portal_cooldown.load(Ordering::Relaxed), 0);
         // The test exercises target validity after the destination client finishes loading.
         player.set_client_loaded(true);
         player.bedrock_spawned.store(true, Ordering::Relaxed);
