@@ -9,9 +9,14 @@ use sculith_util::math::{position::BlockPos, vector3::Vector3};
 use sculith_world::chunk::{ChunkData, ChunkSections};
 use sculith_world::world::BlockFlags;
 use std::sync::Arc;
+use std::time::Duration;
+use tokio::time::timeout;
 
 pub(super) fn preload(world: &World, center: BlockPos) {
-    for column in NetherPortal::creation_chunks(center) {
+    // Use the same empty terrain for creation and for checking both portal
+    // columns on the return trip. A far frame post can lie outside the former.
+    let search = NetherPortal::search_columns(&[center, center.east(), center.south()]);
+    for column in NetherPortal::creation_chunks(center).chain(search) {
         world.level.loaded_chunks.entry(column).or_insert_with(|| {
             let mut chunk = ChunkData::empty(column.x, column.y);
             let sections = (world.dimension.height / 16) as usize;
@@ -72,10 +77,13 @@ async fn cross(
 ) -> Result<TeleportTransition, &'static str> {
     let traveler = Entity::new(from.clone(), pos, &EntityType::PLAYER);
     traveler.yaw.store(yaw);
-    let (transition, rotation) = PortalType::Nether
-        .resolve_portal(from, to.clone(), &traveler, Some(source))
-        .await
-        .ok_or("no portal destination")?;
+    let (transition, rotation) = timeout(
+        Duration::from_secs(10),
+        PortalType::Nether.resolve_portal(from, to.clone(), &traveler, Some(source)),
+    )
+    .await
+    .map_err(|_| "timed out resolving a preloaded portal")?
+    .ok_or("no portal destination")?;
     let landing = entry(to, transition.position)?;
     let expected = match (source.axis, landing.axis) {
         (HorizontalAxis::X, HorizontalAxis::Z) => 90.0,
@@ -147,13 +155,11 @@ async fn round_trip(
 #[tokio::test]
 async fn first_end_arrival_builds_both_halves_of_the_platform()
 -> Result<(), Box<dyn std::error::Error>> {
-    use std::time::Duration;
-
     let folder = tempfile::tempdir()?;
     let home = world(&folder);
     let end = world_in_dimension(&folder, Dimension::THE_END);
     let traveler = Entity::new(home.clone(), Vector3::new(0.5, 65.0, 0.5), &EntityType::PIG);
-    let transition = tokio::time::timeout(
+    let transition = timeout(
         Duration::from_secs(60),
         PortalType::End.get_portal_destination(&home, end.clone(), &traveler, None),
     )
@@ -366,7 +372,8 @@ async fn simultaneous_arrivals_reuse_the_first_completed_frame()
     assert!(futures::poll!(&mut left).is_pending());
     assert!(futures::poll!(&mut right).is_pending());
     drop(builder);
-    let (a, b) = tokio::join!(left, right);
+    let arrivals = async { tokio::join!(left, right) };
+    let (a, b) = timeout(Duration::from_secs(10), arrivals).await?;
     let a = entry(&nether, a.ok_or("missing first portal")?.position)?;
     let b = entry(&nether, b.ok_or("missing second portal")?.position)?;
     assert_eq!(a.lower_corner, b.lower_corner);

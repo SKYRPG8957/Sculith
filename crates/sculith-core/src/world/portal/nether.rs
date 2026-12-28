@@ -647,7 +647,7 @@ impl NetherPortal {
         }
     }
 
-    fn search_columns(positions: &[BlockPos]) -> Vec<Vector2<i32>> {
+    pub(super) fn search_columns(positions: &[BlockPos]) -> Vec<Vector2<i32>> {
         // The nearest POI might be the only block of a large portal inside
         // the search square. Its far post can be two chunks beyond that POI.
         // The short side includes the player's collision and exit adjustment.
