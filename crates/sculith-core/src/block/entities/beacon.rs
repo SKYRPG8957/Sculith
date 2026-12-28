@@ -206,6 +206,17 @@ impl BeaconBlockEntity {
                 },
             );
             let apply = |effect_type, amplifier| {
+                // A pulse can arrive after a stronger beacon in the same tick,
+                // or while a potion is active. Preserve the better effect and
+                // its original particle flags regardless of block tick order.
+                if player.get_effect(effect_type).is_some_and(|current| {
+                    current.duration != 0
+                        && (current.amplifier > amplifier
+                            || (current.amplifier == amplifier
+                                && (current.duration == -1 || current.duration >= duration)))
+                }) {
+                    return;
+                }
                 player.add_effect(sculith_data::potion::Effect {
                     effect_type,
                     duration,
@@ -374,6 +385,70 @@ pub fn build_beacon_actor(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn beacon_pulses_respect_stronger_and_longer_effects_in_either_order()
+    -> Result<(), Box<dyn std::error::Error>> {
+        use crate::net::bedrock::mixed_content_session;
+        use sculith_data::potion::Effect;
+
+        let root = tempfile::tempdir()?;
+        crate::content::install_for_test(&root)?;
+        let (server, world, [bedrock, java], client) = mixed_content_session(&root, "all").await;
+        let first = BeaconBlockEntity::new(BlockPos::new(9, 100, 11));
+        let second = BeaconBlockEntity::new(BlockPos::new(12, 100, 11));
+        let speed = &StatusEffect::SPEED;
+        let id = i32::from(speed.id);
+        first.primary_effect.store(id, Relaxed);
+        second.primary_effect.store(id, Relaxed);
+        second.secondary_effect.store(id, Relaxed);
+
+        for weak_first in [true, false] {
+            if weak_first {
+                first.apply_effects(&world, 1);
+            }
+            second.apply_effects(&world, 4);
+            if !weak_first {
+                first.apply_effects(&world, 1);
+            }
+            for player in [&bedrock, &java] {
+                let active = player.get_effect(speed).ok_or("expected Speed II")?;
+                assert_eq!((active.amplifier, active.duration), (1, 340));
+                assert!(player.living_entity.remove_effect(speed));
+            }
+        }
+
+        for (amplifier, duration) in [(0, -1), (0, 600), (2, 40), (0, 10)] {
+            for player in [&bedrock, &java] {
+                player.add_effect(Effect {
+                    effect_type: speed,
+                    duration,
+                    amplifier,
+                    ambient: false,
+                    show_particles: false,
+                    show_icon: false,
+                    blend: false,
+                });
+            }
+            first.apply_effects(&world, 1);
+            for player in [&bedrock, &java] {
+                let active = player.get_effect(speed).ok_or("expected speed")?;
+                if duration == 10 {
+                    assert_eq!((active.amplifier, active.duration), (0, 220));
+                } else {
+                    assert_eq!((active.amplifier, active.duration), (amplifier, duration));
+                    assert!(!active.ambient);
+                    assert!(!active.show_particles);
+                }
+                assert!(player.living_entity.remove_effect(speed));
+            }
+        }
+        world.players.store(Arc::default());
+        java.client.java().ok_or("missing Java client")?.close();
+        client.close().await;
+        server.shutdown().await;
+        Ok(())
+    }
 
     #[test]
     fn beacon_actor_builder() {
