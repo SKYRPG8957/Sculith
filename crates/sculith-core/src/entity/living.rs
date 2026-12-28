@@ -27,7 +27,7 @@ use super::effect::bedrock_particles::BedrockEffectParticles;
 use super::effect::regeneration::RegenerationMobEffect;
 use super::effect::{MobEffect, REGENERATION};
 use super::experience_orb::ExperienceOrbEntity;
-use super::{Entity, EntityBase, GearDamage, NBTStorageInit};
+use super::{Entity, EntityBase, GearDamage};
 use crate::entity::NBTStorage;
 use crate::entity::attributes::Modifier;
 use crate::entity::attributes::ModifierOperation;
@@ -82,9 +82,11 @@ use sculith_util::text::TextComponent;
 use std::sync::{RwLock, RwLockReadGuard};
 
 mod food_use;
+mod hidden_effects;
 mod regional_travel;
 
 pub(crate) use food_use::RegionalFoodUseFinish;
+use hidden_effects::HiddenEffects;
 pub(crate) use regional_travel::supports_regional_travel;
 
 #[derive(Clone, Copy)]
@@ -121,6 +123,8 @@ pub struct LivingEntity {
     /// Accumulate in world coordinates, rounding only at the block interaction.
     pub fall_distance: AtomicCell<f64>,
     pub active_effects: std::sync::Mutex<FxHashMap<&'static StatusEffect, Effect>>,
+    // Only players with overlapping effects need a second lock on the tick path.
+    hidden_effects: std::sync::OnceLock<std::sync::Mutex<HiddenEffects>>,
     // Updated under the effects lock so movement never has to take it just
     // to decide whether to accumulate freezing exposure.
     pub(super) freezing_effect: AtomicBool,
@@ -563,6 +567,7 @@ impl LivingEntity {
             recent_kinetic_enemies: std::sync::Mutex::new(FxHashMap::default()),
             livings_flags: AtomicU8::new(0),
             active_effects: std::sync::Mutex::new(FxHashMap::default()),
+            hidden_effects: std::sync::OnceLock::new(),
             freezing_effect: AtomicBool::new(false),
             last_effect_step: AtomicCell::new(None),
             effect_edit: RwLock::new(()),
@@ -1784,10 +1789,18 @@ impl LivingEntity {
         }
     }
 
-    #[expect(clippy::too_many_lines)]
     pub fn add_effect(&self, effect: Effect) {
+        self.add_effect_inner(effect, false);
+    }
+
+    pub(crate) fn add_potion_effect(&self, effect: Effect) -> bool {
+        let merge = self.stacks_potion_effect(effect.effect_type);
+        self.add_effect_inner(effect, merge)
+    }
+
+    fn add_effect_inner(&self, effect: Effect, merge: bool) -> bool {
         if !self.can_be_affected(&effect) {
-            return;
+            return false;
         }
 
         let mut effect_event =
@@ -1803,18 +1816,63 @@ impl LivingEntity {
                 .fire_blocking(&server, &mut effect_event);
         }
         if effect_event.cancelled {
-            return;
+            return false;
         }
 
         // Like vanilla, instant effects are never sent or stored as active effects.
         if self.apply_instant_effect(effect.effect_type, effect.amplifier, None, None) {
-            return;
+            return false;
         }
 
         let effect_edit = self.hold_effect_edit();
+        // Explicit command and plugin replacements keep their existing ordering.
+        // A potion must first win against the visible effect before changing attributes.
+        if !merge {
+            self.apply_effect_properties(&effect);
+        }
+        let effect_type = effect.effect_type;
+        let visible = effect.clone();
+        let (was_absent, offer_clock) = if effect_type.instantaneous {
+            (true, false)
+        } else {
+            let passive =
+                effect.duration > 0 && crate::entity::effect::get_mob_effect(effect_type).is_none();
+            let mut effects = self
+                .active_effects
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            if merge
+                && let Some(current) = effects.get(effect_type)
+            {
+                if !self.merge_potion_effect(current, &effect) {
+                    return false;
+                }
+            } else {
+                self.clear_hidden_effect(effect_type);
+            }
+            let absent = effects.insert(effect_type, effect).is_none();
+            if effect_type == &StatusEffect::FREEZING {
+                self.freezing_effect.store(true, Relaxed);
+            }
+            let clock = if self.entity.entity_type.mob {
+                self.refresh_mob_effect_work(&effects)
+            } else {
+                passive
+            };
+            (absent, clock)
+        };
+        if merge {
+            self.apply_effect_properties(&visible);
+        }
+        self.publish_effect(&visible, was_absent);
+        drop(effect_edit);
+        if offer_clock {
+            self.offer_regional_effects();
+        }
+        true
+    }
 
-        // Apply non-instant effects
-
+    fn apply_effect_properties(&self, effect: &Effect) {
         // Effects that modify attributes (ex. speed) should also update the
         // entity's attribute instances (server-side) and then notify clients.
         let modifiers = self.effect_attribute_modifiers(effect.effect_type);
@@ -1869,7 +1927,9 @@ impl LivingEntity {
         if effect.effect_type == &StatusEffect::GLOWING {
             self.entity.set_glowing_from_effect(true);
         }
+    }
 
+    fn publish_effect(&self, effect: &Effect, was_absent: bool) {
         // Broadcast effect to nearby players
         let mut flag: i8 = 0;
         if effect.ambient {
@@ -1905,27 +1965,6 @@ impl LivingEntity {
         let duration = effect.duration;
         let ambient = effect.ambient;
 
-        let (was_absent, offer_clock) = if effect_type.instantaneous {
-            (true, false)
-        } else {
-            let passive =
-                duration > 0 && crate::entity::effect::get_mob_effect(effect_type).is_none();
-            let mut effects = self
-                .active_effects
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
-            let absent = effects.insert(effect_type, effect).is_none();
-            if effect_type == &StatusEffect::FREEZING {
-                self.freezing_effect.store(true, Relaxed);
-            }
-            let clock = if self.entity.entity_type.mob {
-                self.refresh_mob_effect_work(&effects)
-            } else {
-                passive
-            };
-            (absent, clock)
-        };
-
         let event_id = if was_absent {
             CMobEffect::EVENT_ADD
         } else {
@@ -1952,10 +1991,6 @@ impl LivingEntity {
             world.play_sound_fine(sound, category, &self.entity.pos.load(), 1.0, 1.0);
         }
         self.sync_effect_particles();
-        drop(effect_edit);
-        if offer_clock {
-            self.offer_regional_effects();
-        }
     }
 
     fn sync_effect_particles(&self) {
@@ -2014,6 +2049,7 @@ impl LivingEntity {
             {
                 return false;
             }
+            self.clear_hidden_effect(effect_type);
             let succeeded = effects.remove(&effect_type).is_some();
             if effect_type == &StatusEffect::FREEZING {
                 self.freezing_effect.store(false, Relaxed);
@@ -3617,6 +3653,22 @@ impl LivingEntity {
         if !Self::effects_can_advance_on_region(&effects) {
             return false;
         }
+        let Ok(hidden) = self
+            .hidden_effects
+            .get()
+            .map(std::sync::Mutex::try_lock)
+            .transpose()
+        else {
+            return true;
+        };
+        // A downgrade changes attributes and publishes an update, which must run
+        // on the world tick. Leave its deadline unclaimed for that path.
+        if hidden
+            .as_ref()
+            .is_some_and(|pending| pending.needs_promotion(&effects))
+        {
+            return false;
+        }
         let previous = self.last_effect_step.load();
         if !owns() || !TickDeadline::claim(&self.last_effect_step, Some(deadline)) {
             return true;
@@ -3634,6 +3686,9 @@ impl LivingEntity {
         }
         for effect in effects.values_mut().filter(|effect| effect.duration > 0) {
             effect.duration -= 1;
+        }
+        if let Some(mut hidden) = hidden {
+            hidden.tick();
         }
         let ready = Self::effects_can_advance_on_region(&effects);
         if mob {
@@ -3764,6 +3819,7 @@ impl LivingEntity {
     fn tick_effects(&self, player: Option<&Player>, deadline: Option<TickDeadline>) {
         let mut effects_to_remove = Vec::new();
         let mut effects_to_apply = Vec::new();
+        let mut reactivated = Vec::new();
         let regional_bedrock = player
             .and_then(|player| player.client.bedrock())
             .is_some_and(|client| client.is_current_protocol());
@@ -3803,11 +3859,27 @@ impl LivingEntity {
                     effect.duration -= 1;
                 }
             }
+            if let Some(mut hidden) = self.hidden() {
+                hidden.tick();
+                hidden.promote(&mut effects, &mut reactivated);
+            }
             let mob_ready = self.refresh_mob_effect_work(&effects);
             deadline.is_some()
                 && (mob_ready
                     || (regional_bedrock && Self::effects_can_advance_on_region(&effects)))
         };
+
+        // The original application already passed the cancellable potion event.
+        // Promotion modifies the visible instance without a removal or a new sound.
+        for effect in reactivated {
+            self.apply_effect_properties(&effect);
+            self.publish_effect(&effect, false);
+            if let Some(player) = player {
+                player.trigger_advancement(
+                    crate::entity::player::advancement::trigger::AdvancementTrigger::EffectsChanged,
+                );
+            }
+        }
 
         // Call the central removal function for each expired effect
         for effect_type in effects_to_remove {
@@ -4371,7 +4443,7 @@ impl LivingEntity {
             nbt.put_int("invulnerable_time", invulnerable_time);
         }
         // Regional regeneration changes health and the effect clock together.
-        let (health, effects) = {
+        let (health, effects, hidden) = {
             let effects = self
                 .active_effects
                 .lock()
@@ -4379,6 +4451,7 @@ impl LivingEntity {
             (
                 self.health.load(),
                 effects.values().cloned().collect::<Vec<_>>(),
+                self.hidden().map(|pending| pending.clone()),
             )
         };
         nbt.put("Health", NbtTag::Float(health));
@@ -4390,6 +4463,9 @@ impl LivingEntity {
             for effect in effects {
                 let mut effect_nbt = NbtCompound::new();
                 effect.write_nbt(&mut effect_nbt);
+                if let Some(hidden) = &hidden {
+                    hidden.write(effect.effect_type, &mut effect_nbt);
+                }
                 effects_list.push(NbtTag::Compound(effect_nbt));
             }
             nbt.put("active_effects", NbtTag::List(effects_list));
@@ -4444,12 +4520,16 @@ impl LivingEntity {
     }
 
     fn read_saved_effects(&self, nbt: &NbtCompound) {
-        let mut read_effects = Vec::new();
+        let mut read_effects = FxHashMap::default();
+        let mut hidden = HiddenEffects::default();
         for effect in nbt.get_list("active_effects").unwrap_or_default() {
             if let NbtTag::Compound(effect_nbt) = effect {
-                if let Some(mut effect) = Effect::create_from_nbt(&mut effect_nbt.clone()) {
-                    effect.blend = true; // TODO: change, is taken from effect give command
-                    read_effects.push((effect.effect_type, effect));
+                if let Some(mut effect) = super::effect::read_effect(effect_nbt) {
+                    effect.blend = true;
+                    if self.stacks_potion_effect(effect.effect_type) {
+                        hidden.read(&effect, effect_nbt);
+                    }
+                    read_effects.insert(effect.effect_type, effect);
                 } else {
                     warn!("Unable to read effect from nbt");
                 }
@@ -4461,9 +4541,9 @@ impl LivingEntity {
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         let update_particles = active_effects.values().any(|effect| effect.show_particles)
-            || read_effects.iter().any(|(_, effect)| effect.show_particles);
-        active_effects.clear();
-        active_effects.extend(read_effects);
+            || read_effects.values().any(|effect| effect.show_particles);
+        *active_effects = read_effects;
+        self.restore_hidden_effects(hidden);
         self.freezing_effect.store(
             active_effects.contains_key(&StatusEffect::FREEZING),
             Relaxed,

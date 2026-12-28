@@ -17,7 +17,11 @@ use sculith_util::math::{boundingbox::BoundingBox, position::BlockPos};
 use sculith_util::text::TextComponent;
 use sculith_world::chunk::ChunkHeightmapType;
 
-use crate::{block::entities::BlockEntity, entity::player::Player, world::World};
+use crate::{
+    block::entities::BlockEntity,
+    entity::player::{Player, advancement::trigger::AdvancementTrigger},
+    world::World,
+};
 
 pub struct BeaconBlockEntity {
     pub position: BlockPos,
@@ -217,24 +221,17 @@ impl BeaconBlockEntity {
                 continue;
             }
 
-            player.trigger_advancement(
-                crate::entity::player::advancement::trigger::AdvancementTrigger::ConstructBeacon {
-                    level: levels,
-                },
-            );
+            player.trigger_advancement(AdvancementTrigger::ConstructBeacon { level: levels });
             let apply = |effect_type, amplifier| {
-                // A pulse can arrive after a stronger beacon in the same tick,
-                // or while a potion is active. Preserve the better effect and
-                // its original particle flags regardless of block tick order.
+                // Skip fully covered pulses, but a weaker pulse that lasts
+                // longer must keep counting down behind the visible effect.
                 if player.get_effect(effect_type).is_some_and(|current| {
-                    current.duration != 0
-                        && (current.amplifier > amplifier
-                            || (current.amplifier == amplifier
-                                && (current.duration == -1 || current.duration >= duration)))
+                    current.amplifier >= amplifier
+                        && (current.duration == -1 || current.duration >= duration)
                 }) {
                     return;
                 }
-                player.add_effect(sculith_data::potion::Effect {
+                let effect = sculith_data::potion::Effect {
                     effect_type,
                     duration,
                     amplifier,
@@ -242,7 +239,10 @@ impl BeaconBlockEntity {
                     show_particles: true,
                     show_icon: true,
                     blend: false,
-                });
+                };
+                if player.living_entity.add_potion_effect(effect) {
+                    player.trigger_advancement(AdvancementTrigger::EffectsChanged);
+                }
             };
             apply(primary, amplifier);
             if levels == 4 && secondary_id == i32::from(StatusEffect::REGENERATION.id) {

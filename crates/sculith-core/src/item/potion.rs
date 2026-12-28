@@ -175,7 +175,7 @@ impl PotionContents {
                     show_icon,
                     blend: false,
                 };
-                target.add_effect(eff);
+                target.add_potion_effect(eff);
             }
         }
     }

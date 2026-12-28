@@ -12,6 +12,7 @@ pub mod wither;
 
 use sculith_data::damage::DamageType;
 use sculith_data::effect::StatusEffect;
+use sculith_data::potion::Effect;
 use sculith_nbt::compound::NbtCompound;
 use sculith_nbt::tag::NbtTag;
 use tracing::warn;
@@ -80,51 +81,68 @@ pub fn get_mob_effect(effect: &'static StatusEffect) -> Option<&'static dyn MobE
     }
 }
 
-impl NBTStorage for sculith_data::potion::Effect {
+impl NBTStorage for Effect {
     fn write_nbt(&self, nbt: &mut NbtCompound) {
         nbt.put("id", self.effect_type.minecraft_name);
-        if self.amplifier > 0 {
-            nbt.put("amplifier", NbtTag::Int(i32::from(self.amplifier)));
-        }
-        nbt.put("duration", NbtTag::Int(self.duration));
-        if self.ambient {
-            nbt.put("ambient", NbtTag::Byte(1));
-        }
-        if !self.show_particles {
-            nbt.put("show_particles", NbtTag::Byte(0));
-        }
-        let show_icon: i8 = i8::from(self.show_icon);
-        nbt.put("show_icon", NbtTag::Byte(show_icon));
+        write_effect_details(self, nbt);
     }
 }
 
-impl NBTStorageInit for sculith_data::potion::Effect {
-    fn create_from_nbt(nbt: &mut NbtCompound) -> Option<Self> {
-        let Some(effect_id) = nbt.get_string("id") else {
-            warn!("Unable to read effect. Effect id is not present");
-            return None;
-        };
-        let Some(effect_type) = StatusEffect::from_minecraft_name(effect_id) else {
-            warn!("Unable to read effect. Unknown effect type: {effect_id}");
-            return None;
-        };
-        let Some(show_icon) = nbt.get_byte("show_icon") else {
-            warn!("Unable to read effect. Show icon is not present");
-            return None;
-        };
-        let amplifier = nbt.get_int("amplifier").unwrap_or(0) as u8;
-        let duration = nbt.get_int("duration").unwrap_or(0);
-        let ambient = nbt.get_byte("ambient").unwrap_or(0) == 1;
-        let show_particles = nbt.get_byte("show_particles").unwrap_or(1) == 1;
-        let show_icon = show_icon == 1;
-        Some(Self {
-            effect_type,
-            duration,
-            amplifier,
-            ambient,
-            show_particles,
-            show_icon,
-            blend: false,
-        })
+// Java's nested hidden_effect inherits the id of the visible instance.
+pub(super) fn write_effect_details(effect: &Effect, nbt: &mut NbtCompound) {
+    if effect.amplifier > 0 {
+        nbt.put_int("amplifier", i32::from(effect.amplifier));
     }
+    nbt.put_int("duration", effect.duration);
+    if effect.ambient {
+        nbt.put_bool("ambient", true);
+    }
+    if !effect.show_particles {
+        nbt.put_bool("show_particles", false);
+    }
+    nbt.put_bool("show_icon", effect.show_icon);
+}
+
+impl NBTStorageInit for Effect {
+    fn create_from_nbt(nbt: &mut NbtCompound) -> Option<Self> {
+        read_effect(nbt)
+    }
+}
+
+pub(super) fn read_effect(nbt: &NbtCompound) -> Option<Effect> {
+    let Some(id) = nbt.get_string("id") else {
+        warn!("Unable to read effect. Effect id is not present");
+        return None;
+    };
+    let Some(kind) = StatusEffect::from_minecraft_name(id) else {
+        warn!("Unable to read effect. Unknown effect type: {id}");
+        return None;
+    };
+    read_effect_details(kind, nbt)
+}
+
+pub(super) fn read_effect_details(
+    effect_type: &'static StatusEffect,
+    nbt: &NbtCompound,
+) -> Option<Effect> {
+    let amplifier = match nbt.get("amplifier") {
+        Some(NbtTag::Byte(value)) => *value as u8,
+        Some(NbtTag::Int(value)) => u8::try_from(*value).ok()?,
+        None => 0,
+        _ => return None,
+    };
+    let duration = nbt.get_int("duration").unwrap_or(0);
+    if duration < -1 {
+        return None;
+    }
+    let show_particles = nbt.get_bool("show_particles").unwrap_or(true);
+    Some(Effect {
+        effect_type,
+        duration,
+        amplifier,
+        ambient: nbt.get_bool("ambient").unwrap_or(false),
+        show_particles,
+        show_icon: nbt.get_bool("show_icon").unwrap_or(show_particles),
+        blend: false,
+    })
 }
