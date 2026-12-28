@@ -928,26 +928,25 @@ impl World {
     }
 
     fn process_poi_chunks(&self) {
-        let mut chunks = Vec::new();
-        if let Ok(receiver) = self.poi_chunk_receiver.try_lock() {
-            for _ in 0..poi_scan::MAX_CHUNKS_PER_TICK {
-                let Ok((_, chunk)) = receiver.try_recv() else {
-                    break;
-                };
-                if let Some(chunk) = chunk.upgrade() {
-                    chunks.push(chunk);
-                }
-            }
-        }
-        if chunks.is_empty() {
+        let Ok(receiver) = self.poi_chunk_receiver.try_lock() else {
+            return;
+        };
+        if receiver.is_empty() {
             return;
         }
+        // Keep the queue busy until the index is locked. An empty queue must
+        // never expose a gap between removing a column and publishing it.
         let mut storage = self
             .portal_poi
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        for chunk in chunks {
-            poi_scan::scan_chunk(&mut storage, &chunk);
+        for _ in 0..poi_scan::MAX_CHUNKS_PER_TICK {
+            let Ok((_, chunk)) = receiver.try_recv() else {
+                break;
+            };
+            if let Some(chunk) = chunk.upgrade() {
+                poi_scan::scan_chunk(&mut storage, &chunk);
+            }
         }
     }
 

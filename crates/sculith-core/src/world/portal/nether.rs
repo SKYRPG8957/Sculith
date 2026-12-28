@@ -746,6 +746,21 @@ impl NetherPortal {
         (frame, columns)
     }
 
+    fn portal_snapshot(world: &World, target: BlockPos, radius: i32) -> (Vec<BlockPos>, bool) {
+        // Read the queue first. A scan that finishes after we copy the index
+        // must not turn a partial result into an apparently complete one.
+        let indexed = world
+            .poi_chunk_receiver
+            .try_lock()
+            .is_ok_and(|queue| queue.is_empty());
+        let mut storage = world
+            .portal_poi
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let positions = storage.get_in_square(target, radius, Some(poi::POI_TYPE_NETHER_PORTAL));
+        (positions, indexed)
+    }
+
     fn include_pending_portals(
         world: &World,
         target: BlockPos,
@@ -754,14 +769,6 @@ impl NetherPortal {
     ) {
         // A partially indexed area may already have a farther portal. Never
         // drain the world's scan queue or generate the entire search square.
-        if !positions.is_empty()
-            && world
-                .poi_chunk_receiver
-                .try_lock()
-                .is_ok_and(|queue| queue.is_empty())
-        {
-            return;
-        }
         let mut seen: FxHashSet<_> = positions.iter().copied().collect();
         let range = |center: i32| {
             (center.saturating_sub(radius) >> 4)..=(center.saturating_add(radius) >> 4)
@@ -803,14 +810,11 @@ impl NetherPortal {
 
         let search_radius = Self::search_radius(world);
 
-        let mut portal_positions = {
-            let mut poi_storage = world
-                .portal_poi
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
-            poi_storage.get_in_square(target_pos, search_radius, Some(poi::POI_TYPE_NETHER_PORTAL))
-        };
-        Self::include_pending_portals(world, target_pos, search_radius, &mut portal_positions);
+        let (mut portal_positions, indexed) =
+            Self::portal_snapshot(world, target_pos, search_radius);
+        if !indexed || portal_positions.is_empty() {
+            Self::include_pending_portals(world, target_pos, search_radius, &mut portal_positions);
+        }
         let columns = Self::load_search_columns(world, &portal_positions).await;
 
         let worldborder = world
@@ -1224,6 +1228,10 @@ mod tests {
             .chunk_listener
             .process_new_chunk(column, &loaded);
         let resident = world.level.loaded_chunk_count();
+        let radius = NetherPortal::search_radius(&world);
+        let (mut snapshot, indexed) = NetherPortal::portal_snapshot(&world, target, radius);
+        assert!(!indexed);
+        assert_eq!(snapshot, [far]);
         for _ in 0..2 {
             let search = NetherPortal::search_for_portal(&world, target);
             let found = tokio::time::timeout(Duration::from_secs(2), search).await?;
@@ -1231,6 +1239,12 @@ mod tests {
             assert_eq!(world.level.loaded_chunk_count(), resident);
             world.process_poi_chunks();
         }
+        // A concurrent search may still have the older index after the scan.
+        let (current, indexed) = NetherPortal::portal_snapshot(&world, target, radius);
+        assert!(indexed && current.contains(&near));
+        NetherPortal::include_pending_portals(&world, target, radius, &mut snapshot);
+        assert!(snapshot.contains(&near));
+        assert_eq!(world.level.loaded_chunk_count(), resident);
         world.level.shutdown().await;
         Ok(())
     }
