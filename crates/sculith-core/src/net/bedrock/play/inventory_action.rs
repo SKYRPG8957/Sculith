@@ -1,7 +1,7 @@
 #[allow(clippy::wildcard_imports)]
 use super::*;
 use crate::block::{BlockPlacement, registry::BlockActionResult};
-use crate::entity::decoration::item_frame::ItemFrameEntity;
+use crate::entity::{decoration::item_frame::ItemFrameEntity, living::LivingEntity};
 use crate::item::items::bucket::{is_fluid_bucket, use_bucket_on_block};
 use crate::{entity::player::ItemUseSnapshot, item::registry::should_try_block_placement};
 use sculith_data::item::Item;
@@ -291,6 +291,11 @@ impl BedrockClient {
                         );
                     }
 
+                    // Statistic callbacks can change the slot or replace a drink.
+                    if LivingEntity::is_drink(&held) && !snapshot.unchanged(player) {
+                        snapshot.correct(player);
+                        return;
+                    }
                     let stack_for_use = held.clone();
 
                     {
@@ -306,19 +311,9 @@ impl BedrockClient {
                         }
 
                         if !cooldown_active {
-                            // Bedrock can repeat click-air while using an item. Do not
-                            // restart its server-side use timer on these timed inputs.
-                            let already_using =
-                                player.living_entity.item_use_time.load(Ordering::Relaxed) > 0
-                                    && player
-                                        .living_entity
-                                        .item_in_use
-                                        .lock()
-                                        .unwrap_or_else(std::sync::PoisonError::into_inner)
-                                        .as_ref()
-                                        .is_some_and(|item| {
-                                            item.are_items_and_components_equal(&held)
-                                        });
+                            let already_using = player
+                                .living_entity
+                                .repeats_bedrock_use(player, hand, &held);
                             if !already_using
                                 && held.get_data_component::<ConsumableImpl>().is_some()
                             {

@@ -137,7 +137,10 @@ impl BedrockClient {
             return;
         }
 
-        if slot != previous_slot && self.food_use_slot().is_some() {
+        if slot != previous_slot
+            && (self.food_use_slot().is_some()
+                || player.living_entity.drinking_hand() == Some(Hand::Right))
+        {
             player.living_entity.clear_active_hand();
         }
         let inv = player.inventory();

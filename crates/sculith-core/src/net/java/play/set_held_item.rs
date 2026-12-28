@@ -21,6 +21,9 @@ impl JavaClient {
             return;
         }
 
+        if slot != previous_slot && player.living_entity.drinking_hand() == Some(Hand::Right) {
+            player.living_entity.clear_active_hand();
+        }
         let inv = player.inventory();
         inv.set_selected_slot(slot);
         let stack = inv.held_item();

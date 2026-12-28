@@ -83,10 +83,12 @@ use std::sync::{RwLock, RwLockReadGuard};
 
 #[cfg(test)]
 mod command_effects;
+mod drink;
 mod food_use;
 mod hidden_effects;
 mod regional_travel;
 
+use drink::DrinkUse;
 pub(crate) use food_use::RegionalFoodUseFinish;
 use hidden_effects::HiddenEffects;
 pub(crate) use regional_travel::supports_regional_travel;
@@ -118,6 +120,7 @@ pub struct LivingEntity {
     pub item_use_time: AtomicI32,
     pub item_in_use: std::sync::Mutex<Option<ItemStack>>,
     pub active_hand: std::sync::Mutex<Option<Hand>>,
+    active_drink: AtomicCell<Option<DrinkUse>>,
     pub recent_kinetic_enemies: std::sync::Mutex<FxHashMap<i32, i32>>,
     pub death_time: AtomicU8,
     /// Indicates whether the entity is dead. (`on_death` called)
@@ -573,6 +576,7 @@ impl LivingEntity {
             item_use_time: AtomicI32::new(0),
             item_in_use: std::sync::Mutex::new(None),
             active_hand: std::sync::Mutex::new(None),
+            active_drink: AtomicCell::new(None),
             recent_kinetic_enemies: std::sync::Mutex::new(FxHashMap::default()),
             livings_flags: AtomicU8::new(0),
             active_effects: std::sync::Mutex::new(FxHashMap::default()),
@@ -1149,13 +1153,28 @@ impl LivingEntity {
     }
 
     pub fn set_active_hand(&self, hand: Hand, stack: ItemStack, duration: i32) {
-        let player = self.bedrock_item_use_player();
-        let client = player.as_ref().and_then(|player| player.client.bedrock());
+        let player = self.item_use_player();
+        let drink = if self.entity.entity_type == &EntityType::PLAYER && Self::is_drink(&stack) {
+            let Some(player) = player.as_ref() else {
+                return;
+            };
+            let source = DrinkUse::new(player, hand);
+            if !source.still_held(player, &stack) {
+                return;
+            }
+            Some(source)
+        } else {
+            None
+        };
+        let client = player
+            .as_ref()
+            .and_then(|player| player.client.bedrock())
+            .filter(|client| client.is_current_protocol());
         let _edit = client.map(|_| self.hold_effect_edit());
         if let Some(client) = client {
             client.reset_food_use(None);
         }
-        self.begin_active_hand(hand, stack, duration);
+        self.begin_active_hand(hand, stack, duration, drink);
     }
 
     pub(crate) fn start_bedrock_consumable(
@@ -1172,19 +1191,20 @@ impl LivingEntity {
             && duration > 1
             && stack.get_data_component::<FoodImpl>().is_some()
             && stack.get_data_component::<UseRemainderImpl>().is_none()
+            && !Self::is_drink(&stack)
             && stack.get_data_component::<KineticWeaponImpl>().is_none()
             && server.item_registry.item_behaviour(stack.item.id).is_none()
         {
             let _edit = self.hold_effect_edit();
             client.reset_food_use(Some(player.inventory.get_selected_slot()));
-            self.begin_active_hand(hand, stack, duration);
+            self.begin_active_hand(hand, stack, duration, None);
             player.world().offer_regional_food_use(client.id, player);
         } else {
             self.set_active_hand(hand, stack, duration);
         }
     }
 
-    fn bedrock_item_use_player(&self) -> Option<Arc<Player>> {
+    fn item_use_player(&self) -> Option<Arc<Player>> {
         if self.entity.entity_type != &EntityType::PLAYER {
             return None;
         }
@@ -1192,21 +1212,22 @@ impl LivingEntity {
             .world
             .load()
             .get_player_by_id(self.entity.entity_id)
-            .filter(|player| {
-                std::ptr::eq(&raw const player.living_entity, self)
-                    && player
-                        .client
-                        .bedrock()
-                        .is_some_and(|c| c.is_current_protocol())
-            })
+            .filter(|player| std::ptr::eq(&raw const player.living_entity, self))
     }
 
-    fn begin_active_hand(&self, hand: Hand, stack: ItemStack, duration: i32) {
+    fn begin_active_hand(
+        &self,
+        hand: Hand,
+        stack: ItemStack,
+        duration: i32,
+        drink: Option<DrinkUse>,
+    ) {
         let is_blocking = stack.get_data_component::<BlocksAttacksImpl>().is_some();
         self.cause_use_vibration(
             &stack,
             sculith_data::game_event::GameEvent::ItemInteractStart,
         );
+        self.active_drink.store(drink);
         self.item_use_time.store(duration, Ordering::Relaxed);
         let previous = self
             .item_in_use
@@ -1303,8 +1324,15 @@ impl LivingEntity {
     }
 
     pub fn clear_active_hand(&self) {
-        let player = self.bedrock_item_use_player();
-        let client = player.as_ref().and_then(|player| player.client.bedrock());
+        self.end_active_hand(false);
+    }
+
+    fn end_active_hand(&self, finished_drink: bool) {
+        let player = self.item_use_player();
+        let client = player
+            .as_ref()
+            .and_then(|player| player.client.bedrock())
+            .filter(|client| client.is_current_protocol());
         let _edit = client.map(|_| self.hold_effect_edit());
         if let Some(client) = client {
             client.reset_food_use(None);
@@ -1314,7 +1342,10 @@ impl LivingEntity {
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .take();
-        if let Some(ref stack) = prev {
+        let drink = self.active_drink.take();
+        if let Some(ref stack) = prev
+            && (finished_drink || drink.is_none())
+        {
             self.cause_use_vibration(
                 stack,
                 sculith_data::game_event::GameEvent::ItemInteractFinish,
@@ -5352,6 +5383,12 @@ impl LivingEntity {
                 .unwrap_or_else(std::sync::PoisonError::into_inner)
                 .clone();
             if let Some(item) = item_in_use.as_ref() {
+                if let Some(drink) = self.active_drink.load()
+                    && caller.get_player().is_none_or(|p| !drink.still_held(p, item))
+                {
+                    self.clear_active_hand();
+                    return;
+                }
                 server
                     .item_registry
                     .on_use_tick(item, caller, remaining_use_ticks);
@@ -5379,15 +5416,24 @@ impl LivingEntity {
         }
 
         if self.item_use_time.load(Relaxed) > 0 && self.item_use_time.fetch_sub(1, Relaxed) <= 1 {
-            let item_in_use = self
-                .item_in_use
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
-                .clone();
-            if let Some(item) = item_in_use.as_ref() {
-                self.finish_active_item(caller, item, food_use.map(|(p, _, slot)| (p, slot)));
-                self.clear_active_hand();
-            }
+            self.finish_active_hand(caller, food_use.map(|(p, _, slot)| (p, slot)));
+        }
+    }
+
+    fn finish_active_hand(&self, caller: &dyn EntityBase, food_use: Option<(&Player, u8)>) {
+        let item_in_use = self
+            .item_in_use
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone();
+        let Some(item) = item_in_use.as_ref() else {
+            return;
+        };
+        if let Some(drink) = self.active_drink.load() {
+            self.finish_drink(caller, item, drink);
+        } else {
+            self.finish_active_item(caller, item, food_use);
+            self.clear_active_hand();
         }
     }
 
@@ -5429,7 +5475,15 @@ impl LivingEntity {
             }
         }
 
-        // Consume item
+        self.apply_item_consumption(caller, item, food_use.is_some());
+    }
+
+    fn apply_item_consumption(
+        &self,
+        caller: &dyn EntityBase,
+        item: &ItemStack,
+        inventory_committed: bool,
+    ) {
         if let Some(food) = item.get_data_component::<FoodImpl>()
             && let Some(player) = caller.get_player()
         {
@@ -5504,7 +5558,7 @@ impl LivingEntity {
                 },
             );
 
-            if food_use.is_none() {
+            if !inventory_committed {
                 self.consume_active_inventory_item(caller, player, item);
             }
 

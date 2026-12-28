@@ -6914,13 +6914,15 @@ impl Player {
                 return;
             }
         }
+        if self.living_entity.drinking_hand().is_some() {
+            self.living_entity.clear_active_hand();
+        }
         let (main_hand_item, off_hand_item) = self.inventory.swap_item();
         let equipment = &[
             (EquipmentSlot::MAIN_HAND, main_hand_item),
             (EquipmentSlot::OFF_HAND, off_hand_item),
         ];
         self.living_entity.send_equipment_changes(equipment);
-        // todo this.player.stopUsingItem();
     }
 
     #[must_use]

@@ -1,6 +1,6 @@
 #[allow(clippy::wildcard_imports)]
 use super::*;
-use crate::entity::player::ItemUseSnapshot;
+use crate::entity::{living::LivingEntity, player::ItemUseSnapshot};
 use sculith_util::version::JavaMinecraftVersion;
 
 impl JavaClient {
@@ -82,6 +82,11 @@ impl JavaClient {
             && item_id != Item::FISHING_ROD.id
         {
             player.increment_stat(StatisticCategory::Used, item_id as i32, 1);
+        }
+        // Statistic callbacks can change the slot or replace a drink.
+        if LivingEntity::is_drink(&item_in_hand) && !snapshot.unchanged(player) {
+            snapshot.correct(player);
+            return;
         }
         Self::prepare_hand_item_for_use(player, hand, &mut item_in_hand);
         server
