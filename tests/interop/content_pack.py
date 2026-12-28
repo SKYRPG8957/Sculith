@@ -244,8 +244,34 @@ def verify_gameplay(server, folder):
             block(12, 12, "daylight_detector[power=0]")
             print("PASS daylight detector at noon and midnight")
 
+        def powered_rails():
+            # Use placements so the rail shape, neighbour updates and power are
+            # all computed by the actual server, then tick all four carts together.
+            tracks = ((2, 2, 1, 0), (13, 2, -1, 0), (2, 13, 0, -1), (13, 8, 0, 1))
+
+            def cart_at(x, z):
+                check(f"execute positioned {x}.5 90.0625 {z}.5 if entity "
+                      "@e[type=minecraft:minecart,distance=..0.7] run time query daytime", "The time is ")
+
+            for x, z, dx, dz in tracks:
+                command(process, f"setblock {x-dx} 90 {z-dz} minecraft:stone")
+                for i in range(5):
+                    u, v = x + dx * i, z + dz * i
+                    command(process, f"setblock {u} 89 {v} minecraft:redstone_block")
+                    command(process, f"setblock {u} 90 {v} minecraft:powered_rail")
+                shape = "east_west" if dx else "north_south"
+                check(f"execute if block {x} 90 {z} minecraft:powered_rail[shape={shape},powered=true] "
+                      "run time query daytime", "The time is ")
+                command(process, f"summon minecraft:minecart {x}.5 90.0625 {z}.5")
+                cart_at(x, z)
+            sprint(10)
+            for x, z, dx, dz in tracks:
+                cart_at(x + 2 * dx, z + 2 * dz)
+                print(f"RAIL_RESULT ticks=10 dx={dx} dz={dz} target=2 tolerance=0.7")
+            print("PASS powered rails launch four minecarts away from the end stops")
+
         errors = []
-        for scenario in (hopper, sensor, daylight):
+        for scenario in (hopper, sensor, daylight, powered_rails):
             try:
                 scenario()
             except AssertionError as error:
