@@ -109,7 +109,8 @@ impl PortalType {
         caller: &dyn crate::entity::EntityBase,
         source_portal: Option<&SourcePortalInfo>,
     ) -> Option<TeleportTransition> {
-        self.resolve_portal(current_level, dest_world, caller, source_portal)
+        let pos = caller.get_entity().pos.load();
+        self.resolve_portal(current_level, dest_world, caller, source_portal, pos)
             .await
             .map(|(exit, _)| exit)
     }
@@ -123,6 +124,7 @@ impl PortalType {
         dest_world: Arc<World>,
         caller: &dyn crate::entity::EntityBase,
         source_portal: Option<&SourcePortalInfo>,
+        pos: Vector3<f64>,
     ) -> Option<(TeleportTransition, f32)> {
         match self {
             Self::End => {
@@ -226,7 +228,6 @@ impl PortalType {
                 }
             }
             Self::Nether => {
-                let pos = caller.get_entity().pos.load();
                 let current_yaw = caller.get_entity().yaw.load();
                 let dimensions = caller.get_entity().entity_dimension.load();
                 let scale_factor_new = dest_world.dimension.coordinate_scale;
@@ -309,6 +310,9 @@ pub struct PortalProcessor {
     pub inside_portal_this_tick: bool,
     pub destination_world: Arc<World>,
     pub source_portal: Option<SourcePortalInfo>,
+    // The next movement packet can arrive before the charge is consumed,
+    // and the terrain task may start still later. Scale the last contact.
+    contact_position: Option<Vector3<f64>>,
 }
 
 impl PortalProcessor {
@@ -324,6 +328,7 @@ impl PortalProcessor {
             inside_portal_this_tick: true,
             destination_world,
             source_portal: None,
+            contact_position: None,
         }
     }
 
@@ -331,6 +336,7 @@ impl PortalProcessor {
         active: &mut Option<Self>,
         world: &World,
         pos: BlockPos,
+        position: Vector3<f64>,
         destination: Arc<World>,
     ) {
         let kind = if destination.dimension == Dimension::THE_END
@@ -347,6 +353,7 @@ impl PortalProcessor {
         }
         let charge = active.get_or_insert_with(|| Self::new(kind, pos, destination));
         charge.entry_position = pos;
+        charge.contact_position = Some(position);
         charge.inside_portal_this_tick = true;
         // Charge can survive a short step out of a portal. Use the frame the
         // player actually crosses, even when the original charge has not decayed.

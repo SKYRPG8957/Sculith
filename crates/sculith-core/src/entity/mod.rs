@@ -4128,7 +4128,13 @@ impl Entity {
             .portal_manager
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        PortalProcessor::record_contact(&mut manager, &self.world.load(), pos, portal_world);
+        PortalProcessor::record_contact(
+            &mut manager,
+            &self.world.load(),
+            pos,
+            self.pos.load(),
+            portal_world,
+        );
     }
 
     /// Extinguishes this entity.

@@ -116,6 +116,53 @@ async fn a_waiting_portal_trip_stops_before_shutdown_joins_world_tasks() -> Test
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn return_search_scales_the_last_contact_before_the_next_move() -> TestResult {
+    use crate::entity::EntityBase;
+
+    let root = tempfile::tempdir()?;
+    crate::content::install_for_test(&root)?;
+    let (server, home, nether) = session(&root).await?;
+    let entrance = BlockPos::new(0, 80, 2);
+    let exit = BlockPos::new(14, 80, 15);
+    preload(&home, entrance);
+    preload(&home, BlockPos::new(123, 80, 132));
+    preload(&nether, exit);
+    NetherPortal::build_portal_frame(&home, entrance, HorizontalAxis::X, false);
+    NetherPortal::build_portal_frame(&nether, exit, HorizontalAxis::X, false);
+    watch(&home, entrance.chunk_position()).await;
+    let touch = Vector3::new(15.0, 80.0, 16.25);
+    watch(&nether, BlockPos::floored_v(touch).chunk_position()).await;
+    let actor = from_type(&EntityType::PIG, touch, &nether, Uuid::new_v4());
+    nether.add_entity_silent(actor.clone());
+    let base = actor.get_entity();
+    let contact = BlockPos::new(15, 80, 15);
+    assert!(base.bounding_box.load().min.z < 16.0);
+    base.try_use_portal(home.clone(), contact);
+    // At contact the original frame is exactly 128 blocks from the
+    // scaled position. The next movement pushes it out of search range.
+    base.set_pos(Vector3::new(15.375, 80.0, 16.5));
+    assert!(base.bounding_box.load().min.z > 16.0);
+    base.tick(actor.as_ref(), &server);
+    tokio::time::timeout(Duration::from_secs(10), async {
+        while nether.get_entity_by_uuid(base.entity_uuid).is_some() {
+            tokio::task::yield_now().await;
+            server.tick();
+        }
+    })
+    .await?;
+    let returned = home
+        .get_entity_by_uuid(base.entity_uuid)
+        .ok_or("missing return")?;
+    assert!(Arc::ptr_eq(&returned, &actor));
+    let pos = base.pos.load();
+    assert!((pos.x - 1.0).abs() < 1e-6, "{pos:?}");
+    assert!((pos.z - 3.0).abs() < 1e-6, "{pos:?}");
+    home.shutdown().await;
+    nether.shutdown().await;
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn nested_portal_riders_move_once_and_reload_only_at_the_exit() -> TestResult {
     use crate::entity::EntityBase;
 

@@ -60,6 +60,8 @@ impl PortalProcessor {
                     destination.clone(),
                     actor.as_ref(),
                     self.source_portal.as_ref(),
+                    self.contact_position
+                        .unwrap_or_else(|| actor.get_entity().pos.load()),
                 )
                 .await;
 

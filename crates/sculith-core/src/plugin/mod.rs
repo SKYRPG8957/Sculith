@@ -42,8 +42,8 @@ pub type BoxFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
 
 /// Bump this whenever the public plugin API or any shared type layout changes in a way
 /// that makes old binary plugins incompatible.
-/// Version 78 adds hidden potion effects to `LivingEntity`.
-pub const PLUGIN_API_VERSION: u32 = 78;
+/// Version 79 records the final portal contact in `Entity`'s portal processor.
+pub const PLUGIN_API_VERSION: u32 = 79;
 
 pub(crate) const PLUGIN_DIR: &str = "./plugins";
 

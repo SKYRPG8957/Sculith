@@ -79,7 +79,7 @@ async fn cross(
     traveler.yaw.store(yaw);
     let (transition, rotation) = timeout(
         Duration::from_secs(10),
-        PortalType::Nether.resolve_portal(from, to.clone(), &traveler, Some(source)),
+        PortalType::Nether.resolve_portal(from, to.clone(), &traveler, Some(source), pos),
     )
     .await
     .map_err(|_| "timed out resolving a preloaded portal")?
@@ -201,7 +201,13 @@ async fn partial_charge_follows_the_current_frame_and_destination()
     NetherPortal::build_portal_frame(&home, first, HorizontalAxis::X, false);
     NetherPortal::build_portal_frame(&home, second, HorizontalAxis::Z, false);
     let mut active = None;
-    PortalProcessor::record_contact(&mut active, &home, first, nether.clone());
+    PortalProcessor::record_contact(
+        &mut active,
+        &home,
+        first,
+        first.0.to_f64(),
+        nether.clone(),
+    );
     let charge = active.as_mut().ok_or("missing first charge")?;
     let source = charge.source_portal.as_ref().ok_or("missing first frame")?;
     assert_eq!(source.lower_corner, first);
@@ -209,7 +215,13 @@ async fn partial_charge_follows_the_current_frame_and_destination()
     assert!(!source.contains(second));
     charge.portal_time = 67;
     charge.decay_tick();
-    PortalProcessor::record_contact(&mut active, &home, second.up(), nether.clone());
+    PortalProcessor::record_contact(
+        &mut active,
+        &home,
+        second.up(),
+        second.up().0.to_f64(),
+        nether.clone(),
+    );
     let charge = active.as_ref().ok_or("missing second charge")?;
     assert_eq!(charge.portal_time, 63);
     let source = charge
@@ -218,7 +230,13 @@ async fn partial_charge_follows_the_current_frame_and_destination()
         .ok_or("missing second frame")?;
     assert_eq!(source.lower_corner, second);
     assert_eq!(source.axis, HorizontalAxis::Z);
-    PortalProcessor::record_contact(&mut active, &home, first, end.clone());
+    PortalProcessor::record_contact(
+        &mut active,
+        &home,
+        first,
+        first.0.to_f64(),
+        end.clone(),
+    );
     let charge = active.as_ref().ok_or("missing end contact")?;
     assert!(charge.portal_type == PortalType::End);
     assert!(Arc::ptr_eq(&charge.destination_world, &end));
