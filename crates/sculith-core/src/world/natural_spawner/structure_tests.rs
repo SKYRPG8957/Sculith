@@ -429,10 +429,13 @@ fn sample_monsters(
     let categories = spawn_list_for_tick(world, &state, false, true);
     assert_eq!(categories, [monsters]);
     assert_eq!(state.spawnable_chunk_count, MAGIC_NUMBER);
-    {
-        let active = world.active_chunks.read().map_err(|_| "active chunks")?;
-        assert!(active.contains(&column));
-    }
+    assert!(
+        world
+            .active_chunks
+            .read()
+            .map_err(|_| "active chunks")?
+            .contains(&column)
+    );
     assert!(state.can_spawn_for_category_local(world, monsters, column));
     let check_counts = |count| {
         let local = state
