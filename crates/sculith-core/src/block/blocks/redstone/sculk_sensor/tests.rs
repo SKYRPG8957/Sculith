@@ -178,6 +178,41 @@ async fn wool_occludes_vibrations_and_candidates_rank_by_distance_then_frequency
 }
 
 #[tokio::test]
+async fn only_committed_explosions_reach_a_sensor_across_chunk_edges() -> Result<()> {
+    use crate::world::{BlockInteraction, Explosion};
+
+    let root = tempfile::tempdir()?;
+    let world = test_world(&root);
+    let pos = BlockPos::new(14, 64, 6);
+    let cover = pos.add(2, 0, 0);
+    let origin = pos.add(4, 0, 0).to_centered_f64();
+    let blast = Explosion::new(1.0, origin, BlockInteraction::Keep);
+    place_sensor(&world, pos);
+
+    assert!(!world.try_run_explosion(&blast, || false));
+    tick(&world, pos, 4)?;
+    assert_output(&world, pos, SculkSensorPhase::Inactive, 0, 0);
+
+    world
+        .level
+        .set_block_state(&cover, Block::WHITE_WOOL.default_state.id);
+    world.run_explosion(&blast);
+    tick(&world, pos, 4)?;
+    assert_output(&world, pos, SculkSensorPhase::Inactive, 0, 0);
+
+    world
+        .level
+        .set_block_state(&cover, Block::AIR.default_state.id);
+    world.run_explosion(&blast);
+    tick(&world, pos, 3)?;
+    assert_output(&world, pos, SculkSensorPhase::Inactive, 0, 0);
+    tick(&world, pos, 1)?;
+    assert_output(&world, pos, SculkSensorPhase::Active, 8, 15);
+    world.level.shutdown().await;
+    Ok(())
+}
+
+#[tokio::test]
 async fn calibration_filters_frequency_independently_of_distance_power() -> Result<()> {
     let root = tempfile::tempdir()?;
     let world = test_world(&root);

@@ -5229,6 +5229,14 @@ impl World {
             return false;
         }
 
+        // Evaluate vibration occlusion while the blast's original cover still exists.
+        self.emit_game_event_with_context(
+            sculith_data::game_event::GameEvent::Explode.name(),
+            position,
+            &game_event::GameEventContext {
+                source_entity: explosion.source(),
+            },
+        );
         let block_count = explosion.explode(self);
         let particle = explosion.particle();
         let sound = IdOr::<SoundEvent>::Id(explosion.sound() as u16);
