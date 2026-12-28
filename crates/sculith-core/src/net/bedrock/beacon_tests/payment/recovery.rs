@@ -62,11 +62,7 @@ async fn read_save(server: &Arc<Server>, player: &Player) -> Result<NbtCompound>
         .ok_or_else(|| "missing player file".into())
 }
 
-async fn check_private_offers(
-    server: &Arc<Server>,
-    java: &Player,
-    bedrock: &Player,
-) -> Result<()> {
+async fn check_private_offers(server: &Arc<Server>, java: &Player, bedrock: &Player) -> Result<()> {
     for (player, expected) in [
         (java, marked(1, &Item::GOLD_INGOT)),
         (bedrock, marked(2, &Item::EMERALD)),
@@ -193,7 +189,8 @@ async fn full_storage_preserves_the_cursor_and_one_deferred_offer() -> Result<()
     open(&server, &java)?;
     deposit_java(&java)?;
     for slot in 0..PlayerInventory::MAIN_SIZE {
-        java.inventory.set_slot(slot, ItemStack::new(64, &Item::STONE));
+        java.inventory
+            .set_slot(slot, ItemStack::new(64, &Item::STONE));
     }
     let mut image = ServerPlayerData::capture(&java).1;
     let recovered = fresh_player(&java, &mut image);

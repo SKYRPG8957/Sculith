@@ -65,7 +65,9 @@ impl BeaconPayment {
     pub(super) fn closed(&self, menu: &BeaconScreenHandler) {
         let inventory = menu.get_behaviour().slots[0].get_inventory();
         let mut state = self.lock();
-        if let Some(Payment::Open { inventory: slot, .. }) = &state.payment
+        if let Some(Payment::Open {
+            inventory: slot, ..
+        }) = &state.payment
             && std::ptr::addr_eq(slot.as_ptr(), Arc::as_ptr(&inventory))
         {
             state.payment = None;

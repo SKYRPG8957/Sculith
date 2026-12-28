@@ -7397,7 +7397,10 @@ impl Player {
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
 
-        if let Some(menu) = screen_handler.as_any().downcast_ref::<BeaconScreenHandler>() {
+        if let Some(menu) = screen_handler
+            .as_any()
+            .downcast_ref::<BeaconScreenHandler>()
+        {
             self.beacon_payment.opened(menu);
         }
         screen_handler.get_behaviour_mut().cursor_stack = self.inventory_cursor.clone();
