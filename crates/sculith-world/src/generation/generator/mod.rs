@@ -211,12 +211,7 @@ impl VanillaGenerator {
             })
     }
 
-    fn structure_references(
-        &self,
-        x: i32,
-        z: i32,
-        wanted: impl Fn(StructureKeys) -> bool,
-    ) -> Vec<StructureReference> {
+    fn structure_vertical_bounds(&self) -> (i32, u16) {
         let dimension = &self.dimension;
         let bottom_y = dimension.min_y as i8;
         let shape = self
@@ -225,6 +220,16 @@ impl VanillaGenerator {
             .trim_height(bottom_y, (dimension.min_y + dimension.height) as u16);
         let min_y = i32::from(shape.min_y.max(bottom_y));
         let height = shape.height.min(dimension.height as u16);
+        (min_y, height)
+    }
+
+    fn structure_references(
+        &self,
+        x: i32,
+        z: i32,
+        wanted: impl Fn(StructureKeys) -> bool,
+    ) -> Vec<StructureReference> {
+        let (min_y, height) = self.structure_vertical_bounds();
         ProtoChunk::structure_references_in_chunk(self, x, z, min_y, height, wanted)
     }
 
