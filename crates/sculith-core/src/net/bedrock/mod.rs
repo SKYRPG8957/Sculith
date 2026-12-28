@@ -2104,7 +2104,7 @@ impl BedrockClient {
         self.try_enqueue_packet_data(packet)
     }
 
-    fn can_share_broadcast(&self, hint: Option<&PacketObserverHint<'_>>) -> bool {
+    pub(crate) fn can_share_broadcast(&self, hint: Option<&PacketObserverHint<'_>>) -> bool {
         // A stale audience may contain a player that already changed worlds.
         // Only bypass hooks for a live owner with the same current handler map.
         let Some(hint) = hint else {

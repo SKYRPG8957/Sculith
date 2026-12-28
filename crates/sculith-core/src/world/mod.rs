@@ -2791,7 +2791,6 @@ impl World {
             .block_updates
             .take_world_sections(|position| self.get_block_state_id_if_loaded(position));
 
-        // TODO: only send packet to players who have the chunks loaded
         // TODO: Send light updates to update the wire directly next to a broken block
         for ((chunk_section, sent), updates) in sections {
             let chunk_pos = Vector2::new(chunk_section.x, chunk_section.z);
@@ -2807,6 +2806,7 @@ impl World {
             };
             let java = || recipients().filter_map(|player| player.client.java());
             let bedrock = || recipients().filter_map(|player| player.client.bedrock());
+            let mut sent_both_layers = false;
             if let &[(block_pos, block_state_id)] = updates.as_slice() {
                 let be_block_id = BlockState::to_be_network_id(block_state_id);
                 Self::broadcast_java_clients(
@@ -2818,30 +2818,9 @@ impl World {
                     bedrock(),
                 );
             } else {
-                let mut bedrock_packets = Vec::new();
-                for (block_pos, block_state_id) in &updates {
-                    let be_block_id = BlockState::to_be_network_id(*block_state_id);
-                    let update_packet = sculith_protocol::bedrock::client::CUpdateBlock::new(
-                        *block_pos,
-                        be_block_id,
-                    );
-                    let actor_packet = self
-                        .bedrock_block_entity_data(*block_state_id, *block_pos)
-                        .map(|data| CBlockActorData::new(*block_pos, data));
-                    bedrock_packets.push((update_packet, actor_packet));
-                }
-
-                for be_client in bedrock() {
-                    for (update_packet, actor_packet) in &bedrock_packets {
-                        if let Ok(data) = be_client.serialize_packet(update_packet) {
-                            be_client.try_enqueue_packet(data);
-                        }
-                        if let Some(actor_packet) = actor_packet
-                            && let Ok(data) = be_client.serialize_packet(actor_packet)
-                        {
-                            be_client.try_enqueue_packet(data);
-                        }
-                    }
+                sent_both_layers = self.try_publish_bedrock_section(&updates, bedrock());
+                if !sent_both_layers {
+                    self.publish_individual_bedrock_blocks(&updates, bedrock());
                 }
 
                 Self::broadcast_java_clients(&CMultiBlockUpdate::new(&updates), java());
@@ -2867,6 +2846,9 @@ impl World {
                 Self::broadcast_bedrock_grouped(&CBlockActorData::new(block_pos, data), bedrock());
             }
 
+            if sent_both_layers {
+                continue;
+            }
             let mut bedrock_water_packets = Vec::new();
             for (block_pos, block_state_id) in &updates {
                 let water_state = bedrock_water_state(*block_state_id);

@@ -7,7 +7,7 @@ use crate::net::java::JavaByVersion;
 use bytes::Bytes;
 use sculith_data::{BlockState, BlockStateId};
 use sculith_protocol::{
-    bedrock::client::CUpdateBlock,
+    bedrock::client::{CUpdateBlock, CUpdateSubChunkBlocks, SubChunkBlockChange},
     java::client::play::{CBlockUpdate, CMultiBlockUpdate},
 };
 use sculith_util::math::{
@@ -20,7 +20,7 @@ use sculith_world::chunk::palette::bedrock_water_state;
 
 use crate::{
     entity::player::Player,
-    net::{ClientPlatform, bedrock::BedrockClient, java::JavaClient},
+    net::{ClientPlatform, PacketObserverHint, bedrock::BedrockClient, java::JavaClient},
     plugin::server::packet::PacketSentEvent,
 };
 
@@ -32,6 +32,7 @@ type SectionUpdates = HashMap<Vector3<i32>, BlockChanges>;
 type WorldSectionUpdates = HashMap<(Vector3<i32>, SentViewers), BlockChanges>;
 
 const REGIONAL_UPDATE_LIMIT: usize = 128;
+const MIN_SECTION_CHANGES: usize = 16;
 
 #[derive(Default)]
 pub(super) struct BlockUpdates {
@@ -293,6 +294,82 @@ impl World {
         }
     }
 
+    pub(super) fn publish_individual_bedrock_blocks<'a>(
+        &self,
+        updates: &[(BlockPos, BlockStateId)],
+        clients: impl Iterator<Item = &'a Arc<BedrockClient>>,
+    ) {
+        let mut bedrock_packets = Vec::with_capacity(updates.len());
+        for (block_pos, block_state_id) in updates {
+            let be_block_id = BlockState::to_be_network_id(*block_state_id);
+            let update_packet = CUpdateBlock::new(*block_pos, be_block_id);
+            let actor_packet = self
+                .bedrock_block_entity_data(*block_state_id, *block_pos)
+                .map(|data| super::CBlockActorData::new(*block_pos, data));
+            bedrock_packets.push((update_packet, actor_packet));
+        }
+
+        for be_client in clients {
+            for (update_packet, actor_packet) in &bedrock_packets {
+                if let Ok(data) = be_client.serialize_packet(update_packet) {
+                    be_client.try_enqueue_packet(data);
+                }
+                if let Some(actor_packet) = actor_packet
+                    && let Ok(data) = be_client.serialize_packet(actor_packet)
+                {
+                    be_client.try_enqueue_packet(data);
+                }
+            }
+        }
+    }
+
+    /// Return true only if the caller can skip both individual block layers.
+    /// Observers must still see each UpdateBlock and any adjacent actor data.
+    pub(super) fn try_publish_bedrock_section<'a>(
+        &self,
+        updates: &[(BlockPos, BlockStateId)],
+        clients: impl Iterator<Item = &'a Arc<BedrockClient>>,
+    ) -> bool {
+        let mut clients = clients.peekable();
+        if clients.peek().is_none() {
+            return true;
+        }
+        if updates.len() < MIN_SECTION_CHANGES
+            || updates
+                .iter()
+                .any(|(_, state)| state.to_state().block_entity_type != u16::MAX)
+        {
+            return false;
+        }
+        let observers = PacketObserverHint::capture(&self.server);
+        let mut viewers = Vec::new();
+        let mut layouts = [Vec::new(), Vec::new()];
+        // Finish encoding before the first enqueue. Falling back after sending
+        // part of a section would duplicate updates for some recipients.
+        for client in clients {
+            if !client.can_share_broadcast(observers.as_ref()) {
+                return false;
+            }
+            let legacy = !client.uses_26_70_layout();
+            let layout = usize::from(legacy);
+            if layouts[layout].is_empty() {
+                let Some(packets) = encode_section(updates, legacy) else {
+                    return false;
+                };
+                layouts[layout] = packets;
+            }
+            viewers.push((client, layout));
+        }
+        for (client, layout) in viewers {
+            for bytes in &layouts[layout] {
+                if !client.try_enqueue_packet_data_unobserved(bytes.clone()) {
+                    break;
+                }
+            }
+        }
+        true
+    }
+
     /// Returns the viewers already served if the world still owes this section to anyone.
     fn publish_regional_section(
         &self,
@@ -312,7 +389,7 @@ impl World {
         let mut remaining = false;
         let mut sent = Vec::new();
         let mut java = JavaByVersion::<Option<_>>::default();
-        let mut bedrock = None;
+        let mut bedrock = [None, None];
         for player in players.iter() {
             if !player
                 .watched_section
@@ -360,8 +437,9 @@ impl World {
                     }
                 }
                 ClientPlatform::Bedrock(client) if client.is_current_protocol() => {
-                    let Some(packets) =
-                        bedrock.get_or_insert_with(|| encode_bedrock_updates(updates))
+                    let legacy = !client.uses_26_70_layout();
+                    let Some(packets) = bedrock[usize::from(legacy)]
+                        .get_or_insert_with(|| encode_bedrock_updates(updates, legacy))
                     else {
                         remaining = true;
                         continue;
@@ -392,7 +470,40 @@ fn encode_java_updates(
     }
 }
 
-fn encode_bedrock_updates(updates: &[(BlockPos, BlockStateId)]) -> Option<Vec<Bytes>> {
+fn encode_section(updates: &[(BlockPos, BlockStateId)], legacy: bool) -> Option<Vec<Bytes>> {
+    let hash = |state| {
+        let id = BlockState::to_be_network_id(state);
+        if legacy {
+            BlockState::legacy_bedrock_network_id(id)
+        } else {
+            id
+        }
+    };
+    let parts = updates.chunks(CUpdateSubChunkBlocks::MAX_CHANGES);
+    let mut packets = Vec::with_capacity(parts.len());
+    let mut changes = Vec::with_capacity(updates.len().min(CUpdateSubChunkBlocks::MAX_CHANGES));
+    for part in parts {
+        changes.clear();
+        changes.extend(part.iter().map(|&(position, state)| SubChunkBlockChange {
+            position,
+            primary: hash(state),
+            water: hash(bedrock_water_state(state)),
+        }));
+        let mut bytes = Vec::with_capacity(24 * changes.len() + 20);
+        let packet = CUpdateSubChunkBlocks { changes: &changes };
+        BedrockClient::write_raw_packet(&packet, &mut bytes).ok()?;
+        packets.push(bytes.into());
+    }
+    Some(packets)
+}
+
+fn encode_bedrock_updates(
+    updates: &[(BlockPos, BlockStateId)],
+    legacy: bool,
+) -> Option<Vec<Bytes>> {
+    if updates.len() >= MIN_SECTION_CHANGES {
+        return encode_section(updates, legacy);
+    }
     let mut packets = Vec::with_capacity(updates.len() * 2);
     for &(pos, state) in updates {
         for (layer, state) in [(0, state), (1, bedrock_water_state(state))] {
@@ -404,6 +515,9 @@ fn encode_bedrock_updates(updates: &[(BlockPos, BlockStateId)]) -> Option<Vec<By
     }
     Some(packets)
 }
+
+#[cfg(test)]
+mod section_tests;
 
 #[cfg(test)]
 mod tests {
