@@ -146,7 +146,17 @@ def verify_gameplay(server, folder):
         def check(line, marker):
             offset = log.stat().st_size
             command(process, line)
-            wait(process, log, marker, offset, 15)
+            try:
+                wait(process, log, marker, offset, 15)
+            except RuntimeError as error:
+                reply = log.read_bytes()[offset:][-1200:].decode(errors="replace")
+                raise AssertionError(f"{line!r} expected {marker!r}, got {reply!r}") from error
+
+        def sprint(ticks):
+            check(f"tick sprint {ticks}t", f"Tick sprint completed after {ticks} ticks (")
+
+        def block(x, z, state):
+            check(f"execute if block {x} 80 {z} minecraft:{state} run time query daytime", "The time is ")
 
         check(f"gamerule {rule}", "max_entity_cramming is currently set to 24")
         check(f"gamerule {rule} 0", "max_entity_cramming is now set to 0")
@@ -172,10 +182,37 @@ def verify_gameplay(server, folder):
         count(81, 32)
         # The first transfer is on tick 1. After tick 80 the next is due on tick 81.
         for ticks, moved in ((80, 10), (1, 11), (7, 11), (1, 12)):
-            check(f"tick sprint {ticks}t", f"Tick sprint completed after {ticks} ticks (")
+            sprint(ticks)
             count(80, moved)
             count(81, 32 - moved)
         print("PASS hopper transfer counts at sprint ticks 80, 81, 88 and 89")
+
+        # Power an actual trapdoor four blocks from the sensor. Its opening
+        # should register after travel, then clear. Wool blocks the return trip.
+        command(process, "setblock 2 80 2 minecraft:sculk_sensor")
+        command(process, "setblock 6 80 2 minecraft:iron_trapdoor")
+        command(process, "setblock 7 80 2 minecraft:redstone_block")
+        sprint(8)
+        block(6, 2, "iron_trapdoor[open=true]")
+        block(2, 2, "sculk_sensor[sculk_sensor_phase=active,power=8]")
+        sprint(40)
+        block(2, 2, "sculk_sensor[sculk_sensor_phase=inactive,power=0]")
+        command(process, "setblock 4 80 2 minecraft:white_wool")
+        command(process, "setblock 7 80 2 minecraft:air")
+        sprint(8)
+        block(6, 2, "iron_trapdoor[open=false]")
+        block(2, 2, "sculk_sensor[sculk_sensor_phase=inactive,power=0]")
+        print("PASS sculk sensor, cooldown and wool occlusion")
+
+        command(process, "weather clear")
+        command(process, "time set noon")
+        command(process, "setblock 12 80 12 minecraft:daylight_detector")
+        sprint(40)
+        block(12, 12, "daylight_detector[power=15]")
+        command(process, "time set midnight")
+        sprint(40)
+        block(12, 12, "daylight_detector[power=0]")
+        print("PASS daylight detector at noon and midnight")
     with running(server, folder, log) as process:
         command(process, f"gamerule {rule}")
         wait(process, log, "max_entity_cramming is currently set to 0")
