@@ -719,11 +719,7 @@ impl NetherPortal {
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
 
-        let top_y_limit = if world.dimension.has_ceiling {
-            (min_y + world.dimension.logical_height - 1).min(max_y)
-        } else {
-            max_y
-        };
+        let top_y_limit = (min_y + world.dimension.logical_height - 1).min(max_y);
 
         let direction = if axis == HorizontalAxis::X {
             BlockDirection::East
@@ -731,8 +727,8 @@ impl NetherPortal {
             BlockDirection::South // Fixed: positive Z direction
         };
 
-        let mut ideal_pos: Option<(BlockPos, HorizontalAxis, f64)> = None;
-        let mut acceptable_pos: Option<(BlockPos, HorizontalAxis, f64)> = None;
+        let mut ideal_pos: Option<(BlockPos, f64)> = None;
+        let mut acceptable_pos: Option<(BlockPos, f64)> = None;
 
         for offset_x in -CREATION_RADIUS..=CREATION_RADIUS {
             for offset_z in -CREATION_RADIUS..=CREATION_RADIUS {
@@ -786,8 +782,8 @@ impl NetherPortal {
                             } else {
                                 &mut acceptable_pos
                             };
-                            if best.as_ref().is_none_or(|p| distance < p.2) {
-                                *best = Some((floor_pos, axis, distance));
+                            if best.as_ref().is_none_or(|p| distance < p.1) {
+                                *best = Some((floor_pos, distance));
                             }
                         }
                         y = bottom_y - 1;
@@ -798,11 +794,8 @@ impl NetherPortal {
             }
         }
 
-        if let Some((pos, result_axis, _)) = ideal_pos {
-            return Some((pos, result_axis, false));
-        }
-        if let Some((pos, result_axis, _)) = acceptable_pos {
-            return Some((pos, result_axis, false));
+        if let Some((pos, _)) = ideal_pos.or(acceptable_pos) {
+            return Some((pos, axis, false));
         }
 
         let lowest = (min_y + 1).max(70);

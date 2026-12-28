@@ -6345,7 +6345,7 @@ mod ai_step_tests {
             .full_vanilla = true;
         let speed = &Attributes::MOVEMENT_SPEED;
         for (kind, rate) in [
-            (&EntityType::COW, 0.2_f32),
+            (&EntityType::COW, 0.2f32),
             (&EntityType::SHEEP, 0.23),
             (&EntityType::PIG, 0.25),
         ] {

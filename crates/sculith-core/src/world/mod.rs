@@ -594,6 +594,20 @@ impl World {
             })
     }
 
+    fn initial_weather(dimension: &Dimension, info: &LevelData) -> Weather {
+        if dimension == &Dimension::OVERWORLD {
+            let mut weather = info
+                .weather
+                .as_ref()
+                .map(Weather::from_saved)
+                .unwrap_or_default();
+            weather.clear_weather_time = info.clear_weather_time.max(0);
+            weather
+        } else {
+            Weather::new()
+        }
+    }
+
     pub(crate) fn load_with_scoreboard(
         level: Arc<Level>,
         level_info: Arc<ArcCell<LevelData>>,
@@ -625,18 +639,7 @@ impl World {
             let _ = level.rt_handle.set(server_arc.runtime.clone());
         }
 
-        let weather = if dimension == Dimension::OVERWORLD {
-            let info = level_info.load();
-            let mut weather = info
-                .weather
-                .as_ref()
-                .map(Weather::from_saved)
-                .unwrap_or_default();
-            weather.clear_weather_time = info.clear_weather_time.max(0);
-            weather
-        } else {
-            Weather::new()
-        };
+        let weather = Self::initial_weather(&dimension, &level_info.load());
 
         let open = scoreboard.is_ok();
         let scoreboard = scoreboard.unwrap_or_else(|err| {
