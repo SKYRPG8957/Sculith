@@ -382,15 +382,33 @@ pub(super) struct FreeRuns {
 }
 
 impl FreeRuns {
+    /// A sparse Pump file may have a large gap between two chunks. Build
+    /// the free list from the occupied ranges without visiting the gap.
+    pub(super) fn from_ranges(reserved: u32, mut ranges: Vec<(u32, u32)>) -> Self {
+        ranges.sort_unstable();
+        let mut runs = Vec::new();
+        let mut end = reserved;
+        for (start, limit) in ranges {
+            if start > end {
+                runs.push((start - end, end));
+            }
+            end = end.max(limit);
+        }
+        runs.sort_unstable();
+        Self { runs, end }
+    }
+
     /// Takes the lowest of the smallest runs that fit `count` sectors, or appends after the last
     /// used sector. Best fit leaves about half the holes first fit does once chunks keep
     /// changing size.
-    pub(super) fn allocate(&mut self, count: u32) -> u32 {
+    pub(super) fn allocate(&mut self, count: u32) -> io::Result<u32> {
         let index = self.runs.partition_point(|(len, _)| *len < count);
         if index == self.runs.len() {
             let start = self.end;
-            self.end += count;
-            return start;
+            self.end = start.checked_add(count).ok_or_else(|| {
+                io::Error::new(io::ErrorKind::FileTooLarge, "region sector limit exceeded")
+            })?;
+            return Ok(start);
         }
         let (len, start) = self.runs.remove(index);
         if len > count {
@@ -398,7 +416,7 @@ impl FreeRuns {
             let at = self.runs.partition_point(|run| *run < rest);
             self.runs.insert(at, rest);
         }
-        start
+        Ok(start)
     }
 }
 
@@ -630,7 +648,13 @@ impl AnvilRegion {
                 (chunk.to_record(), chunk.sector_count())
             };
 
-            let offset = free_runs.allocate(count);
+            let offset = free_runs.allocate(count)?;
+            if offset > 0x00ff_ffff {
+                return Err(io::Error::new(
+                    io::ErrorKind::FileTooLarge,
+                    "Anvil sector offset exceeds 24 bits",
+                ));
+            }
             used_sectors.set(offset, count, true);
             if locations[index] != 0 {
                 freed.push(locations[index]);
@@ -1180,7 +1204,7 @@ mod tests {
     }
 
     #[test]
-    fn allocation_takes_the_smallest_hole_that_fits() {
+    fn allocation_takes_the_smallest_hole_that_fits() -> io::Result<()> {
         let mut bitmap = SectorBitmap::default();
         // Used 0..2, hole of 3 at 2..5, used 5..6, hole of 1 at 6, used 7..8, then a used
         // word boundary so runs cross words.
@@ -1190,12 +1214,13 @@ mod tests {
         bitmap.set(60, 10, true);
         let mut runs = bitmap.free_runs();
 
-        assert_eq!(runs.allocate(1), 6);
-        assert_eq!(runs.allocate(2), 2);
-        assert_eq!(runs.allocate(1), 4);
-        assert_eq!(runs.allocate(52), 8);
-        assert_eq!(runs.allocate(1), 70);
+        assert_eq!(runs.allocate(1)?, 6);
+        assert_eq!(runs.allocate(2)?, 2);
+        assert_eq!(runs.allocate(1)?, 4);
+        assert_eq!(runs.allocate(52)?, 8);
+        assert_eq!(runs.allocate(1)?, 70);
         assert_eq!(bitmap.end(), 70);
+        Ok(())
     }
 
     #[test]

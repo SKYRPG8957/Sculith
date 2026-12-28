@@ -7,14 +7,14 @@ use std::{
 };
 
 use bytes::{Buf, BufMut, Bytes};
-use rustc_hash::FxHashMap;
+use rustc_hash::{FxHashMap, FxHashSet};
 use sculith_util::math::vector2::Vector2;
 use tracing::warn;
 use xxhash_rust::xxh64::xxh64;
 
 use crate::chunk::{
     ChunkReadingError, ChunkSerializingError, ChunkWritingError,
-    format::anvil::{CHUNK_COUNT, SectorBitmap, SingleChunkDataSerializer},
+    format::anvil::{CHUNK_COUNT, FreeRuns, SingleChunkDataSerializer},
     io::{RegionFile, read_exact_at, sync_parent, write_all_at, write_file_atomically},
 };
 
@@ -56,7 +56,7 @@ pub struct PumpFile {
     file_len: u64,
     offsets: Box<[u32]>,
     lengths: Box<[u32]>,
-    used_sectors: SectorBitmap,
+    invalid_slots: FxHashSet<usize>,
     staged: FxHashMap<usize, Bytes>,
     unsynced: bool,
     recovery_needed: bool,
@@ -82,12 +82,11 @@ impl PumpFile {
             file_len: 0,
             offsets: vec![0; CHUNK_COUNT].into_boxed_slice(),
             lengths: vec![0; CHUNK_COUNT].into_boxed_slice(),
-            used_sectors: SectorBitmap::default(),
+            invalid_slots: FxHashSet::default(),
             staged: FxHashMap::default(),
             unsynced: false,
             recovery_needed: false,
         };
-        this.used_sectors.set(0, HEADER_SECTORS, true);
 
         let Some(file) = journal::open_file(path, writable).map_err(ChunkReadingError::IoError)?
         else {
@@ -108,8 +107,10 @@ impl PumpFile {
         }
         self.offsets.fill(0);
         self.lengths.fill(0);
-        self.used_sectors = SectorBitmap::default();
-        self.used_sectors.set(0, HEADER_SECTORS, true);
+        self.invalid_slots.clear();
+        let mut ranges = Vec::new();
+        let max_len = zstd::zstd_safe::compress_bound(MAX_DECOMPRESSED_CHUNK_BYTES)
+            + CHUNK_FRAME_HEADER_BYTES;
         self.file_len = file_len;
         let mut table = &header[SECTOR_BYTES..];
         for index in 0..CHUNK_COUNT {
@@ -120,7 +121,12 @@ impl PumpFile {
             }
             let count = sector_count(len);
             let end_byte = u64::from(offset) * SECTOR_BYTES as u64 + u64::from(len);
-            if offset < HEADER_SECTORS || len == 0 || end_byte > file_len {
+            if offset < HEADER_SECTORS
+                || !(CHUNK_FRAME_HEADER_BYTES..=max_len).contains(&(len as usize))
+                || offset.checked_add(count).is_none()
+                || end_byte > file_len
+            {
+                self.invalid_slots.insert(index);
                 warn!(
                     "Pump region {} has an invalid entry at index {index}: offset {offset}, len {len}",
                     self.path.display()
@@ -129,7 +135,23 @@ impl PumpFile {
             }
             self.offsets[index] = offset;
             self.lengths[index] = len;
-            self.used_sectors.set(offset, count, true);
+            ranges.push((offset, offset + count, index));
+        }
+
+        // Keep the owner of the furthest endpoint, including nested
+        // records. Neither side of an overlap may free the other's sectors.
+        ranges.sort_unstable();
+        let mut end = HEADER_SECTORS;
+        let mut owner = 0;
+        for (start, limit, index) in ranges {
+            if start < end {
+                self.invalid_slots.insert(owner);
+                self.invalid_slots.insert(index);
+            }
+            if limit > end {
+                owner = index;
+                end = limit;
+            }
         }
         Ok(())
     }
@@ -145,6 +167,12 @@ impl PumpFile {
             self.load_header(&header, file_len)
                 .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?;
             self.recovery_needed = false;
+        }
+        if !self.invalid_slots.is_empty() {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                format!("Cannot rewrite damaged region header {}", self.path.display()),
+            ));
         }
         Ok(())
     }
@@ -170,6 +198,21 @@ impl PumpFile {
         )
     }
 
+    fn occupied_ranges(&self) -> impl Iterator<Item = (u32, u32)> + '_ {
+        self.offsets
+            .iter()
+            .zip(self.lengths.iter())
+            .filter(|&(&start, _)| start != 0)
+            .map(|(&start, &len)| (start, start + sector_count(len)))
+    }
+
+    fn end_sector(&self) -> u32 {
+        self.occupied_ranges()
+            .map(|(_, end)| end)
+            .max()
+            .unwrap_or(HEADER_SECTORS)
+    }
+
     fn flush_with_sync(
         &mut self,
         sync: bool,
@@ -188,11 +231,9 @@ impl PumpFile {
             return Ok(());
         }
 
-        let mut used_sectors = self.used_sectors.clone();
-        let mut free_runs = self.used_sectors.free_runs();
+        let mut free_runs = FreeRuns::from_ranges(HEADER_SECTORS, self.occupied_ranges().collect());
         let mut offsets = self.offsets.clone();
         let mut lengths = self.lengths.clone();
-        let mut freed = Vec::new();
         let mut writes = Vec::with_capacity(self.staged.len());
 
         let mut staged: Vec<_> = self.staged.iter().collect();
@@ -213,11 +254,7 @@ impl PumpFile {
             record.extend_from_slice(chunk);
             record.resize(padded_len, 0);
 
-            let offset = free_runs.allocate(count);
-            used_sectors.set(offset, count, true);
-            if offsets[index] != 0 {
-                freed.push((offsets[index], sector_count(lengths[index])));
-            }
+            let offset = free_runs.allocate(count)?;
             offsets[index] = offset;
             lengths[index] = len;
             writes.push((offset, record));
@@ -248,11 +285,7 @@ impl PumpFile {
         self.publish_header(&header, sync, sync_file)?;
         self.offsets = offsets;
         self.lengths = lengths;
-        for (offset, count) in freed {
-            used_sectors.set(offset, count, false);
-        }
         self.file_len = self.file_len.max(file_end).max(HEADER_BYTES as u64);
-        self.used_sectors = used_sectors;
         self.unsynced = !sync;
         self.truncate_unused_tail();
         self.staged.clear();
@@ -260,7 +293,7 @@ impl PumpFile {
     }
 
     fn truncate_unused_tail(&mut self) {
-        let used_len = u64::from(self.used_sectors.end()) * SECTOR_BYTES as u64;
+        let used_len = u64::from(self.end_sector()) * SECTOR_BYTES as u64;
         if used_len >= self.file_len {
             return;
         }
@@ -321,7 +354,9 @@ impl RegionFile for PumpFile {
     }
 
     fn has_chunk(&self, index: usize) -> bool {
-        self.staged.contains_key(&index) || (self.offsets[index] != 0 && self.lengths[index] != 0)
+        self.invalid_slots.contains(&index)
+            || self.staged.contains_key(&index)
+            || (self.offsets[index] != 0 && self.lengths[index] != 0)
     }
 
     fn delete_chunk(&mut self, index: usize) -> std::io::Result<bool> {
@@ -343,12 +378,14 @@ impl RegionFile for PumpFile {
         self.staged.remove(&index);
         self.offsets[index] = 0;
         self.lengths[index] = 0;
-        self.used_sectors.set(offset, sector_count(len), false);
         self.truncate_unused_tail();
         Ok(true)
     }
 
     fn read_chunk(&self, index: usize) -> Result<Option<Bytes>, ChunkReadingError> {
+        if self.invalid_slots.contains(&index) {
+            return Err(ChunkReadingError::InvalidHeader);
+        }
         if let Some(staged) = self.staged.get(&index) {
             return Ok(Some(staged.clone()));
         }
@@ -472,7 +509,7 @@ mod tests {
     }
 
     fn assert_no_overlap(region: &PumpFile) {
-        let mut taken = vec![false; region.used_sectors.end() as usize];
+        let mut taken = vec![false; region.end_sector() as usize];
         for index in 0..CHUNK_COUNT {
             let offset = region.offsets[index];
             let len = region.lengths[index];
@@ -563,20 +600,60 @@ mod tests {
     }
 
     #[test]
-    fn a_chunk_pointing_into_the_header_is_skipped() {
-        let temp_dir = TempDir::new().unwrap();
-        let file_path = temp_dir.path().join("r.0.0.pump");
+    fn pump_rejects_invalid_slots_and_reads_neighbors_without_rewriting()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let dir = TempDir::new()?;
+        let path = dir.path().join("r.0.0.pump");
+        let start = HEADER_SECTORS;
+        let mut image = Vec::with_capacity(HEADER_BYTES + SECTOR_BYTES * 5);
+        image.put_slice(&SIGNATURE);
+        image.resize(SECTOR_BYTES, 0);
+        let payload = Bytes::from_static(b"healthy neighbor");
+        let encoded = PumpFile::encode_chunk(payload.clone(), &())?;
+        for (offset, length) in [
+            (start - 1, 16),
+            (start, 700),
+            (start + 1, 50),
+            (start + 2, 30),
+            (start + 3, encoded.len() as u32),
+            (start + 4, SECTOR_BYTES as u32 + 1),
+            (start + 4, 0),
+        ] {
+            image.put_u32(offset);
+            image.put_u32(length);
+        }
+        image.resize(HEADER_BYTES + SECTOR_BYTES * 3, 0);
+        image.extend_from_slice(&encoded);
+        image.resize(HEADER_BYTES + SECTOR_BYTES * 5, 0);
+        std::fs::write(&path, &image)?;
 
-        let mut header = Vec::with_capacity(HEADER_BYTES + SECTOR_BYTES);
-        header.put_slice(&SIGNATURE);
-        header.resize(SECTOR_BYTES, 0);
-        header.put_u32(HEADER_SECTORS - 1);
-        header.put_u32(16);
-        header.resize(HEADER_BYTES + SECTOR_BYTES, 0);
-        std::fs::write(&file_path, header).unwrap();
+        let mut region = PumpFile::open(&path, Vector2::new(0, 0))?;
+        for index in [0, 1, 2, 3, 5, 6] {
+            assert!(region.has_chunk(index));
+            assert!(region.read_chunk(index).is_err());
+        }
+        assert!(!region.has_chunk(7));
+        assert!(region.read_chunk(7)?.is_none());
+        let raw = region.read_chunk(4)?.ok_or("lost neighboring record")?;
+        assert_eq!(PumpFile::decode_chunk(raw)?, payload);
+        assert!(region.delete_chunk(4).is_err());
+        region.stage_chunk(8, encoded);
+        assert!(region.flush(true).is_err());
+        assert_eq!(std::fs::read(&path)?, image);
+        Ok(())
+    }
 
-        let region = PumpFile::open(&file_path, Vector2::new(0, 0)).unwrap();
-        assert!(region.read_chunk(0).unwrap().is_none());
+    #[test]
+    fn sparse_pump_ranges_bound_memory_and_refuse_a_wrapping_tail() -> io::Result<()> {
+        let mut runs = FreeRuns::from_ranges(
+            HEADER_SECTORS,
+            vec![(u32::MAX - 3, u32::MAX), (HEADER_SECTORS + 1, HEADER_SECTORS + 2)],
+        );
+        assert_eq!(runs.allocate(1)?, HEADER_SECTORS);
+        assert_eq!(runs.allocate(2)?, HEADER_SECTORS + 2);
+        assert!(runs.allocate(u32::MAX).is_err());
+        assert_eq!(runs.allocate(1)?, HEADER_SECTORS + 4);
+        Ok(())
     }
 
     #[test]
