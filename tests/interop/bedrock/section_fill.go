@@ -16,7 +16,8 @@ import (
 const sectionVolume = 16 * 16 * 16
 
 type sectionProbe struct {
-	frames *wireorder.Queue
+	frames    *wireorder.Queue
+	inventory *inventoryClient
 }
 
 func sectionPacket(id uint32) bool {
@@ -27,10 +28,16 @@ func sectionPacket(id uint32) bool {
 	return false
 }
 
-func (s *sectionProbe) configure(d *minecraft.Dialer) {
+func (s *sectionProbe) configure(d *minecraft.Dialer, beacon bool) {
+	if beacon {
+		s.inventory = &inventoryClient{frames: newInventoryFrames(128)}
+	}
 	d.IdentityData.DisplayName = "SectionProbe"
 	s.frames = wireorder.New(2*sectionVolume+64, 16<<10)
-	d.PacketFunc = func(h packet.Header, body []byte, _, _ net.Addr) {
+	d.PacketFunc = func(h packet.Header, body []byte, src, dst net.Addr) {
+		if s.inventory != nil {
+			s.inventory.capture(h, body, src, dst)
+		}
 		if sectionPacket(h.PacketID) {
 			s.frames.Capture(h.PacketID, body)
 		}
@@ -41,6 +48,11 @@ func (s *sectionProbe) configure(d *minecraft.Dialer) {
 // interleaves a deferred packet with the next live packet.
 func (s sectionProbe) read(c *minecraft.Conn) (packet.Packet, error) {
 	p, err := c.ReadPacket()
+	if err == nil && s.inventory != nil {
+		// Consume inventory frames from login onwards to keep the beacon
+		// replies aligned with the server's wire order.
+		p, err = s.inventory.wireOrder(p)
+	}
 	if err != nil || !sectionPacket(p.ID()) {
 		return p, err
 	}
@@ -138,6 +150,9 @@ func (s sectionProbe) receive(c *minecraft.Conn, origin protocol.BlockPos, name 
 }
 
 func (s sectionProbe) check(c *minecraft.Conn) error {
+	if s.inventory != nil {
+		s.inventory.attach(c)
+	}
 	c.SetReadDeadline(time.Now().Add(35 * time.Second))
 	if err := c.WritePacket(&packet.ServerBoundLoadingScreen{Type: packet.LoadingScreenTypeEnd}); err != nil {
 		return err
@@ -166,5 +181,8 @@ func (s sectionProbe) check(c *minecraft.Conn) error {
 	if err := s.receive(c, origin, "stone", ids, packet.GameTypeCreative); err != nil {
 		return err
 	}
-	return s.receive(c, origin, "air", [2]uint32{ids[1], ids[1]}, packet.GameTypeSurvival)
+	if err := s.receive(c, origin, "air", [2]uint32{ids[1], ids[1]}, packet.GameTypeSurvival); err != nil || s.inventory == nil {
+		return err
+	}
+	return checkBeacon(s.inventory, protocol.BlockPos{origin[0] + 8, origin[1], origin[2] + 8})
 }

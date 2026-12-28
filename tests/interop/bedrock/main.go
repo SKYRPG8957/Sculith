@@ -24,7 +24,8 @@ func run() error {
 	setting.SetIncludeLoopbackCandidate(true)
 	setting.SetNetworkTypes([]webrtc.NetworkType{webrtc.NetworkTypeUDP4})
 	single := len(os.Args) == 3 && os.Args[2] == "--single-channel"
-	sectionFill := len(os.Args) == 3 && os.Args[2] == "--section-fill"
+	beacon := len(os.Args) == 4 && os.Args[2] == "--section-fill" && os.Args[3] == "--beacon"
+	sectionFill := beacon || (len(os.Args) == 3 && os.Args[2] == "--section-fill")
 	if single || sectionFill {
 		setting.SetIPFilter(loopbackOnly)
 	}
@@ -64,7 +65,7 @@ func run() error {
 	d.IdentityData.DisplayName = "ForkProbe"
 	var section sectionProbe
 	if sectionFill {
-		section.configure(&d)
+		section.configure(&d, beacon)
 	}
 	operatorCheck := len(os.Args) == 3 && (os.Args[2] == "--op-first" || os.Args[2] == "--op-rejoin" ||
 		os.Args[2] == "--op-restart" || os.Args[2] == "--op-revoked")

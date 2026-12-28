@@ -86,14 +86,17 @@ def verify_catalogs(root):
           "matching_op_catalogs=3 matching_member_catalogs=4", flush=True)
 
 
-def section_fill(server, probe, root, port):
+def section_fill(server, probe, root, port, full_pack):
     # Only this disposable copy loses its intro plugin. A packet observer
     # would deliberately route all edits through individual UpdateBlock sends.
     (root / "plugins/sculith-intro.wasm").unlink()
     path = root / "server-section-fill.log"
     client_log = root / "section-fill.log"
+    args = [probe, f"http://127.0.0.1:{port}", "--section-fill"]
+    if full_pack:
+        args.append("--beacon")
     with running(server, root, path) as process, client_log.open("w") as output, subprocess.Popen(
-        [probe, f"http://127.0.0.1:{port}", "--section-fill"],
+        args,
         stdout=output, stderr=subprocess.STDOUT, cwd=root,
     ) as client:
         def check(line, marker):
@@ -145,6 +148,18 @@ def section_fill(server, probe, root, port):
                 command(process, f"execute if block {start} minecraft:{material} run gamemode {mode} SectionProbe")
                 wait(client, client_log, f"SECTION_RECEIVED material={material} primary=4096 extra=4096 ",
                      seconds=20)
+            if full_pack:
+                # Keep the four-tier base in the verified column with clear sky above it.
+                bx, bz = x + 8, z + 8
+                check(f"fill {bx-4} {y-4} {bz-4} {bx+4} {y-1} {bz+4} minecraft:iron_block",
+                      "Successfully filled 324 block(s)")
+                command(process, f"setblock {bx} {y} {bz} minecraft:beacon")
+                check(f"execute if block {bx} {y} {bz} minecraft:beacon run time query gametime",
+                      "The game time is ")
+                command(process, f"tp SectionProbe {bx + 0.5} {y} {bz - 1.5}")
+                wait(client, client_log, "BEACON_AT ", seconds=20)
+                command(process, "give SectionProbe minecraft:emerald 2")
+                wait(client, client_log, f"BEDROCK_BEACON_PASS protocol={protocol} ", seconds=30)
             if client.wait(timeout=10):
                 raise RuntimeError("Bedrock section fill failed")
             wait(process, path, "SectionProbe left the game", seconds=15)
@@ -193,7 +208,7 @@ def main():
         launch(server, probe, root, port, ("deop-restart",))
         verify_catalogs(root)
         print(f"OP_INTRO_PASS full={options.full_pack} logins=5 fresh_forms=4 repeat_forms=0 commands=3 deop=1 denied=2", flush=True)
-        section_fill(server, probe, root, port)
+        section_fill(server, probe, root, port, options.full_pack)
 
 
 if __name__ == "__main__":
