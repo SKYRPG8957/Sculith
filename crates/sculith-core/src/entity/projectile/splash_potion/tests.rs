@@ -247,3 +247,100 @@ async fn lingering_potion_tracks_the_owner_and_refreshes_at_ticks_ten_and_thirty
     world.level.shutdown().await;
     Ok(())
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn cancelled_and_filtered_cloud_pulses_only_charge_accepted_targets() -> Check {
+    use crate::{
+        entity::area_effect_cloud::AreaEffectCloudEntity,
+        plugin::{
+            BoxFuture, EventHandler, EventPriority,
+            api::events::entity::area_effect_cloud_apply::AreaEffectCloudApplyEvent,
+        },
+    };
+    use std::sync::Mutex;
+
+    struct Gate {
+        keep: i32,
+        seen: Mutex<Vec<Vec<i32>>>,
+    }
+
+    impl EventHandler<AreaEffectCloudApplyEvent> for Gate {
+        fn handle_blocking<'a>(
+            &'a self,
+            _: &'a Arc<Server>,
+            event: &'a mut AreaEffectCloudApplyEvent,
+        ) -> BoxFuture<'a, ()> {
+            Box::pin(async move {
+                let mut seen = self
+                    .seen
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
+                let mut ids = event.affected_entities.clone();
+                ids.sort_unstable();
+                seen.push(ids);
+                match seen.len() {
+                    1 => event.cancelled = true,
+                    2 => event.affected_entities = vec![self.keep, self.keep, i32::MIN],
+                    _ => {}
+                }
+            })
+        }
+    }
+
+    let folder = tempfile::tempdir()?;
+    crate::content::install_for_test(&folder)?;
+    let (server, world, [bedrock, java], client) = mixed_block_session(&folder).await;
+    let center = hit().hit_pos();
+    bedrock.get_entity().set_pos(center);
+    java.get_entity().set_pos(center);
+    let gate = Arc::new(Gate {
+        keep: bedrock.entity_id(),
+        seen: Mutex::default(),
+    });
+    server.plugin_manager.register::<AreaEffectCloudApplyEvent, _>(
+        gate.clone(),
+        EventPriority::Normal,
+        true,
+    );
+    let actor = AreaEffectCloudEntity::lingering(
+        Entity::new(world.clone(), center, &EntityType::AREA_EFFECT_CLOUD),
+        stack(&Item::LINGERING_POTION, &Potion::SWIFTNESS),
+        vec![(&StatusEffect::SPEED, 3600, 0, false, true, true)],
+        None,
+    );
+    assert!(world.spawn_entity(actor.clone()));
+    let step = |ticks| {
+        for _ in 0..ticks {
+            actor.tick(actor.as_ref(), &server);
+        }
+        [
+            bedrock.living_entity.has_effect(&StatusEffect::SPEED),
+            java.living_entity.has_effect(&StatusEffect::SPEED),
+        ]
+    };
+    assert_eq!(step(10), [false, false]);
+    assert_eq!(step(5), [true, false]);
+    assert_eq!(step(5), [true, true]);
+    assert_eq!(step(5), [true, true]);
+    let mut both = vec![bedrock.entity_id(), java.entity_id()];
+    both.sort_unstable();
+    assert_eq!(
+        *gate
+            .seen
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner),
+        [both.clone(), both, vec![java.entity_id()]]
+    );
+    let cloud = actor
+        .cast_any()
+        .downcast_ref::<AreaEffectCloudEntity>()
+        .ok_or("cloud")?;
+    let radius = *cloud
+        .radius
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    assert!((radius - 1.92).abs() < 0.0001);
+    client.close().await;
+    world.level.shutdown().await;
+    Ok(())
+}

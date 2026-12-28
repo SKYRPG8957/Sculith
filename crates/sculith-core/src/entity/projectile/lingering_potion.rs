@@ -1,22 +1,15 @@
 use crate::entity::projectile::owner::ProjectileOwner;
 use std::sync::RwLock;
 
-use crate::entity::projectile::splash_potion::apply_water_impact;
+use crate::entity::projectile::splash_potion::broadcast_impact;
 use crate::{
     entity::{Entity, EntityBase, projectile::ThrownItemEntity},
     server::Server,
 };
-use sculith_data::entity::EntityStatus;
 use sculith_data::item_stack::ItemStack;
-use sculith_protocol::bedrock::client::level_event::{CLevelEvent, LevelEvent};
 use sculith_protocol::bedrock::client::set_actor_data::{
     MetadataValue, SyncedActorDataList, entity_data_flag, entity_data_key,
 };
-use sculith_protocol::bedrock::server::actor_event::ActorEventID;
-use sculith_protocol::codec::var_int::VarInt;
-use sculith_protocol::java::client::play::CWorldEvent;
-use sculith_util::math::position::BlockPos;
-use sculith_util::math::vector2::{Vector2, to_chunk_pos};
 use sculith_util::math::vector3::Vector3;
 use uuid::Uuid;
 
@@ -127,49 +120,27 @@ impl EntityBase for LingeringPotionEntity {
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .clone();
 
-        // Play impact particles
-        world.send_entity_status(self.get_entity(), EntityStatus::Death, ActorEventID::Death);
-
         let effects =
             crate::item::potion::PotionContents::effects_for_pack(&stack, world.full_vanilla);
-        let color = crate::item::potion::PotionContents::blend_color(&stack, &effects);
-        let has_instant = effects.iter().any(|(e, _, _, _, _, _)| {
-            e.id == sculith_data::effect::StatusEffect::INSTANT_DAMAGE.id
-                || e.id == sculith_data::effect::StatusEffect::INSTANT_HEALTH.id
-        });
-        let event_id = if has_instant { 2007 } else { 2002 };
-        let block_pos = BlockPos(Vector3::new(
-            hit_pos.x.floor() as i32,
-            hit_pos.y.floor() as i32,
-            hit_pos.z.floor() as i32,
-        ));
-        let chunk_pos = to_chunk_pos(&Vector2::new(block_pos.0.x, block_pos.0.z));
-        let bedrock_splash = CLevelEvent {
-            event_id: VarInt(LevelEvent::ParticlesPotionSplash as i32),
-            position: hit_pos.to_f32_lossy(),
-            data: VarInt(crate::item::potion::PotionContents::to_bedrock_argb(color)),
-        };
-        world.broadcast_to_chunk_editioned(
-            chunk_pos,
-            &CWorldEvent::new(event_id, block_pos, color, false),
-            &bedrock_splash,
-        );
-
-        apply_water_impact(self, &hit, &stack);
+        let block_pos = broadcast_impact(self, &hit, &stack, &effects);
         if effects.is_empty() {
             return;
         }
 
-        if let Some(server) = world.server.upgrade() {
-            let mut event = crate::plugin::api::events::entity::lingering_potion_splash::LingeringPotionSplashEvent::new(
-                self.get_entity().entity_id,
-                block_pos,
-                stack.item.registry_key.to_string(),
-            );
-            server.plugin_manager.fire_blocking(&server, &mut event);
-            if event.cancelled {
-                return;
-            }
+        if let Some(server) = world.server.upgrade()
+            && server
+                .plugin_manager
+                .fire_blocking_lazy(&server, || {
+                    use crate::plugin::api::events::entity::lingering_potion_splash::LingeringPotionSplashEvent;
+                    LingeringPotionSplashEvent::new(
+                        self.get_entity().entity_id,
+                        block_pos,
+                        stack.item.registry_key.to_string(),
+                    )
+                })
+                .is_some_and(|event| event.cancelled)
+        {
+            return;
         }
 
         // A direct hit centers the cloud at the victim's feet. The

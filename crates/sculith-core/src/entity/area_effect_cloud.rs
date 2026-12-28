@@ -321,6 +321,75 @@ impl AreaEffectCloudEntity {
             .unwrap_or(default)
     }
 
+    fn in_range(&self, target: &Entity) -> bool {
+        let radius = *self
+            .radius
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let delta = target.pos.load() - self.entity.pos.load();
+        delta.x.mul_add(delta.x, delta.z * delta.z) <= f64::from(radius * radius)
+            && self
+                .entity
+                .bounding_box
+                .load()
+                .intersects(&target.bounding_box.load())
+    }
+
+    fn pulse_targets(
+        &self,
+        world: &crate::world::World,
+        effects: &[EffectEntry],
+    ) -> Vec<Arc<dyn EntityBase>> {
+        use crate::plugin::api::events::entity::area_effect_cloud_apply::AreaEffectCloudApplyEvent;
+        use sculith_data::entity::EntityType;
+
+        let mut targets = world.get_all_at_box(&self.entity.bounding_box.load());
+        targets.retain(|actor| {
+            let target = actor.get_entity();
+            target.entity_type != &EntityType::ENDER_DRAGON
+                && target.entity_type != &EntityType::ARMOR_STAND
+                && !target.is_removed()
+                && !actor.is_spectator()
+                && self.in_range(target)
+                && actor.get_living_entity().is_some_and(|living| {
+                    // Effects may be refreshed even when already present.
+                    living.is_alive()
+                        && effects
+                            .iter()
+                            .any(|(effect, ..)| living.can_be_affected_by(effect))
+                })
+        });
+        {
+            let cooldowns = self
+                .reapplication_map
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            targets.retain(|actor| !cooldowns.contains_key(&actor.get_entity().entity_id));
+        }
+        if !targets.is_empty()
+            && let Some(server) = world.server.upgrade()
+            && let Some(event) = server.plugin_manager.fire_blocking_lazy(&server, || {
+                let ids = targets
+                    .iter()
+                    .map(|actor| actor.get_entity().entity_id)
+                    .collect();
+                AreaEffectCloudApplyEvent::new(self.entity.entity_id, ids)
+            })
+        {
+            if event.cancelled || self.entity.is_removed() {
+                return Vec::new();
+            }
+            let allowed: std::collections::HashSet<_> =
+                event.affected_entities.into_iter().collect();
+            targets.retain(|actor| {
+                let id = actor.get_entity().entity_id;
+                allowed.contains(&id)
+                    && world.get_entity_by_id(id).is_some_and(|live| Arc::ptr_eq(&live, actor))
+            });
+        }
+        targets
+    }
+
     fn apply_effects(&self, age: i32) {
         self.reapplication_map
             .lock()
@@ -335,38 +404,24 @@ impl AreaEffectCloudEntity {
             return;
         }
 
-        let pos = self.entity.pos.load();
         let world = self.entity.world.load();
+        let targets = self.pulse_targets(&world, &effects);
+        if targets.is_empty() {
+            return;
+        }
         let duration_scale = self.potion_duration_scale();
         let owner = self.owner.get(&world);
-        for candidate in world.get_all_at_box(&self.entity.bounding_box.load()) {
+        for candidate in targets {
             let Some(living) = candidate.get_living_entity() else {
                 continue;
             };
             let base = candidate.get_entity();
-            if base.entity_type == &sculith_data::entity::EntityType::ENDER_DRAGON
-                || base.entity_type == &sculith_data::entity::EntityType::ARMOR_STAND
+            // The callback can move a target and each application may shrink
+            // the disk before the next target is reached.
+            if base.is_removed()
                 || !living.is_alive()
                 || candidate.is_spectator()
-            {
-                continue;
-            }
-
-            // The box already tests vertical overlap. A previous target on
-            // this pulse may have consumed some of the horizontal radius.
-            let radius = *self
-                .radius
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
-            let delta = base.pos.load() - pos;
-            if delta.x.mul_add(delta.x, delta.z * delta.z) > f64::from(radius * radius) {
-                continue;
-            }
-            // An existing effect can be refreshed after the reapplication
-            // delay. Only eligible targets consume radius.
-            if !effects
-                .iter()
-                .any(|(effect, ..)| living.can_be_affected_by(effect))
+                || !self.in_range(base)
             {
                 continue;
             }

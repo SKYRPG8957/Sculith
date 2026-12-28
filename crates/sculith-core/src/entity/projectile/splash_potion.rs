@@ -141,7 +141,7 @@ fn impact_box(projectile: &Entity, hit: Vector3<f64>) -> BoundingBox {
 
 /// Both thrown variants use the same block face and entity query. Water is
 /// measured from the actor's feet, while potion effects use bounding boxes.
-pub(super) fn apply_water_impact(source: &dyn EntityBase, hit: &ProjectileHit, stack: &ItemStack) {
+fn apply_water_impact(source: &dyn EntityBase, hit: &ProjectileHit, stack: &ItemStack) {
     let Some(potion) = plain_potion(stack) else {
         return;
     };
@@ -210,6 +210,48 @@ pub(super) fn apply_water_impact(source: &dyn EntityBase, hit: &ProjectileHit, s
     }
 }
 
+pub(super) fn broadcast_impact(
+    source: &dyn EntityBase,
+    hit: &ProjectileHit,
+    stack: &ItemStack,
+    effects: &[(&'static sculith_data::effect::StatusEffect, i32, u8, bool, bool, bool)],
+) -> BlockPos {
+    let world = source.get_entity().world.load();
+    let hit_pos = hit.hit_pos();
+    apply_water_impact(source, hit, stack);
+
+    world.send_entity_status(
+        source.get_entity(),
+        sculith_data::entity::EntityStatus::Death,
+        sculith_protocol::bedrock::server::actor_event::ActorEventID::Death,
+    );
+
+    let color = crate::item::potion::PotionContents::blend_color(stack, effects);
+
+    let has_instant = effects.iter().any(|(e, _, _, _, _, _)| {
+        e.id == sculith_data::effect::StatusEffect::INSTANT_DAMAGE.id
+            || e.id == sculith_data::effect::StatusEffect::INSTANT_HEALTH.id
+    });
+    let event_id = if has_instant { 2007 } else { 2002 };
+
+    let block_pos = BlockPos(Vector3::new(
+        hit_pos.x.floor() as i32,
+        hit_pos.y.floor() as i32,
+        hit_pos.z.floor() as i32,
+    ));
+    let bedrock_splash = CLevelEvent {
+        event_id: VarInt(LevelEvent::ParticlesPotionSplash as i32),
+        position: hit_pos.to_f32_lossy(),
+        data: VarInt(crate::item::potion::PotionContents::to_bedrock_argb(color)),
+    };
+    world.broadcast_to_chunk_editioned(
+        to_chunk_pos(&Vector2::new(block_pos.0.x, block_pos.0.z)),
+        &CWorldEvent::new(event_id, block_pos, color, false),
+        &bedrock_splash,
+    );
+    block_pos
+}
+
 impl EntityBase for SplashPotionEntity {
     fn hurt_knockback_direction(&self, hurt: &Entity) -> Option<(f64, f64)> {
         super::knockback_away_from(self.get_entity(), hurt)
@@ -268,43 +310,9 @@ impl EntityBase for SplashPotionEntity {
             .read()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .clone();
-        apply_water_impact(self, &hit, &stack);
-
-        // Send impact entity status (plays break particles)
-        world.send_entity_status(
-            self.get_entity(),
-            sculith_data::entity::EntityStatus::Death,
-            sculith_protocol::bedrock::server::actor_event::ActorEventID::Death,
-        );
-
         let effects =
             crate::item::potion::PotionContents::effects_for_pack(&stack, world.full_vanilla);
-        let color = crate::item::potion::PotionContents::blend_color(&stack, &effects);
-
-        // Play splash particles
-        let has_instant = effects.iter().any(|(e, _, _, _, _, _)| {
-            e.id == sculith_data::effect::StatusEffect::INSTANT_DAMAGE.id
-                || e.id == sculith_data::effect::StatusEffect::INSTANT_HEALTH.id
-        });
-        let event_id = if has_instant { 2007 } else { 2002 };
-
-        // Convert hit_pos to BlockPos
-        let block_pos = BlockPos(Vector3::new(
-            hit_pos.x.floor() as i32,
-            hit_pos.y.floor() as i32,
-            hit_pos.z.floor() as i32,
-        ));
-        let bedrock_splash = CLevelEvent {
-            event_id: VarInt(LevelEvent::ParticlesPotionSplash as i32),
-            position: hit_pos.to_f32_lossy(),
-            data: VarInt(crate::item::potion::PotionContents::to_bedrock_argb(color)),
-        };
-        world.broadcast_to_chunk_editioned(
-            to_chunk_pos(&Vector2::new(block_pos.0.x, block_pos.0.z)),
-            &CWorldEvent::new(event_id, block_pos, color, false),
-            &bedrock_splash,
-        );
-
+        let block_pos = broadcast_impact(self, &hit, &stack, &effects);
         if effects.is_empty() {
             return;
         }
@@ -333,23 +341,27 @@ impl EntityBase for SplashPotionEntity {
             }
         }
 
-        let affected_ids: Vec<i32> = affected
-            .iter()
-            .map(|(c, _)| c.get_entity().entity_id)
-            .collect();
-        if let Some(server) = world.server.upgrade() {
-            let mut event =
-                crate::plugin::api::events::entity::potion_splash::PotionSplashEvent::new(
+        if let Some(server) = world.server.upgrade()
+            && let Some(event) = server.plugin_manager.fire_blocking_lazy(&server, || {
+                use crate::plugin::api::events::entity::potion_splash::PotionSplashEvent;
+                let ids = affected
+                    .iter()
+                    .map(|(actor, _)| actor.get_entity().entity_id)
+                    .collect();
+                PotionSplashEvent::new(
                     self.get_entity().entity_id,
                     block_pos,
                     stack.item.registry_key.to_string(),
-                    affected_ids,
-                );
-            server.plugin_manager.fire_blocking(&server, &mut event);
+                    ids,
+                )
+            })
+        {
             if event.cancelled {
                 return;
             }
-            affected.retain(|(c, _)| event.affected_entities.contains(&c.get_entity().entity_id));
+            let allowed: std::collections::HashSet<_> =
+                event.affected_entities.into_iter().collect();
+            affected.retain(|(actor, _)| allowed.contains(&actor.get_entity().entity_id));
         }
 
         let duration_scale = stack
