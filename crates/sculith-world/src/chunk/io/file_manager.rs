@@ -294,6 +294,43 @@ impl<R: RegionFile, D: SingleChunkDataSerializer> ChunkFileManager<R, D> {
         }
     }
 
+    async fn probe_chunk(
+        &self,
+        folder: &LevelFolder,
+        coord: Vector2<i32>,
+    ) -> std::io::Result<bool>
+    where
+        D: PathFromLevelFolder,
+    {
+        let region = region_of(coord);
+        let index = region_chunk_index(coord);
+        let path = D::file_path(folder, &R::file_name(region));
+
+        // Each format knows how to open a missing region. Anvil and Pump
+        // must also check for a pending journal even if the file is absent.
+        let entry = self.entry(region, path);
+        let _save = entry.save_lock.lock().await;
+        if entry
+            .pending
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .contains_key(&index)
+        {
+            return Ok(true);
+        }
+        entry.open().await.map_err(|err| match err {
+            ChunkReadingError::IoError(error) => error,
+            other => std::io::Error::new(std::io::ErrorKind::InvalidData, other.to_string()),
+        })?;
+        Ok(entry.state().is_some_and(|state| {
+            state
+                .read()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .file
+                .has_chunk(index)
+        }))
+    }
+
     fn now(&self) -> u64 {
         self.created.elapsed().as_millis() as u64
     }
@@ -581,56 +618,7 @@ where
     }
 
     async fn is_chunk_generated(&self, folder: &LevelFolder, coord: Vector2<i32>) -> bool {
-        let region = region_of(coord);
-        let index = region_chunk_index(coord);
-        let path = D::file_path(folder, &R::file_name(region));
-
-        let cached = self
-            .regions
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .get(&region)
-            .cloned();
-
-        let entry = if let Some(entry) = cached {
-            if entry
-                .pending
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
-                .contains_key(&index)
-            {
-                return true;
-            }
-            if entry.state().is_none() && !path.exists() {
-                return false;
-            }
-            entry
-        } else {
-            if !path.exists() {
-                return false;
-            }
-            self.entry(region, path)
-        };
-
-        let _save = entry.save_lock.lock().await;
-        if entry
-            .pending
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .contains_key(&index)
-        {
-            return true;
-        }
-        if entry.open().await.is_err() {
-            return false;
-        }
-        entry.state().is_some_and(|state| {
-            state
-                .read()
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
-                .file
-                .has_chunk(index)
-        })
+        self.probe_chunk(folder, coord).await.unwrap_or(false)
     }
 
     async fn delete_chunk(&self, folder: &LevelFolder, coord: Vector2<i32>) -> bool {
@@ -706,6 +694,22 @@ pub enum LevelFileIO<D> {
 }
 
 impl<D> LevelFileIO<D> {
+    /// Recovery scans must distinguish an absent record from an IO failure.
+    pub(crate) async fn probe_chunk(
+        &self,
+        folder: &LevelFolder,
+        coord: Vector2<i32>,
+    ) -> std::io::Result<bool>
+    where
+        D: SingleChunkDataSerializer + PathFromLevelFolder,
+    {
+        match self {
+            Self::Linear(io) => io.probe_chunk(folder, coord).await,
+            Self::Anvil(io) => io.probe_chunk(folder, coord).await,
+            Self::Pump(io) => io.probe_chunk(folder, coord).await,
+        }
+    }
+
     #[must_use]
     pub fn from_config(config: &sculith_config::chunk::ChunkConfig) -> Self
     where
@@ -868,6 +872,28 @@ mod tests {
         fn position(&self) -> (i32, i32) {
             self.chunk.position()
         }
+    }
+
+    #[tokio::test]
+    async fn actor_probe_distinguishes_a_directory_error_from_a_missing_region()
+    -> std::io::Result<()> {
+        let dir = tempfile::TempDir::new()?;
+        let folder = folder(dir.path());
+        let manager =
+            ChunkFileManager::<AnvilRegion, ChunkEntityData>::new(AnvilChunkConfig::default());
+        let pos = Vector2::new(0, 0);
+        std::fs::create_dir(&folder.entities_folder)?;
+        let region = folder.entities_folder.join("r.0.0.mca");
+        std::fs::create_dir(&region)?;
+        assert!(manager.probe_chunk(&folder, pos).await.is_err());
+        std::fs::remove_dir(&region)?;
+        let journal = folder.entities_folder.join("r.0.0.mca.sculith-journal");
+        std::fs::write(&journal, [0_u8])?;
+        assert!(manager.probe_chunk(&folder, pos).await.is_err());
+        std::fs::remove_file(&journal)?;
+        assert!(!manager.probe_chunk(&folder, pos).await?);
+        assert!(!region.try_exists()?);
+        Ok(())
     }
 
     #[tokio::test]

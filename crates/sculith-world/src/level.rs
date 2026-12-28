@@ -1363,8 +1363,8 @@ impl Level {
         }
         if self
             .entity_saver
-            .is_chunk_generated(&self.level_folder, pos)
-            .await
+            .probe_chunk(&self.level_folder, pos)
+            .await?
         {
             return self.get_entity_chunk(pos).await.map(Some);
         }
@@ -2741,6 +2741,15 @@ mod tests {
         level.shutdown().await;
         drop(level);
         assert_eq!(fs::read(&path)?, damaged);
+
+        let partial = [0_u8; 128];
+        fs::write(&path, partial)?;
+        let level = open();
+        assert!(level.get_existing_entity_chunk(pos).await.is_err());
+        assert!(level.get_entity_chunk_sync(&pos).is_none());
+        level.shutdown().await;
+        drop(level);
+        assert_eq!(fs::read(&path)?, partial);
 
         fs::write(&path, saved)?;
         let repaired = open();

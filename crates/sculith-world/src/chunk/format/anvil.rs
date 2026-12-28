@@ -794,7 +794,11 @@ impl RegionFile for AnvilRegion {
     }
 
     fn has_chunk(&self, index: usize) -> bool {
-        self.staged.contains_key(&index) || self.locations[index] != 0
+        // Truncated headers may contain zeroes in slots that used to hold
+        // actors. Readers must reach read_chunk and see the error.
+        self.invalid_slots.contains(&index)
+            || self.staged.contains_key(&index)
+            || self.locations[index] != 0
     }
 
     fn delete_chunk(&mut self, index: usize) -> std::io::Result<bool> {
