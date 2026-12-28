@@ -347,6 +347,9 @@ async fn vertical_landings_vibrate_once_unless_sneaking_or_on_wool() -> Result<(
     let pos = BlockPos::new(5, 100, 12);
     place_sensor(&world, pos);
     let floor = pos.add(4, -1, 0);
+    world
+        .level
+        .set_block_state(&floor.add(1, 0, 0), Block::SLIME_BLOCK.default_state.id);
     for player in [&bedrock, &java] {
         let entity = player.get_entity();
         let land = || {

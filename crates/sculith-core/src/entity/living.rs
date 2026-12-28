@@ -463,13 +463,6 @@ impl LivingEntity {
         }
     }
 
-    const PREVENT_AREA_FALL_DAMAGE_BLOCKS: [&'static Block; 4] = [
-        &Block::COBWEB,
-        &Block::LADDER,
-        &Block::POWDER_SNOW,
-        &Block::SLIME_BLOCK,
-    ];
-
     fn hurt_sound_for_entity(entity_type: &'static EntityType) -> Sound {
         entity_type.hurt_sound.unwrap_or(Sound::EntityGenericHurt)
     }
@@ -2245,45 +2238,6 @@ impl LivingEntity {
         prevents
     }
 
-    pub fn should_prevent_fall_damage_in_area(&self) -> bool {
-        let world = self.entity.world.load();
-        let block_pos = self.entity.block_pos.load().down();
-        let entity_pos = self.entity.pos.load();
-
-        let min = BlockPos(Vector3::new(
-            block_pos.0.x - 1,
-            block_pos.0.y,
-            block_pos.0.z - 1,
-        ));
-        let max = BlockPos(Vector3::new(
-            block_pos.0.x + 1,
-            block_pos.0.y,
-            block_pos.0.z + 1,
-        ));
-        let pos_iter = BlockPos::iterate(min, max);
-
-        // FIXME: it seems the java server checks all blocks around with a raycast and check if miss or hit,
-        // then added to a collision checker to handle in the tick handler
-        for pos in pos_iter {
-            let block = world.get_block(&pos);
-
-            if Self::PREVENT_AREA_FALL_DAMAGE_BLOCKS.contains(&block) {
-                let block_center = Vector3::new(
-                    f64::from(pos.0.x) + 0.5,
-                    f64::from(pos.0.y) + 0.5,
-                    f64::from(pos.0.z) + 0.5,
-                );
-                let distance = entity_pos.squared_distance_to_vec(&block_center);
-
-                // Fetch safe fall distance from attribute
-                let safe_distance = self.get_attribute_value(&Attributes::SAFE_FALL_DISTANCE);
-                return distance.sqrt() <= safe_distance * safe_distance;
-            }
-        }
-
-        false
-    }
-
     pub fn is_immune_to_fall_damage(&self) -> bool {
         self.entity
             .entity_type
@@ -3049,10 +3003,9 @@ impl LivingEntity {
             }
             // Vanilla `fallOn` runs for creative players and fall immune mobs too (farmland,
             // turtle eggs); `cause_fall_damage` filters the damage itself
-            if fall_distance <= 0.0
-                || self.should_prevent_fall_damage()
-                || self.should_prevent_fall_damage_in_area()
-            {
+            // Resetting blocks act at the feet. Only the supporting block can
+            // cushion the landing, even when a slime block touches its side.
+            if fall_distance <= 0.0 || self.should_prevent_fall_damage() {
                 return;
             }
             let world = self.entity.world.load();
@@ -3063,7 +3016,7 @@ impl LivingEntity {
             self.entity
                 .emit_own_game_event(caller, sculith_data::game_event::GameEvent::HitGround);
         } else if height_difference < 0.0 {
-            if !self.should_prevent_fall_damage() && !self.should_prevent_fall_damage_in_area() {
+            if !self.should_prevent_fall_damage() {
                 self.accumulate_fall_distance(height_difference);
             } else {
                 self.fall_distance.store(0.0);
@@ -7334,6 +7287,11 @@ mod player_wall_tests {
             sculith_data::Block::STONE.default_state.id,
             BlockFlags::UPDATE_KNOWN_SHAPE,
         );
+        world.set_block_state(
+            &BlockPos::new(9, 63, 8),
+            sculith_data::Block::SLIME_BLOCK.default_state.id,
+            BlockFlags::UPDATE_KNOWN_SHAPE,
+        );
         for (height, damage) in [
             (3.0, 0.0),
             (3.99, 0.0),
@@ -7372,6 +7330,15 @@ mod player_wall_tests {
                 "fall {height} blocks: expected {damage}, lost {lost}"
             );
         }
+        let on_slime = LivingEntity::new(Entity::new(
+            world.clone(),
+            Vector3::new(9.5, 64.0, 8.5),
+            &EntityType::PLAYER,
+        ));
+        let initial = on_slime.health.load();
+        on_slime.fall(&on_slime, -10.0, true);
+        assert!((on_slime.health.load() - initial).abs() < f32::EPSILON);
+        assert_eq!(on_slime.fall_distance.load(), 0.0);
         client.close().await;
         server.shutdown().await;
         Ok(())
