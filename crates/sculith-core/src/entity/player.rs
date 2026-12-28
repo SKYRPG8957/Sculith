@@ -8873,12 +8873,12 @@ impl EntityBase for Player {
     fn feet_from_bedrock_pos(&self, wire: Vector3<f64>) -> Vector3<f64> {
         let offset = self.bedrock_y_offset();
         let mut feet = wire.add_raw(0.0, -offset, 0.0);
-        // Subtracting the eye offset after an f32 round trip can put a player a few
-        // millionths above the floor and shorten a fall from an exact teleport.
-        // Recover whole heights only when they encode to the identical wire value.
-        let block_y = feet.y.round();
-        if f64::from((block_y + offset) as f32) == wire.y {
-            feet.y = block_y;
+        // The f32 eye position can put the feet just above a landing or inside
+        // a slab. Recover block faces on the 1/16 grid only if the original
+        // wire value is exactly the one we would send for that height.
+        let face_y = (feet.y * 16.0).round() / 16.0;
+        if f64::from((face_y + offset) as f32) == wire.y {
+            feet.y = face_y;
         }
         feet
     }

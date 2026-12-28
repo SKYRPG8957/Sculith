@@ -4975,6 +4975,37 @@ pub(super) mod tests {
         (server, world, [bedrock, java], bedrock_client)
     }
 
+    fn seed_slab_floor(world: &Arc<World>, y: i32, z: i32) {
+        use sculith_data::block_properties::{SlabType, WhiteWoolSlabLikeProperties};
+
+        let mut slab = WhiteWoolSlabLikeProperties::default(&Block::STONE_SLAB);
+        slab.r#type = SlabType::Bottom;
+        let state = slab.to_state_id(&Block::STONE_SLAB);
+        for x in 6..=12 {
+            world.set_block_state(&BlockPos::new(x, y, z), state, BlockFlags::FORCE_STATE);
+        }
+    }
+
+    fn check_wire_heights(player: &Player) {
+        let offset = player.bedrock_y_offset();
+        for y in [100.0, 100.0625, 100.5, 130.5, 130.9375] {
+            let mut wire = Vector3::new(9.5, y + offset, 8.5).to_f32_lossy();
+            assert_eq!(player.feet_from_bedrock_pos(wire.to_f64()).y, y);
+            for adjacent in [wire.y.next_down(), wire.y.next_up()] {
+                wire.y = adjacent;
+                assert_eq!(
+                    player.feet_from_bedrock_pos(wire.to_f64()).y,
+                    f64::from(adjacent) - offset
+                );
+            }
+        }
+        let wire = Vector3::new(9.5, 130.51 + offset, 8.5).to_f32_lossy();
+        assert_eq!(
+            player.feet_from_bedrock_pos(wire.to_f64()).y,
+            f64::from(wire.y) - offset
+        );
+    }
+
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn mixed_survival_falls_from_teleports_count_the_same_distance()
     -> Result<(), Box<dyn std::error::Error>> {
@@ -4990,11 +5021,8 @@ pub(super) mod tests {
         let java_client = java.client.java().ok_or("missing Java client")?;
         java_client.version.store(CURRENT_MC_VERSION);
         seed_walk_floor(&world, 9..=12);
-
-        // An adjacent representable wire height must stay distinct from the floor.
-        let mut above = bedrock.bedrock_pos().to_f32_lossy();
-        above.y = above.y.next_up();
-        assert!(bedrock.feet_from_bedrock_pos(above.to_f64()).y > 100.0);
+        seed_slab_floor(&world, 100, 9);
+        check_wire_heights(&bedrock);
 
         let ground = [InputData::VerticalCollision];
         let mut tick = 0;
@@ -5013,18 +5041,20 @@ pub(super) mod tests {
             client.drain_world_input(&bedrock, None, Some(&world), 1);
         };
 
-        for (height, damage) in [
-            (3.0, 0.0),
-            (3.999_99, 0.0),
-            (4.0, 1.0),
-            (10.0, 7.0),
-            (22.0, 19.0),
+        for (z, floor, height, damage) in [
+            (8.5, 100.0, 3.0, 0.0),
+            (8.5, 100.0, 3.999_99, 0.0),
+            (8.5, 100.0, 4.0, 1.0),
+            (8.5, 100.0, 10.0, 7.0),
+            (8.5, 100.0, 22.0, 19.0),
+            (9.5, 100.5, 3.999_99, 0.0),
+            (9.5, 100.5, 4.0, 1.0),
         ] {
-            let mut y = 100.0 + height;
+            let mut y = floor + height;
             for (player, x) in [(&bedrock, 9.5), (&java, 12.5)] {
                 player.living_entity.set_health(20.0);
                 player.living_entity.hurt_cooldown.store(0, Relaxed);
-                player.request_teleport(Vector3::new(x, y, 8.5), 0.0, 0.0);
+                player.request_teleport(Vector3::new(x, y, z), 0.0, 0.0);
             }
             java_client.handle_confirm_teleport(
                 &java,
@@ -5042,11 +5072,11 @@ pub(super) mod tests {
             );
 
             let mut speed = 0.0;
-            while y > 100.0 {
+            while y > floor {
                 speed = (speed + 0.08) * f64::from(0.98f32);
-                y = (y - speed).max(100.0);
-                let landed = y == 100.0;
-                let wire = Vector3::new(9.5, y + bedrock.bedrock_y_offset(), 8.5).to_f32_lossy();
+                y = (y - speed).max(floor);
+                let landed = y == floor;
+                let wire = Vector3::new(9.5, y + bedrock.bedrock_y_offset(), z).to_f32_lossy();
                 send_input(
                     wire,
                     if landed { &ground } else { &[] },
@@ -5056,7 +5086,7 @@ pub(super) mod tests {
                     &java,
                     &server,
                     &SPlayerPosition {
-                        position: Vector3::new(12.5, y, 8.5),
+                        position: Vector3::new(12.5, y, z),
                         collision: if landed { FLAG_ON_GROUND } else { 0 },
                     },
                 );
@@ -5066,13 +5096,75 @@ pub(super) mod tests {
                 assert!(player.get_entity().on_ground.load(Relaxed));
                 assert_eq!(living.fall_distance.load(), 0.0);
                 assert_eq!(living.health.load(), 20.0 - damage, "fall of {height}");
-                assert_eq!(player.position().y, 100.0);
+                assert_eq!(player.position().y, floor);
             }
         }
         world.players.store(Arc::default());
         java_client.close();
         client.close().await;
         world.level.shutdown().await;
+        Ok(())
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn mixed_slab_landings_keep_the_bottom_row_of_tnt_exposure()
+    -> Result<(), Box<dyn std::error::Error>> {
+        use crate::entity::tnt::TNTEntity;
+        use sculith_data::packet::CURRENT_MC_VERSION;
+        use sculith_protocol::java::server::play::{FLAG_ON_GROUND, SPlayerPosition};
+        use sculith_util::Difficulty;
+
+        let directory = tempfile::tempdir()?;
+        crate::content::install_for_test(&directory)?;
+        let (server, world, [bedrock, java], client) =
+            mixed_content_session(&directory, "all").await;
+        let java_client = java.client.java().ok_or("missing Java client")?;
+        java_client.version.store(CURRENT_MC_VERSION);
+        world.set_difficulty(Difficulty::Normal);
+        seed_slab_floor(&world, 130, 8);
+        for (player, x) in [(&bedrock, 6.5), (&java, 10.5)] {
+            player.get_entity().set_pos(Vector3::new(x, 131.0, 8.5));
+            player.living_entity.record_max_health(100.0);
+            player.living_entity.set_health(100.0);
+        }
+
+        // At this height the f32 eye position decodes slightly inside the slab.
+        let wire = Vector3::new(6.5, 130.5 + bedrock.bedrock_y_offset(), 8.5).to_f32_lossy();
+        client.client_delta.store(Vector3::new(0.0, -0.5, 0.0));
+        let ground = [InputData::VerticalCollision];
+        queue_auth_input(&client, &bedrock, wire, 1, 0.0, &ground);
+        client.drain_world_input(&bedrock, None, Some(&world), 1);
+        java_client.handle_position(
+            &java,
+            &server,
+            &SPlayerPosition {
+                position: Vector3::new(10.5, 130.5, 8.5),
+                collision: FLAG_ON_GROUND,
+            },
+        );
+
+        for player in [&bedrock, &java] {
+            assert!(player.get_entity().on_ground.load(Relaxed));
+        }
+
+        let center = Vector3::new(8.5, 130.5, 8.5);
+        let tnt = Arc::new(TNTEntity::new(
+            Entity::new(world.clone(), center, &EntityType::TNT),
+            TNTEntity::DEFAULT_POWER,
+            1,
+        ));
+        assert!(world.spawn_entity(tnt.clone()));
+        tnt.tick(tnt.as_ref(), &server);
+        for player in [&bedrock, &java] {
+            let lost = 100.0 - player.living_entity.health.load();
+            assert!((lost - 37.741_8).abs() < 0.001, "lost {lost}");
+            assert_eq!(player.position().y, 130.5);
+        }
+
+        world.players.store(Arc::default());
+        java_client.close();
+        client.close().await;
+        server.shutdown().await;
         Ok(())
     }
 
