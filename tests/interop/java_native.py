@@ -167,28 +167,57 @@ class NativeJava(Java):
         raise AssertionError(("missing play packets", seen))
 
 
+def play_packets(client):
+    cb = client.profile["clientbound"]["play"]
+    sb = client.profile["serverbound"]["play"]
+    for _ in range(2048):
+        packet, fields = client.receive()
+        if packet == cb["disconnect"]:
+            raise AssertionError(("effect disconnect", read_nbt(fields)))
+        if packet == cb["keep_alive"]:
+            client.send(sb["keep_alive"], fields.rest())
+        else:
+            yield packet, fields
+
+
+def meal(fields):
+    fields.take(4)  # health
+    return fields.vi(), struct.unpack(">f", fields.take(4))[0]
+
+
 def check_effects(process, clients):
+    # Start every connection below full hunger. A login health packet cannot
+    # satisfy the recovery check, even when it arrives after the first ping.
+    command(process, "difficulty normal")
+    command(process, "gamemode survival @a")
+    command(process, "effect give @a minecraft:hunger 30 255")
+    hungry = {}
+    for client in clients:
+        cb = client.profile["clientbound"]["play"]
+        for packet, fields in play_packets(client):
+            if packet == cb["set_health"]:
+                food, saturation = meal(fields)
+                if food < 20 and saturation == 0.0:
+                    hungry[client.name] = food
+                    break
+        else:
+            raise AssertionError(("hunger did not decrease", client.name))
+
     # The final, universally supported effect marks the end of the sequence
     # on each connection. No sleeps or elapsed-time assertions are needed.
-    for line in ("give @a minecraft:speed 30", "give @a minecraft:freezing 45",
+    for line in ("clear @a minecraft:hunger", "give @a minecraft:speed 30",
+                 "give @a minecraft:freezing 45",
                  "clear @a minecraft:freezing", "clear @a minecraft:speed",
                  "give @a minecraft:saturation 1 255", "give @a minecraft:haste 10"):
         command(process, "effect " + line)
 
     for client in clients:
         cb = client.profile["clientbound"]["play"]
-        sb = client.profile["serverbound"]["play"]
         own = []
         meals = []
-        for _ in range(2048):
-            packet, fields = client.receive()
-            if packet == cb["disconnect"]:
-                raise AssertionError(("effect disconnect", read_nbt(fields)))
-            if packet == cb["keep_alive"]:
-                client.send(sb["keep_alive"], fields.rest())
+        for packet, fields in play_packets(client):
             if packet == cb["set_health"]:
-                fields.take(4)
-                meals.append((fields.vi(), struct.unpack(">f", fields.take(4))[0]))
+                meals.append(meal(fields))
             if packet not in (cb["update_mob_effect"], cb["remove_mob_effect"]):
                 continue
             actor, effect = fields.vi(), fields.vi()
@@ -201,13 +230,14 @@ def check_effects(process, clients):
             own.append((effect, added))
         else:
             raise AssertionError(("effect marker missing", client.version, own))
-        expected = [(0, True)]
+        expected = [(16, False), (0, True)]
         if client.current:
             expected += [(40, True), (40, False)]
         expected.append((0, False))
         assert own == expected, (client.version, client.entity, own)
         assert (20, 20.0) in meals, (client.version, "missing saturation update", meals)
-        print(f"PASS Java {client.version} instant saturation and player effects {own}")
+        print(f"PASS Java {client.version} instant saturation and player effects {own} "
+              f"known_core={client.known} food={hungry[client.name]}->20 saturation=0->20")
 
 
 def check_rules(process, log, client):
