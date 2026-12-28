@@ -318,6 +318,14 @@ impl<R: RegionFile, D: SingleChunkDataSerializer> ChunkFileManager<R, D> {
         {
             return Ok(true);
         }
+        if entry.state().is_none() {
+            let path = entry.path.clone();
+            // A negative probe must not publish an empty region handle. A
+            // restored region would otherwise be masked on the next write.
+            if !run_blocking(move || crate::chunk::format::region_or_journal_exists(&path)).await?? {
+                return Ok(false);
+            }
+        }
         entry.open().await.map_err(|err| match err {
             ChunkReadingError::IoError(error) => error,
             other => std::io::Error::new(std::io::ErrorKind::InvalidData, other.to_string()),
@@ -893,6 +901,35 @@ mod tests {
         std::fs::remove_file(&journal)?;
         assert!(!manager.probe_chunk(&folder, pos).await?);
         assert!(!region.try_exists()?);
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn negative_actor_probe_leaves_a_restored_region_visible()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let dir = tempfile::TempDir::new()?;
+        let folder = folder(dir.path());
+        let open =
+            || ChunkFileManager::<AnvilRegion, ChunkEntityData>::new(AnvilChunkConfig::default());
+        let manager = open();
+        let pos = Vector2::new(0, 0);
+        assert!(!manager.probe_chunk(&folder, pos).await?);
+        let writer = open();
+        writer
+            .save_chunks(&folder, vec![(pos, Arc::new(entity_chunk(0)))])
+            .await?;
+        writer.flush_all().await?;
+        drop(writer);
+        assert!(manager.probe_chunk(&folder, pos).await?);
+        let next = Vector2::new(1, 0);
+        manager
+            .save_chunks(&folder, vec![(next, Arc::new(entity_chunk(1)))])
+            .await?;
+        manager.flush_all().await?;
+        drop(manager);
+        let restored = open();
+        assert!(restored.probe_chunk(&folder, pos).await?);
+        assert!(restored.probe_chunk(&folder, next).await?);
         Ok(())
     }
 

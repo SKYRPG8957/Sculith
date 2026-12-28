@@ -34,6 +34,10 @@ mod header_journal;
 pub mod linear;
 pub mod pump;
 
+pub(super) fn region_or_journal_exists(path: &std::path::Path) -> std::io::Result<bool> {
+    Ok(path.try_exists()? || header_journal::path(path).try_exists()?)
+}
+
 const CUSTOM_DATA_TAG: &str = "SculithCustomData";
 const PUMP_STRUCTURES: u8 = 1 << 5;
 
@@ -1293,6 +1297,8 @@ impl ChunkEntityData {
         chunk_data: &[u8],
         position: Vector2<i32>,
     ) -> Result<Self, ChunkParsingError> {
+        use sculith_nbt::tag::NbtTag;
+
         let is_named = chunk_data.len() >= 3
             && chunk_data[0] == 0x0a
             && chunk_data[1] == 0x00
@@ -1308,38 +1314,36 @@ impl ChunkEntityData {
         }
         .map_err(|e| ChunkParsingError::ErrorDeserializingChunk(e.to_string()))?;
 
-        let pos_array = match (nbt.get_int("Position-X"), nbt.get_int("Position-Z")) {
-            (Some(x), Some(z)) => [x, z],
-            _ => {
-                if let Some(sculith_nbt::tag::NbtTag::IntArray(pos)) = nbt.get("Position") {
-                    if pos.len() >= 2 {
-                        [pos[0], pos[1]]
-                    } else {
-                        [0, 0]
-                    }
-                } else {
-                    [0, 0]
-                }
-            }
+        let invalid = |field: &str| {
+            ChunkParsingError::ErrorDeserializingChunk(format!(
+                "Invalid {field} in entity chunk {},{}",
+                position.x, position.y
+            ))
         };
-
-        if pos_array[0] != position.x || pos_array[1] != position.y {
-            return Err(ChunkParsingError::ErrorDeserializingChunk(format!(
-                "Expected data for entity chunk {},{} but got it for {},{}!",
-                position.x, position.y, pos_array[0], pos_array[1],
-            )));
+        // The legacy split coordinates and Java's two-element array both
+        // identify the same slot when present. Neither defaults to the origin.
+        let expected = [position.x, position.y];
+        match nbt.get("Position") {
+            Some(NbtTag::IntArray(coords)) if coords.as_slice() == expected => {}
+            None if nbt.get("Position-X").is_some() => {}
+            _ => return Err(invalid("Position")),
+        }
+        match (nbt.get("Position-X"), nbt.get("Position-Z")) {
+            (None, None) => {}
+            (Some(NbtTag::Int(x)), Some(NbtTag::Int(z))) if [*x, *z] == expected => {}
+            _ => return Err(invalid("legacy position")),
         }
 
-        let entities = match nbt.get("Entities") {
-            Some(sculith_nbt::tag::NbtTag::List(list)) => list
-                .iter()
-                .filter_map(|t| match t {
-                    sculith_nbt::tag::NbtTag::Compound(c) => Some(c.clone()),
-                    _ => None,
-                })
-                .collect(),
-            _ => Vec::new(),
+        let Some(NbtTag::List(records)) = nbt.get("Entities") else {
+            return Err(invalid("Entities"));
         };
+        let entities = records
+            .iter()
+            .map(|record| match record {
+                NbtTag::Compound(actor) => Ok(actor.clone()),
+                _ => Err(invalid("entity list entry")),
+            })
+            .collect::<Result<_, _>>()?;
 
         Ok(Self {
             x: position.x,
@@ -1555,6 +1559,51 @@ mod tests {
     };
     use sculith_nbt::compound::NbtCompound;
     use sculith_nbt::tag::NbtTag;
+
+    #[test]
+    fn actor_records_require_coordinates_and_a_list_of_compounds() -> Result<(), ChunkParsingError> {
+        let pos = Vector2::new(0, 0);
+        let decode = |root: NbtCompound| {
+            let bytes = sculith_nbt::Nbt::from(root).write();
+            ChunkEntityData::internal_from_bytes(&bytes, pos)
+        };
+        let mut missing = NbtCompound::new();
+        missing.put_list("Entities", Vec::new());
+        assert!(decode(missing.clone()).is_err());
+        for coords in [vec![], vec![0], vec![0, 1], vec![0, 0, 0]] {
+            let mut root = missing.clone();
+            root.put("Position", NbtTag::IntArray(coords));
+            assert!(decode(root).is_err());
+        }
+        let mut legacy = missing;
+        legacy.put_int("Position-X", 0);
+        assert!(decode(legacy.clone()).is_err());
+        legacy.put_int("Position-Z", 0);
+        decode(legacy.clone())?;
+        legacy.put("Position", NbtTag::IntArray(vec![1, 0]));
+        assert!(decode(legacy).is_err());
+
+        let mut current = NbtCompound::new();
+        current.put("Position", NbtTag::IntArray(vec![0, 0]));
+        assert!(decode(current.clone()).is_err());
+        let mut scalar = current.clone();
+        scalar.put_int("Entities", 0);
+        assert!(decode(scalar).is_err());
+        current.put_list("Entities", vec![NbtTag::Int(42)]);
+        assert!(decode(current).is_err());
+        for actors in [vec![], vec![NbtCompound::new()]] {
+            let bytes = ChunkEntityData::encode_records(pos, &actors);
+            let chunk = ChunkEntityData::internal_from_bytes(&bytes, pos)?;
+            assert_eq!(
+                *chunk
+                    .data
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner),
+                actors
+            );
+        }
+        Ok(())
+    }
 
     #[test]
     fn explicit_uniform_light_shares_bytes_and_isolates_writes() -> Result<(), &'static str> {

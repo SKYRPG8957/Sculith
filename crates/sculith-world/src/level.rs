@@ -1358,7 +1358,27 @@ impl Level {
         self: &Arc<Self>,
         pos: Vector2<i32>,
     ) -> std::io::Result<Option<SyncEntityChunk>> {
-        if let Some(chunk) = self.get_entity_chunk_sync(&pos) {
+        // A retiring column leaves the cache before its first save enters
+        // the region queue. Observe those transitions under the same gate.
+        let cached = self
+            .entity_chunk_handoff
+            .try_lock()
+            .ok()
+            .map(|_handoff| self.get_entity_chunk_sync(&pos));
+        let cached = if let Some(cached) = cached {
+            cached
+        } else {
+            let level = self.clone();
+            crate::chunk::io::run_blocking(move || {
+                let _handoff = level
+                    .entity_chunk_handoff
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
+                level.get_entity_chunk_sync(&pos)
+            })
+            .await?
+        };
+        if let Some(chunk) = cached {
             return Ok(Some(chunk));
         }
         if self
@@ -2763,6 +2783,58 @@ mod tests {
             1
         );
         repaired.shutdown().await;
+        Ok(())
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn actor_discovery_waits_for_the_first_save_during_retirement()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let folder = TempDir::new()?;
+        let level = Level::from_root_folder(
+            &LevelConfig::default(),
+            folder.path().to_path_buf(),
+            0,
+            Dimension::OVERWORLD,
+        );
+        let pos = Vector2::new(2, -1);
+        let actors = level.get_entity_chunk(pos).await?;
+        let mut actor = sculith_nbt::compound::NbtCompound::new();
+        actor.put_int("Age", 123);
+        actors
+            .data
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .push(actor.clone());
+        actors.mark_dirty(true);
+        let (paused, ready) = tokio::sync::oneshot::channel();
+        let (resume, wait) = std::sync::mpsc::channel();
+        let retiring = level.clone();
+        let retire = tokio::task::spawn_blocking(move || {
+            let next = std::iter::once_with(move || {
+                let _ = paused.send(());
+                let _ = wait.recv_timeout(Duration::from_secs(10));
+                Vector2::new(3, -1)
+            });
+            retiring.clean_entity_chunks(std::iter::once(pos).chain(next));
+        });
+        timeout(Duration::from_secs(10), ready).await??;
+        assert!(level.get_entity_chunk_sync(&pos).is_none());
+        let mut probe = Box::pin(level.get_existing_entity_chunk(pos));
+        let premature = timeout(Duration::from_millis(50), &mut probe).await;
+        let _ = resume.send(());
+        retire.await?;
+        assert!(premature.is_err());
+        let loaded = timeout(Duration::from_secs(10), probe)
+            .await??
+            .ok_or("missed first save")?;
+        assert_eq!(
+            *loaded
+                .data
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner),
+            [actor]
+        );
+        level.shutdown().await;
         Ok(())
     }
 
