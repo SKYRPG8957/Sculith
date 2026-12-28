@@ -494,6 +494,11 @@ fn guardian_has_open_sky(world: &World, pos: &BlockPos) -> bool {
             .is_continue()
 }
 
+pub(crate) fn can_spawn_at_difficulty(kind: &EntityType, world: &World) -> bool {
+    is_allowed_in_peaceful(kind)
+        || world.level_info.load().difficulty != sculith_util::Difficulty::Peaceful
+}
+
 #[expect(clippy::too_many_lines)]
 pub fn check_spawn_rules(
     entity_type: &'static EntityType,
@@ -502,9 +507,12 @@ pub fn check_spawn_rules(
     is_thundering: bool,
     reason: EntitySpawnReason,
 ) -> bool {
+    if !can_spawn_at_difficulty(entity_type, world) {
+        return false;
+    }
     let id = entity_type.id;
 
-    // Monsters (Standard Darkness + Peaceful check)
+    // Monsters with standard darkness requirements
     if id == EntityType::BOGGED.id
         || id == EntityType::CAVE_SPIDER.id
         || id == EntityType::CREEPER.id
@@ -601,9 +609,6 @@ pub fn check_spawn_rules(
 
     // Ghast
     if id == EntityType::GHAST.id {
-        if world.level_info.load().difficulty == sculith_util::Difficulty::Peaceful {
-            return false;
-        }
         if rand::random_range(0..20) != 0 {
             return false;
         }
@@ -612,9 +617,6 @@ pub fn check_spawn_rules(
 
     // Magma Cube
     if id == EntityType::MAGMA_CUBE.id {
-        if world.level_info.load().difficulty == sculith_util::Difficulty::Peaceful {
-            return false;
-        }
         return mob::MobEntity::check_mob_spawn_rules(entity_type, world, pos, reason);
     }
 
@@ -629,17 +631,10 @@ pub fn check_spawn_rules(
     }
 
     // Nether Mobs: Hoglin, Piglin, Zombified Piglin
-    if id == EntityType::HOGLIN.id || id == EntityType::PIGLIN.id {
-        let below = pos.down();
-        if world.get_block(&below) == &sculith_data::Block::NETHER_WART_BLOCK {
-            return false;
-        }
-        return mob::MobEntity::check_mob_spawn_rules(entity_type, world, pos, reason);
-    }
-    if id == EntityType::ZOMBIFIED_PIGLIN.id {
-        if world.level_info.load().difficulty == sculith_util::Difficulty::Peaceful {
-            return false;
-        }
+    if id == EntityType::HOGLIN.id
+        || id == EntityType::PIGLIN.id
+        || id == EntityType::ZOMBIFIED_PIGLIN.id
+    {
         let below = pos.down();
         if world.get_block(&below) == &sculith_data::Block::NETHER_WART_BLOCK {
             return false;
@@ -835,10 +830,8 @@ pub fn check_spawn_rules(
         if !water(&pos.down()) && !reason.is_spawner() {
             return false;
         }
-        let can_monster_spawn = world.level_info.load().difficulty
-            != sculith_util::Difficulty::Peaceful
-            && (reason.ignores_light_requirements()
-                || mob::MobEntity::is_dark_enough_to_spawn(world, pos, is_thundering))
+        let can_monster_spawn = (reason.ignores_light_requirements()
+            || mob::MobEntity::is_dark_enough_to_spawn(world, pos, is_thundering))
             && (reason.is_spawner() || water(pos));
         if can_monster_spawn && (reason.is_spawner() || reason == EntitySpawnReason::Reinforcement)
         {
@@ -854,9 +847,6 @@ pub fn check_spawn_rules(
             && can_monster_spawn;
     }
     if id == EntityType::GUARDIAN.id || id == EntityType::ELDER_GUARDIAN.id {
-        if world.level_info.load().difficulty == sculith_util::Difficulty::Peaceful {
-            return false;
-        }
         if !world
             .get_fluid(&pos.down())
             .has_tag(&sculith_data::tag::Fluid::MINECRAFT_WATER)

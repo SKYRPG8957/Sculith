@@ -20,7 +20,7 @@ use crate::entity::player::Player;
 use crate::entity::predicate::EntityPredicate;
 use crate::entity::projectile::arrow::ArrowEntity;
 use crate::entity::projectile_deflection::{ProjectileDeflection, default_deflection};
-use crate::entity::r#type::is_allowed_in_peaceful;
+use crate::entity::r#type::can_spawn_at_difficulty;
 use crate::entity::vehicle::boat::BoatEntity;
 use crate::plugin::api::events::entity::entity_target::{EntityTargetEvent, TargetReason};
 use crate::plugin::api::events::player::player_shear_entity::PlayerShearEntityEvent;
@@ -1248,9 +1248,7 @@ impl MobEntity {
 
         let world = entity.world.load();
         // Peaceful removal precedes player distance, naming and persistence checks.
-        if !is_allowed_in_peaceful(entity.entity_type)
-            && world.level_info.load().difficulty == Difficulty::Peaceful
-        {
+        if !can_spawn_at_difficulty(entity.entity_type, &world) {
             entity.remove();
             return;
         }

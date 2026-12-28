@@ -3,7 +3,6 @@ use crate::entity::EntityBase;
 use sculith_data::{entity::EntityType, translation};
 use sculith_nbt::compound::NbtCompound;
 use sculith_util::PermissionLvl;
-use sculith_util::difficulty::Difficulty;
 use sculith_util::math::position::BlockPos;
 use sculith_util::math::vector3::Vector3;
 use sculith_util::permission::{Permission, PermissionDefault, PermissionRegistry};
@@ -20,7 +19,7 @@ use crate::command::errors::error_types::CommandErrorType;
 use crate::command::node::dispatcher::CommandDispatcher;
 use crate::command::node::{CommandExecutor, CommandExecutorResult};
 use crate::entity::mob::spawn::finalize_spawn;
-use crate::entity::r#type::{from_type, load_entity, self_and_passengers};
+use crate::entity::r#type::{can_spawn_at_difficulty, from_type, load_entity, self_and_passengers};
 use crate::world::World;
 
 const DESCRIPTION: &str = "Spawns an entity at position.";
@@ -78,8 +77,7 @@ impl CommandExecutor for SummonExecutor {
         if !world.allows_entity(entity_type) {
             return Err(super::inactive_content("entity", entity_type.resource_name));
         }
-        let difficulty = world.level_info.load().difficulty;
-        if difficulty == Difficulty::Peaceful && !entity_type.category.is_friendly {
+        if !can_spawn_at_difficulty(entity_type, world) {
             return Err(ERROR_FAILED_PEACEFUL.create_without_context());
         }
 
@@ -168,7 +166,7 @@ impl CommandExecutor for SummonExecutor {
         let pos = resolve(first);
         if !World::is_valid(BlockPos::floored_v(pos))
             || !world.allows_entity(kind)
-            || (world.level_info.load().difficulty == Difficulty::Peaceful && !kind.category.is_friendly)
+            || !can_spawn_at_difficulty(kind, world)
             || sources.iter().any(|source| {
                 !source.command_result_taker.0.is_empty()
                     || !matches!(&source.output, CommandSender::CommandBlock(other, sender_world) if Arc::ptr_eq(block, other) && Arc::ptr_eq(output_world,sender_world))

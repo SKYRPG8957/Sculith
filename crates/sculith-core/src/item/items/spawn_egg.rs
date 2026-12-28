@@ -5,7 +5,7 @@ use crate::block::entities::mob_spawner::MobSpawnerBlockEntity;
 use crate::entity::EntityBase;
 use crate::entity::mob::spawn::finalize_spawn;
 use crate::entity::player::Player;
-use crate::entity::r#type::from_type;
+use crate::entity::r#type::{can_spawn_at_difficulty, from_type};
 use crate::item::{ItemBehaviour, ItemMetadata};
 use crate::plugin::api::events::entity::creature_spawn::CreatureSpawnReason;
 use crate::server::Server;
@@ -21,8 +21,7 @@ use sculith_data::data_component_impl::{
     WolfSoundVariantImpl, WolfVariantImpl, ZombieNautilusVariantImpl,
 };
 use sculith_data::dye_color::DyeColor;
-use sculith_data::entity::entity_from_egg;
-use sculith_data::entity::{EntityType, MobCategory};
+use sculith_data::entity::{EntityType, entity_from_egg};
 use sculith_data::game_event::GameEvent;
 use sculith_data::item::Item;
 use sculith_data::item_stack::ItemStack;
@@ -30,11 +29,11 @@ use sculith_data::statistic::StatisticCategory;
 use sculith_data::{Block, BlockDirection};
 use sculith_inventory::player::player_inventory::PlayerInventory;
 use sculith_nbt::compound::NbtCompound;
+use sculith_util::Hand;
 use sculith_util::math::position::BlockPos;
 use sculith_util::math::vector3::Vector3;
 use sculith_util::math::wrap_degrees;
 use sculith_util::permission::PermissionLvl;
-use sculith_util::{Difficulty, Hand};
 use uuid::Uuid;
 
 pub struct SpawnEggItem;
@@ -45,11 +44,8 @@ impl ItemMetadata for SpawnEggItem {
     }
 }
 
-fn is_disallowed_in_peaceful(entity_type: &EntityType, world: &World) -> bool {
-    entity_type.category == &MobCategory::MONSTER
-        && entity_type != &EntityType::PIGLIN
-        && entity_type != &EntityType::SHULKER
-        && world.level_info.load().difficulty == Difficulty::Peaceful
+fn can_use_egg(kind: &EntityType, world: &World) -> bool {
+    world.allows_entity(kind) && can_spawn_at_difficulty(kind, world)
 }
 
 /// Vanilla's `EntityTypes.OP_ONLY_CUSTOM_DATA`: types whose `entity_data` only a server
@@ -268,7 +264,7 @@ impl ItemBehaviour for SpawnEggItem {
             if hit_block != &Block::WATER && hit_block != &Block::LAVA {
                 return;
             }
-            if is_disallowed_in_peaceful(entity_type, &world) {
+            if !can_use_egg(entity_type, &world) {
                 return;
             }
 
@@ -321,7 +317,11 @@ impl ItemBehaviour for SpawnEggItem {
         if let Some(entity_type) = entity_type_from_spawn_egg_stack(item) {
             let world = player.world();
 
-            if let Some(block_entity) = player.world().get_block_entity(&location) {
+            // A rejected egg must not rewrite the spawner or consume the stack.
+            if !can_use_egg(entity_type, &world) {
+                return BlockActionResult::Fail;
+            }
+            if let Some(block_entity) = world.get_block_entity(&location) {
                 if let Some(spawner) = block_entity
                     .as_any()
                     .downcast_ref::<MobSpawnerBlockEntity>()
@@ -342,10 +342,6 @@ impl ItemBehaviour for SpawnEggItem {
                     item.decrement_unless_creative(player.gamemode.load(), 1);
                     return BlockActionResult::Success;
                 }
-            }
-
-            if is_disallowed_in_peaceful(entity_type, &world) {
-                return BlockActionResult::Fail;
             }
 
             let target_state = world.get_block_state(&location);
@@ -392,7 +388,7 @@ impl ItemBehaviour for SpawnEggItem {
             && entity.get_entity().entity_type.id == entity_type.id
         {
             let world = player.world();
-            if is_disallowed_in_peaceful(entity_type, &world) {
+            if !can_use_egg(entity_type, &world) {
                 return;
             }
             let pos = entity.get_entity().pos.load();
@@ -425,3 +421,6 @@ impl ItemBehaviour for SpawnEggItem {
         self
     }
 }
+
+#[cfg(test)]
+mod tests;
