@@ -143,6 +143,16 @@ mod tests {
 
     #[test]
     fn shipwreck_wood_uses_the_adjusted_origin_across_chunks() -> Result<(), &'static str> {
+        check_shipwreck_wood(false)
+    }
+
+    #[test]
+    fn shipwreck_wood_reads_the_floor_below_a_promoted_water_column() -> Result<(), &'static str> {
+        check_shipwreck_wood(true)
+    }
+
+    fn check_shipwreck_wood(promoted: bool) -> Result<(), &'static str> {
+        use crate::chunk::ChunkData;
         use crate::chunk_system::Cache;
         use crate::generation::proto_chunk::GenerationCache;
         use crate::generation::structure::structures::{
@@ -189,6 +199,21 @@ mod tests {
             let mut cache = Cache::new(cx - 1, -65, 3);
             for x in cx - 1..=cx + 1 {
                 for z in -65..=-63 {
+                    if promoted && (x, z) == (-95, -63) {
+                        let level = ChunkData::empty_sync(x, z);
+                        let stone = Block::STONE.default_state.id;
+                        let water = Block::WATER.default_state.id;
+                        for dx in 0..9 {
+                            for dz in 0..12 {
+                                level.set_block_absolute_y(dx, 48, dz, stone);
+                                for y in 49..63 {
+                                    level.set_block_absolute_y(dx, y, dz, water);
+                                }
+                            }
+                        }
+                        cache.chunks.push(Chunk::Level(level));
+                        continue;
+                    }
                     let mut chunk = crate::ProtoChunk::new(x, z, &world_gen);
                     let floor_y = if z == -64 { 34 } else { 48 };
                     chunk.flat_ocean_floor_wg_height_map.fill(floor_y);

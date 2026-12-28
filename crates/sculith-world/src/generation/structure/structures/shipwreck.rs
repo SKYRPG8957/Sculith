@@ -1,9 +1,8 @@
 use std::sync::Arc;
 
-use sculith_data::{Mirror, Rotation};
+use sculith_data::{Mirror, Rotation, block_properties::blocks_movement};
 use sculith_nbt::compound::NbtCompound;
 use sculith_util::{
-    HeightMap,
     math::{block_box::BlockBox, position::BlockPos, vector3::Vector3},
     random::{RandomGenerator, RandomImpl, hash_block_pos, legacy_rand::LegacyRand},
 };
@@ -208,6 +207,27 @@ impl ShipwreckPiece {
         );
     }
 
+    fn column_height(region: &dyn GenerationCache, x: i32, z: i32, beached: bool) -> i32 {
+        if beached {
+            return region.top_block_wg_height_exclusive(x, z);
+        }
+        if let Some(chunk) = region.get_chunk(x >> 4, z >> 4) {
+            return chunk.ocean_floor_wg_height_exclusive(x, z);
+        }
+
+        // A promoted neighbor stores its surface but no ocean-floor map.
+        // Recover the first free block above solid terrain in that column.
+        let surface = region.top_block_wg_height_exclusive(x, z);
+        let bottom = i32::from(region.bottom_y());
+        for y in (bottom..surface).rev() {
+            let id = GenerationCache::get_block_state(region, &Vector3::new(x, y, z));
+            if blocks_movement(id.to_state(), id.to_block_id()) {
+                return y + 1;
+            }
+        }
+        bottom
+    }
+
     fn handle_data_marker(
         marker_id: &str,
         position: Vector3<i32>,
@@ -281,23 +301,9 @@ impl StructurePieceBase for ShipwreckPiece {
         chunk_box: &BlockBox,
     ) {
         if !self.height_adjusted && !self.is_too_big_to_fit_in_world_gen_region() {
-            let heightmap_type = if self.is_beached {
-                HeightMap::WorldSurfaceWg
-            } else {
-                HeightMap::OceanFloorWg
-            };
-
             let template_size = self.template.size;
             let base_size = template_size.x * template_size.z;
-
-            // ProtoChunk heightmaps use local coordinates. Read the owning
-            // chunk for each column when a generation region is available.
-            let height_at = |x: i32, z: i32| {
-                region
-                    .get_chunk(x >> 4, z >> 4)
-                    .unwrap_or_else(|| region.get_center_chunk())
-                    .get_top_y(&heightmap_type, x, z)
-            };
+            let height_at = |x, z| Self::column_height(region, x, z, self.is_beached);
 
             let (mean, min_y) = if base_size == 0 {
                 let h = height_at(self.template_position.x, self.template_position.z);
