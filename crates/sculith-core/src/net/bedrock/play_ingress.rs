@@ -5230,6 +5230,7 @@ pub(super) mod tests {
     -> Result<(), Box<dyn std::error::Error>> {
         use crate::entity::boss::ender_dragon::EnderDragonEntity;
         use sculith_data::attributes::Attributes;
+        use sculith_util::version::BedrockMinecraftVersion;
 
         let directory = tempfile::tempdir()?;
         crate::content::install_for_test(&directory)?;
@@ -5240,13 +5241,17 @@ pub(super) mod tests {
         let origin = Vector3::new(8.0, 100.0, 8.0);
         for protocol in [2225, 2259] {
             client.protocol_version.store(protocol, Relaxed);
-            let swing = |id| -> Result<(), Box<dyn std::error::Error>> {
+            client
+                .version
+                .store(BedrockMinecraftVersion::from_protocol(protocol));
+            let swing = |id, reported: &ItemStack| -> Result<(), Box<dyn std::error::Error>> {
                 let mut payload = vec![0, 0, 3, 0];
                 VarULong(u64::try_from(id)?).write(&mut payload)?;
                 VarInt(1).write(&mut payload)?;
                 VarInt(0).write(&mut payload)?;
                 payload.push(0);
-                NetworkItemDescriptor::default().write(&mut payload)?;
+                NetworkItemDescriptor::for_protocol(reported, protocol == 2225)
+                    .write(&mut payload)?;
                 payload.extend_from_slice(&[0; 24]);
                 client.enqueue_play_input(
                     &player,
@@ -5282,7 +5287,7 @@ pub(super) mod tests {
                 entity.set_rotation(yaw, 0.0);
                 player.last_attacked_ticks.store(100, Relaxed);
 
-                swing(id)?;
+                swing(id, &player.inventory.held_item())?;
                 assert!(!client.has_waiting_input());
                 assert_eq!(health.load(), before - damage, "{protocol} {eye:?} {yaw}");
                 assert_eq!(player.last_attacked_ticks.load(Relaxed) == 0, damage > 0.0);
@@ -5305,7 +5310,13 @@ pub(super) mod tests {
             player.get_entity().on_ground.store(false, Relaxed);
             player.living_entity.fall_distance.store(3.0);
             player.last_attacked_ticks.store(100, Relaxed);
-            swing(id)?;
+            // A stale empty-hand report must not consume a mace smash.
+            swing(id, &ItemStack::EMPTY)?;
+            assert_ne!(player.living_entity.last_attacking_id.load(Relaxed), id);
+            assert_eq!(player.last_attacked_ticks.load(Relaxed), 100);
+            assert_eq!(player.living_entity.fall_distance.load(), 3.0);
+            assert!(critical_actors(&client)?.is_empty());
+            swing(id, &player.inventory.held_item())?;
             assert_eq!(player.living_entity.last_attacking_id.load(Relaxed), id);
             assert_eq!(player.living_entity.fall_distance.load(), 0.0);
             assert_eq!(critical_actors(&client)?, [u64::try_from(id)?]);

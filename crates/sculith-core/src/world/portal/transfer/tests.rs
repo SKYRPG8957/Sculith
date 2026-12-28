@@ -428,7 +428,19 @@ async fn mixed_portal_arrivals(mounted: bool) -> TestResult {
     for player in &players {
         assert_eq!(player.get_entity().portal_cooldown.load(Relaxed), 0);
     }
-    server.tick();
+    // Even when the world is frozen, connected players can tick while
+    // the other client finishes loading or a rider waits to remount.
+    let mut committed = [false; 2];
+    let mut advance = || {
+        server.tick();
+        for (seen, player) in committed.iter_mut().zip(&players) {
+            if !*seen && Arc::ptr_eq(&player.world(), &arena) {
+                assert_eq!(player.get_entity().portal_cooldown.load(Relaxed), 10);
+                *seen = true;
+            }
+        }
+    };
+    advance();
     if mounted {
         for mount in &roots {
             assert!(Arc::ptr_eq(&mount.get_entity().world.load(), &arena));
@@ -445,18 +457,18 @@ async fn mixed_portal_arrivals(mounted: bool) -> TestResult {
                 || (mounted && !p.get_entity().has_vehicle())
         }) {
             ticks.tick().await;
-            server.tick();
+            advance();
         }
     };
     let transfer = async { tokio::join!(remount, read_java_arrival(&mut peer)) };
     let ((), received) = tokio::time::timeout(Duration::from_secs(15), transfer).await?;
     received?;
+    assert_eq!(committed, [true, true]);
     client.check_arrival_packet(&players[0], EXIT.0.to_f64().add_raw(0.5, 0.0, 0.5))?;
     for (player, root) in players.iter().zip(&roots) {
         assert!(Arc::ptr_eq(&player.world(), &arena));
         assert!(player.has_stable_world_membership());
         let entity = player.get_entity();
-        assert_eq!(entity.portal_cooldown.load(Relaxed), 10);
         if mounted {
             let seat = entity.get_vehicle().ok_or("rider detached")?;
             assert!(Arc::ptr_eq(&seat, root));
