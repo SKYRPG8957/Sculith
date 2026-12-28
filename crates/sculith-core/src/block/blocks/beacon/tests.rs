@@ -234,7 +234,11 @@ async fn blocked_beam_keeps_the_last_tier_and_downgrades_preserve_paid_powers() 
     crate::content::install_for_test(&root)?;
     let (server, world, [_, java], client) = mixed_content_session(&root, "all").await;
     build(&world, 4);
-    let roof = |block: &Block| world.level.set_block_state(&POS.up(), block.default_state.id);
+    let roof = |block: &Block| {
+        world
+            .level
+            .set_block_state(&POS.up(), block.default_state.id)
+    };
     roof(&Block::STONE);
     let menu = open(&java, &server)?;
     pay(&java, &menu)?;

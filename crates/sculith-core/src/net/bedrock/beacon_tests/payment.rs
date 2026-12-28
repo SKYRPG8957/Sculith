@@ -149,9 +149,11 @@ async fn rejected_beacon_transfers_leave_the_whole_request_unapplied() -> Result
     replace_beacon(&world);
     open(&server, &player)?;
     let gate = Arc::new(Gate::default());
-    server
-        .plugin_manager
-        .register::<InventoryClickEvent, _>(gate.clone(), EventPriority::Normal, true);
+    server.plugin_manager.register::<InventoryClickEvent, _>(
+        gate.clone(),
+        EventPriority::Normal,
+        true,
+    );
     let stack = ItemStack::new(2, &Item::EMERALD);
     let id = stack.uid.get();
     player.inventory.set_held_item(stack);

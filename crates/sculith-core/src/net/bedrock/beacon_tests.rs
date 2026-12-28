@@ -3,7 +3,9 @@ mod payment;
 use super::{BedrockClient, mixed_content_session, split_raw_packet};
 use crate::{
     entity::{EntityBase, player::Player},
-    plugin::{BoxFuture, EventHandler, api::events::EventPriority, server::packet::PacketSentEvent},
+    plugin::{
+        BoxFuture, EventHandler, api::events::EventPriority, server::packet::PacketSentEvent,
+    },
     server::Server,
     world::World,
 };
@@ -44,7 +46,10 @@ fn place_and_open(player: &Player, click: impl Fn(BlockPos) -> Result<()>) -> Re
         .inventory
         .set_held_item(ItemStack::new(1, &Item::BEACON));
     click(POS.down())?;
-    assert_eq!(world.get_block_state_id(&POS), Block::BEACON.default_state.id);
+    assert_eq!(
+        world.get_block_state_id(&POS),
+        Block::BEACON.default_state.id
+    );
     assert!(player.inventory.held_item().is_empty());
     click(POS)?;
     assert_eq!(player.open_container_pos.load(), Some(POS));
@@ -220,7 +225,10 @@ impl BedrockFrames {
         let [response] = self.responses.as_slice() else {
             return Err("expected one stack response".into());
         };
-        assert_eq!((response.client_request_id.0, response.result), (request, 0));
+        assert_eq!(
+            (response.client_request_id.0, response.result),
+            (request, 0)
+        );
         let payment = response
             .containers
             .iter()
