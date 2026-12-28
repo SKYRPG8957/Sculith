@@ -776,9 +776,9 @@ impl NetherPortal {
                             && bottom_y + 3 <= top_y_limit
                             && Self::is_valid_portal_pos(world, floor_pos, axis, 0)
                         {
-                            let distance = f64::from(target_pos.0.squared_distance_to(
-                                check_x, bottom_y, check_z,
-                            ));
+                            let distance = f64::from(
+                                target_pos.0.squared_distance_to(check_x, bottom_y, check_z),
+                            );
                             let is_ideal = Self::is_valid_portal_pos(world, floor_pos, axis, -1)
                                 && Self::is_valid_portal_pos(world, floor_pos, axis, 1);
                             let best = if is_ideal {

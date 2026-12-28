@@ -1010,10 +1010,13 @@ fn beacon_payment_response(
 ) -> Option<ItemStackResponseInfo> {
     use sculith_protocol::bedrock::server::item_stack_request::ItemStackRequestAction as Action;
 
-    let [Action::BeaconPayment {
-        primary_effect_id,
-        secondary_effect_id,
-    }, rest @ ..] = request.actions.as_slice()
+    let [
+        Action::BeaconPayment {
+            primary_effect_id,
+            secondary_effect_id,
+        },
+        rest @ ..,
+    ] = request.actions.as_slice()
     else {
         return None;
     };

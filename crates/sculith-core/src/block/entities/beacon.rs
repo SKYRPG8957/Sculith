@@ -95,9 +95,7 @@ impl BeaconBlockEntity {
         {
             return false;
         }
-        beacon
-            .primary_effect
-            .store(primary.unwrap_or(-1), Relaxed);
+        beacon.primary_effect.store(primary.unwrap_or(-1), Relaxed);
         beacon
             .secondary_effect
             .store(secondary.unwrap_or(-1), Relaxed);

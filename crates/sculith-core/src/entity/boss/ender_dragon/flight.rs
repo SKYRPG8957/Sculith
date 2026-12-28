@@ -60,7 +60,9 @@ impl EnderDragonEntity {
     pub(super) fn needs_new_target(&self) -> bool {
         let entity = self.get_entity();
         let pos = entity.pos.load();
-        let distance = self.flight_target().map_or(0.0, |p| pos.distance_squared(p));
+        let distance = self
+            .flight_target()
+            .map_or(0.0, |p| pos.distance_squared(p));
         !(NODE_REACH_SQ..=22500.0).contains(&distance)
             || entity.horizontal_collision.load(Ordering::Relaxed)
             || entity.vertical_collision.load(Ordering::Relaxed)

@@ -37,14 +37,17 @@ fn build(world: &Arc<World>, layers: i32) {
     for layer in 1..=layers {
         for dx in -layer..=layer {
             for dz in -layer..=layer {
-                world.level.set_block_state(
-                    &POS.add(dx, -layer, dz),
-                    Block::IRON_BLOCK.default_state.id,
-                );
+                world
+                    .level
+                    .set_block_state(&POS.add(dx, -layer, dz), Block::IRON_BLOCK.default_state.id);
             }
         }
     }
-    world.set_block_state(&POS, Block::BEACON.default_state.id, BlockFlags::FORCE_STATE);
+    world.set_block_state(
+        &POS,
+        Block::BEACON.default_state.id,
+        BlockFlags::FORCE_STATE,
+    );
 }
 
 fn open(player: &Arc<Player>, server: &Server) -> Result<SharedScreenHandler> {

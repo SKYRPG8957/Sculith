@@ -6340,7 +6340,9 @@ mod ai_step_tests {
     async fn full_vanilla_uses_registry_speeds_until_a_saved_value_is_applied() -> TestResult {
         let folder = tempfile::tempdir()?;
         let mut world = world(&folder);
-        Arc::get_mut(&mut world).ok_or("shared test world")?.full_vanilla = true;
+        Arc::get_mut(&mut world)
+            .ok_or("shared test world")?
+            .full_vanilla = true;
         let speed = &Attributes::MOVEMENT_SPEED;
         for (kind, rate) in [
             (&EntityType::COW, 0.2_f32),

@@ -179,7 +179,10 @@ async fn perched_dragon_scans_roars_then_breathes_on_the_ground_until_driven_off
     assert!(actor(&world, &EntityType::AREA_EFFECT_CLOUD).is_none());
     advance(&dragon, &server, 1);
     let cloud = actor(&world, &EntityType::AREA_EFFECT_CLOUD).ok_or("missing breath")?;
-    assert_eq!(cloud.get_entity().pos.load(), player.get_entity().pos.load());
+    assert_eq!(
+        cloud.get_entity().pos.load(),
+        player.get_entity().pos.load()
+    );
     let breath = cloud
         .cast_any()
         .downcast_ref::<AreaEffectCloudEntity>()

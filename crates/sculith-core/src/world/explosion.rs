@@ -821,9 +821,8 @@ mod tests {
             Vector3::new(8.5, 80.0, 8.5),
             &EntityType::PLAYER,
         );
-        let exposure = |x, y| {
-            Explosion::calculate_exposure(&Vector3::new(x, y, 8.5), &target, &world)
-        };
+        let exposure =
+            |x, y| Explosion::calculate_exposure(&Vector3::new(x, y, 8.5), &target, &world);
         for x in 7..=12 {
             chunk.set_block_absolute_y(x, 79, 8, Block::STONE.default_state.id);
         }
