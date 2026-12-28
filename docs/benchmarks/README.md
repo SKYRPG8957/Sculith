@@ -6,6 +6,30 @@
 
 Each run used 75 Bedrock and 25 Java protocol clients with up to 2,048 arrows. A trial had to reach 20 TPS and keep the worst rolling 100-tick P95 at or below 50 ms. Sustained trials had to pass both the full run and the 60-second hold.
 
+### Bedrock 1.26.71 and Java 26.4.1
+
+| Build and log | Both tick targets | Both sustained intervals | At least 20 TPS | P95 ≤ 50 ms | All checks |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| [`125dc9bd3`](https://github.com/SKYRPG8957/Sculith/actions/runs/52304802362/job/161760481336) | 8/27 | 2/9 | 16/36 | 36/36 | 4/27 |
+| [`2363a2688`](https://github.com/SKYRPG8957/Sculith/actions/runs/52349306979/job/161912682860) | 7/27 | 0/9 | 12/36 | 36/36 | 4/27 |
+
+`2363a2688` exceeded 50 ms on the arrow spawn tick in 16 trials. 4 trials passed all checks, including that tick and packet delivery. The longest overrun for a measured interval was 5.198 ms. The TPS check uses unrounded values.
+
+| Profile | Both tick targets | All checks | Lowest TPS | Worst P95 ms | Peak spawn tick ms | CPU cores | Peak RSS MiB |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Base | 2/9 | 1/9 | 19.998961 | 19.49 | 84.07 | 0.688 | 297.3 |
+| Full vanilla pack | 5/9 | 3/9 | 19.999071 | 23.41 | 74.12 | 0.698 | 312.2 |
+| Base + Wasm RPG | 0/9 | 0/9 | 19.998351 | 20.93 | 85.01 | 0.738 | 384.6 |
+
+CPU is the median of mean logical cores used by the server per trial. RSS measures resident memory of the server process. The next table shows medians of three movement runs with 100 Bedrock clients on the same build. Client FPS remains unmeasured.
+
+| Server | Both tick targets | Tick P95 ms | Movement latency P95 ms | Receipt gap P95 ms | CPU cores | Peak RSS MiB |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Sculith | 2/3 | 10.73 | 21.46 | 59.12 | 0.598 | 224.4 |
+| Dragonfly | 2/3 | 5.93 | 40.67 | 55.14 | 0.856 | 303.7 |
+
+### Earlier protocol combinations
+
 | Build and runner log | Trials passing both targets | Sustained trials passing both intervals | Intervals at 20 TPS or above | Intervals within the P95 limit |
 | --- | ---: | ---: | ---: | ---: |
 | [`eb80dd0cb`](https://github.com/SKYRPG8957/Sculith/actions/runs/50780511931/job/156705438479) | 8/27 | 1/9 | 13/36 | 36/36 |
@@ -13,6 +37,7 @@ Each run used 75 Bedrock and 25 Java protocol clients with up to 2,048 arrows. A
 | [`f4b158491`](https://github.com/SKYRPG8957/Sculith/actions/runs/51928346208/job/160551445651) | 12/27 | 1/9 | 20/36 | 36/36 |
 | [`035cbb707`](https://github.com/SKYRPG8957/Sculith/actions/runs/51946053774/job/160607174421) | 12/27 | 0/9 | 17/36 | 36/36 |
 | [`36fed7859`](https://github.com/SKYRPG8957/Sculith/actions/runs/52040062910/job/160906639034) | 13/27 | 3/9 | 20/36 | 36/36 |
+| [`7aa258749`](https://github.com/SKYRPG8957/Sculith/actions/runs/52053704914/job/160950477129) | 11/27 | 3/9 | 17/36 | 36/36 |
 
 All 27 runs of `36fed7859` produced valid samples. The highest rolling P95 was 23.05 ms.
 16 intervals missed the 20 TPS budget by up to 3.663 ms. The lowest result was 19.99923 TPS,

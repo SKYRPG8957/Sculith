@@ -4,7 +4,7 @@
 `--build-revision` 결과와 SHA-256을 기록한다. 서버나 플러그인을 바꾸면
 새 회차로 분리한다. 운영 월드는 중지한 상태에서 복사해 사용한다.
 
-이 후보의 네이티브 Rust 플러그인은 ABI 78을 사용한다. 서버와 같은 커밋과 Rust 버전으로
+이 후보의 네이티브 Rust 플러그인은 ABI 79를 사용한다. 서버와 같은 커밋과 Rust 버전으로
 다시 빌드한다. Wasm은 기존 0.1과 0.2 구성 요소로 각각 호환성을 확인한다.
 
 ## 서버와 테스트 클라이언트
@@ -102,13 +102,13 @@ Bedrock 2225와 2259에서 먼저 들어온 플레이어와 나중에 들어온 
 | 엔더 드래곤 | 생존 플레이어로 전투에 진입한다. 남은 수정 수와 함께 착지, 숨결, 화염구 발사 시각을 기록한다. 시뮬레이션 거리 4에서 플레이어 반대편까지 날아가도 움직이는지 확인한다. |
 | 자연 스폰 | 스포너를 배제하고 네더 요새, 전초기지, 바다 신전 안팎에서 몹 종류와 수를 기록한다. 구조물 후보 목록 검사는 자연 스폰 개체 수 비교와 구분한다. |
 | 구조물 생성 | 시드 0에서 사원이 없는 후보 다섯 곳을 기준 데이터와 대조한다. 난파선은 인접 청크의 생성 순서와 로드 상태에 따라 바닥 높이와 목재가 달라지는지 확인한다. |
-| 네더 포털 | `sixteen_nether_round_trips`로 16개 경로마다 도착점과 기둥·양면에서 다섯 번 재진입한다. 반경 끝의 입구, 더 가까운 기존 포털, 생존 모드에서 대기 시간이 끝난 직후를 별도로 검사한다. 운영 월드의 복사본에서는 출입구 좌표와 귀환한 프레임을 각각 남긴다. |
-| 폭발과 낙하 | 방어구와 저항 효과를 빼고 폭발 중심과 발 위치 사이의 실제 거리를 기록한다. 크리퍼 3칸, 엔드 수정·TNT 2칸에서 평지와 가림벽을 비교한다. 두 에디션에서 Y=130.5의 반 블록 위로 착지해 같은 거리의 TNT 피해도 확인한다. 낙하 4·10·22칸의 체력 감소 목표는 각각 1·7·19다. |
-| 신호기 | 두 플레이어가 열었을 때 결제 칸이 분리되는지 확인한다. 한 명이 결제하면 두 플레이어가 같은 효과를 받아야 한다. 취소, 지붕, 피라미드 높이 변경도 검사한다. 결제 전후에 저장하고 다시 열어 미사용 아이템이 한 개만 돌아오는지, 사용한 아이템은 소모됐는지 확인한다. |
+| 네더 포털 | `sixteen_nether_round_trips`로 16개 경로마다 도착점과 기둥·양면에서 다섯 번 재진입한다. 반경 끝의 입구, 마지막 접촉 후 0.25칸 더 걸었을 때의 귀환, 더 가까운 기존 포털, 준비 도중 대기 시간이 끝나도 실제 도착 시점에 10틱이 새로 부여되는지를 별도로 검사한다. 운영 월드의 복사본에서는 출입구 좌표와 귀환한 프레임을 각각 남긴다. |
+| 폭발과 낙하 | 방어구와 저항 효과를 빼고 폭발 중심과 발 위치 사이의 실제 거리를 기록한다. 크리퍼 3칸, 엔드 수정·TNT 2칸에서 평지와 가림벽을 비교한다. 두 에디션에서 Y=130.5의 반 블록 위로 착지해 같은 거리의 TNT 피해도 확인한다. 돌 바닥에 4·10·22칸 떨어지면 체력이 각각 1·7·19 줄어야 한다. 옆 칸에 슬라임 블록을 놓아도 결과가 같아야 한다. 슬라임 블록 위에 직접 착지하면 피해가 없어야 한다. |
+| 신호기 | 두 플레이어가 열었을 때 결제 칸이 분리되는지 확인한다. 한 명이 결제하면 두 플레이어가 같은 효과를 받아야 한다. 이전 창의 닫기 패킷을 늦게 보내도 새 창과 결제 아이템이 유지돼야 한다. 취소, 지붕, 피라미드 높이 변경도 검사한다. 결제 전후에 저장하고 다시 열어 미사용 아이템이 한 개만 돌아오는지, 사용한 아이템은 소모됐는지 확인한다. |
 | 호퍼·센서 | `python3 tests/interop/content_pack.py <서버 경로>`로 임시 월드를 만든다. 저장을 켜고 월드를 멈춘 뒤 `/tick sprint`로 진행한다. `HOPPER_RESULT`에서 월드 시간 차이가 80·81·88·89틱일 때 상자 수량은 10·11·11·12개이고 호퍼와의 합은 매번 32개여야 한다. 철 다락문 진동, 양털 차단, 맑은 날 정오와 자정의 출력 15·0도 확인한다. |
 | 대량 블록 변경 | `FILL_RESULT`에서 16×16×16 영역에 돌을 채우고 비우는 작업을 3회씩 비교한다. `console_ms`는 틱이 멈춘 임시 월드에서 명령 전송부터 성공 응답 확인까지 걸린 시간이다. 5ms 간격으로 로그를 확인하므로 틱 처리 시간과 구분한다. |
 | 물약과 규칙 | 전체 팩에서 연장 독·재생의 기본 지속 시간은 90초다. 빈 배고픔 칸을 남긴 상태에서 포화 효과의 1회 적용과 5틱 적용을 각각 확인한다. 새 기본 월드의 개체 밀집 제한 24와 기존에 저장한 0을 재시작 후 구별한다. |
-| 지형과 이동 | 사원과 난파선은 같은 시드의 새 청크에서 지표 높이, 위치와 목재를 기록한다. 전동 레일은 네 방향에서 검사한다. 새 소와 양의 기본 이동 속성은 각각 0.20과 0.23이다. |
+| 지형과 이동 | 사원과 난파선은 같은 시드의 새 청크에서 지표 높이, 위치와 목재를 기록한다. `content_pack.py`의 `RAIL_RESULT` 네 줄을 확인한다. 동서남북에서 벽에 붙여 세운 수레가 전동 레일을 타고 10틱 뒤에 각 벽의 반대 방향으로 2칸 지점에서 0.7칸 이내에 있어야 한다. 벽을 향해 속도를 내던 수레도 충돌한 다음 틱부터 반대 방향으로 움직여야 한다. 새 소와 양의 기본 이동 속성은 각각 0.20과 0.23이다. |
 
 회귀 검사는 저장된 운영 월드에 접속하지 않고 임시 월드에서 실행한다.
 
@@ -116,23 +116,45 @@ Bedrock 2225와 2259에서 먼저 들어온 플레이어와 나중에 들어온 
 cargo test --locked -p sculith-core --lib -- \
   first_end_arrival_builds_both_halves_of_the_platform \
   fresh_orbit_reaches_both_attacks_without_a_crystal_hit \
+  live_projectiles_use_the_perched_head_and_miss_empty_wing_space \
+  dragon_attack_cues_reach_both_bedrock_protocols_in_phase_order \
+  powered_rails_launch_stopped_carts_away_from_the_end_stop \
+  default_rail_writes_connect_both_ends_before_power_updates \
   java_dragon_hits_recheck_part_reach_and_reloaded_identity \
+  bedrock_dragon_hits_use_reachable_parts_of_the_reported_actor \
   perched_breath_checks_the_disk_height_cooldown_and_dragon_owner \
   short_view_fight_reopens_the_same_dragon_and_releases_its_chunk \
   reactivated_shot_keeps_its_course_without_relaunching_drops \
   a_legacy_end_recovers_the_fight_without_restocking_destroyed_crystals \
   a_spike_crystal_survives_discovery_during_a_viewer_handoff \
   late_bedrock_viewers_get_active_breath_at_the_wait_boundary_and_after_reload \
+  parked_death_reopens_at_tick_160_and_finishes_the_first_fight_once \
+  death_saves_preserve_the_approach_and_respect_restored_health \
   full_pack_structure_clusters_survive_reopening_seed_zero \
   survival_roster_samples_seed_zero_structure_monsters \
   watched_monsters_use_slots_only_while_in_simulation \
+  peaceful_permissions_cover_the_registered_entity_types \
+  peaceful_tick_releases_the_monster_cap_for_fortress_spawns \
+  peaceful_population_rules_apply_before_summoning_or_editing_spawners \
+  only_committed_explosions_reach_a_sensor_across_chunk_edges \
+  chest_lid_vibrates_only_for_first_and_last_non_spectator \
+  vertical_landings_vibrate_once_unless_sneaking_or_on_wool \
+  player_only_push_matches_both_ordered_collision_halves \
+  unpublished_arrow_metadata_matches_pairing_and_tracks_only_later_edits \
+  shared_started_burning_or_preinitialized_arrows_use_the_ordinary_tracker \
   sixteen_nether_round_trips \
+  return_search_scales_the_last_contact_before_the_next_move \
+  a_loaded_portal_beats_a_farther_indexed_frame_before_the_next_scan \
   partial_charge_follows_the_current_frame_and_destination \
   nested_portal_riders_move_once_and_reload_only_at_the_exit \
   a_busy_snapshot_defers_the_whole_tree_and_a_duplicate_rejects_it \
   saved_passenger_conflict_prevents_the_entire_portal_transfer \
   simultaneous_arrivals_reuse_the_first_completed_frame \
   mixed_riders_remount_only_after_both_world_changes_commit \
+  delayed_portal_arrivals_refresh_both_players_at_commit \
+  a_waiting_portal_trip_stops_before_shutdown_joins_world_tasks \
+  ordinary_portal_return_stays_in_the_loaded_column \
+  a_single_in_range_portal_column_finds_both_maximum_width_frames \
   reachable_edge_sites_still_beat_a_fallback \
   existing_portals_still_use_distance \
   completed_portal_charge_expires_before_the_return_trip \
@@ -145,17 +167,50 @@ cargo test --locked -p sculith-core --lib -- \
   a_hidden_beacon_pulse_sends_one_modify_when_the_potion_expires \
   saturation_command_counts_ticks_across_save_and_clear_on_both_editions \
   living_targets_use_ticks_for_healing_and_seconds_for_speed \
+  java_and_bedrock_drinks_require_the_original_hand_and_stack \
+  java_and_bedrock_drinks_respect_callbacks_before_and_after_commit \
+  cancelled_and_stale_potion_throws_leave_both_hands_uncharged \
+  native_potion_throws_preserve_payload_and_charge_exactly_one_use \
+  mud_counts_one_water_bottle_use_and_other_clicks_pass_on_both_editions \
   paid_beacon_pulses_after_cold_pump_restart_without_reopening \
   private_offers_survive_player_saves_and_retire_with_the_paid_selection \
   full_storage_preserves_the_cursor_and_one_deferred_offer
-cargo test --locked -p sculith-world --lib -- temple shipwreck portal_columns
+cargo test --locked -p sculith-world --lib -- temple shipwreck portal_columns cold_fortress_lookup saved_starts
+cargo test --locked -p sculith-world --lib -- \
+  imported_portal_positions_survive_neighbor_saves_and_legacy_edits \
+  malformed_portal_records_never_default_to_the_origin \
+  a_partial_portal_record_does_not_block_other_chunks_or_regions \
+  matching_slot_in_another_region_does_not_allow_overwrite \
+  unsupported_portal_slots_fail_before_replacing_the_region
 ```
 
+난이도 전환은 복사한 월드에서만 검사한다. 평화로움으로 바꾸면 이름을 붙인 좀비와 치료 중인 좀비 주민도 사라진다.
+피글린과 셜커는 남아야 한다. 스포너에 블레이즈 생성 알을 쓰면 기존 설정과 알 수량이 유지돼야 한다.
+보통 난이도로 되돌리면 사라진 몹의 자리에 새 몹이 생길 수 있다. 없어진 몹은 복구되지 않는다.
+
+전체 팩에서 새로 생성한 소·양의 이동 속성은 각각 0.2와 0.23이다. 이동 거리는 경로와 지형의 영향을 받으므로 같은 지형, 같은 목표로 별도 검사한다.
+
+스컬크 센서에서 4칸 떨어져 제자리 뛰기를 하면 착지 4틱 뒤 비교기가 2를 가리켜야 한다.
+돌 바닥 옆에 슬라임 블록이 있어도 착지 신호가 전달돼야 한다.
+웅크려 착지하거나 양털 위로 내려오면 반응이 없어야 한다. 가만히 서 있을 때는 추가 신호가 생기지 않아야 한다.
+
+센서에서 4칸 떨어진 상자를 두 명이 열고 차례로 닫는다. 처음 열면 주파수 10, 마지막으로 닫으면 9여야 한다.
+각 동작 사이에 센서가 비활성으로 돌아올 때까지 기다린다. 같은 거리의 폭발은 4틱 후 주파수 15로 전달되고
+양털로 가리거나 폭발이 취소되면 전달되지 않아야 한다.
+
+검색 도중 가까운 청크의 포털 등록이 끝나도 먼 포털로 이동하지 않아야 한다.
+청크 중앙의 일반 문으로 귀환할 때는 주위 청크를 새로 생성하지 않아야 한다.
+폭 21칸인 문은 탐색 범위에 한 열만 걸쳐도 양쪽 끝에서 동일한 문으로 인식해야 한다.
 두 플레이어가 근처에서 처음 포털을 통과하면 도착지에 문이 하나만 생겨야 한다.
 동물이 세 겹으로 탑승한 상태로 이동할 때는 개체 ID, 추적 상태, 방향과 속도를 확인한다.
 서버를 다시 열었을 때 탑승 관계와 UUID가 도착 월드에 한 번만 복원돼야 한다.
+두 에디션의 탑승자는 도착 월드에 등록된 뒤 원래 타고 있던 개체에 다시 타야 한다.
+Java 전송 기록에서 리스폰 한 건과 그 뒤에 온 도착 좌표를 확인한다.
+Bedrock은 본인 ID로 온 순간이동 한 건에서 눈높이 보정을 빼고 도착 지점의 발 좌표를 비교한다.
+도착할 문을 만들려고 기다리는 동안 서버를 종료하면 이전 월드에 개체가 남고 도착지에는 복제되지 않아야 한다.
 도착 청크에 이미 같은 UUID가 저장돼 있다면 일행은 출발지에 남아야 한다.
-Java와 Bedrock 플레이어가 탈것과 함께 이동하는 경우 도착한 월드에서 각각 원래 탈것에 다시 탔는지 확인한다.
+음수 좌표에 저장한 포털을 다시 열고, 같은 파일의 다른 청크를 수정해도 포털의 좌표와 저장 시각이 보존되는지 확인한다.
+위치 정보가 불완전하거나 다른 지역을 가리키는 슬롯의 저장은 오류를 반환해야 한다. 같은 지역의 정상 청크와 다른 지역의 변경은 저장돼야 한다.
 엔드 첫 진입은 Z 좌표가 음수인 쪽까지 발판 25칸과 그 위의 빈 공간을 검사한다.
 
 신호기와 물약 효과가 겹치면 강한 효과가 끝나는 틱에 약한 효과의 남은 시간을 확인한다.
@@ -166,9 +221,16 @@ Java와 Bedrock 플레이어가 탈것과 함께 이동하는 경우 도착한 �
 `/effect give @s speed 5`는 같은 숫자를 초 단위로 해석하므로 100틱이다.
 
 드래곤 검사는 첫 순찰 경로를 마친 시점의 공격 선택 난수만 고정한다. 착지와 화염구의 실제 빈도는 별도로 기록한다.
+착지한 드래곤의 입 높이에서 화살을 쏘면 불이 붙고 튕겨야 한다. 날개 위 빈 공간을 통과한 화살은 궤도를 유지해야 한다. 비행 중 관통 화살 한 발은 여러 부위와 겹쳐도 드래곤 한 마리로 계산한다.
+근접 공격력이 8일 때 머리·목은 8, 몸통은 3의 피해를 받는다. Bedrock은 본체 ID를 보내므로 두 부위 사이에서 시선을 돌려 각각 공격한다. 부위가 닿지 않는 빈 공간에서는 공격 대기시간도 유지돼야 한다.
+단축바에서 빈손과 철퇴를 번갈아 선택해 공격력이 8에서 13으로 올랐다가 8로 돌아오는지 확인한다.
+철퇴를 든 상태에서 빈손 정보를 보낸 공격은 강타를 소모하지 않아야 한다. 실제 손에 든 철퇴로 강타하면 낙하 거리가 0으로 바뀌고 치명타 연출 패킷이 드래곤 본체의 ID를 가리켜야 한다.
+Bedrock 앱에서 포효가 한 번 들리고 입 앞에서 숨결 입자가 나타나는지 확인한다. 화염구가 날아갈 때와 적중할 때의 소리·입자 위치를 서버 패킷 검사와 따로 기록한다.
 시야 밖 드래곤과 신호기는 저장 후 새 서버에서 각각 UUID·체력과 결제한 효과를 확인한다.
 구형 엔드 월드는 원본의 복사본에서 드래곤이 한 마리만 남고 이미 깨뜨린 수정이 다시 생기지 않는지 검사한다.
 화염구가 있던 청크를 비웠다가 다시 불러오면 비행 방향과 발사자가 유지돼야 한다.
+사망 연출 160틱에 저장하면 같은 드래곤이 남은 40틱을 마친 뒤 출구를 열고 알을 하나만 남겨야 한다.
+이미 죽은 드래곤의 타이머가 없는 옛 저장 파일은 경험치 중복 지급을 피하도록 마지막 지급분만 준다.
 엔드 전투 파일에는 드래곤을 다시 찾기 위한 청크 좌표가 추가된다. 이전 빌드로 되돌릴 때는
 업데이트 전에 백업한 월드와 `.sculith-dragon-fight.json`을 함께 복원한다.
 
@@ -179,11 +241,39 @@ Java와 Bedrock 플레이어가 탈것과 함께 이동하는 경우 도착한 �
 시뮬레이션 거리 밖에 있던 적대적 몹은 다시 범위로 들어온 시점부터 한도에 포함된다.
 자연 상태에서 시간당 몇 마리가 나타나는지는 별도로 측정한다.
 
+네더에서 지형을 만들기 전에 `/locate structure minecraft:fortress`를 실행한 경우와 실행하지 않은 경우를 비교한다.
+시드 0에서 청크 (-96, 1)은 요새, (-81, 72)는 보루다. 요새 옆 청크의 (-1518, 55, 27)에서 블레이즈와 위더 스켈레톤 후보가 모두 남아야 한다.
+가져온 Java 월드는 구조물이 시작하는 청크까지 복사한다. 저장된 경계가 현재 시드와 다를 때 위치를 확인하고 조명 재계산과 재시작 뒤에 반복한다.
+
 폭발 검사는 보통 난이도에서 체력 상한을 100으로 올려 기본 체력 20을 넘는 피해까지 기록한다.
 두 플레이어를 폭발 중심 양쪽에 같은 거리로 세우고 방어구 없이 받은 피해와 체력 변화를 비교한다.
+`floor_blasts_damage_both_survival_players_at_equal_range`에서는 흑요석 바닥 위 (8.5, 100, 8.5)를 기준으로 X만 바꾼다.
+크리퍼는 3칸에서 16.75, 엔드 수정은 2칸에서 약 65.17, TNT는 수평 2칸에서 약 37.74가 기준이다.
+TNT는 폭발 직전 한 틱을 진행한다. 다른 서버에서 비교할 때는 발과 폭발 중심의 실제 좌표, 난이도와 지형도 함께 기록한다.
 
 자동 검사는 서버 상태와 패킷을 확인한다. 실제 앱에서 신호기 창과 결제 조작,
 드래곤 비행과 피격 표시, 폭발 뒤 체력 표시를 별도로 확인한다.
+
+### 접속 중인 플레이어에게 `/fill` 보내기
+
+평지 월드의 복사본에서 플레이어가 이미 받은 청크를 고른다. Y=80부터 95까지 한 구역을
+돌로 채운 뒤 공기로 비운다. 두 명령이 각각 4,096칸을 바꿔야 한다. 서버 시간을 멈추지 않는다.
+
+| 자동 검사 | 확인하는 내용 |
+| --- | --- |
+| `java_native.py` | 전체 팩을 켜고 Java 777·778·779에서 각각 기본 레지스트리를 아는 클라이언트와 모르는 클라이언트를 재접속시킨다. 여섯 명 모두 해당 구역에서 서로 다른 4,096개 위치와 버전별 블록 상태를 받아야 한다. |
+| `operator_intro.py` | OP 검사가 끝난 임시 서버에서 인트로 플러그인을 빼고 다시 시작한다. Bedrock 2225·2259에서 기본판과 전체 팩을 각각 확인한다. 블록 층과 물 층은 각 4,096칸이며 한 패킷에 층마다 최대 128칸이다. 서버에서도 X·Y·Z 방향으로 인접한 모든 칸과 모서리 한 칸을 대조한다. |
+
+`console_ms`는 명령을 보내고 서버 로그에서 성공을 읽을 때까지 걸린 시간이다.
+Java의 `all_clients_ms`는 같은 시점부터 마지막 클라이언트가 갱신을 받을 때까지 잰다.
+Bedrock의 `receipt_ms`는 한 클라이언트가 첫 갱신을 받은 때부터 마지막 갱신을 받은 때까지 잰다.
+일시 정지한 빈 월드의 측정값과 각각 구분해서 기록한다.
+
+`java_native.py`는 이어서 같은 청크에 4단 신호기를 준비한다. 여섯 플레이어가 빈 결제 칸을 확인한 뒤
+한 명이 에메랄드로 신속 II를 선택한다. 모두 340틱짜리 효과를 받으면 `JAVA_BEACON_PASS`가 기록된다.
+Bedrock은 전체 팩에서 `operator_intro.py`의 대량 블록 검사 뒤에 같은 높이의 신호기를 연다.
+에메랄드 두 개 중 하나를 사용해 성급함과 재생을 선택한다. 창을 닫은 뒤 남은 에메랄드와 두 효과의
+갱신을 확인하면 `BEDROCK_BEACON_PASS`가 기록된다.
 
 ### 100명 부하 판정
 
@@ -282,6 +372,10 @@ Dragonfly 계측은 별도 세션에서 처리한 입력 시간을 포함하지 
    평균 FPS와 프레임 시간 P95를 기록한다. 서버의 `/tps true` 표시와 구분한다.
 5. **계정 연결**. [프로필 연결 절차](player-links.md)를 거친 계정으로 한 번에
    한 에디션씩 접속한다. 월드, 좌표, 인벤토리, 경험치를 양방향으로 확인한다.
+6. **블록 갱신**. 두 앱으로 같은 평지 월드에 접속한다. 음수 좌표의 구역 경계를 걸쳐 돌과 공기를
+   번갈아 채운다. 물이 찬 반 블록과 상자도 놓고 두 화면의 상태를 재접속 전후에 비교한다.
+7. **물약 사용**. 생존 모드에서 같은 물약 두 병을 나란한 슬롯에 둔다. 다 마시기 직전에 슬롯을
+   바꿨다가 돌아오면 두 병이 남고 효과가 없어야 한다. 다시 끝까지 마시면 한 병만 빈 병으로 바뀌어야 한다.
 
 각 항목에는 커밋, 앱 버전, 기기·그래픽 설정, 팩과 플러그인, 시각, 근거 파일을 남긴다.
 미검증 항목이나 재현되는 데이터 손실·접속 종료가 있으면 출시 판단에 명시한다.

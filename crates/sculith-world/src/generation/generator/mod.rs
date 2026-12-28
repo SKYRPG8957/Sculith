@@ -129,8 +129,8 @@ impl WorldGenerator {
         }
     }
 
-    /// Reconstruct only references affecting live spawns. Completed chunks currently
-    /// carry no structure starts on disk, so this runs on the chunk loading worker.
+    /// Reconstruct spawn references for columns without saved Java starts.
+    /// Run this on the load worker, before the spawn picker sees the chunk.
     pub(crate) fn spawn_structure_references(&self, x: i32, z: i32) -> Vec<StructureReference> {
         let Self::Noise(generator) = self else {
             return Vec::new();

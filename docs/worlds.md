@@ -57,6 +57,7 @@ In Adventure mode, `can_break` must match the block being mined. For placement, 
 - Doors and small dripleaves need both cells for placement. If a plugin changes the top cell during placement, the player keeps the item. Breaking a waterlogged chest leaves water behind.
 - If a plugin revokes build access during mining, the block stays in place. In Survival, switching tools during the break event also cancels the break without drops or tool wear.
 - Players in Survival or Creative can edit an unwaxed sign within reach. The server checks access when the editor opens and again on save. Only the opened side changes, even when Bedrock sends both sides.
+- Back up the `poi` directory with the world. Sculith reads Java's three-integer `pos` array and the older separate `x`, `y` and `z` coordinates. When a region is saved, untouched slots keep their original bytes and timestamps. If a record belongs to another region or a slot cannot be read, the server reports any attempted edit to that slot and preserves its original bytes. Other chunks and regions can still be saved.
 - Lighting a Nether portal requires access to every block inside the frame. If protection or a plugin prevents ignition or portal creation, the fire charge stays in the inventory and flint and steel lose no durability.
 - A player can fertilize grass next to a restricted area. The new plants stay out of denied columns.
 
@@ -76,6 +77,22 @@ configured slots when a player joins or changes worlds.
 
 A copied Java world with only `data/minecraft/scoreboard.dat` starts with an
 empty Sculith scoreboard.
+
+## Structure spawns in copied Java worlds
+
+Keep every region file for the dimension. A fortress piece in one chunk can
+refer to the start of the fortress in another. For completed terrain Sculith
+reads the saved `structures.starts` and `structures.References` before turning
+on natural spawns. A missing referenced column leaves the corresponding
+spawn area inactive. An explicitly empty `structures` tag stays empty.
+
+Sculith retains this data across a lighting rebuild and saves to Anvil or
+Pump. Older servers may drop the extra Pump field when saving a chunk.
+Back up the world before updating and restore the backup if you roll back.
+
+A chunk with no saved structure tag still uses the current generator.
+Keep the seed, dimension and generation settings with such worlds.
+The Bedrock importer does not reconstruct Java structure starts from blocks.
 
 ## Backing Up a Stopped World
 
