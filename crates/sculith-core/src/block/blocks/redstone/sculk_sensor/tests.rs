@@ -7,7 +7,6 @@ use crate::{
     net::bedrock::{BedrockClient, mixed_content_session},
 };
 use sculith_data::{block_properties::LeverLikeProperties, item::Item, item_stack::ItemStack};
-use sculith_inventory::Inventory;
 use sculith_protocol::bedrock::client::CLevelEventGeneric;
 use sculith_util::{
     Hand,

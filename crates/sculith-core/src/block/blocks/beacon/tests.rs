@@ -105,11 +105,10 @@ fn select_java(player: &Arc<Player>, mut bytes: &[u8]) -> Result<()> {
 }
 
 fn tick(world: &Arc<World>, age: i64) -> Result<()> {
-    {
-        let mut time = world.level_time.try_lock().map_err(|_| "busy clock")?;
-        time.world_age = age;
-        time.time_of_day = 1
-    };
+    let mut time = world.level_time.try_lock().map_err(|_| "busy clock")?;
+    time.world_age = age;
+    time.time_of_day = 1;
+    drop(time);
     world.get_block_entity(&POS).ok_or("no beacon")?.tick(world);
     Ok(())
 }
