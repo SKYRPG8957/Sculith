@@ -3060,6 +3060,8 @@ impl LivingEntity {
             world
                 .block_registry
                 .on_landed_upon(block, &world, fall_distance as f32, caller);
+            self.entity
+                .emit_own_game_event(caller, sculith_data::game_event::GameEvent::HitGround);
         } else if height_difference < 0.0 {
             if !self.should_prevent_fall_damage() && !self.should_prevent_fall_damage_in_area() {
                 self.accumulate_fall_distance(height_difference);

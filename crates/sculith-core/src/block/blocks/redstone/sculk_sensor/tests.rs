@@ -340,6 +340,50 @@ async fn mixed_players_place_break_and_step_near_a_sensor() -> Result<()> {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn vertical_landings_vibrate_once_unless_sneaking_or_on_wool() -> Result<()> {
+    let root = tempfile::tempdir()?;
+    crate::content::install_for_test(&root)?;
+    let (_server, world, [bedrock, java], client) = mixed_content_session(&root, "all").await;
+    let pos = BlockPos::new(5, 100, 12);
+    place_sensor(&world, pos);
+    let floor = pos.add(4, -1, 0);
+    for player in [&bedrock, &java] {
+        let entity = player.get_entity();
+        let land = || {
+            entity.set_pos(Vector3::new(9.5, 100.5, 12.5));
+            player.do_check_fall_damage(Vector3::new(0.0, -0.75, 0.0), false, false);
+            entity.set_pos(Vector3::new(9.5, 100.0, 12.5));
+            player.do_check_fall_damage(Vector3::new(0.0, -0.5, 0.0), true, false);
+        };
+        for (block, sneak) in [(&Block::STONE, true), (&Block::WHITE_WOOL, false)] {
+            world.level.set_block_state(&floor, block.default_state.id);
+            entity.set_sneaking(sneak);
+            land();
+            tick(&world, pos, 5)?;
+            assert_output(&world, pos, SculkSensorPhase::Inactive, 0, 0);
+        }
+
+        world
+            .level
+            .set_block_state(&floor, Block::STONE.default_state.id);
+        land();
+        tick(&world, pos, 3)?;
+        assert_output(&world, pos, SculkSensorPhase::Inactive, 0, 0);
+        tick(&world, pos, 1)?;
+        assert_output(&world, pos, SculkSensorPhase::Active, 8, 2);
+        tick(&world, pos, 40)?;
+        player.do_check_fall_damage(Vector3::default(), true, false);
+        tick(&world, pos, 5)?;
+        assert_output(&world, pos, SculkSensorPhase::Inactive, 0, 0);
+    }
+    world.players.store(Arc::default());
+    java.client.java().ok_or("missing Java client")?.close();
+    client.close().await;
+    world.level.shutdown().await;
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn chest_lid_vibrates_only_for_first_and_last_non_spectator() -> Result<()> {
     use sculith_inventory::generic_container_screen_handler::create_generic_9x3;
     use sculith_inventory::screen_handler::ScreenHandler;

@@ -199,7 +199,7 @@ impl<const CALIBRATED: bool> GameEventListener for SensorBlockEntity<CALIBRATED>
         {
             return false;
         }
-        if event == GameEvent::Step
+        if matches!(event, GameEvent::Step | GameEvent::HitGround)
             && let Some(source) = context.source_entity
             && world
                 .get_block(&source.get_entity().get_on_pos())
