@@ -704,6 +704,7 @@ async fn plugins_can_redirect_or_cancel_wing_push_without_cancelling_contact_dam
 
     struct Redirect {
         dragon: i32,
+        actor: std::sync::Weak<EnderDragonEntity>,
         target: i32,
         seen: AtomicUsize,
     }
@@ -719,12 +720,18 @@ async fn plugins_can_redirect_or_cancel_wing_push_without_cancelling_contact_dam
                     && event.entity_id == self.target
                     && event.force == 4.0
                 {
-                    if self.seen.fetch_add(1, Relaxed) == 0 {
-                        event.x = 0.0;
-                        event.y = 0.5;
-                        event.z = 0.0;
-                    } else {
-                        event.cancelled = true;
+                    match self.seen.fetch_add(1, Relaxed) {
+                        0 => {
+                            event.x = 0.0;
+                            event.y = 0.5;
+                            event.z = 0.0;
+                        }
+                        1 | 2 => event.cancelled = true,
+                        _ => {
+                            if let Some(actor) = self.actor.upgrade() {
+                                actor.get_entity().set_pos(Vector3::new(14.5, 97.0, 8.5));
+                            }
+                        }
                     }
                 }
             })
@@ -739,6 +746,7 @@ async fn plugins_can_redirect_or_cancel_wing_push_without_cancelling_contact_dam
     body.tick_count.store(10, Relaxed);
     let observer = Arc::new(Redirect {
         dragon: dragon.get_entity().entity_id,
+        actor: Arc::downgrade(&dragon),
         target: body.entity_id,
         seen: AtomicUsize::new(0),
     });
@@ -756,6 +764,15 @@ async fn plugins_can_redirect_or_cancel_wing_push_without_cancelling_contact_dam
     dragon.attack_with_parts(false);
     assert_eq!(player.living_entity.health.load(), 15.0);
     assert_eq!(observer.seen.load(Relaxed), 3);
+
+    body.tick_count.store(30, Relaxed);
+    player.living_entity.hurt_cooldown.store(0, Relaxed);
+    body.store_velocity(Vector3::default());
+    dragon.attack_with_parts(false);
+    assert_eq!(observer.seen.load(Relaxed), 4);
+    assert_eq!(dragon.get_entity().pos.load(), Vector3::new(14.5, 97.0, 8.5));
+    assert_eq!(body.velocity.load(), Vector3::default());
+    assert_eq!(player.living_entity.health.load(), 15.0);
     world.players.store(Arc::default());
     player.client.java().ok_or("no Java session")?.close();
     server.shutdown().await;

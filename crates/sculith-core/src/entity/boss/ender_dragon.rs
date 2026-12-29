@@ -709,6 +709,8 @@ impl EnderDragonEntity {
             return;
         }
         let world = living.entity.world.load();
+        let origin = living.entity.pos.load();
+        let in_place = || self.is_live_in(&world) && living.entity.pos.load() == origin;
         let center = self.parts[2].entity.bounding_box.load().get_center();
         let jaws = [0usize, 1].map(|i| self.parts[i].entity.bounding_box.load().expand_all(1.0));
         let wings = [6usize, 7].map(|i| {
@@ -725,14 +727,18 @@ impl EnderDragonEntity {
             .minmax(&wings[1]);
         let attacker: &dyn EntityBase = self;
         for target in world.get_all_at_box(&bounds) {
+            if !in_place() {
+                return;
+            }
             let Some(victim) = target.get_living_entity() else {
                 continue;
             };
             let entity = &victim.entity;
-            if entity.entity_id == living.entity.entity_id
-                || !living.can_attack(target.as_ref())
-                || target.get_player().is_some_and(Player::is_creative)
-            {
+            let eligible = || {
+                living.can_attack(target.as_ref())
+                    && !target.get_player().is_some_and(Player::is_creative)
+            };
+            if entity.entity_id == living.entity.entity_id || !eligible() {
                 continue;
             }
             let hitbox = entity.bounding_box.load();
@@ -746,19 +752,15 @@ impl EnderDragonEntity {
                 let scale = 4.0 / (dx * dx + dz * dz).max(0.1);
                 let push = Vector3::new(dx * scale, 0.2, dz * scale) * strikes as f64;
                 let impulse = entity.fire_knockback_events(4.0, push, Some(&living.entity));
-                if let Some(impulse) = impulse
-                    && self.is_live_in(&world)
-                    && living.can_attack(target.as_ref())
-                    && entity.pos.load() == pos
-                {
-                    entity.add_velocity(impulse);
-                }
-                // A plugin can move either actor while handling the impulse.
-                if !self.is_live_in(&world) {
+                // A handler can move either actor even within this world.
+                if !in_place() {
                     return;
                 }
-                if !living.can_attack(target.as_ref()) || entity.pos.load() != pos {
+                if !eligible() || entity.pos.load() != pos {
                     continue;
+                }
+                if let Some(impulse) = impulse {
+                    entity.add_velocity(impulse);
                 }
             }
             // Cooldown compares damage before armor. A wing followed by a
@@ -783,8 +785,8 @@ impl EnderDragonEntity {
                 hurt(5.0);
             }
             if jaws.iter().any(|part| part.intersects(&entity.bounding_box.load()))
-                && self.is_live_in(&world)
-                && living.can_attack(target.as_ref())
+                && in_place()
+                && eligible()
             {
                 hurt(10.0);
             }
