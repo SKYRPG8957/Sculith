@@ -283,6 +283,27 @@ def verify_gameplay(server, folder):
                 print(f"RAIL_RESULT ticks=10 dx={dx} dz={dz} travel={travel:.5f}")
             print("PASS powered rails launch four minecarts away from the end stops")
 
+        def activator_rail():
+            rider = "@e[type=minecraft:pig,tag=railpig,limit=1]"
+            cart = "@e[type=minecraft:minecart,tag=railcart,limit=1]"
+            command(process, "setblock 8 89 8 stone")
+            command(process, "setblock 8 90 8 activator_rail")
+            command(process, 'summon minecart 8.5 90.0625 8.5 {Tags:["railcart"]}')
+            command(process, 'summon pig 8.5 90.0625 8.5 {NoAI:1b,Tags:["railpig"]}')
+            check(f"ride {rider} mount {cart}", "started riding")
+            sprint(2)
+            check(f"execute as {rider} on vehicle if entity @s[tag=railcart] run time query daytime",
+                  "The time is ")
+            command(process, "setblock 8 89 8 redstone_block")
+            check("execute if block 8 90 8 activator_rail[powered=true] run time query daytime",
+                  "The time is ")
+            sprint(3)
+            check(f"ride {rider} dismount", "not riding any vehicle")
+            check(f"execute if entity {cart} if entity {rider} run time query daytime", "The time is ")
+            command(process, f"kill {rider}")
+            command(process, f"kill {cart}")
+            print("PASS powered activator rail dismounts a rider and ticks continue")
+
         def floor_explosions():
             # A fresh iron golem survives all three hits without armour or a
             # player login grace period. Space the arenas beyond blast range.
@@ -373,7 +394,7 @@ def verify_gameplay(server, folder):
             sprint(1000)
 
         errors = []
-        for scenario in (hopper, sensor, daylight, powered_rails, floor_explosions, herd, playlist):
+        for scenario in (hopper, sensor, daylight, powered_rails, activator_rail, floor_explosions, herd, playlist):
             try:
                 scenario()
             except AssertionError as error:

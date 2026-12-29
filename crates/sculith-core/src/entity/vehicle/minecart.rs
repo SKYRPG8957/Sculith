@@ -281,20 +281,18 @@ impl EntityBase for MinecartEntity {
                             minecart.prime(&self.vehicle.entity, 80);
                         }
                         MinecartKind::Rideable(_) => {
-                            if let Ok(passengers) = self.vehicle.entity.passengers.try_lock() {
-                                let p_ids: Vec<i32> = passengers
-                                    .iter()
-                                    .map(|p| p.get_entity().entity_id)
-                                    .collect();
-                                if !p_ids.is_empty() {
-                                    let world = self.vehicle.entity.world.load();
-                                    let vid = self.vehicle.entity.entity_id;
-                                    if let Some(v) = world.get_entity_by_id(vid) {
-                                        for pid in p_ids {
-                                            v.get_entity().remove_passenger_sync(pid);
-                                        }
-                                    }
-                                }
+                            // Dismount fires plugin hooks and takes the passenger lock again.
+                            // Snapshot the IDs before calling it, including for carts just spawned.
+                            let cart = &self.vehicle.entity;
+                            let riders: Vec<_> = cart
+                                .passengers
+                                .lock()
+                                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                                .iter()
+                                .map(|rider| rider.get_entity().entity_id)
+                                .collect();
+                            for rider in riders {
+                                cart.remove_passenger(rider);
                             }
                             if self.vehicle.get_hurt_time() == 0 {
                                 self.vehicle.set_hurt_dir(-self.vehicle.get_hurt_dir());
@@ -862,6 +860,52 @@ mod tests {
     use sculith_util::text::TextComponent;
 
     type TestResult = Result<(), Box<dyn std::error::Error>>;
+
+    #[tokio::test]
+    async fn activator_rails_dismount_both_editions_only_when_powered() -> TestResult {
+        use sculith_world::world::BlockFlags;
+
+        let dir = tempfile::tempdir()?;
+        crate::content::install_for_test(&dir)?;
+        let (server, world, [bedrock, java], client) =
+            crate::net::bedrock::mixed_content_session(&dir, "all").await;
+        let pos = BlockPos::new(4, 64, 4);
+        let flags = BlockFlags::SKIP_BLOCK_ADDED_CALLBACK | BlockFlags::UPDATE_KNOWN_SHAPE;
+        world.set_block_state(&pos.down(), Block::STONE.default_state.id, flags);
+        for rider in [bedrock, java.clone()] {
+            let start = Vector3::new(4.5, 64.0 + RAIL_HEIGHT_OFFSET, 4.5);
+            let cart = Arc::new(MinecartEntity::new(Entity::new(
+                world.clone(),
+                start,
+                &EntityType::MINECART,
+            )));
+            world.spawn_entity_non_save(cart.clone());
+            let vehicle = cart.get_entity();
+            let passenger = rider.get_entity();
+            let rail = &Block::ACTIVATOR_RAIL;
+            let mut state = PoweredRailLikeProperties::default(rail);
+            state.powered = false;
+            world.set_block_state(&pos, state.to_state_id(rail), flags);
+            vehicle.add_passenger(cart.clone(), rider.clone());
+            cart.tick(cart.as_ref(), &server);
+            assert!(vehicle.has_passenger(passenger.entity_id));
+            assert!(passenger.has_vehicle());
+
+            state.powered = true;
+            world.set_block_state(&pos, state.to_state_id(rail), flags);
+            cart.tick(cart.as_ref(), &server);
+            assert!(!vehicle.has_passengers());
+            assert!(!passenger.has_vehicle());
+            assert_eq!(passenger.riding_cooldown.load(Ordering::Relaxed), 60);
+            world.remove_entity(cart.as_ref());
+        }
+
+        world.players.store(Arc::default());
+        java.client.java().ok_or("missing Java session")?.close();
+        client.close().await;
+        world.level.shutdown().await;
+        Ok(())
+    }
 
     #[tokio::test]
     async fn powered_rails_launch_stopped_carts_away_from_the_end_stop() -> TestResult {
