@@ -117,6 +117,71 @@ async fn a_waiting_portal_trip_stops_before_shutdown_joins_world_tasks() -> Test
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_portal_waits_for_its_own_nether_even_with_an_identical_default_exit() -> TestResult {
+    use crate::{block::OnEntityCollisionArgs, entity::EntityBase};
+
+    let root = tempfile::tempdir()?;
+    crate::content::install_for_test(&root)?;
+    let (server, home, default_nether) = session(&root).await?;
+    let arena = server.try_create_world("arena".into(), Dimension::OVERWORLD)?;
+    for (world, pos) in [(&arena, START), (&default_nether, EXIT)] {
+        preload(world, pos);
+        NetherPortal::build_portal_frame(world, pos, HorizontalAxis::X, false);
+        watch(world, pos.chunk_position()).await?;
+    }
+
+    let id = Uuid::new_v4();
+    let touch = START.0.to_f64().add_raw(0.5, 0.0, 0.5);
+    let actor = from_type(&EntityType::PIG, touch, &arena, id);
+    arena.add_entity_silent(actor.clone());
+    let block = arena.get_block(&START);
+    let portal = arena
+        .block_registry
+        .block_behaviour(block.id)
+        .ok_or("missing portal behaviour")?;
+    let collide = || {
+        portal.on_entity_collision(OnEntityCollisionArgs {
+            server: &server,
+            world: &arena,
+            block,
+            state: arena.get_block_state(&START),
+            position: &START,
+            entity: actor.as_ref(),
+        });
+    };
+    collide();
+    let base = actor.get_entity();
+    assert!(
+        base.portal_manager
+            .lock()
+            .map_err(|_| "poisoned portal manager")?
+            .is_none()
+    );
+
+    let destination = server.try_create_world("arena".into(), Dimension::THE_NETHER)?;
+    preload(&destination, EXIT);
+    NetherPortal::build_portal_frame(&destination, EXIT, HorizontalAxis::X, false);
+    watch(&destination, EXIT.chunk_position()).await?;
+    collide();
+    base.tick(actor.as_ref(), &server);
+    tokio::time::timeout(Duration::from_secs(10), async {
+        while arena.get_entity_by_uuid(id).is_some() {
+            tokio::task::yield_now().await;
+            server.tick();
+        }
+    })
+    .await?;
+    let arrived = destination
+        .get_entity_by_uuid(id)
+        .ok_or("missing arrival")?;
+    assert!(Arc::ptr_eq(&actor, &arrived));
+    assert!(default_nether.get_entity_by_uuid(id).is_none());
+    assert!(home.get_entity_by_uuid(id).is_none());
+    server.shutdown().await;
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn return_search_scales_the_last_contact_before_the_next_move() -> TestResult {
     use crate::entity::EntityBase;
 
