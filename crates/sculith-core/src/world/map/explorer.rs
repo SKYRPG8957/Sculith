@@ -137,6 +137,17 @@ impl Target {
         }
     }
 
+    fn history_available(world: &World) -> bool {
+        if world.custom_data_file.read_failed() {
+            return false;
+        }
+        let saved = world
+            .custom_data
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        matches!(saved.get(EXPLORED), None | Some(NbtTag::Compound(_)))
+    }
+
     fn visited(&self) -> bool {
         let saved = self
             .world
@@ -269,6 +280,12 @@ impl PendingExplorer {
             if sets.is_empty() {
                 return Ok(None);
             }
+            if request.skip_existing && !Target::history_available(world) {
+                return Err(std::io::Error::new(
+                    std::io::ErrorKind::InvalidData,
+                    "Explorer map history is unreadable",
+                ));
+            }
             let maps = &server.map_manager;
             let source = if request.skip_existing {
                 structure_containing(noise, origin, keys)
@@ -286,19 +303,21 @@ impl PendingExplorer {
                     request.search_radius,
                     &generator,
                     |pos, key, _| {
-                        if !request.skip_existing {
-                            return Some(true);
-                        }
-                        let target = Target::new(world, key, *pos);
-                        if source.as_ref().is_some_and(|s| s.name == target.name)
-                            || !maps.available(&target)
-                        {
-                            return Some(false);
+                        if request.skip_existing {
+                            let target = Target::new(world, key, *pos);
+                            if source.as_ref().is_some_and(|s| s.name == target.name)
+                                || !maps.available(&target)
+                            {
+                                return Some(false);
+                            }
                         }
                         // No map or chunk lock may cross a cold Anvil read.
-                        let chunk = pos.chunk_position();
-                        match world.level.explorer_structure_referenced(chunk, key) {
-                            Ok(visited) => Some(!visited),
+                        match world.level.explorer_structure_available(
+                            pos.chunk_position(),
+                            key,
+                            request.skip_existing,
+                        ) {
+                            Ok(available) => Some(available),
                             Err(error) => {
                                 failure = Some(error);
                                 None

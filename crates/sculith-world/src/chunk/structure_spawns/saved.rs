@@ -47,6 +47,16 @@ fn piece_bounds(piece: &NbtTag) -> Option<BlockBox> {
 }
 
 impl SavedStructures {
+    // The starts key identifies the structure in Java 26.4. Older starts
+    // repeat the id, and an explicit INVALID or conflicting id still rules it out.
+    pub(crate) fn matches_start(start: &NbtCompound, origin: ChunkPos, key: StructureKeys) -> bool {
+        start.get_int("ChunkX") == Some(origin.x)
+            && start.get_int("ChunkZ") == Some(origin.y)
+            && start.get("id").is_none_or(|id| {
+                id.extract_string().and_then(StructureKeys::from_name) == Some(key)
+            })
+    }
+
     pub(crate) fn from_tag(tag: NbtCompound) -> Arc<Self> {
         Arc::new(Self {
             tag,
@@ -95,10 +105,7 @@ impl SavedStructures {
         let NbtTag::Compound(start) = entry(self.tag.get_compound("starts")?, key)? else {
             return None;
         };
-        if StructureKeys::from_name(start.get_string("id")?)? != key
-            || start.get_int("ChunkX")? != origin.x
-            || start.get_int("ChunkZ")? != origin.y
-        {
+        if !Self::matches_start(start, origin, key) {
             return None;
         }
         let children = start.get_list("Children")?;

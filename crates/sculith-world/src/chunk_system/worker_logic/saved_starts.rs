@@ -21,10 +21,16 @@ fn pack(pos: ChunkPos) -> i64 {
 }
 
 fn start_tag() -> NbtCompound {
+    start_with_id(Some(FORTRESS))
+}
+
+fn start_with_id(id: Option<&str>) -> NbtCompound {
     let mut piece = NbtCompound::new();
     piece.put("BB", NbtTag::IntArray(vec![-1534, 50, 23, -1516, 60, 30]));
     let mut start = NbtCompound::new();
-    start.put_string("id", FORTRESS.to_owned());
+    if let Some(id) = id {
+        start.put_string("id", id.to_owned());
+    }
     start.put_int("ChunkX", origin().x);
     start.put_int("ChunkZ", origin().y);
     start.put_list("Children", vec![NbtTag::Compound(piece)]);
@@ -88,6 +94,27 @@ fn fortress(chunk: &ChunkData, at: BlockPos) -> bool {
     ["minecraft:blaze", "minecraft:wither_skeleton"]
         .iter()
         .all(|name| spawns.iter().any(|s| s.r#type == *name))
+}
+
+#[test]
+fn saved_fortress_uses_the_start_key_when_java_omits_the_id() -> Result<()> {
+    let pos = origin();
+    for (id, present) in [
+        (None, true),
+        (Some(FORTRESS), true),
+        (Some("INVALID"), false),
+        (Some("minecraft:monument"), false),
+    ] {
+        let chunk = column(pos, start_with_id(id))?;
+        let saved = chunk
+            .section
+            .saved_structures
+            .as_ref()
+            .ok_or("missing starts")?;
+        saved.resolve(pos, &SavedStarts::default());
+        assert_eq!(fortress(&chunk, BlockPos::new(-1530, 55, 25)), present);
+    }
+    Ok(())
 }
 
 #[tokio::test]

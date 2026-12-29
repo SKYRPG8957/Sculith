@@ -110,6 +110,97 @@ async fn shipwreck_loot_pays_only_for_placed_maps_and_reuses_treasure() -> Resul
     Ok(())
 }
 
+// Replace the generator's first candidate with a Java column from an older world.
+fn saved_candidate(world: &World, pos: BlockPos, key: StructureKeys, id: Option<&str>) -> Result {
+    use sculith_nbt::Nbt;
+    use sculith_world::chunk::ChunkData;
+
+    let chunk = pos.chunk_position();
+    let mut starts = NbtCompound::new();
+    if let Some(id) = id {
+        let mut start = NbtCompound::new();
+        start.put_string("id", id.to_owned());
+        start.put_int("ChunkX", chunk.x);
+        start.put_int("ChunkZ", chunk.y);
+        start.put_int("references", 1);
+        starts.put_compound(&format!("minecraft:{}", key.to_name()), start);
+    }
+    let mut structures = NbtCompound::new();
+    structures.put_compound("starts", starts);
+    let mut column = NbtCompound::new();
+    column.put_int("xPos", chunk.x);
+    column.put_int("zPos", chunk.y);
+    column.put_int("yPos", -4);
+    column.put_string("status", "minecraft:full".to_owned());
+    column.put_compound("structures", structures);
+    let decoded = ChunkData::internal_from_bytes(&Nbt::from(column).write(), chunk)?;
+    world.level.loaded_chunks.insert(chunk, Arc::new(decoded));
+    Ok(())
+}
+
+#[tokio::test]
+async fn explorer_loot_skips_missing_saved_starts_even_for_reusable_treasure() -> Result {
+    let root = tempfile::tempdir()?;
+    crate::content::install_for_test(&root)?;
+    let server = start(&root).await?;
+    let world = server
+        .worlds
+        .load()
+        .first()
+        .cloned()
+        .ok_or("no overworld")?;
+    let chamber = BlockPos::new(224, 0, 80);
+    let treasure = BlockPos::new(9, 0, -343);
+    let issue = |key, seed, pos| {
+        let items = roll(&server, key, seed, pos, 27)?;
+        let (_, item) = items
+            .iter()
+            .find(|(_, item)| item.get_data_component::<MapIdImpl>().is_some())
+            .ok_or("missing map")?;
+        destination(item)
+    };
+
+    saved_candidate(&world, chamber, StructureKeys::TrialChambers, None)?;
+    assert_eq!(
+        issue(
+            "minecraft:chests/abandoned_camp_secret_chest",
+            4,
+            BlockPos::new(224, 90, 145)
+        )?,
+        (0, -352, -320),
+    );
+    assert!(!Target::new(&world, StructureKeys::TrialChambers, chamber).visited());
+
+    let ship = || {
+        issue(
+            "minecraft:chests/shipwreck_map",
+            -1_727_584_034_355_291_285,
+            BlockPos::new(224, 62, 145),
+        )
+    };
+    saved_candidate(
+        &world,
+        treasure,
+        StructureKeys::BuriedTreasure,
+        Some("INVALID"),
+    )?;
+    let (id, x, z) = ship()?;
+    assert_eq!(id, 1);
+    assert_ne!((x, z), (9, -343));
+    saved_candidate(
+        &world,
+        treasure,
+        StructureKeys::BuriedTreasure,
+        Some("minecraft:buried_treasure"),
+    )?;
+    assert_eq!(ship()?, (2, 9, -343));
+    assert_eq!(server.map_manager.maps.len(), 3);
+    world.level.loaded_chunks.remove(&chamber.chunk_position());
+    world.level.loaded_chunks.remove(&treasure.chunk_position());
+    server.shutdown().await;
+    Ok(())
+}
+
 #[tokio::test]
 async fn discarded_maps_do_not_consume_a_trial_chamber_and_claims_survive_restart() -> Result {
     let root = tempfile::tempdir()?;
@@ -165,6 +256,88 @@ async fn discarded_maps_do_not_consume_a_trial_chamber_and_claims_survive_restar
         assert_eq!(hex::encode(digest), pixels);
         server.shutdown().await;
     }
+    Ok(())
+}
+
+#[tokio::test]
+async fn unreadable_history_defers_unique_maps_but_allows_reusable_treasure() -> Result {
+    const CAMP: &str = "minecraft:chests/abandoned_camp_secret_chest";
+    let root = tempfile::tempdir()?;
+    crate::content::install_for_test(&root)?;
+    let origin = BlockPos::new(224, 90, 145);
+    let deferred = |world: &World| -> Result {
+        let table = world.get_loot_table(CAMP).ok_or("camp loot")?;
+        let params = LootContextParameters {
+            world: Some(world),
+            position: Some(origin.to_f64()),
+            ..Default::default()
+        };
+        assert!(table.generate_container_loot(4, &params).is_none());
+        Ok(())
+    };
+
+    let server = start(&root).await?;
+    let world = server
+        .worlds
+        .load()
+        .first()
+        .cloned()
+        .ok_or("no overworld")?;
+    let path = world
+        .level
+        .level_folder
+        .dim_folder
+        .join("sculith_custom_data.nbt");
+    world
+        .custom_data
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .put_int(EXPLORED, 1);
+    deferred(&world)?;
+    assert!(server.map_manager.maps.is_empty());
+    world
+        .custom_data
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .child_tags
+        .remove(EXPLORED);
+    let items = roll(&server, CAMP, 4, origin, 27)?;
+    let (_, first) = items
+        .iter()
+        .find(|(_, item)| item.item == &Item::BURIED_TRIAL_CHAMBERS_MAP)
+        .ok_or("trial map")?;
+    assert_eq!(destination(first)?, (0, 224, 80));
+    server.shutdown().await;
+    drop(world);
+    drop(server);
+
+    // A truncated compound must neither issue the same chamber again nor
+    // cause the next save to overwrite the damaged file with an empty history.
+    assert!(path.is_file());
+    std::fs::write(&path, [10u8])?;
+    let server = start(&root).await?;
+    let world = server
+        .worlds
+        .load()
+        .first()
+        .cloned()
+        .ok_or("no overworld")?;
+    deferred(&world)?;
+    assert_eq!(server.map_manager.maps.len(), 1);
+    let ship = roll(
+        &server,
+        "minecraft:chests/shipwreck_map",
+        -1_727_584_034_355_291_285,
+        BlockPos::new(224, 62, 145),
+        27,
+    )?;
+    let (_, treasure) = ship
+        .iter()
+        .find(|(_, item)| item.item == &Item::BURIED_TREASURE_MAP)
+        .ok_or("treasure map")?;
+    assert_eq!(destination(treasure)?, (1, 9, -343));
+    server.shutdown().await;
+    assert_eq!(std::fs::read(path)?, [10u8]);
     Ok(())
 }
 

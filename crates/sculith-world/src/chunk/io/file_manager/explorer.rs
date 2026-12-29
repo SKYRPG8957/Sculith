@@ -1,12 +1,15 @@
 //! Resolve Java explorer-map references without requesting terrain or publishing a chunk.
 use super::{AnvilRegion, LevelFileIO, RegionEntry, RegionFile, region_chunk_index, region_of};
 use crate::{
-    chunk::{ChunkReadingError, format::region_or_journal_exists},
+    chunk::{
+        ChunkData, ChunkReadingError, SavedStructures,
+        format::{region_or_journal_exists, stored_chunk_status},
+    },
     chunk_system::ChunkPos,
     level::Level,
 };
 use futures::FutureExt;
-use sculith_data::structures::StructureKeys;
+use sculith_data::{chunk::ChunkStatus, structures::StructureKeys};
 use sculith_nbt::{
     COMPOUND_ID, END_ID, INT_ID, NbtCompound, STRING_ID,
     deserializer::{NbtReadHelper, NbtReadHelperJava},
@@ -22,24 +25,66 @@ use std::{
 // Match Pump's per-column limit, including for external .mcc records.
 const MAX_BYTES: usize = 64 * 1024 * 1024;
 
-fn referenced(structures: &NbtCompound, pos: ChunkPos, key: StructureKeys) -> bool {
-    let Some(starts) = structures.get_compound("starts") else {
-        return false;
-    };
-    let name = key.to_name();
-    let Some(start) = starts
-        .get_compound(&format!("minecraft:{name}"))
-        .or_else(|| starts.get_compound(name))
-    else {
-        return false;
-    };
-    // Paper 26.4.1 omits the redundant id. Older columns may contain an INVALID start.
-    start.get_int("ChunkX") == Some(pos.x)
-        && start.get_int("ChunkZ") == Some(pos.y)
-        && start
-            .get_string("id")
-            .is_none_or(|id| StructureKeys::from_name(id) == Some(key))
-        && start.get_int("references").is_some_and(|n| n > 0)
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum SavedStart {
+    // Sculith terrain can omit structures entirely. Keep the generator's answer.
+    Unknown,
+    Missing,
+    Unclaimed,
+    Referenced,
+}
+
+impl SavedStart {
+    fn from_structures(
+        structures: &NbtCompound,
+        pos: ChunkPos,
+        key: StructureKeys,
+        status: ChunkStatus,
+    ) -> Self {
+        let Some(starts) = structures.get_compound("starts") else {
+            return Self::Unknown;
+        };
+        let name = key.to_name();
+        let Some(start) = starts
+            .get_compound(&format!("minecraft:{name}"))
+            .or_else(|| starts.get_compound(name))
+            .filter(|start| SavedStructures::matches_start(start, pos, key))
+        else {
+            // Earlier stages rebuild pieces when resumed. Only completed
+            // features own the saved bounds, just as in ProtoChunk.
+            return match status {
+                ChunkStatus::Features
+                | ChunkStatus::InitializeLight
+                | ChunkStatus::Light
+                | ChunkStatus::Spawn
+                | ChunkStatus::Full => Self::Missing,
+                _ => Self::Unknown,
+            };
+        };
+        if start.get_int("references").is_some_and(|n| n > 0) {
+            Self::Referenced
+        } else {
+            Self::Unclaimed
+        }
+    }
+
+    fn from_chunk(chunk: &ChunkData, pos: ChunkPos, key: StructureKeys) -> Self {
+        chunk
+            .section
+            .saved_structures
+            .as_ref()
+            .map_or(Self::Unknown, |saved| {
+                Self::from_structures(&saved.tag, pos, key, chunk.status)
+            })
+    }
+
+    const fn eligible(self, skip_existing: bool) -> bool {
+        match self {
+            Self::Missing => false,
+            Self::Referenced => !skip_existing,
+            Self::Unknown | Self::Unclaimed => true,
+        }
+    }
 }
 
 // Only descend through structures.starts.<key>. Skip sections, block entities,
@@ -63,17 +108,22 @@ fn fields<'a>(
         } else if matches!(
             (depth, &*name, tag),
             (0, "xPos" | "zPos", INT_ID)
+                | (0, "status" | "Status", STRING_ID)
                 | (3, "ChunkX" | "ChunkZ" | "references", INT_ID)
                 | (3, "id", STRING_ID)
         ) {
             saved.put(&name, NbtTag::deserialize_data(reader, tag)?);
         } else {
             NbtTag::skip_data(reader, tag)?;
+            if depth == 3 && &*name == "id" {
+                // An invalid tag type must not look like an omitted Java id.
+                saved.put("id", NbtTag::Byte(0));
+            }
         }
     }
 }
 
-fn from_nbt(bytes: &[u8], pos: ChunkPos, key: StructureKeys) -> io::Result<bool> {
+fn from_nbt(bytes: &[u8], pos: ChunkPos, key: StructureKeys) -> io::Result<SavedStart> {
     let data = bytes
         .strip_prefix(&[COMPOUND_ID, 0, 0])
         .or_else(|| bytes.strip_prefix(&[COMPOUND_ID]))
@@ -89,7 +139,9 @@ fn from_nbt(bytes: &[u8], pos: ChunkPos, key: StructureKeys) -> io::Result<bool>
     }
     Ok(root
         .get_compound("structures")
-        .is_some_and(|s| referenced(s, pos, key)))
+        .map_or(SavedStart::Unknown, |structures| {
+            SavedStart::from_structures(structures, pos, key, stored_chunk_status(&root))
+        }))
 }
 
 fn read_error(error: ChunkReadingError) -> io::Error {
@@ -108,17 +160,28 @@ impl Level {
         pos: ChunkPos,
         key: StructureKeys,
     ) -> io::Result<bool> {
+        Ok(self.saved_explorer_start(pos, key)? == SavedStart::Referenced)
+    }
+
+    /// Reusable maps may point to an already claimed start, but never to a
+    /// start explicitly missing from an existing Java column.
+    pub fn explorer_structure_available(
+        &self,
+        pos: ChunkPos,
+        key: StructureKeys,
+        skip_existing: bool,
+    ) -> io::Result<bool> {
+        Ok(self.saved_explorer_start(pos, key)?.eligible(skip_existing))
+    }
+
+    fn saved_explorer_start(&self, pos: ChunkPos, key: StructureKeys) -> io::Result<SavedStart> {
         match self.loaded_chunks.try_get(&pos) {
-            TryResult::Present(chunk) => {
-                if let Some(saved) = &chunk.section.saved_structures {
-                    return Ok(referenced(&saved.tag, pos, key));
-                }
-            }
+            TryResult::Present(chunk) => return Ok(SavedStart::from_chunk(&chunk, pos, key)),
             TryResult::Locked => return Err(ErrorKind::WouldBlock.into()),
             TryResult::Absent => {}
         }
         let LevelFileIO::Anvil(manager) = self.chunk_saver.as_ref() else {
-            return Ok(false);
+            return Ok(SavedStart::Unknown);
         };
         let access = self
             .checkpoint_terrain_read()
@@ -141,7 +204,7 @@ impl Level {
                 .region_folder
                 .join(AnvilRegion::file_name(region));
             if !region_or_journal_exists(&path)? {
-                return Ok(false);
+                return Ok(SavedStart::Unknown);
             }
             // Pin the same entry a concurrent save uses, but never install a
             // read-only file in the writer's OnceCell.
@@ -166,11 +229,7 @@ impl Level {
             .get(&index)
             .cloned();
         if let Some(chunk) = pending {
-            return Ok(chunk
-                .section
-                .saved_structures
-                .as_ref()
-                .is_some_and(|s| referenced(&s.tag, pos, key)));
+            return Ok(SavedStart::from_chunk(&chunk, pos, key));
         }
         let read = |file: &AnvilRegion| {
             file.read_chunk_with_external(index, |path| {
@@ -193,7 +252,9 @@ impl Level {
         };
         drop(save);
         drop(access);
-        let Some(raw) = raw else { return Ok(false) };
+        let Some(raw) = raw else {
+            return Ok(SavedStart::Unknown);
+        };
         from_nbt(&raw.decode_limited(MAX_BYTES)?, pos, key)
     }
 }
@@ -201,10 +262,7 @@ impl Level {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{
-        chunk::{ChunkData, SavedStructures},
-        data::checkpoint::CheckpointFence,
-    };
+    use crate::data::checkpoint::CheckpointFence;
     use sculith_config::{
         chunk::{AnvilChunkConfig, ChunkConfig},
         world::LevelConfig,
@@ -239,6 +297,7 @@ mod tests {
         let mut root = NbtCompound::new();
         root.put_int("xPos", pos.x);
         root.put_int("zPos", pos.y);
+        root.put_string("status", "minecraft:full".to_owned());
         root.put_compound("structures", structures(pos, count, None));
         root.put("sections", NbtTag::ByteArray(vec![0; 1024].into()));
         Nbt::from(root)
@@ -248,17 +307,59 @@ mod tests {
     fn reads_only_the_requested_start_and_checks_the_column() -> Result {
         let pos = ChunkPos::new(-22, -20);
         let bytes = column(pos, 1).write_unnamed();
-        assert!(from_nbt(&bytes, pos, KEY)?);
-        assert!(!from_nbt(&bytes, pos, StructureKeys::BuriedTreasure)?);
-        assert!(!from_nbt(&column(pos, 0).write(), pos, KEY)?);
+        assert_eq!(from_nbt(&bytes, pos, KEY)?, SavedStart::Referenced);
+        assert_eq!(
+            from_nbt(&bytes, pos, StructureKeys::BuriedTreasure)?,
+            SavedStart::Missing
+        );
+        assert_eq!(
+            from_nbt(&column(pos, 0).write(), pos, KEY)?,
+            SavedStart::Unclaimed
+        );
         assert!(from_nbt(&bytes, ChunkPos::new(0, 0), KEY).is_err());
         assert!(from_nbt(&bytes[..bytes.len() - 1], pos, KEY).is_err());
-        assert!(!referenced(&structures(pos, 1, Some("INVALID")), pos, KEY));
-        assert!(referenced(
-            &structures(pos, 1, Some("trial_chambers")),
-            pos,
-            KEY
-        ));
+        assert_eq!(
+            SavedStart::from_structures(
+                &structures(pos, 1, Some("trial_chambers")),
+                pos,
+                KEY,
+                ChunkStatus::Full
+            ),
+            SavedStart::Referenced
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn absent_metadata_and_explicitly_missing_starts_have_distinct_meanings() -> Result {
+        let pos = ChunkPos::new(-22, -20);
+        let mut root = column(pos, 0).root_tag;
+        root.child_tags.remove("structures");
+        let read = |root: &NbtCompound| from_nbt(&Nbt::from(root.clone()).write(), pos, KEY);
+        assert_eq!(read(&root)?, SavedStart::Unknown);
+        let mut empty = NbtCompound::new();
+        empty.put_compound("starts", NbtCompound::new());
+        for data in [
+            empty,
+            structures(pos, 1, Some("INVALID")),
+            structures(ChunkPos::new(0, 0), 0, None),
+        ] {
+            root.put_compound("structures", data);
+            assert_eq!(read(&root)?, SavedStart::Missing);
+        }
+        root.child_tags.remove("status");
+        root.put_string("Status", "minecraft:full".to_owned());
+        assert_eq!(read(&root)?, SavedStart::Missing);
+        for partial in ["minecraft:empty", "minecraft:noise"] {
+            root.put_string("status", partial.to_owned());
+            assert_eq!(read(&root)?, SavedStart::Unknown);
+        }
+        for skip in [false, true] {
+            assert!(SavedStart::Unknown.eligible(skip));
+            assert!(SavedStart::Unclaimed.eligible(skip));
+            assert!(!SavedStart::Missing.eligible(skip));
+            assert_eq!(SavedStart::Referenced.eligible(skip), !skip);
+        }
         Ok(())
     }
 
@@ -300,6 +401,9 @@ mod tests {
         drop(file);
         let original = std::fs::read(&path)?;
         assert!(probe()?);
+        assert!(level.explorer_structure_available(pos, KEY, false)?);
+        assert!(!level.explorer_structure_available(pos, KEY, true)?);
+        assert!(!level.explorer_structure_available(pos, StructureKeys::BuriedTreasure, false)?);
         assert!(level.loaded_chunks.is_empty());
         assert_eq!(std::fs::read(&path)?, original);
         let entry = manager.entry(region, path);
@@ -336,6 +440,13 @@ mod tests {
         assert!(!probe()?);
         level.loaded_chunks.insert(pos, chunk(1));
         assert!(probe()?);
+        // A loaded Sculith column without a Java starts table supersedes older writes.
+        level
+            .loaded_chunks
+            .insert(pos, ChunkData::empty_sync(pos.x, pos.y));
+        let writer = entry.save_lock.try_lock()?;
+        assert!(level.explorer_structure_available(pos, KEY, true)?);
+        drop(writer);
         level.loaded_chunks.remove(&pos);
         entry
             .pending
