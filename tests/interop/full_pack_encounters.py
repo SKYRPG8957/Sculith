@@ -42,6 +42,7 @@ class Observer(JavaViewer):
     def __init__(self, port, process, log):
         self.process, self.log = process, log
         self.respawns = 0
+        self.corrections_at_respawn = 0
         self.dragon = None
         self.phase = None
         self.phases = Counter()
@@ -58,6 +59,7 @@ class Observer(JavaViewer):
             return packet, fields
         if packet == self.cb["respawn"]:
             self.respawns += 1
+            self.corrections_at_respawn = self.corrections
             self.send(self.sb["player_loaded"])
         elif packet == self.cb["set_health"]:
             assert struct.unpack(">f", fields.data[fields.offset:fields.offset + 4])[0] > 0, "player died"
@@ -212,12 +214,16 @@ def cross(viewer, source, target, pos):
     while time.monotonic() < deadline:
         viewer.pump(0.1)
         if viewer.respawns > before:
-            break
+            # A dimension change does not include the new position. Never send
+            # the old coordinates back while waiting for the arrival teleport.
+            if viewer.corrections > viewer.corrections_at_respawn:
+                break
+            continue
         viewer.send(viewer.sb["move_player_pos"], struct.pack(">dddB", *viewer.position, 1))
         viewer.send(viewer.sb["client_tick_end"])
     else:
-        raise TimeoutError(("no portal transition", source, pos))
-    viewer.pump(0.5)
+        missing = "arrival teleport" if viewer.respawns > before else "dimension change"
+        raise TimeoutError(("no portal " + missing, source, target, pos))
     viewer.query(f"data get entity {NAME} Dimension", f'"minecraft:{target}"')
     return viewer.position
 

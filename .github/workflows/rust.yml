@@ -81,6 +81,7 @@ jobs:
             "$RUNNER_TEMP/probe-2225" "$RUNNER_TEMP/probe-2259"
       - run: python3 -m unittest discover -s tests/interop -p test_world_ticks.py
       - run: python3 -m unittest discover -s tests/interop -p test_movement_compare.py
+      - run: python3 -m unittest discover -s tests/interop -p test_portal_observer.py
       - run: python3 -m unittest discover -s tests/interop -p test_tick_costs.py
       - run: python3 -m unittest discover -s tests/interop -p test_mixed_series.py
       - run: python3 -m unittest discover -s tests/interop -p test_tracking.py
