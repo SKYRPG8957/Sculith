@@ -154,6 +154,11 @@ impl DynamicRegistryManager {
         (*order_guard).clone_from(&self.base_synced_order);
 
         for (raw_reg_id, custom_entries) in custom_registries {
+            // Empty or unparseable pack directories must not add empty wire
+            // registries, especially ones unknown to the previous protocol.
+            if custom_entries.is_empty() {
+                continue;
+            }
             let reg_id = if raw_reg_id.contains(':') {
                 raw_reg_id.clone()
             } else {
@@ -257,12 +262,13 @@ impl DynamicRegistryManager {
 
     #[must_use]
     pub fn get_synced_registries(&self) -> Vec<Registry> {
-        let order_guard = self
-            .synced_order
-            .read()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        // Login can overlap /reload. Take both locks in the same order as the writer.
         let reg_guard = self
             .registries
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let order_guard = self
+            .synced_order
             .read()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
 
@@ -303,6 +309,44 @@ mod tests {
         assert_eq!(ashen_id, Some(0));
         let pale_id = manager.get_raw_id("minecraft:wolf_variant", "pale");
         assert_eq!(pale_id, Some(3));
+    }
+
+    #[test]
+    fn enabling_one_pack_registry_does_not_advertise_unrelated_tables() -> std::io::Result<()> {
+        let dir = tempfile::tempdir()?;
+        std::fs::create_dir(dir.path().join("jukebox_song"))?;
+        std::fs::create_dir(dir.path().join("block_sound_set"))?;
+        std::fs::write(
+            dir.path().join("jukebox_song/click.json"),
+            r#"{"sound_event":"minecraft:ui.button.click","description":"Click","length_in_seconds":1.0,"comparator_output":1}"#,
+        )?;
+        let manager = DynamicRegistryManager::default();
+        let names = || {
+            manager
+                .get_synced_registries()
+                .into_iter()
+                .map(|r| r.registry_id)
+                .collect::<Vec<_>>()
+        };
+        let original = names();
+        let mut new: HashMap<String, HashMap<String, RegistryEntryData>> = HashMap::new();
+        assert_eq!(
+            crate::data::datapack::dynamic_registry_loader::load_dynamic_registries_from_ns(
+                "slot_test",
+                dir.path(),
+                &mut new
+            ),
+            1
+        );
+        assert!(!new.contains_key("minecraft:enchantment_provider"));
+        manager.apply_custom_registries(&new);
+        assert_eq!(names(), original);
+        assert!(manager.contains_entry("minecraft:jukebox_song", "slot_test:click"));
+        new.clear();
+        manager.apply_custom_registries(&new);
+        assert_eq!(names(), original);
+        assert!(!manager.contains_entry("minecraft:jukebox_song", "slot_test:click"));
+        Ok(())
     }
 
     #[test]
