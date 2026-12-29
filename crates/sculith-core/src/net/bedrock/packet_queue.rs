@@ -613,7 +613,7 @@ mod tests {
     async fn actor_expansion_releases_the_queue_and_preserves_the_receive_boundary()
     -> Result<(), Box<dyn std::error::Error>> {
         #[derive(Clone)]
-        struct Actor(u16, std::sync::Weak<super::Shared<u16, Actor>>);
+        struct Actor(u16, std::sync::Weak<super::Shared<u16, Self>>);
 
         impl From<Actor> for u16 {
             fn from(actor: Actor) -> Self {

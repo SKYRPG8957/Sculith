@@ -149,7 +149,7 @@ impl EntityBase for LingeringPotionEntity {
             crate::entity::projectile::ProjectileHit::Entity { entity, .. } => {
                 entity.get_entity().pos.load()
             }
-            _ => hit_pos,
+            crate::entity::projectile::ProjectileHit::Block { .. } => hit_pos,
         };
         let cloud_entity = crate::entity::Entity::from_uuid(
             Uuid::new_v4(),

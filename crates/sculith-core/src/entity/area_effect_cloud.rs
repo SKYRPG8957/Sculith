@@ -403,8 +403,8 @@ impl AreaEffectCloudEntity {
                 .reapplication_map
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
-            targets.retain(|actor| !cooldowns.contains_key(&actor.get_entity().entity_id));
-        }
+            targets.retain(|actor| !cooldowns.contains_key(&actor.get_entity().entity_id))
+        };
         if !targets.is_empty()
             && let Some(server) = world.server.upgrade()
             && let Some(event) = server.plugin_manager.fire_blocking_lazy(&server, || {
