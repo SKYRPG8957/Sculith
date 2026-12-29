@@ -1121,8 +1121,9 @@ impl World {
             &entities,
             self.level.live_entity_chunk_positions(),
         )
-        .await
-        .commit(self)
+        .await?
+        .commit(self, entity_chunks::SnapshotMode::Save);
+        Ok(())
     }
 
     /// Refresh the saved data for an explicit save while the chunk is loaded.
@@ -6437,11 +6438,8 @@ impl World {
                 retained.push(actor.clone());
             }
         }
-        let mut writes =
-            entity_chunks::EntityWrites::prepare(self, &retiring, chunks.iter().copied()).await;
-        if let Some(error) = writes.error.take() {
-            return Err(error);
-        }
+        let writes =
+            entity_chunks::EntityWrites::prepare(self, &retiring, chunks.iter().copied()).await?;
 
         // Do not detach an actor before I/O has finished. Cancellation, a read
         // error or a concurrent roster change must leave it available for retry.
@@ -6469,8 +6467,11 @@ impl World {
             if !Arc::ptr_eq(&previous, &current) {
                 return Err(io::Error::other("Entity list changed during chunk unload"));
             }
+            for actor in &retiring {
+                actor.get_entity().mark_unloaded_to_chunk();
+            }
         }
-        writes.commit(self)?;
+        writes.commit(self, entity_chunks::SnapshotMode::Unload);
         drop(snapshot);
         self.finish_chunk_entity_removal(retiring);
         Ok(())
@@ -6478,7 +6479,6 @@ impl World {
 
     fn finish_chunk_entity_removal(&self, entities: Vec<Arc<dyn EntityBase>>) {
         for entity in entities {
-            entity.get_entity().mark_unloaded_to_chunk();
             self.entity_tracker.remove_entity(entity.as_ref(), self);
             self.spawn_state.load().remove_entity(self, entity.as_ref());
             if let Some(mob) = entity.get_mob() {
@@ -9389,10 +9389,9 @@ impl World {
             return Err(format!("World '{}' is closed", self.get_world_name()));
         }
         let snapshot = self.entity_chunk_changes.snapshot.write().await;
-        let entity_result = self
-            .save_entity_snapshot()
+        self.save_entity_snapshot()
             .await
-            .map_err(|error| format!("Failed to save entities: {error}"));
+            .map_err(|error| format!("Failed to save entities: {error}"))?;
 
         let chunks = self
             .block_entities
@@ -9424,13 +9423,12 @@ impl World {
         };
         let regions_result = save.await;
         drop(snapshot);
-        let dimension_result = if entity_result.is_ok() && regions_result.is_ok() {
+        let dimension_result = if regions_result.is_ok() {
             self.save_dimension_state(writer).await.map(drop)
         } else {
             Ok(())
         };
-        entity_result
-            .and(portal_result)
+        portal_result
             .and(custom_data_result)
             .and(ticking_areas_result)
             .and(regions_result)

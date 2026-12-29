@@ -196,12 +196,17 @@ fn init_loaded_actor(entity: &dyn EntityBase) {
     }
 }
 
-/// Keep actors live until every destination is readable. A checkpoint can still
-/// save the healthy columns on shutdown when another column is damaged.
-#[derive(Default)]
+/// A moving actor's old column may be empty. Read every destination before
+/// clearing any source, including on shutdown, so a failed read is retryable.
 pub(super) struct EntityWrites {
     ready: Vec<(SyncEntityChunk, Vec<NbtCompound>)>,
-    pub(super) error: Option<io::Error>,
+    _storage: tokio::sync::OwnedRwLockReadGuard<()>,
+}
+
+#[derive(Clone, Copy)]
+pub(super) enum SnapshotMode {
+    Save,
+    Unload,
 }
 
 impl EntityWrites {
@@ -209,14 +214,20 @@ impl EntityWrites {
         world: &World,
         entities: &[Arc<dyn EntityBase>],
         snapshot_chunks: impl IntoIterator<Item = Vector2<i32>>,
-    ) -> Self {
+    ) -> io::Result<Self> {
+        // A failed checkpoint can fence off terrain reads until replay. Waiting
+        // for one here would block shutdown before it can cancel those readers.
+        let storage = world
+            .level
+            .try_entity_storage_access()
+            .ok_or_else(|| io::Error::other("Entity storage is reserved by a checkpoint"))?;
         let mut groups = entity_save_records(world, entities);
         // A live column that became empty must drop its former actors.
         for pos in snapshot_chunks {
             groups.entry(pos).or_default();
         }
 
-        let mut writes = Self::default();
+        let mut writes = Vec::with_capacity(groups.len());
         for (pos, records) in groups {
             let chunk = if records.is_empty() {
                 let Some(chunk) = world.level.get_entity_chunk_sync(&pos) else {
@@ -224,33 +235,26 @@ impl EntityWrites {
                 };
                 chunk
             } else {
-                match world.level.get_entity_chunk(pos).await {
-                    Ok(chunk) => chunk,
-                    Err(error) => {
-                        writes.error.get_or_insert(error);
-                        continue;
-                    }
-                }
+                world.level.get_entity_chunk(pos).await?
             };
-            writes.ready.push((chunk, records));
+            writes.push((chunk, records));
         }
-        writes
+        Ok(Self {
+            ready: writes,
+            _storage: storage,
+        })
     }
 
-    pub(super) fn commit(self, world: &World) -> io::Result<()> {
+    pub(super) fn commit(self, world: &World, mode: SnapshotMode) {
         for (chunk, records) in self.ready {
-            save_chunk_entities(world, &chunk, records);
+            let mut data = chunk.data.lock().unwrap_or_else(PoisonError::into_inner);
+            store_entity_records(world, &chunk, &mut data, records);
+            if matches!(mode, SnapshotMode::Unload) {
+                // The next checkpoint must not rewrite this column from an empty roster.
+                chunk.live.store(false, Relaxed);
+            }
         }
-        self.error.map_or(Ok(()), Err)
     }
-}
-
-fn save_chunk_entities(world: &World, chunk: &ChunkEntityData, records: Vec<NbtCompound>) {
-    if !chunk.live.load(Relaxed) && records.is_empty() {
-        return;
-    }
-    let mut data = chunk.data.lock().unwrap_or_else(PoisonError::into_inner);
-    store_entity_records(world, chunk, &mut data, records);
 }
 
 fn store_entity_records(
@@ -1066,6 +1070,136 @@ mod tests {
         assert_eq!(records.len(), 1);
         assert_eq!(Entity::saved_position(&records[0]), Some(position));
         world.level.shutdown().await;
+    }
+
+    #[tokio::test]
+    async fn unloading_a_live_column_preserves_its_actor_after_save_and_restart()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let folder = tempfile::tempdir()?;
+        let origin = world(&folder);
+        let pos = Vector2::new(0, 0);
+        let chunk = origin.level.get_entity_chunk(pos).await?;
+        origin.level.mark_chunks_as_newly_watched(&[pos]);
+        origin.queue_entity_chunk_changes([pos]);
+        origin.apply_entity_chunk_changes();
+        assert!(chunk.live.load(Relaxed));
+        let cow = CowEntity::new(Entity::new(
+            origin.clone(),
+            Vector3::new(8.5, 64.0, 8.5),
+            &EntityType::COW,
+        ));
+        let uuid = cow.get_entity().entity_uuid;
+        origin.add_entity_silent(cow.clone());
+        origin.remove_entities_in_chunks([pos]).await?;
+        assert!(!chunk.live.load(Relaxed));
+        assert!(origin.get_entity_by_uuid(uuid).is_none());
+        assert!(!cow.get_entity().mark_discarded());
+        origin.save().await?;
+        origin.shutdown().await;
+        drop(cow);
+        drop(origin);
+
+        let reopened = world(&folder);
+        let saved = reopened.level.get_entity_chunk(pos).await?;
+        {
+            let data = saved.data.lock().unwrap_or_else(PoisonError::into_inner);
+            assert_eq!(data.len(), 1);
+            assert_eq!(data[0].get_uuid("UUID"), Some(uuid));
+        }
+        reopened.level.mark_chunks_as_newly_watched(&[pos]);
+        reopened.queue_entity_chunk_changes([pos]);
+        reopened.apply_entity_chunk_changes();
+        assert!(reopened.get_entity_by_uuid(uuid).is_some());
+        assert_eq!(reopened.entities.load().len(), 1);
+        reopened.shutdown().await;
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn failed_move_save_preserves_the_last_source_image_on_shutdown()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let folder = tempfile::tempdir()?;
+        let origin = world(&folder);
+        let pos = Vector2::new(0, 0);
+        let source = origin.level.get_entity_chunk(pos).await?;
+        origin.level.mark_chunks_as_newly_watched(&[pos]);
+        origin.queue_entity_chunk_changes([pos]);
+        origin.apply_entity_chunk_changes();
+        assert!(source.live.load(Relaxed));
+        let cow = CowEntity::new(Entity::new(
+            origin.clone(),
+            Vector3::new(8.5, 64.0, 8.5),
+            &EntityType::COW,
+        ));
+        let uuid = cow.get_entity().entity_uuid;
+        origin.add_entity_silent(cow.clone());
+        origin.save().await?;
+        let dir = &origin.level.level_folder.entities_folder;
+        let original = std::fs::read(dir.join("r.0.0.pump"))?;
+        let damaged = dir.join("r.2.0.pump");
+        std::fs::write(&damaged, b"truncated")?;
+        cow.get_entity().set_pos(Vector3::new(1024.5, 64.0, 8.5));
+        let result = origin.save().await;
+        assert!(result.is_err_and(|error| error.contains("Failed to save entities")));
+        assert!(origin.get_entity_by_uuid(uuid).is_some());
+        origin.shutdown().await;
+        assert_eq!(std::fs::read(&damaged)?, b"truncated");
+        assert_eq!(std::fs::read(dir.join("r.0.0.pump"))?, original);
+        drop(cow);
+        drop(origin);
+
+        let reopened = world(&folder);
+        let saved = reopened.level.get_entity_chunk(pos).await?;
+        {
+            let data = saved.data.lock().unwrap_or_else(PoisonError::into_inner);
+            assert_eq!(data.len(), 1);
+            assert_eq!(data[0].get_uuid("UUID"), Some(uuid));
+            assert_eq!(
+                Entity::saved_position(&data[0]),
+                Some(Vector3::new(8.5, 64.0, 8.5))
+            );
+        }
+        reopened.level.shutdown().await;
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn pending_checkpoint_does_not_park_shutdown_on_a_cold_column()
+    -> Result<(), Box<dyn std::error::Error>> {
+        use sculith_config::world::LevelConfig;
+        use sculith_data::dimension::Dimension;
+        use sculith_util::{arc_cell::ArcCell, world_seed::Seed};
+        use sculith_world::{data::checkpoint::CheckpointFence, level::Level, world_info::LevelData};
+
+        let folder = tempfile::tempdir()?;
+        let fence = Arc::new(CheckpointFence::default());
+        let level = Level::with_checkpoint_fence(
+            &LevelConfig::default(),
+            folder.path().to_path_buf(),
+            0,
+            Dimension::OVERWORLD,
+            fence.clone(),
+        );
+        let world = Arc::new(World::load(
+            level,
+            Arc::new(ArcCell::from_pointee(LevelData::default(Seed(0)))),
+            Dimension::OVERWORLD,
+            crate::block::registry::default_registry(),
+            Weak::new(),
+        ));
+        let cow = CowEntity::new(Entity::new(
+            world.clone(),
+            Vector3::new(8.5, 64.0, 8.5),
+            &EntityType::COW,
+        ));
+        world.add_entity_silent(cow);
+        fence.set_pending(true);
+        drop(fence.materialize_terrain().await);
+        tokio::time::timeout(Duration::from_secs(10), world.shutdown()).await?;
+        assert!(fence.is_pending());
+        let path = world.level.level_folder.entities_folder.join("r.0.0.pump");
+        assert!(!path.exists());
+        Ok(())
     }
 
     #[tokio::test]
