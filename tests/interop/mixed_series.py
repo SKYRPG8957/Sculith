@@ -13,7 +13,7 @@ import sys
 
 from benchmark_summary import append_summary, mixed_row
 from mixed_profile import diagnostic_outputs, summarize
-from mixed_report import load_trial
+from mixed_report import load_trial, require_cadence
 from tick_costs import log_times
 from world_ticks import read_world, timing_breakdown
 
@@ -214,7 +214,9 @@ def failure_detail(path):
     receipts = record.get("arrow_receipts", {})
     wave = record.get("arrow_wave", {})
     return {
-        "failed_checks": [key for key, ok in record.get("checks", {}).items() if not ok],
+        "failed_checks": [key for key, ok in record.get("checks", {}).items() if ok is False],
+        "unverified_checks": [key for key, ok in record.get("checks", {}).items() if ok is None],
+        "tick_phases": record.get("tick_phases"),
         "world_error": record.get("shared_world_error"),
         "wave_error": wave.get("error"),
         "cleanup": cleanup_detail(path, wave),
@@ -325,6 +327,7 @@ def main():
             if status:
                 raise ValueError(f"workload exited with status {status}")
             record, phases = validate(path, kind, hold, hashes, args.java_protocol)
+            require_cadence(record)
             if record["ticks_sha256"] in seen:
                 raise ValueError("a previous tick profile was reused")
             wave = record["arrow_wave"]

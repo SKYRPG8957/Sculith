@@ -7,16 +7,17 @@ import time
 _CADENCE = re.compile(r"SCULITH_BENCH_SERVER_CADENCE tick=(\d+) elapsed_ns=(\d+) work_ns=(\d+)")
 _WORLD = re.compile(r"SCULITH_BENCH_WORLD_CADENCE world=(\S+) command_block_tick=\d+ elapsed_ns=(\d+)")
 _LIMIT_NS = 50_000_000
+CADENCE_CHECK = "tick_p95_within_50_ms_during_join_and_play"
 
 
 def within_tick_budget(phases):
-    """Missing samples cannot prove that the server exceeded a budget."""
-    status = {phase["status"] for phase in phases.values()}
-    if "over_budget" in status:
-        return False
-    if status == {"pass"} and phases.keys() == {"join", "play"}:
-        return True
-    return None
+    """Both phases must be measured, even if one already exceeded its budget."""
+    if not isinstance(phases, dict) or phases.keys() != {"join", "play"}:
+        return None
+    statuses = [phase.get("status") if isinstance(phase, dict) else None for phase in phases.values()]
+    if any(status not in ("pass", "over_budget") for status in statuses):
+        return None
+    return "over_budget" not in statuses
 
 
 class BurstTicks:

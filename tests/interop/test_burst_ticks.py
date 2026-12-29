@@ -78,6 +78,17 @@ class TickTests(unittest.TestCase):
                 self.assertEqual(phases["play"]["status"], "missing_ticks")
                 self.assertIsNone(within_tick_budget(phases))
 
+    def test_incomplete_play_is_unverified_even_after_a_slow_join(self):
+        ticks = session()
+        for n in range(106):
+            if n != 8:
+                sample(ticks, n, 51 if n < 4 else 1)
+        phases = ticks.report(timeout=0)["tick_phases"]
+        self.assertEqual(phases["join"]["status"], "over_budget")
+        self.assertEqual(phases["play"]["status"], "missing_ticks")
+        self.assertIsNone(within_tick_budget(phases))
+        self.assertIsNone(within_tick_budget({"join": phases["join"]}))
+
     def test_no_tail_or_markers_cannot_pass(self):
         for ticks in (session(), BurstTicks()):
             for n in range(105):

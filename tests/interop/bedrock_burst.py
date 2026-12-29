@@ -13,7 +13,7 @@ import threading
 import time
 from uuid import uuid4
 
-from burst_ticks import BurstTicks, within_tick_budget
+from burst_ticks import CADENCE_CHECK, BurstTicks, within_tick_budget
 from host_metrics import process_counters
 from shared_resources import configure, enable_fixture_modules, free_port, stop_server, write_engine_settings
 from world_ticks import world_report
@@ -610,7 +610,7 @@ with tempfile.TemporaryDirectory(prefix="sculith-burst-") as tmp:
                 "everyone_saw_three_world_edits": report["viewers_receiving_three_markers"]==args.players,
                 "pig_summons_confirmed": setup["pig_summon_replies"] == args.pigs,
                 "expected_pig_viewers": report["viewers_receiving_pigs"] == (args.players if args.pigs else 0),
-                "tick_p95_within_50_ms_during_join_and_play": within_tick_budget(report["tick_phases"]),
+                CADENCE_CHECK: within_tick_budget(report["tick_phases"]),
                 "remote_motion_p95_within_150_ms_for_every_viewer": report["per_viewer_motion_p95"].get("max_ms",float("inf"))<=150,
                 "world_edits_p95_within_150_ms": report["world_block_to_visible_update"].get("p95_ms",float("inf"))<=150,
             }
@@ -695,6 +695,8 @@ with tempfile.TemporaryDirectory(prefix="sculith-burst-") as tmp:
             if result or not wave_verified or not all(functional_checks) or "shared_world_error" in report:
                 raise SystemExit(1)
             if args.require_budgets and not report["all_budgets_met"]:
+                if report["checks"][CADENCE_CHECK] is None:
+                    raise SystemExit(f"Incomplete server cadence {report['tick_phases']}")
                 raise SystemExit(2)
         finally:
             fin.set()

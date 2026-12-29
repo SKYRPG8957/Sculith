@@ -289,7 +289,8 @@ every consecutive 100-tick window separately for join and play. A shorter phase
 uses all ticks in that phase. Missing markers, an incomplete trace or a phase
 with no completed ticks leave the corresponding timing check unverified.
 `--require-budgets` requires both phases to be measured. Check `tick_phases`
-for the reason when `tick_summary` contains a null value.
+for the reason when `tick_summary` contains a null value. In this mode incomplete
+cadence data exits with code 1, even if the other phase exceeded its budget.
 
 The server cadence trace measures server work. For release tests also record
 the shared world's completed ticks and work time. Mark real-client FPS
@@ -302,9 +303,8 @@ the same stopped flat world for each run. The driver stages one temporary
 server and gives it a loopback Java listener for the additional viewers.
 Java clients join before the Bedrock group and start moving at the Bedrock
 play marker. Each client sends movement at 20 Hz. The repeatable candidate
-series uses Java 26.3 (777). For additional trials, use `--java-protocol 778`
-for Java 26.4 or `--java-protocol 777 778` to alternate clients in one world.
-With 25 Java viewers that gives 13 on 26.3 and 12 on 26.4. Each viewer records
+series defaults to Java 26.4.1 (779). With `--java-protocol 777 778 779`, 25 Java
+viewers alternate between 26.3 (9), 26.4 (8) and 26.4.1 (8). Each viewer records
 its protocol and the IDs of the arrows it received. Compare like cohorts.
 
 ```sh
@@ -328,14 +328,19 @@ command. Supply the JSON files for one server binary. Never mix profiling
 and non-profiling runs in a comparison.
 
 ```sh
-python3 tests/interop/mixed_report.py /tmp/sculith-qa/*.json > /tmp/sculith-qa.csv
+python3 tests/interop/mixed_report.py /tmp/sculith-qa/base-1.json > /tmp/sculith-qa.csv
 ```
 
 The first-to-last completion rate is the number of complete tick intervals
 divided by their duration. The gate requires at least 20 TPS and a P95 of at
-most 50 ms in every sliding window of 100 consecutive world ticks. The CSV
-keeps failed trials. Exit code 2 reports a timing miss. Inspect every trial
-and check player FPS separately on the official clients. For a quick protocol
+most 50 ms in every sliding window of 100 consecutive world ticks. In the CSV,
+`passed` covers those two interval targets. `trial_passed` includes every interval
+and all recorded workload checks, including the spawn tick and packet delivery.
+The play and hold rows share the same `trial_passed` and `failed_checks` values.
+Exit code 1 indicates invalid evidence, including an incomplete join or play
+cadence trace. Code 2 indicates a measured failure. This command checks only
+the supplied reports. Use `MIXED_SUMMARY` for the full series verdict.
+Check player FPS separately on the official clients. For a quick protocol
 check, replace `--world` with `--empty-flat` and reduce the client count.
 
 ### Repeat a candidate run
@@ -361,7 +366,12 @@ The `MIXED_PROFILE` record reports mean, P95 and command tick times in ms
 for each phase. Bedrock and Java input times are part of total input time.
 The detailed traces stay in `diagnostic.*.tsv`. A missing trace or a clock
 mismatch produces `MIXED_PROFILE_INVALID`. Neither result changes the
-27 trials or their release scores.
+27 trials or their release scores. To review the scored reports separately,
+exclude `diagnostic.json` from the input list.
+
+```sh
+python3 tests/interop/mixed_report.py "$root"/results/wave-*.json "$root"/results/hold-*.json > "$root/results.csv"
+```
 
 In each `MIXED_RESULT`, compare `timing.first_tick_ms` with
 `timing.last_tick_ms` to see which work changed between the two endpoints.
@@ -375,6 +385,9 @@ matched movement updates for a Bedrock viewer. Subtract `duration_ms` from
 `play_start` and `play_end` include the time to the nearest matched update.
 For `between_updates`, compare the receive gap with `matched_input_spacing_ms`.
 A gap may occur outside the arrow wave or span several world ticks.
+These timestamps bracket the world tick body. The 50 ms spawn budget uses
+`spawn_ms`, which also charges movement processed between ticks. Command
+dispatch time is a part of this total.
 
 For the full play interval, `MIXED_RESULT.cleanup.command_round_trip_ms`
 measures the time from submitting the arrow removal command to observing
@@ -383,9 +396,8 @@ count, `between_ticks_ms` covers the time from the earlier tick's end to the
 next start. `completion_gap_ms` also includes that next tick. These values
 include scheduling delays. They cannot isolate command execution time.
 
-Pass `--java-protocol 778` or `--java-protocol 777 778` to `mixed_series.py` to
-run every profile with the same selection. The Rust workflow exposes this as
-`java_clients`. The first version gets the extra viewer in a 13/12 split.
+The Rust workflow offers `779` and `777 778 779` under `java_clients`. The local
+`--java-protocol` option can also select a subset of these versions.
 The series verifies all 25 viewer versions before accepting a measurement.
 
 The six wave rounds cover all permutations of base, full and base with the
@@ -393,9 +405,10 @@ RPG plugin. Three further rounds hold 2,048 arrows for 60 seconds. Every
 run has 75 Bedrock 1.26.71 players (2259) and 25 Java players (779 by default), view distance
 16 and simulation distance 4. Each server exits before the next starts.
 A nonzero exit status preserves the failed trials. Code 1 means a run was
-invalid. Code 2 means all runs were valid and at least one missed a timing
-target. The per-run movement gaps describe network delivery. Record rendered
-frames separately in each game app.
+invalid, including missing join or play cadence observations. Code 2 means
+all runs were valid and at least one missed a tick target or workload check.
+Movement gaps describe network delivery. Record rendered frames separately
+in each game app.
 
 To cover the opposite quadrants in the same world, run both directions
 together at view distances 8 and 16 with the client cache on and off.

@@ -1,6 +1,7 @@
 """Regression tests for the release workload coordinator."""
 
-from contextlib import redirect_stdout
+from contextlib import redirect_stderr, redirect_stdout
+import csv
 import io
 import itertools
 import json
@@ -12,6 +13,8 @@ import unittest
 from unittest.mock import patch
 
 from benchmark_summary import mixed_row
+from burst_ticks import CADENCE_CHECK, within_tick_budget
+from mixed_report import main as report_main
 from mixed_profile import COLUMNS, diagnostic_outputs, read_arrow_groups, read_cleanup, read_detail, summarize
 from mixed_series import (
     cleanup_transition, command, endpoint_costs, failure_detail, main, motion_timeline, schedule, validate, world_hash,
@@ -99,7 +102,7 @@ class MixedSeriesTests(unittest.TestCase):
         row.update(phase="hold", passed=True, tps=20, tick_delta_ns=0)
         self.assertIn("| Pass | 20.000000 | +0 | 40.000000 | — |", mixed_row(row))
 
-    def scored_hold(self, spawn_ns=50_000_000, *, motion_ok=True, status=0, hold_late_ns=0):
+    def scored_hold(self, spawn_ns=50_000_000, *, motion_ok=True, status=0, hold_late_ns=0, cadence="pass"):
         # One slow command can miss its own deadline without moving any P95
         # or either completion-rate endpoint. Keep the subsequent tick ordered.
         ticks = []
@@ -115,7 +118,10 @@ class MixedSeriesTests(unittest.TestCase):
         checks = {"arrow_wave_world_tick_within_50_ms": spawn_ns <= 50_000_000,
                   "no_viewer_motion_gap_above_250_ms": motion_ok,
                   "shared_world_tps_and_p95": all(p["passed"] for p in phases.values())}
+        cadence_phases = {"join": {"status": "pass"}, "play": {"status": cadence}}
+        checks[CADENCE_CHECK] = within_tick_budget(cadence_phases)
         record = {
+            "tick_phases": cadence_phases,
             "checks": checks, "ticks_sha256": "trial", "duration_s": 112, "host_intervals": {},
             "bedrock_protocol": 2259, "server_content": "12 entities, 40 items, 0 modules",
             "java": {"protocol": 779, "viewers": [{"cpu_ns": 1, "sent": 2239}] * 25},
@@ -169,6 +175,47 @@ class MixedSeriesTests(unittest.TestCase):
         self.assertEqual(code, 2)
         self.assertFalse(result["intervals_passed"])
         self.assertEqual([(r["passed"], r["tick_delta_ns"]) for r in rows], [(True, 0), (False, 1)])
+
+    def test_missing_cadence_is_invalid_but_a_measured_miss_is_scored(self):
+        code, result, rows, _ = self.scored_hold(cadence="missing_ticks")
+        self.assertEqual((code, result["valid"], rows), (1, 0, []))
+        self.assertEqual(result["invalid"], ["hold-01-base"])
+        self.assertEqual(result["failed_checks"], {})
+        code, result, rows, _ = self.scored_hold(cadence="over_budget")
+        self.assertEqual((code, result["valid"], len(rows)), (2, 1, 2))
+        self.assertTrue(result["intervals_passed"])
+        self.assertEqual(result["failed_checks"], {"hold-01-base": [CADENCE_CHECK]})
+
+    def test_offline_csv_reports_trial_checks_separately_from_tick_targets(self):
+        phase = dict(duration_seconds=60, completed_ticks=1200, completion_tps=20,
+                     worst_100_p95_ms=14, maximum_ms=75.512705, tps_passed=True, p95_passed=True, passed=True)
+        spawn = "arrow_wave_world_tick_within_50_ms"
+        record = {"server_sha256": "binary", "ticks_sha256": "trial", "players": 75,
+                  "java": {"viewers": [{}] * 25}, "rpg_loaded": False,
+                  "arrow_wave": {"world_tick_ms": 75.512705},
+                  "tick_phases": {"join": {"status": "pass"}, "play": {"status": "pass"}},
+                  "checks": {CADENCE_CHECK: True, spawn: False}}
+
+        def run_report():
+            out, err = io.StringIO(), io.StringIO()
+            with (redirect_stdout(out), redirect_stderr(err), patch("sys.argv", ["mixed_report", "wave.json"]),
+                  patch("mixed_report.load_trial", return_value=(record, {"play": phase}))):
+                code = report_main()
+            return code, list(csv.DictReader(io.StringIO(out.getvalue()))), err.getvalue()
+
+        code, rows, _ = run_report()
+        self.assertEqual(code, 2)
+        self.assertEqual((rows[0]["passed"], rows[0]["trial_passed"], rows[0]["failed_checks"]),
+                         ("True", "False", spawn))
+        record["checks"][CADENCE_CHECK] = False
+        self.assertEqual(run_report()[0], 1)
+        record["checks"][CADENCE_CHECK] = True
+        record["tick_phases"]["play"]["status"] = "no_samples"
+        code, rows, err = run_report()
+        self.assertEqual((code, rows), (1, []))
+        self.assertIn("no_samples", err)
+        del record["tick_phases"]
+        self.assertEqual(run_report()[0], 1)
 
     def test_nonzero_child_exit_is_invalid_even_with_a_budget_failure(self):
         for status in (1, 2):
@@ -402,7 +449,8 @@ class MixedSeriesTests(unittest.TestCase):
                 "java": {"viewers": [{"sent": 1200, "count": 1024}, {"error": "EOF"}]},
             }))
             detail = failure_detail(path)
-            self.assertEqual(detail["failed_checks"], ["ids", "timing"])
+            self.assertEqual(detail["failed_checks"], ["ids"])
+            self.assertEqual(detail["unverified_checks"], ["timing"])
             self.assertEqual(detail["world_error"], "missing tick")
             self.assertEqual(detail["wave_error"], "missing response")
             self.assertEqual(detail["bedrock_errors"], ["timeout"])

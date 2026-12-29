@@ -6,6 +6,7 @@ import json
 import sys
 from pathlib import Path
 
+from burst_ticks import CADENCE_CHECK, within_tick_budget
 from world_ticks import world_report
 
 
@@ -55,6 +56,16 @@ def load_trial(path):
     return record, result
 
 
+def require_cadence(record):
+    """Validate scored trials separately from smoke tests and diagnostic profiles."""
+    phases = record.get("tick_phases")
+    measured = within_tick_budget(phases)
+    if measured is None:
+        raise ValueError(f"incomplete server cadence {phases}")
+    if record["checks"].get(CADENCE_CHECK) is not measured:
+        raise ValueError("server cadence check disagrees with join and play")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("reports", nargs="+", type=Path)
@@ -65,16 +76,25 @@ def main():
     output.writerow([
         "report", "server_sha256", "bedrock", "java", "content", "rpg", "phase", "seconds",
         "ticks", "completion_tps", "worst_100_p95_ms", "max_ms", "spawn_ms", "tps_ok", "p95_ok", "passed",
+        "trial_passed", "failed_checks",
     ])
     passed = True
     for path in args.reports:
-        record, result = load_trial(path)
+        try:
+            record, result = load_trial(path)
+            require_cadence(record)
+        except (OSError, ValueError, KeyError, TypeError) as exc:
+            print(f"Invalid report {path.name} ({exc})", file=sys.stderr)
+            return 1
         server = server or record["server_sha256"]
         if server != record["server_sha256"]:
             raise ValueError("input reports are from different server binaries")
         if record["ticks_sha256"] in samples:
             raise ValueError(f"{path.name}: the same run was supplied twice")
         samples.add(record["ticks_sha256"])
+        failures = [key for key, ok in record["checks"].items() if not ok]
+        trial_passed = not failures and all(phase["passed"] for phase in result.values())
+        passed &= trial_passed
         for label, phase in result.items():
             output.writerow([
                 path.name, server, record["players"], len(record["java"]["viewers"]),
@@ -82,8 +102,8 @@ def main():
                 phase["completed_ticks"], phase["completion_tps"], phase["worst_100_p95_ms"],
                 phase["maximum_ms"], record["arrow_wave"]["world_tick_ms"] if label == "play" else "",
                 phase["tps_passed"], phase["p95_passed"], phase["passed"],
+                trial_passed, " ".join(failures),
             ])
-            passed &= phase["passed"]
     return 0 if passed else 2
 
 
