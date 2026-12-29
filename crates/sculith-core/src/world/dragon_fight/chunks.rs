@@ -1,10 +1,10 @@
 //! A terrain ticket alone does not load the saved actors. Hold one additional
 //! entity-chunk reference for the fight dragon, independent of player views.
 
-use super::{ARENA_SIZE_CHUNKS, ActiveDragon, World};
+use super::{ARENA_SIZE_CHUNKS, ActiveDragon, DragonFight, World};
 use futures::{StreamExt, stream};
 use sculith_data::entity::EntityType;
-use sculith_util::math::vector2::Vector2;
+use sculith_util::math::{position::BlockPos, vector2::Vector2};
 use std::sync::{Arc, PoisonError, Weak, atomic::Ordering::Relaxed};
 use tokio::sync::oneshot::{self, error::TryRecvError};
 use uuid::Uuid;
@@ -39,6 +39,53 @@ impl Drop for Watch {
                 world.queue_entity_chunk_changes(retired);
             }
         }
+    }
+}
+
+// The terrain ticket does not activate saved crystals. Pin only up to four
+// pedestal columns and ten spike columns until the ceremony ends or pauses.
+pub(super) struct RitualColumns(Vec<Watch>);
+
+pub(super) fn pedestal_columns(center: BlockPos) -> impl Iterator<Item = Chunk> {
+    let range = |v: i32| (v.saturating_sub(4) >> 4)..=(v.saturating_add(4) >> 4);
+    range(center.0.x).flat_map(move |x| range(center.0.z).map(move |z| Vector2::new(x, z)))
+}
+
+impl RitualColumns {
+    pub(super) fn request(world: &Arc<World>, portal: BlockPos) -> Self {
+        let mut positions = Vec::with_capacity(14);
+        positions.extend(pedestal_columns(portal));
+        for spike in DragonFight::arena_spikes(world) {
+            let column = Vector2::new(spike.center_x >> 4, spike.center_z >> 4);
+            if !positions.contains(&column) {
+                positions.push(column);
+            }
+        }
+        let load = world.level.mark_chunks_as_newly_watched(&positions);
+        if !load.is_empty() {
+            world.request_entity_chunks(load);
+        }
+        let watches = positions
+            .into_iter()
+            .map(|pos| Watch {
+                world: Arc::downgrade(world),
+                pos,
+            })
+            .collect();
+        Self(watches)
+    }
+
+    pub(super) fn ready(&self, world: &World) -> bool {
+        // Publication makes a column live before its actors enter the registry.
+        let Ok(_snapshot) = world.entity_chunk_changes.snapshot.try_write() else {
+            return false;
+        };
+        self.0.iter().all(|watch| {
+            world
+                .level
+                .try_with_watched_entity_chunk(watch.pos, |chunk| chunk.live.load(Relaxed))
+                == Some(true)
+        })
     }
 }
 

@@ -42,8 +42,8 @@ pub type BoxFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
 
 /// Bump for incompatible public API or shared layout changes.
 ///
-/// Version 80 reports terrain load failures to callers of `Level`.
-pub const PLUGIN_API_VERSION: u32 = 80;
+/// Version 81 changes the layout of dragon fights and End crystals.
+pub const PLUGIN_API_VERSION: u32 = 81;
 
 pub(crate) const PLUGIN_DIR: &str = "./plugins";
 

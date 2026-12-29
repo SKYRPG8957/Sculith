@@ -695,6 +695,150 @@ async fn perched_dragon_scans_roars_then_breathes_on_the_ground_until_driven_off
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn plugins_can_redirect_or_cancel_wing_push_without_cancelling_contact_damage() -> TestResult {
+    use crate::plugin::{
+        BoxFuture, EventHandler, EventPriority,
+        api::events::entity::entity_knockback_by_entity::EntityKnockbackByEntityEvent,
+    };
+    use std::sync::atomic::AtomicUsize;
+
+    struct Redirect {
+        dragon: i32,
+        target: i32,
+        seen: AtomicUsize,
+    }
+
+    impl EventHandler<EntityKnockbackByEntityEvent> for Redirect {
+        fn handle_blocking<'a>(
+            &'a self,
+            _: &'a Arc<Server>,
+            event: &'a mut EntityKnockbackByEntityEvent,
+        ) -> BoxFuture<'a, ()> {
+            Box::pin(async move {
+                if event.hit_by_id == self.dragon
+                    && event.entity_id == self.target
+                    && event.force == 4.0
+                {
+                    if self.seen.fetch_add(1, Relaxed) == 0 {
+                        event.x = 0.0;
+                        event.y = 0.5;
+                        event.z = 0.0;
+                    } else {
+                        event.cancelled = true;
+                    }
+                }
+            })
+        }
+    }
+
+    let dir = tempfile::tempdir()?;
+    let (server, world) = end(&dir).await?;
+    let dragon = spawn(&world, PERCH)?;
+    let player = join(&server, &world, dragon.parts[6].entity.pos.load())?;
+    let body = player.get_entity();
+    body.tick_count.store(10, Relaxed);
+    let observer = Arc::new(Redirect {
+        dragon: dragon.get_entity().entity_id,
+        target: body.entity_id,
+        seen: AtomicUsize::new(0),
+    });
+    server.plugin_manager.register::<EntityKnockbackByEntityEvent, _>(
+        observer.clone(),
+        EventPriority::Normal,
+        true,
+    );
+    dragon.attack_with_parts(true);
+    assert_eq!(body.velocity.load(), Vector3::new(0.0, 0.5, 0.0));
+    assert_eq!(player.living_entity.health.load(), 20.0);
+    body.store_velocity(Vector3::default());
+    dragon.attack_with_parts(true);
+    assert_eq!(body.velocity.load(), Vector3::default());
+    dragon.attack_with_parts(false);
+    assert_eq!(player.living_entity.health.load(), 15.0);
+    assert_eq!(observer.seen.load(Relaxed), 3);
+    world.players.store(Arc::default());
+    player.client.java().ok_or("no Java session")?.close();
+    server.shutdown().await;
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn dragon_wings_hit_before_the_neck_when_a_target_overlaps_both() -> TestResult {
+    use sculith_data::attributes::Attributes;
+
+    let dir = tempfile::tempdir()?;
+    let (server, world) = end(&dir).await?;
+    let dragon = spawn(&world, PERCH)?;
+    dragon.get_entity().set_rotation(0.0, 0.0);
+    dragon.tick_parts();
+    let player = join(&server, &world, dragon.parts[1].entity.pos.load())?;
+    player.get_entity().tick_count.store(10, Relaxed);
+    let victim = &player.living_entity;
+    victim.set_attribute_base(&Attributes::ARMOR, 15.0);
+    dragon.attack_with_parts(false);
+    assert!((victim.health.load() - 15.0).abs() < 1.0e-5);
+    victim.hurt_cooldown.store(0, Relaxed);
+    dragon.attack_with_parts(true);
+    assert!((victim.health.load() - 9.0).abs() < 1.0e-5);
+    world.players.store(Arc::default());
+    player.client.java().ok_or("missing player")?.close();
+    server.shutdown().await;
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn dragon_contact_uses_the_jaws_and_wings_and_pauses_on_hurt() -> TestResult {
+    let dir = tempfile::tempdir()?;
+    let (server, world) = end(&dir).await?;
+    let dragon = spawn(&world, PERCH)?;
+    dragon.get_entity().set_rotation(0.0, 0.0);
+    dragon.set_phase(EnderDragonPhase::SitScanning);
+    dragon.tick_parts();
+    let head = dragon.parts[0].entity.pos.load();
+    let player = join(&server, &world, head)?;
+    let victim = &player.living_entity;
+    let body = player.get_entity();
+    body.tick_count.store(40, Relaxed);
+    dragon.ai_step();
+    assert_eq!(victim.health.load(), 10.0);
+
+    let wing = dragon.parts[6].entity.pos.load();
+    body.set_pos(wing);
+    body.store_velocity(Vector3::default());
+    victim.hurt_cooldown.store(0, Relaxed);
+    body.tick_count.store(45, Relaxed);
+    dragon.attack_with_parts(true);
+    assert_eq!(victim.health.load(), 10.0);
+    let velocity = body.velocity.load();
+    assert!(velocity.x > 0.0 && velocity.y > 0.0);
+    assert!((velocity.y - 0.2).abs() < 1.0e-6);
+
+    body.store_velocity(Vector3::default());
+    let cooldown = &dragon.mob_entity.living_entity.hurt_cooldown;
+    cooldown.store(20, Relaxed);
+    dragon.attack_with_parts(false);
+    assert_eq!(body.velocity.load(), Vector3::default());
+    assert_eq!(victim.health.load(), 10.0);
+    cooldown.store(0, Relaxed);
+    body.set_pos(PERCH.add_raw(0.0, 0.0, 7.0));
+    dragon.attack_with_parts(false);
+    assert_eq!(victim.health.load(), 10.0);
+    assert_eq!(body.velocity.load(), Vector3::default());
+    body.set_pos(wing);
+    victim.set_last_hurt_by_mob(Some(dragon.as_ref()));
+    body.tick_count.store(47, Relaxed);
+    dragon.attack_with_parts(false);
+    assert_eq!(victim.health.load(), 10.0);
+    body.tick_count.store(48, Relaxed);
+    dragon.attack_with_parts(false);
+    assert_eq!(victim.health.load(), 5.0);
+    world.players.store(Arc::default());
+    player.client.java().ok_or("no Java session")?.close();
+    server.shutdown().await;
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn crystal_attacker_must_be_visible_before_a_strafe_can_fire() -> TestResult {
     let dir = tempfile::tempdir()?;
     let (server, world) = end(&dir).await?;
@@ -975,6 +1119,132 @@ async fn wind_charges_and_snowballs_reach_the_perched_head_in_flight() -> TestRe
         assert_eq!(health.load(), before);
         assert_eq!(dragon.current_phase(), EnderDragonPhase::SitScanning);
     }
+    server.shutdown().await;
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn end_crystals_restore_fire_without_overwriting_plugin_edits() -> TestResult {
+    use crate::plugin::{
+        BoxFuture, EventHandler, EventPriority, api::events::block::block_ignite::BlockIgniteEvent,
+    };
+    use std::sync::{Weak, atomic::AtomicUsize};
+
+    struct Intercept {
+        world: Weak<World>,
+        pos: BlockPos,
+        calls: AtomicUsize,
+    }
+
+    impl EventHandler<BlockIgniteEvent> for Intercept {
+        fn handle_blocking<'a>(
+            &'a self,
+            _: &'a Arc<Server>,
+            event: &'a mut BlockIgniteEvent,
+        ) -> BoxFuture<'a, ()> {
+            Box::pin(async move {
+                if event.block_pos != self.pos {
+                    return;
+                }
+                assert!(event.player.is_none());
+                match self.calls.fetch_add(1, Relaxed) {
+                    0 => event.cancelled = true,
+                    1 => {
+                        if let Some(world) = self.world.upgrade() {
+                            world.set_block_state(
+                                &self.pos,
+                                Block::STONE.default_state.id,
+                                BlockFlags::NOTIFY_ALL,
+                            );
+                        }
+                    }
+                    2 => assert_eq!(event.igniting_block, &Block::FIRE),
+                    _ => assert_eq!(event.igniting_block, &Block::SOUL_FIRE),
+                }
+            })
+        }
+    }
+
+    let dir = tempfile::tempdir()?;
+    let (server, world) = end(&dir).await?;
+    let pos = BlockPos::new(6, 97, 6);
+    let hook = Arc::new(Intercept {
+        world: Arc::downgrade(&world),
+        pos,
+        calls: AtomicUsize::new(0),
+    });
+    server.plugin_manager.register::<BlockIgniteEvent, _>(
+        hook.clone(),
+        EventPriority::Normal,
+        true,
+    );
+    let crystal = Arc::new(EndCrystalEntity::new(Entity::new(
+        world.clone(),
+        Vector3::new(6.5, 97.0, 6.5),
+        &EntityType::END_CRYSTAL,
+    )));
+    assert!(world.spawn_entity(crystal.clone()));
+    let set = |pos: BlockPos, block: &Block| {
+        world.set_block_state(&pos, block.default_state.id, BlockFlags::NOTIFY_ALL);
+    };
+    set(pos.down(), &Block::OBSIDIAN);
+    let tick = || crystal.tick(crystal.as_ref(), &server);
+    tick();
+    assert!(world.get_block_state(&pos).is_air());
+    tick();
+    tick();
+    assert_eq!(world.get_block(&pos), &Block::STONE);
+    assert_eq!(hook.calls.load(Relaxed), 2);
+    set(pos, &Block::AIR);
+    tick();
+    tick();
+    assert_eq!(world.get_block(&pos), &Block::FIRE);
+    assert_eq!(hook.calls.load(Relaxed), 3);
+    set(pos, &Block::AIR);
+    set(pos.down(), &Block::SOUL_SOIL);
+    tick();
+    assert_eq!(world.get_block(&pos), &Block::SOUL_FIRE);
+    assert_eq!(hook.calls.load(Relaxed), 4);
+    assert!(!crystal.get_entity().is_removed());
+    server.shutdown().await;
+    Ok(())
+}
+
+#[tokio::test]
+async fn crystals_leave_overworld_obsidian_unlit() -> TestResult {
+    use sculith_util::math::vector2::Vector2;
+    use sculith_world::chunk::ChunkData;
+
+    let dir = tempfile::tempdir()?;
+    let (server, _) = end(&dir).await?;
+    let world = server
+        .worlds
+        .load()
+        .iter()
+        .find(|world| world.dragon_fight.is_none())
+        .cloned()
+        .ok_or("missing overworld")?;
+    world
+        .level
+        .loaded_chunks
+        .entry(Vector2::new(0, 0))
+        .or_insert_with(|| ChunkData::empty_sync(0, 0));
+    let pos = BlockPos::new(6, 97, 6);
+    world.set_block_state(
+        &pos.down(),
+        Block::OBSIDIAN.default_state.id,
+        BlockFlags::NOTIFY_ALL,
+    );
+    world.set_block_state(&pos, Block::AIR.default_state.id, BlockFlags::NOTIFY_ALL);
+    let crystal = Arc::new(EndCrystalEntity::new(Entity::new(
+        world.clone(),
+        Vector3::new(6.5, 97.0, 6.5),
+        &EntityType::END_CRYSTAL,
+    )));
+    assert!(world.spawn_entity(crystal.clone()));
+    crystal.tick(crystal.as_ref(), &server);
+    assert_eq!(world.get_block(&pos.down()), &Block::OBSIDIAN);
+    assert!(world.get_block_state(&pos).is_air());
     server.shutdown().await;
     Ok(())
 }

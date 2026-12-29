@@ -229,6 +229,98 @@ async fn dragon_attack(protocol: u32) -> Result<()> {
     Ok(())
 }
 
+async fn crystal_beam(protocol: u32) -> Result<()> {
+    use crate::entity::decoration::end_crystal::EndCrystalEntity;
+    use sculith_protocol::{
+        bedrock::client::{
+            add_actor::CAddActor,
+            set_actor_data::{
+                CSetActorData, MetadataValue, SyncedActorDataList, entity_data_flag,
+                entity_data_key,
+            },
+        },
+        serial::PacketRead,
+    };
+    use sculith_util::math::position::BlockPos;
+
+    let root = tempfile::tempdir()?;
+    crate::content::install_for_test(&root)?;
+    let (_server, world, [viewer, target], client) = mixed_content_session(&root, "all").await;
+    client.protocol_version.store(protocol, Relaxed);
+    let radius = NonZeroU8::new(4).ok_or("radius")?;
+    let chunk = Vector2::new(0, 0);
+    viewer
+        .watched_section
+        .store(Cylindrical::new(chunk, radius));
+    viewer
+        .chunk_sender
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .mark_sent_out_of_band(chunk);
+    let pos = Vector3::new(12.5, 100.0, 2.5);
+    let base = Entity::new(world.clone(), pos, &EntityType::END_CRYSTAL);
+    let id = base.entity_id as u64;
+    let crystal = Arc::new(EndCrystalEntity::new(base));
+    let first = BlockPos::new(-32, 85, 17);
+    crystal.set_beam_target(Some(first));
+    let _ = effects(&client, &[13, 39])?;
+    assert!(world.spawn_entity(crystal.clone()));
+    let tracker = world
+        .entity_tracker
+        .get_tracked_entity(crystal.get_entity().entity_id)
+        .ok_or("missing crystal")?;
+    tracker.update_player(&viewer, &world);
+    assert!(tracker.is_seen_by(&viewer.gameprofile.id));
+    let mut packets = effects(&client, &[13])?;
+    assert_eq!(packets.len(), 1);
+    let frame = packets.pop().ok_or("missing spawn")?;
+    let (_, body) = split_raw_packet(&frame.into()).ok_or("spawn header")?;
+    let mut payload = body.as_ref();
+    let spawn = CAddActor::read(&mut payload)?;
+    assert!(payload.is_empty());
+    assert_eq!(spawn.target_runtime_id.0, id);
+    assert_eq!(spawn.actor_type, "minecraft:ender_crystal");
+    let check = |data: &SyncedActorDataList, pos: BlockPos, bottom: bool| -> Result<()> {
+        let Some(MetadataValue::ItemPos(aim)) = data.0.get(&entity_data_key::BLOCK_TARGET) else {
+            return Err("missing beam target".into());
+        };
+        assert_eq!(*aim, pos);
+        let Some(MetadataValue::Int64(flags)) = data.0.get(&entity_data_key::FLAGS) else {
+            return Err("missing crystal flags".into());
+        };
+        assert_eq!(*flags & (1i64 << entity_data_flag::SHOW_BOTTOM) != 0, bottom);
+        assert_ne!(*flags & (1i64 << entity_data_flag::FIRE_IMMUNE), 0);
+        Ok(())
+    };
+    check(&spawn.actor_data, first, true)?;
+    let top = BlockPos::new(0, 128, 0);
+    for (aim, bottom) in [(Some(top), false), (None, true)] {
+        crystal.set_beam_target(aim);
+        crystal.set_show_bottom(bottom);
+        crystal.get_entity().send_dirty_entity_data();
+        let mut packets = effects(&client, &[39])?;
+        assert_eq!(packets.len(), 1);
+        let frame = packets.pop().ok_or("missing update")?;
+        let (_, body) = split_raw_packet(&frame.into()).ok_or("update header")?;
+        let mut payload = body.as_ref();
+        let data = CSetActorData::read(&mut payload)?;
+        assert!(payload.is_empty());
+        assert_eq!(data.target_runtime_id.0, id);
+        check(&data.actor_data, aim.unwrap_or(BlockPos::ZERO), bottom)?;
+    }
+    world.players.store(Arc::default());
+    target.client.java().ok_or("Java")?.close();
+    client.close().await;
+    world.level.shutdown().await;
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn crystal_beams_retarget_and_clear_for_both_bedrock_protocols() -> Result<()> {
+    crystal_beam(2225).await?;
+    crystal_beam(2259).await
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn dragon_attack_cues_reach_both_bedrock_protocols_in_phase_order() -> Result<()> {
     dragon_attack(2225).await?;

@@ -33,6 +33,8 @@ pub(in crate::world) struct Snapshot {
     #[serde(default)]
     pending_gateway: bool,
     respawn_crystals: Vec<Uuid>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    ritual_id: Option<Uuid>,
 }
 
 const fn coords(p: BlockPos) -> [i32; 3] {
@@ -59,6 +61,7 @@ impl From<&DragonFight> for Snapshot {
             gateways: fight.gateways.clone(),
             pending_gateway: fight.pending_gateway,
             respawn_crystals: fight.respawn_crystals.clone(),
+            ritual_id: fight.ritual_id,
         }
     }
 }
@@ -133,6 +136,7 @@ impl Snapshot {
             if !self.dragon_killed
                 || self.exit_portal_location.is_none()
                 || !(0..=400).contains(&self.respawn_time)
+                || self.ritual_id.is_some_and(|id| id.is_nil())
                 || crystals.len() != 4
                 || crystals
                     .iter()
@@ -141,7 +145,7 @@ impl Snapshot {
             {
                 return Err(invalid("invalid dragon respawn state"));
             }
-        } else if !crystals.is_empty() || self.respawn_time != 0 {
+        } else if !crystals.is_empty() || self.respawn_time != 0 || self.ritual_id.is_some() {
             return Err(invalid("orphaned dragon respawn state"));
         }
         Ok(())
@@ -184,6 +188,7 @@ impl Snapshot {
             gateways: s.gateways,
             pending_gateway: s.pending_gateway,
             respawn_crystals: s.respawn_crystals,
+            ritual_id: s.ritual_id,
             ..DragonFight::new_with_seed(seed, pos(s.origin))
         })
     }

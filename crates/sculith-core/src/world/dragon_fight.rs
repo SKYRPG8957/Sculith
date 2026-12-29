@@ -59,7 +59,7 @@ pub enum DragonRespawnStage {
 // Explosions synchronously call the damaged entity, including other crystals
 // which call back into the fight. Only publish these actions after unlocking.
 enum RitualEffect {
-    Pillar(EndSpike, BlockPos, [Uuid; 4]),
+    Pillar(EndSpike, BlockPos, Uuid),
     Finish([Arc<dyn EntityBase>; 4]),
 }
 
@@ -81,6 +81,8 @@ pub struct DragonFight {
     dragon_chunks: chunks::DragonChunks,
     legacy: legacy::Legacy,
     pub respawn_crystals: Vec<Uuid>,
+    pub(crate) ritual_id: Option<Uuid>,
+    ritual_columns: Option<chunks::RitualColumns>,
 
     // ── Transient counters & testing flags ────────────────────────────────────
     pub skip_arena_loaded_check: bool,
@@ -210,6 +212,8 @@ impl DragonFight {
             dragon_chunks: chunks::DragonChunks::default(),
             legacy: legacy::Legacy::default(),
             respawn_crystals: Vec::new(),
+            ritual_id: None,
+            ritual_columns: None,
             skip_arena_loaded_check: false,
             alive_crystals: 0,
             ticks_since_dragon_seen: 0,
@@ -235,6 +239,7 @@ impl DragonFight {
 
     pub fn init(&mut self, seed: u64, origin: BlockPos) {
         self.arena = None;
+        self.ritual_columns = None;
         self.dragon_chunks = chunks::DragonChunks::default();
         self.origin = origin;
         if self.needs_state_scanning && self.gateways.len() == GATEWAY_COUNT {
@@ -293,6 +298,7 @@ impl DragonFight {
 
         if !world.allows_entity(&EntityType::ENDER_DRAGON) {
             fight.arena = None;
+            fight.ritual_columns = None;
             fight.dragon_chunks.suspend();
             fight.legacy.suspend();
             return;
@@ -311,6 +317,7 @@ impl DragonFight {
                 && world.players.load().is_empty())
         {
             fight.arena = None;
+            fight.ritual_columns = None;
             fight.dragon_chunks.suspend();
             fight.legacy.suspend();
             return;
@@ -760,8 +767,10 @@ impl DragonFight {
             }
         }
         self.respawn_stage = None;
+        self.ritual_id = None;
         self.respawn_time = 0;
         self.reset_spike_crystals(world);
+        self.ritual_columns = None;
         self.spawn_exit_portal(world, true);
     }
 
@@ -877,6 +886,8 @@ impl DragonFight {
         }
 
         self.respawn_stage = Some(DragonRespawnStage::Start);
+        self.ritual_id = Some(Uuid::new_v4());
+        self.ritual_columns = None;
         self.respawn_time = 0;
         self.spawn_exit_portal(world, false);
         self.respawn_crystals = crystals;
@@ -895,8 +906,10 @@ impl DragonFight {
                 return;
             }
             self.respawn_stage = None;
+            self.ritual_id = None;
             self.respawn_crystals.clear();
             self.reset_spike_crystals(world);
+            self.ritual_columns = None;
             self.update_crystal_count(world);
             // Nearby players have been tracked since the kill, without a bar.
             for player in world.players.load().iter() {
@@ -925,22 +938,70 @@ impl DragonFight {
         let Ok(_snapshot) = world.entity_chunk_changes.snapshot.try_write() else {
             return false;
         };
-        // The four pedestals are three blocks from center and a crystal
-        // may stand one block to either side. At most four chunks overlap.
-        let range = |v: i32| (v.saturating_sub(4) >> 4)..=(v.saturating_add(4) >> 4);
-        for x in range(center.0.x) {
-            for z in range(center.0.z) {
-                let ready = world
-                    .level
-                    .try_with_watched_entity_chunk(Vector2::new(x, z), |chunk| {
-                        chunk.live.load(std::sync::atomic::Ordering::Relaxed)
-                    });
-                if ready != Some(true) {
-                    return false;
-                }
+        chunks::pedestal_columns(center).all(|pos| {
+            world
+                .level
+                .try_with_watched_entity_chunk(pos, |chunk| {
+                    chunk.live.load(std::sync::atomic::Ordering::Relaxed)
+                }) == Some(true)
+        }) && Self::ritual_crystals(world, &self.respawn_crystals).is_none()
+    }
+
+    fn ritual_columns_ready(&mut self, world: &Arc<World>) -> bool {
+        let Some(portal) = self.exit_portal_location else {
+            self.abort_respawn_sequence(world);
+            return false;
+        };
+        self.ritual_columns
+            .get_or_insert_with(|| chunks::RitualColumns::request(world, portal))
+            .ready(world)
+    }
+
+    // Older fights saved the animation cursor but omitted crystal metadata.
+    // Rebuild only the effects of completed ticks, without replaying a blast.
+    fn restore_ritual_beams(
+        world: &World,
+        stage: DragonRespawnStage,
+        time: i32,
+        origin: BlockPos,
+        ritual: Uuid,
+        crystals: &[Arc<dyn EntityBase>; 4],
+    ) {
+        let spikes = Self::arena_spikes(world);
+        let top = |spike: &EndSpike| BlockPos::new(spike.center_x, spike.height + 1, spike.center_z);
+        let (completed, target) = match stage {
+            DragonRespawnStage::Start => return,
+            DragonRespawnStage::PreparingToSummonPillars => (0, origin),
+            DragonRespawnStage::SummoningPillars => {
+                let elapsed = time.clamp(0, 400) as usize;
+                let target = elapsed
+                    .checked_sub(1)
+                    .and_then(|last| spikes.get(last / 40))
+                    .map_or(origin, top);
+                (elapsed / 40, target)
+            }
+            DragonRespawnStage::SummoningDragon | DragonRespawnStage::End => (spikes.len(), origin),
+        };
+        for actor in crystals {
+            if let Some(crystal) = actor.cast_any().downcast_ref::<EndCrystalEntity>() {
+                crystal.aim_ritual_beam(Some(target), ritual, false);
             }
         }
-        Self::ritual_crystals(world, &self.respawn_crystals).is_none()
+        if completed == 0 {
+            return;
+        }
+        for actor in world.entities.load().iter() {
+            if let Some(crystal) = actor.cast_any().downcast_ref::<EndCrystalEntity>()
+                && !actor.get_entity().is_removed()
+                && spikes.iter().take(completed).any(|spike| {
+                    actor.get_entity().block_pos.load() == top(spike)
+                })
+            {
+                crystal.set_show_bottom(true);
+                crystal.set_invulnerable(true);
+                crystal.aim_ritual_beam(Some(origin), ritual, true);
+            }
+        }
     }
 
     fn tick_respawn_stage(
@@ -948,6 +1009,9 @@ impl DragonFight {
         world: &Arc<World>,
         stage: DragonRespawnStage,
     ) -> Option<RitualEffect> {
+        if !self.skip_arena_loaded_check && !self.ritual_columns_ready(world) {
+            return None;
+        }
         let Some(crystals) = Self::ritual_crystals(world, &self.respawn_crystals) else {
             if self.lost_ritual_crystal(world) {
                 self.abort_respawn_sequence(world);
@@ -963,10 +1027,18 @@ impl DragonFight {
             self.origin.0.y + DRAGON_SPAWN_Y,
             self.origin.0.z,
         );
+        let ritual = if let Some(id) = self.ritual_id {
+            id
+        } else {
+            let id = Uuid::new_v4();
+            Self::restore_ritual_beams(world, stage, time, origin, id, &crystals);
+            self.ritual_id = Some(id);
+            id
+        };
         let aim = |target| {
             for entity in &crystals {
                 if let Some(crystal) = entity.cast_any().downcast_ref::<EndCrystalEntity>() {
-                    crystal.set_beam_target(target);
+                    crystal.aim_ritual_beam(target, ritual, false);
                 }
             }
         };
@@ -993,11 +1065,7 @@ impl DragonFight {
                                 spike.center_z,
                             )));
                         } else {
-                            return Some(RitualEffect::Pillar(
-                                spike,
-                                origin,
-                                crystals.map(|c| c.get_entity().entity_uuid),
-                            ));
+                            return Some(RitualEffect::Pillar(spike, origin, ritual));
                         }
                     } else {
                         self.set_respawn_stage(world, DragonRespawnStage::SummoningDragon);
@@ -1022,7 +1090,7 @@ impl DragonFight {
         None
     }
 
-    fn regenerate_spike(world: &Arc<World>, spike: &EndSpike, target: BlockPos) {
+    fn regenerate_spike(world: &Arc<World>, spike: &EndSpike, target: BlockPos, ritual: Uuid) {
         // Mirror the world generator's radius and replace only missing obsidian.
         let radius = spike.radius;
         for dx in -radius..=radius {
@@ -1110,7 +1178,7 @@ impl DragonFight {
         {
             crystal.set_show_bottom(true);
             crystal.set_invulnerable(true);
-            crystal.set_beam_target(Some(target));
+            crystal.aim_ritual_beam(Some(target), ritual, true);
             return;
         }
 
@@ -1126,7 +1194,7 @@ impl DragonFight {
         let crystal = Arc::new(EndCrystalEntity::new(entity));
         crystal.set_show_bottom(true);
         crystal.set_invulnerable(true);
-        crystal.set_beam_target(Some(target));
+        crystal.aim_ritual_beam(Some(target), ritual, true);
         world.spawn_entity_non_save(crystal);
     }
 
@@ -1268,7 +1336,7 @@ impl DragonFight {
                 &EntityType::END_CRYSTAL,
             );
             let crystal = Arc::new(EndCrystalEntity::new(crystal_entity));
-            crystal.set_show_bottom(spike.guarded);
+            crystal.set_show_bottom(true);
             crystal.set_invulnerable(false);
             world.spawn_entity(crystal);
         }
@@ -1406,7 +1474,7 @@ impl DragonFight {
 impl RitualEffect {
     fn apply(self, fight: &Mutex<DragonFight>, world: &Arc<World>) {
         match self {
-            Self::Pillar(spike, target, ids) => {
+            Self::Pillar(spike, target, ritual) => {
                 for dx in -10..=10 {
                     for dy in -10..=10 {
                         for dz in -10..=10 {
@@ -1444,10 +1512,10 @@ impl RitualEffect {
                         .lock()
                         .unwrap_or_else(std::sync::PoisonError::into_inner);
                     state.respawn_stage == Some(DragonRespawnStage::SummoningPillars)
-                        && state.respawn_crystals.as_slice() == ids
+                        && state.ritual_id == Some(ritual)
                 };
                 if still_active {
-                    DragonFight::regenerate_spike(world, &spike, target);
+                    DragonFight::regenerate_spike(world, &spike, target, ritual);
                 }
             }
             Self::Finish(crystals) => {

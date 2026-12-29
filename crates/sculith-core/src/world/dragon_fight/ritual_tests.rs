@@ -82,6 +82,18 @@ async fn lost_ritual_crystal_restores_the_exit_and_clears_remaining_beams() -> T
     Ok(())
 }
 
+fn prepare_pillar_terrain(world: &World, chunk: Vector2<i32>) {
+    for x in chunk.x - 1..=chunk.x + 1 {
+        for z in chunk.y - 1..=chunk.y + 1 {
+            world
+                .level
+                .loaded_chunks
+                .entry(Vector2::new(x, z))
+                .or_insert_with(|| ChunkData::empty_sync(x, z));
+        }
+    }
+}
+
 #[tokio::test]
 async fn initial_pillar_beam_starts_at_zero_and_protected_crystal_resets_on_abort() -> TestResult {
     let directory = tempfile::tempdir()?;
@@ -102,15 +114,11 @@ async fn initial_pillar_beam_starts_at_zero_and_protected_crystal_resets_on_abor
     let top = BlockPos::new(spike.center_x, spike.height + 1, spike.center_z);
     assert!(crystals.iter().all(|c| c.beam_target() == Some(top)));
     let chunk = top.chunk_position();
-    for x in chunk.x - 1..=chunk.x + 1 {
-        for z in chunk.y - 1..=chunk.y + 1 {
-            world
-                .level
-                .loaded_chunks
-                .entry(Vector2::new(x, z))
-                .or_insert_with(|| ChunkData::empty_sync(x, z));
-        }
-    }
+    prepare_pillar_terrain(&world, chunk);
+    world.level.get_entity_chunk(chunk).await?;
+    world.level.mark_chunks_as_newly_watched(&[chunk]);
+    world.queue_entity_chunk_changes([chunk]);
+    world.apply_entity_chunk_changes();
     fight
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner)
@@ -130,13 +138,220 @@ async fn initial_pillar_beam_starts_at_zero_and_protected_crystal_resets_on_abor
         .downcast_ref::<EndCrystalEntity>()
         .ok_or("wrong pillar entity")?;
     assert!(crystal.is_invulnerable());
-    assert_eq!(crystal.beam_target(), Some(BlockPos::new(0, 128, 0)));
+    let target = BlockPos::new(0, 128, 0);
+    assert_eq!(crystal.beam_target(), Some(target));
+    let id = crystal.get_entity().entity_uuid;
+    world.queue_entity_chunk_changes(world.level.mark_chunks_as_not_watched([chunk]));
+    world.apply_entity_chunk_changes();
+    assert!(world.get_entity_by_uuid(id).is_none());
+    world.level.get_entity_chunk(chunk).await?;
+    world.level.mark_chunks_as_newly_watched(&[chunk]);
+    world.queue_entity_chunk_changes([chunk]);
+    world.apply_entity_chunk_changes();
+    let restored = world.get_entity_by_uuid(id).ok_or("pillar missing after load")?;
+    let crystal = restored
+        .cast_any()
+        .downcast_ref::<EndCrystalEntity>()
+        .ok_or("pillar changed type")?;
+    assert!(crystal.is_invulnerable() && crystal.show_bottom());
+    assert_eq!(crystal.beam_target(), Some(target));
+    assert!(!crystal.damage_with_context(crystal, 1.0, DamageType::GENERIC, None, None, None));
+    assert!(!crystal.get_entity().is_removed());
     fight
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner)
         .abort_respawn_sequence(&world);
     assert!(!crystal.is_invulnerable());
     assert_eq!(crystal.beam_target(), None);
+    world.level.shutdown().await;
+    Ok(())
+}
+
+async fn load_ritual_columns(world: &Arc<World>, fight: &Mutex<DragonFight>) -> TestResult {
+    tokio::time::timeout(std::time::Duration::from_secs(5), async {
+        loop {
+            world.apply_entity_chunk_changes();
+            if fight
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .ritual_columns_ready(world)
+            {
+                return;
+            }
+            tokio::task::yield_now().await;
+        }
+    })
+    .await?;
+    Ok(())
+}
+
+fn pillar(world: &Arc<World>, top: BlockPos) -> Arc<EndCrystalEntity> {
+    let pos = Vector3::new(
+        f64::from(top.0.x) + 0.5,
+        f64::from(top.0.y),
+        f64::from(top.0.z) + 0.5,
+    );
+    Arc::new(EndCrystalEntity::new(Entity::new(
+        world.clone(),
+        pos,
+        &EntityType::END_CRYSTAL,
+    )))
+}
+
+#[tokio::test]
+async fn rebuilding_a_cold_pillar_waits_for_its_protected_crystal() -> TestResult {
+    let directory = tempfile::tempdir()?;
+    let world = arena(&directory);
+    let fight = world.dragon_fight.as_ref().ok_or("End fight")?;
+    let _altar = begin(&world, fight);
+    let spike = DragonFight::get_spikes()[0];
+    let top = BlockPos::new(spike.center_x, spike.height + 1, spike.center_z);
+    let chunk = top.chunk_position();
+    prepare_pillar_terrain(&world, chunk);
+    world.level.get_entity_chunk(chunk).await?;
+    world.level.mark_chunks_as_newly_watched(&[chunk]);
+    world.queue_entity_chunk_changes([chunk]);
+    world.apply_entity_chunk_changes();
+    let original = pillar(&world, top);
+    original.set_invulnerable(true);
+    let id = original.get_entity().entity_uuid;
+    assert!(world.spawn_entity(original));
+    world.queue_entity_chunk_changes(world.level.mark_chunks_as_not_watched([chunk]));
+    world.apply_entity_chunk_changes();
+    assert!(world.get_entity_by_uuid(id).is_none());
+
+    let stage = DragonRespawnStage::SummoningPillars;
+    {
+        let mut state = fight.lock().map_err(|_| "fight")?;
+        state.skip_arena_loaded_check = false;
+        state.respawn_stage = Some(stage);
+        state.respawn_time = 39;
+        assert!(state.tick_respawn_stage(&world, stage).is_none());
+        assert_eq!(state.respawn_time, 39);
+    }
+    load_ritual_columns(&world, fight).await?;
+    let effect = fight
+        .lock()
+        .map_err(|_| "fight")?
+        .tick_respawn_stage(&world, stage)
+        .ok_or("missing pillar rebuild")?;
+    effect.apply(fight, &world);
+    let live = world.entities.load_full();
+    let found: Vec<_> = live
+        .iter()
+        .map(|a| a.get_entity())
+        .filter(|e| e.entity_type == &EntityType::END_CRYSTAL && e.block_pos.load() == top)
+        .map(|e| e.entity_uuid)
+        .collect();
+    assert_eq!(found, [id]);
+    assert!(world.level.is_chunk_watched(&chunk));
+    fight.lock().map_err(|_| "fight")?.abort_respawn_sequence(&world);
+    assert!(!world.level.is_chunk_watched(&chunk));
+    world.level.shutdown().await;
+    Ok(())
+}
+
+#[tokio::test]
+async fn old_ritual_save_restores_only_finished_pillars_and_keeps_its_cursor() -> TestResult {
+    let directory = tempfile::tempdir()?;
+    let stage = DragonRespawnStage::SummoningPillars;
+    let tops = DragonFight::get_spikes().map(|s| BlockPos::new(s.center_x, s.height + 1, s.center_z));
+    let (altar, ids) = {
+        let world = arena(&directory);
+        let fight = world.dragon_fight.as_ref().ok_or("End fight")?;
+        let crystals = begin(&world, fight);
+        let altar = crystals[0].get_entity().entity_uuid;
+        let ids = [tops[0], tops[1]].map(|top| {
+            let actor = pillar(&world, top);
+            let id = actor.get_entity().entity_uuid;
+            assert!(world.spawn_entity(actor));
+            id
+        });
+        {
+            let mut state = fight.lock().map_err(|_| "fight")?;
+            state.ritual_id = None;
+            state.respawn_stage = Some(stage);
+            state.respawn_time = 41;
+        }
+        world.shutdown().await;
+        (altar, ids)
+    };
+    let world = arena(&directory);
+    let fight = world.dragon_fight.as_ref().ok_or("End fight")?;
+    load_ritual_columns(&world, fight).await?;
+    let id = {
+        let mut state = fight.lock().map_err(|_| "fight")?;
+        assert_eq!(state.respawn_time, 41);
+        assert_eq!(state.ritual_id, None);
+        assert!(state.tick_respawn_stage(&world, stage).is_none());
+        assert_eq!(state.respawn_time, 42);
+        state.ritual_id.ok_or("missing ritual id")?
+    };
+    for (actor, protected, target) in [
+        (altar, false, Some(tops[1])),
+        (ids[0], true, Some(BlockPos::new(0, 128, 0))),
+        (ids[1], false, None),
+    ] {
+        let entity = world.get_entity_by_uuid(actor).ok_or("missing saved crystal")?;
+        let crystal = entity.cast_any().downcast_ref::<EndCrystalEntity>().ok_or("wrong type")?;
+        assert_eq!(crystal.is_invulnerable(), protected);
+        assert_eq!(crystal.beam_target(), target);
+    }
+    world.shutdown().await;
+    let resumed = arena(&directory);
+    let fight = resumed.dragon_fight.as_ref().ok_or("End fight")?;
+    assert_eq!(fight.lock().map_err(|_| "fight")?.ritual_id, Some(id));
+    load_ritual_columns(&resumed, fight).await?;
+    let saved = resumed.get_entity_by_uuid(ids[0]).ok_or("missing pillar")?;
+    let crystal = saved.cast_any().downcast_ref::<EndCrystalEntity>().ok_or("wrong type")?;
+    assert!(crystal.is_invulnerable());
+    assert_eq!(crystal.beam_target(), Some(BlockPos::new(0, 128, 0)));
+    resumed.level.shutdown().await;
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_cold_pillar_releases_only_ritual_protection_when_the_fight_ends() -> TestResult {
+    use crate::entity::r#type::load_entity_from_nbt;
+    use sculith_nbt::compound::NbtCompound;
+
+    let directory = tempfile::tempdir()?;
+    let world = arena(&directory);
+    let fight = world.dragon_fight.as_ref().ok_or("End fight")?;
+    let crystals = begin(&world, fight);
+    let ritual = fight.lock().map_err(|_| "fight")?.ritual_id.ok_or("ritual")?;
+    let target = BlockPos::new(-12, 128, 33);
+    let pos = Vector3::new(4.5, 69.0, 4.5);
+    let base = Entity::new(world.clone(), pos, &EntityType::END_CRYSTAL);
+    let crystal = EndCrystalEntity::new(base);
+    crystal.set_invulnerable(true);
+    crystal.aim_ritual_beam(Some(target), ritual, true);
+    let mut pillar = NbtCompound::new();
+    crystal.write_nbt(&mut pillar);
+    assert_eq!(pillar.get_bool("Invulnerable"), Some(true));
+    assert_eq!(pillar.get_int_array("beam_target"), Some([-12, 128, 33].as_slice()));
+    crystal.set_show_bottom(false);
+    crystal.set_beam_target(Some(target));
+    let mut custom = NbtCompound::new();
+    crystal.write_nbt(&mut custom);
+    fight
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .abort_respawn_sequence(&world);
+    {
+        let mut state = fight.lock().map_err(|_| "fight")?;
+        let ids = crystals.iter().map(|c| c.get_entity().entity_uuid).collect();
+        state.respawn_dragon(&world, ids);
+        assert!(state.is_respawning());
+        assert_ne!(state.ritual_id, Some(ritual));
+    }
+    for (record, protected, bottom) in [(&pillar, false, true), (&custom, true, false)] {
+        let restored = load_entity_from_nbt(record, pos, &world).ok_or("crystal")?;
+        let actor = restored.cast_any().downcast_ref::<EndCrystalEntity>().ok_or("wrong type")?;
+        assert_eq!(actor.beam_target(), protected.then_some(target));
+        assert_eq!(actor.is_invulnerable(), protected);
+        assert_eq!(actor.show_bottom(), bottom);
+    }
     world.level.shutdown().await;
     Ok(())
 }
@@ -323,7 +538,10 @@ async fn unloaded_ritual_crystals_pause_until_the_entity_chunk_returns() -> Test
     world.queue_entity_chunk_changes([pos]);
     check_paused();
     world.apply_entity_chunk_changes();
-    assert!(world.get_entity_by_uuid(north).is_some());
+    load_ritual_columns(&world, fight).await?;
+    let loaded = world.get_entity_by_uuid(north).ok_or("missing north crystal")?;
+    let crystal = loaded.cast_any().downcast_ref::<EndCrystalEntity>().ok_or("wrong type")?;
+    assert_eq!(crystal.beam_target(), Some(BlockPos::new(0, 128, 0)));
     let respawning = {
         let mut state = fight
             .lock()
@@ -336,6 +554,7 @@ async fn unloaded_ritual_crystals_pause_until_the_entity_chunk_returns() -> Test
         state.is_respawning()
     };
     assert!(!respawning);
+    assert_eq!(crystal.beam_target(), None);
     world.level.shutdown().await;
     Ok(())
 }

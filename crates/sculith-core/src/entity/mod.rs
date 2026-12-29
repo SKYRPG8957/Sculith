@@ -4969,8 +4969,27 @@ impl Entity {
                     .get_living_entity()
                     .map(|living| (tracked, attributes::bedrock_horse_health_update(living)))
             });
+        // Ritual changes can happen under the fight lock. Publish both
+        // editions here so packet callbacks can inspect or stop the fight.
+        let bedrock_crystal = tracked.as_ref().and_then(|tracked| {
+            if self.entity_type != &EntityType::END_CRYSTAL || !tracked.has_bedrock_watchers() {
+                return None;
+            }
+            let mut actor_data = self.bedrock_metadata();
+            actor_data.merge(tracked.entity.entity_bedrock_spawn_metadata()?);
+            let packet = CSetActorData {
+                target_runtime_id: VarULong(self.entity_id as u64),
+                actor_data,
+                synced_properties: PropertySyncData::default(),
+                tick: VarULong(0),
+            };
+            Some((tracked, packet))
+        });
         if let Some(packet) = bytes {
             self.send_java_metadata_packet(&world, &packet);
+        }
+        if let Some((tracked, packet)) = bedrock_crystal {
+            tracked.send_to_tracking_players_bedrock(&packet, &world);
         }
         if let Some((tracked, packet)) = bedrock_health {
             tracked.send_to_tracking_players_bedrock(&packet, &world);

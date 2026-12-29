@@ -703,43 +703,90 @@ impl EnderDragonEntity {
         }
     }
 
-    fn handle_player_collisions(&self) {
-        let world = self.mob_entity.living_entity.entity.world.load();
-
-        let dragon_bbox = self.mob_entity.living_entity.entity.bounding_box.load();
-        let xm = f64::midpoint(dragon_bbox.min.x, dragon_bbox.max.x);
-        let zm = f64::midpoint(dragon_bbox.min.z, dragon_bbox.max.z);
-
-        for player in world.players.load().iter() {
-            if self.mob_entity.living_entity.can_attack(player.as_ref())
-                && player
-                    .living_entity
-                    .entity
-                    .bounding_box
-                    .load()
-                    .intersects(&dragon_bbox)
+    fn attack_with_parts(&self, sitting: bool) {
+        let living = &self.mob_entity.living_entity;
+        if living.was_hurt_recently() || !living.is_alive() {
+            return;
+        }
+        let world = living.entity.world.load();
+        let center = self.parts[2].entity.bounding_box.load().get_center();
+        let jaws = [0usize, 1].map(|i| self.parts[i].entity.bounding_box.load().expand_all(1.0));
+        let wings = [6usize, 7].map(|i| {
+            self.parts[i]
+                .entity
+                .bounding_box
+                .load()
+                .expand(4.0, 2.0, 4.0)
+                .shift(Vector3::new(0.0, -2.0, 0.0))
+        });
+        let bounds = jaws[0]
+            .minmax(&jaws[1])
+            .minmax(&wings[0])
+            .minmax(&wings[1]);
+        let attacker: &dyn EntityBase = self;
+        for target in world.get_all_at_box(&bounds) {
+            let Some(victim) = target.get_living_entity() else {
+                continue;
+            };
+            let entity = &victim.entity;
+            if entity.entity_id == living.entity.entity_id
+                || !living.can_attack(target.as_ref())
+                || target.get_player().is_some_and(Player::is_creative)
             {
-                let player_pos = player.get_entity().pos.load();
-                let xd = player_pos.x - xm;
-                let zd = player_pos.z - zm;
-                let dd = (xd * xd + zd * zd).max(0.1);
-
-                player.living_entity.entity.apply_knockback(
-                    4.0,
-                    -xd / dd,
-                    -zd / dd,
-                    Some(&self.mob_entity.living_entity.entity),
-                );
-                player.get_entity().send_velocity();
-
-                player.damage_with_context(
-                    player.as_ref(),
-                    5.0,
-                    DamageType::MOB_ATTACK,
-                    None,
-                    Some(self),
-                    Some(self),
-                );
+                continue;
+            }
+            let hitbox = entity.bounding_box.load();
+            let strikes = wings.iter().filter(|wing| wing.intersects(&hitbox)).count();
+            if strikes > 0 {
+                // The wings push from the body, even while the dragon is
+                // perched. A target between the wings receives both pushes.
+                let pos = entity.pos.load();
+                let dx = pos.x - center.x;
+                let dz = pos.z - center.z;
+                let scale = 4.0 / (dx * dx + dz * dz).max(0.1);
+                let push = Vector3::new(dx * scale, 0.2, dz * scale) * strikes as f64;
+                let impulse = entity.fire_knockback_events(4.0, push, Some(&living.entity));
+                if let Some(impulse) = impulse
+                    && self.is_live_in(&world)
+                    && living.can_attack(target.as_ref())
+                    && entity.pos.load() == pos
+                {
+                    entity.add_velocity(impulse);
+                }
+                // A plugin can move either actor while handling the impulse.
+                if !self.is_live_in(&world) {
+                    return;
+                }
+                if !living.can_attack(target.as_ref()) || entity.pos.load() != pos {
+                    continue;
+                }
+            }
+            // Cooldown compares damage before armor. A wing followed by a
+            // neck hit therefore absorbs armor twice on the two increments.
+            let hurt = |amount| {
+                if attacker.do_teams_allow_damage(target.as_ref()) {
+                    target.damage_with_context(
+                        target.as_ref(),
+                        amount,
+                        DamageType::MOB_ATTACK,
+                        None,
+                        Some(self),
+                        Some(self),
+                    );
+                }
+            };
+            if !sitting
+                && strikes > 0
+                && victim.get_last_hurt_by_mob_timestamp()
+                    < entity.tick_count.load(Ordering::Relaxed).saturating_sub(2)
+            {
+                hurt(5.0);
+            }
+            if jaws.iter().any(|part| part.intersects(&entity.bounding_box.load()))
+                && self.is_live_in(&world)
+                && living.can_attack(target.as_ref())
+            {
+                hurt(10.0);
             }
         }
     }
@@ -978,12 +1025,14 @@ impl EnderDragonEntity {
                     phase.get_turn_speed(speed),
                 );
             }
-            self.handle_player_collisions();
             self.tick_block_breaking();
         }
         entity.body_yaw.store(entity.yaw.load());
         entity.head_yaw.store(entity.yaw.load());
         self.tick_parts();
+        if phase_type != EnderDragonPhase::Dying {
+            self.attack_with_parts(phase_type.is_sitting());
+        }
     }
 
     pub fn hurt(&self, damage: f32) {
