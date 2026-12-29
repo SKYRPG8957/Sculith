@@ -1,6 +1,7 @@
 use std::sync::Arc;
 
 use sculith_data::{Mirror, Rotation, block_properties::blocks_movement};
+
 use sculith_nbt::compound::NbtCompound;
 use sculith_util::{
     math::{block_box::BlockBox, position::BlockPos, vector3::Vector3},
@@ -18,12 +19,12 @@ use crate::{
                 StructureGenerator, StructureGeneratorContext, StructurePiece, StructurePieceBase,
                 StructurePiecesCollector, StructurePosition, WorldPortalExt,
             },
-            template::{
-                BlockStateResolver, StructurePlaceSettings, StructureTemplate, get_template,
-            },
+            template::{StructurePlaceSettings, StructureTemplate, get_template},
         },
     },
 };
+
+mod placement;
 
 const NUMBER_OF_BLOCKS_ALLOWED_IN_WORLD_GEN_REGION: i32 = 32;
 pub const PIVOT: Vector3<i32> = Vector3::new(4, 0, 15);
@@ -303,7 +304,6 @@ impl StructurePieceBase for ShipwreckPiece {
         self.place_in_region(chunk, block_registry, random, seed, chunk_box);
     }
 
-    #[expect(clippy::too_many_lines)]
     fn place_in_region(
         &mut self,
         region: &mut dyn GenerationCache,
@@ -349,56 +349,9 @@ impl StructurePieceBase for ShipwreckPiece {
         }
         let palette =
             StructurePlaceSettings::new().get_random_palette(palettes, self.template_position);
+        let blocks = self.placed_blocks(region, palette, chunk_box);
         let chunk = region.get_center_chunk_mut();
-
-        // Place non-marker blocks
-        let box_limit = self.piece.bounding_box;
-        for block in palette.blocks() {
-            let palette_entry = &block.state;
-
-            if palette_entry.name == "minecraft:structure_block"
-                || palette_entry.name == "minecraft:air"
-                || palette_entry.name == "minecraft:structure_void"
-                || palette_entry.name == "structure_void"
-            {
-                continue;
-            }
-
-            let rel_pos = StructureTemplate::transform_block_pos(
-                block.pos,
-                Mirror::None,
-                self.rotation,
-                PIVOT,
-            );
-            let world_pos = self.template_position + rel_pos;
-
-            if !box_limit.contains_pos(&world_pos) || !chunk_box.contains_pos(&world_pos) {
-                continue;
-            }
-
-            let Some(mut state) =
-                BlockStateResolver::resolve(palette_entry, self.rotation, Mirror::None)
-            else {
-                continue;
-            };
-
-            if chunk.get_block_state(&world_pos).to_block_id() == sculith_data::Block::WATER.id {
-                let mut modified_entry = palette_entry.clone();
-                if let Some(waterlogged) =
-                    modified_entry.properties.iter_mut().find_map(|p| match p {
-                        sculith_data::Property::Waterlogged(w) => Some(w),
-                        _ => None,
-                    })
-                {
-                    *waterlogged = true;
-                    if let Some(waterlogged_state) =
-                        BlockStateResolver::resolve(&modified_entry, self.rotation, Mirror::None)
-                    {
-                        state = waterlogged_state;
-                    }
-                }
-            }
-
+        for (block, world_pos, state) in blocks {
             chunk.set_block_state(world_pos.x, world_pos.y, world_pos.z, state);
 
             let final_block = sculith_data::Block::from_id(state.id.to_block_id());

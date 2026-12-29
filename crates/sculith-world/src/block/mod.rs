@@ -1,3 +1,5 @@
+pub mod connections;
+
 use std::collections::HashMap;
 
 use sculith_data::{Block, BlockState, BlockStateId, Property};

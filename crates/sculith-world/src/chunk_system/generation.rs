@@ -64,7 +64,7 @@ pub fn generate_single_chunk_with_radius(
         }
 
         if stage == StagedChunkEnum::Features {
-            for area in structure_height_footprints(cache.get_center_chunk()) {
+            for area in structure_terrain_footprints(cache.get_center_chunk()) {
                 for x in (area.min.x >> 4)..=(area.max.x >> 4) {
                     for z in (area.min.z >> 4)..=(area.max.z >> 4) {
                         prepare_structure_terrain(&mut cache, generator, x, z);
@@ -101,7 +101,7 @@ pub fn generate_single_chunk_with_radius(
 // The scheduler prepares all neighboring terrain before Features. Single-chunk
 // generation normally prepares only the center. The first slice of a wreck or
 // desert pyramid fixes the shared height using columns in adjacent chunks.
-fn structure_height_footprints(chunk: &ProtoChunk) -> Vec<BlockBox> {
+fn structure_terrain_footprints(chunk: &ProtoChunk) -> Vec<BlockBox> {
     use crate::generation::structure::structures::{
         desert_pyramid::DesertPyramidPiece, shipwreck::ShipwreckPiece,
     };
@@ -116,6 +116,12 @@ fn structure_height_footprints(chunk: &ProtoChunk) -> Vec<BlockBox> {
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         for piece in &start.pieces {
+            // The hull can span different chunks than the unrotated height
+            // sample. Its outermost fence and fluid lookups also read one
+            // block past the template.
+            if matches!(key, Shipwreck | ShipwreckBeached) {
+                footprints.push(piece.bounding_box().expand(1, 0, 1));
+            }
             let area = match key {
                 DesertPyramid => piece
                     .as_any()
@@ -381,7 +387,13 @@ mod tests {
     #[test]
     fn jungle_temple_traps_follow_average_ground_and_both_wires_connect() -> Result<(), &'static str>
     {
-        use sculith_data::{Block, block_properties::TripwireLikeProperties};
+        use sculith_data::{
+            Block,
+            block_properties::{
+                EastRedstone, NorthRedstone, RedstoneWireLikeProperties, SouthRedstone,
+                TripwireLikeProperties, WestRedstone,
+            },
+        };
         use sculith_util::{HeightMap, math::vector3::Vector3};
 
         let world = get_world_gen(
@@ -432,6 +444,140 @@ mod tests {
             assert_eq!((wire.east, wire.west), (east_west, east_west));
             assert_eq!((wire.north, wire.south), (!east_west, !east_west));
         }
+        let dust = |x, y, z| {
+            let id = chunk.get_block_state(&Vector3::new(x, y, z));
+            assert_eq!(id.to_block_id(), Block::REDSTONE_WIRE.id);
+            RedstoneWireLikeProperties::from_state_id(id)
+        };
+        let step = dust(137, y, 1113);
+        assert_eq!(
+            (step.north, step.south),
+            (NorthRedstone::Side, SouthRedstone::Up)
+        );
+        assert_eq!(
+            (step.west, step.east),
+            (WestRedstone::None, EastRedstone::None)
+        );
+        let cross = dust(138, y + 2, 1109);
+        assert_eq!(
+            (cross.north, cross.south),
+            (NorthRedstone::Side, SouthRedstone::Side)
+        );
+        assert_eq!(
+            (cross.west, cross.east),
+            (WestRedstone::Side, EastRedstone::Side)
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn generation_cache_does_not_wrap_missing_neighbours_into_a_single_chunk() {
+        use crate::generation::proto_chunk::GenerationCache;
+        use sculith_data::Block;
+        use sculith_util::math::vector3::Vector3;
+
+        let world = get_world_gen(
+            Seed(0),
+            Dimension::OVERWORLD,
+            false,
+            Vec::new(),
+            String::new(),
+        );
+        let mut chunk = crate::ProtoChunk::new(-2, 3, &world);
+        chunk.set_block_state(-32, 61, 48, Block::WATER.default_state);
+        let read = |x, z| GenerationCache::get_block_state(&chunk, &Vector3::new(x, 61, z));
+        assert_eq!(read(-32, 48), Block::WATER.default_state.id);
+        assert_eq!(read(-16, 48), BlockStateId::AIR);
+        assert_eq!(read(-32, 64), BlockStateId::AIR);
+    }
+
+    #[test]
+    fn swamp_hut_posts_follow_rotated_walls() -> Result<(), &'static str> {
+        use sculith_data::{Block, block_properties::OakFenceLikeProperties};
+        use sculith_util::math::vector3::Vector3;
+        let world = get_world_gen(
+            Seed(0),
+            Dimension::OVERWORLD,
+            false,
+            Vec::new(),
+            String::new(),
+        );
+        let Chunk::Proto(hut) =
+            generate_single_chunk(&world, &BlockRegistry, -114, 19, StagedChunkEnum::Features)
+        else {
+            return Err("missing swamp hut");
+        };
+        for (x, y, z, window) in [
+            (-1817, 70, 305, false),
+            (-1817, 70, 309, false),
+            (-1818, 71, 306, true),
+            (-1823, 71, 307, true),
+        ] {
+            let id = hut.get_block_state(&Vector3::new(x, y, z));
+            assert_eq!(id.to_block_id(), Block::OAK_FENCE.id);
+            let props = OakFenceLikeProperties::from_state_id(id);
+            assert_eq!(
+                (props.north, props.south, props.west, props.east),
+                (window, window, !window, false)
+            );
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn shipwreck_blocks_match_the_rotated_hull_at_chunk_boundaries() -> Result<(), &'static str> {
+        use sculith_data::{
+            Block,
+            block_properties::{
+                DoorProperties, HorizontalFacing, OakFenceProperties, StairsProperties, StairsShape,
+            },
+        };
+        use sculith_util::math::vector3::Vector3;
+        let world = get_world_gen(
+            Seed(0),
+            Dimension::OVERWORLD,
+            false,
+            Vec::new(),
+            String::new(),
+        );
+        let generated = |x, z| match generate_single_chunk(
+            &world,
+            &BlockRegistry,
+            x,
+            z,
+            StagedChunkEnum::Features,
+        ) {
+            Chunk::Proto(chunk) => Ok(chunk),
+            Chunk::Level(_) => Err("missing wreck terrain"),
+        };
+        // Java 26.4.1, seed zero. The template contains outer-right stairs
+        // and disconnected fences even on the straight side of the hull.
+        let hull = generated(-39, -35)?;
+        let stair = hull.get_block_state(&Vector3::new(-619, 46, -545));
+        assert_eq!(stair.to_block_id(), Block::BIRCH_STAIRS.id);
+        let props = StairsProperties::from_state_id(stair);
+        assert!(props.waterlogged);
+        assert_eq!(props.shape, StairsShape::Straight);
+        assert_eq!(props.facing, HorizontalFacing::East);
+        let fence = hull.get_block_state(&Vector3::new(-617, 45, -546));
+        assert_eq!(fence.to_block_id(), Block::BIRCH_FENCE.id);
+        let props = OakFenceProperties::from_state_id(fence);
+        assert!(props.waterlogged && props.east && props.south && !props.north && !props.west);
+        let door = generated(-38, -34)?;
+        for y in [40, 41] {
+            let state = door.get_block_state(&Vector3::new(-603, y, -544));
+            assert_eq!(state.to_block_id(), Block::OAK_DOOR.id);
+            assert_eq!(
+                DoorProperties::from_state_id(state).facing,
+                HorizontalFacing::North
+            );
+        }
+        let seam = generated(-96, -33)?;
+        let corner = seam.get_block_state(&Vector3::new(-1535, 51, -528));
+        assert_eq!(corner.to_block_id(), Block::SPRUCE_STAIRS.id);
+        let props = StairsProperties::from_state_id(corner);
+        assert!(props.waterlogged);
+        assert_eq!(props.shape, StairsShape::OuterLeft);
         Ok(())
     }
 

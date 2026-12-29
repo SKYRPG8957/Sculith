@@ -795,17 +795,7 @@ impl BlockIsReplacing {
     }
 }
 
-/// Vanilla `Block.isExceptionForConnection`.
-#[must_use]
-pub fn is_exception_for_connection(block: &Block) -> bool {
-    block.has_tag(&tag::Block::MINECRAFT_LEAVES)
-        || block == &Block::BARRIER
-        || block == &Block::CARVED_PUMPKIN
-        || block == &Block::JACK_O_LANTERN
-        || block == &Block::MELON
-        || block == &Block::PUMPKIN
-        || block.has_tag(&tag::Block::MINECRAFT_SHULKER_BOXES)
-}
+pub use sculith_world::block::connections::is_exception_for_connection;
 
 /// Vanilla `Block.canSupportCenter`.
 #[must_use]

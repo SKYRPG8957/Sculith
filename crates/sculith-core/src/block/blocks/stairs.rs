@@ -3,16 +3,14 @@ use sculith_data::block_properties::Half;
 use sculith_data::block_properties::HorizontalFacing;
 use sculith_data::block_properties::StairsShape;
 use sculith_data::fluid::Fluid;
-use sculith_data::tag::Taggable;
-use sculith_data::{Block, BlockDirection, BlockState, BlockStateId, Mirror, Rotation, tag};
+use sculith_data::{Block, BlockDirection, BlockState, BlockStateId, Mirror, Rotation};
 use sculith_macros::sculith_block_from_tag;
-use sculith_util::math::position::BlockPos;
+use sculith_world::block::connections::stair_shape;
 use sculith_world::tick::TickPriority;
 
 use crate::block::{
     BlockBehaviour, GetStateForNeighborUpdateArgs, OnPlaceArgs, PathComputationType,
 };
-use crate::world::World;
 
 type StairsProperties = sculith_data::block_properties::WhiteWoolStairsLikeProperties;
 
@@ -34,11 +32,11 @@ impl BlockBehaviour for StairBlock {
             },
         };
 
-        stair_props.shape = compute_stair_shape(
-            args.world,
-            args.position,
+        stair_props.shape = stair_shape(
+            *args.position,
             stair_props.facing,
             stair_props.half,
+            |pos| args.world.get_block_state_id(&pos),
         );
 
         stair_props.to_state_id(args.block)
@@ -59,11 +57,11 @@ impl BlockBehaviour for StairBlock {
         }
 
         if args.direction.is_horizontal() {
-            stair_props.shape = compute_stair_shape(
-                args.world,
-                args.position,
+            stair_props.shape = stair_shape(
+                *args.position,
                 stair_props.facing,
                 stair_props.half,
+                |pos| args.world.get_block_state_id(&pos),
             );
             return stair_props.to_state_id(args.block);
         }
@@ -123,62 +121,4 @@ impl BlockBehaviour for StairBlock {
     fn is_pathfindable(&self, _state: &BlockState, _computation_type: PathComputationType) -> bool {
         false
     }
-}
-
-fn compute_stair_shape(
-    world: &World,
-    block_pos: &BlockPos,
-    facing: HorizontalFacing,
-    half: Half,
-) -> StairsShape {
-    let right_locked = get_stair_properties_if_exists(
-        world,
-        &block_pos.offset(facing.rotate_clockwise().to_offset()),
-    )
-    .is_some_and(|other_stair_props| {
-        other_stair_props.half == half && other_stair_props.facing == facing
-    });
-
-    let left_locked = get_stair_properties_if_exists(
-        world,
-        &block_pos.offset(facing.rotate_counter_clockwise().to_offset()),
-    )
-    .is_some_and(|other_stair_props| {
-        other_stair_props.half == half && other_stair_props.facing == facing
-    });
-
-    if left_locked && right_locked {
-        return StairsShape::Straight;
-    }
-
-    if let Some(other_stair_props) =
-        get_stair_properties_if_exists(world, &block_pos.offset(facing.to_offset()))
-        && other_stair_props.half == half
-    {
-        if !left_locked && other_stair_props.facing == facing.rotate_clockwise() {
-            return StairsShape::OuterRight;
-        } else if !right_locked && other_stair_props.facing == facing.rotate_counter_clockwise() {
-            return StairsShape::OuterLeft;
-        }
-    }
-
-    if let Some(other_stair_props) =
-        get_stair_properties_if_exists(world, &block_pos.offset(facing.opposite().to_offset()))
-        && other_stair_props.half == half
-    {
-        if !right_locked && other_stair_props.facing == facing.rotate_clockwise() {
-            return StairsShape::InnerRight;
-        } else if !left_locked && other_stair_props.facing == facing.rotate_counter_clockwise() {
-            return StairsShape::InnerLeft;
-        }
-    }
-
-    StairsShape::Straight
-}
-
-fn get_stair_properties_if_exists(world: &World, block_pos: &BlockPos) -> Option<StairsProperties> {
-    let (block, block_state) = world.get_block_and_state_id(block_pos);
-    block
-        .has_tag(&tag::Block::MINECRAFT_STAIRS)
-        .then(|| StairsProperties::from_state_id(block_state))
 }

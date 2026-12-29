@@ -2,7 +2,9 @@ use std::sync::Arc;
 
 use sculith_data::{
     Block, BlockState,
-    block_properties::{HorizontalFacing, StairsShape, WhiteWoolStairsLikeProperties},
+    block_properties::{
+        HorizontalFacing, OakFenceLikeProperties, StairsShape, WhiteWoolStairsLikeProperties,
+    },
 };
 use sculith_nbt::compound::NbtCompound;
 use sculith_util::{
@@ -14,8 +16,10 @@ use serde::Deserialize;
 
 use crate::{
     ProtoChunk,
+    block::connections::connected_fence_state,
     generation::{
         positions::chunk_pos::{start_block_x, start_block_z},
+        proto_chunk::GenerationCache,
         structure::{
             piece::StructurePieceType,
             shiftable_piece::ShiftableStructurePiece,
@@ -149,7 +153,6 @@ impl StructurePieceBase for SwampHutPiece {
 
         let spruce_planks = Block::SPRUCE_PLANKS.default_state;
         let oak_log = Block::OAK_LOG.default_state;
-        let oak_fence = Block::OAK_FENCE.default_state;
         let air = Block::AIR.default_state;
 
         p.fill_with_outline(
@@ -250,8 +253,6 @@ impl StructurePieceBase for SwampHutPiece {
         p.fill_with_outline(chunk, &box_limit, false, 1, 0, 7, 1, 3, 7, oak_log, oak_log);
         p.fill_with_outline(chunk, &box_limit, false, 5, 0, 7, 5, 3, 7, oak_log, oak_log);
 
-        p.add_block(chunk, oak_fence, 2, 3, 2, &box_limit);
-        p.add_block(chunk, oak_fence, 3, 3, 7, &box_limit);
         p.add_block(chunk, air, 1, 3, 4, &box_limit);
         p.add_block(chunk, air, 5, 3, 4, &box_limit);
         p.add_block(chunk, air, 5, 3, 5, &box_limit);
@@ -272,8 +273,6 @@ impl StructurePieceBase for SwampHutPiece {
             &box_limit,
         );
         p.add_block(chunk, Block::CAULDRON.default_state, 4, 2, 6, &box_limit);
-        p.add_block(chunk, oak_fence, 1, 2, 1, &box_limit);
-        p.add_block(chunk, oak_fence, 5, 2, 1, &box_limit);
 
         let stairs_n = Self::spruce_stairs(HorizontalFacing::North, StairsShape::Straight);
         let stairs_e = Self::spruce_stairs(HorizontalFacing::East, StairsShape::Straight);
@@ -336,6 +335,22 @@ impl StructurePieceBase for SwampHutPiece {
             }
         }
 
+        // Resolve fence arms in world space once the walls and posts exist.
+        for (x, y, z) in [(2, 3, 2), (3, 3, 7), (1, 2, 1), (5, 2, 1)] {
+            let pos = p.offset_pos(x, y, z);
+            if !box_limit.contains_pos(&pos) {
+                continue;
+            }
+            let fence = &Block::OAK_FENCE;
+            let state = connected_fence_state(
+                OakFenceLikeProperties::default(fence),
+                fence,
+                BlockPos(pos),
+                |other| Some(GenerationCache::get_block_state(chunk, &other.0)),
+            )
+            .unwrap_or(fence.default_state.id);
+            chunk.set_block_state(pos.x, pos.y, pos.z, state.to_state());
+        }
         self.spawn_witch(chunk, &box_limit);
         self.spawn_cat(chunk, &box_limit);
     }

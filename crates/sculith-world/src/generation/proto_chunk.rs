@@ -2058,6 +2058,11 @@ impl GenerationCache for ProtoChunk {
         self.get_chunk(cx, cz)
     }
     fn get_block_state(&self, pos: &Vector3<i32>) -> BlockStateId {
+        // GenerationCache uses world positions. The low-level ProtoChunk
+        // accessor masks x/z and would alias a missing neighbour to this chunk.
+        if (pos.x >> 4, pos.z >> 4) != (self.x, self.z) {
+            return BlockStateId::AIR;
+        }
         Self::get_block_state(self, pos)
     }
     fn get_fluid_and_fluid_state(&self, pos: &Vector3<i32>) -> (Fluid, FluidState) {

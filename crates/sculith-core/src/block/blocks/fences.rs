@@ -1,17 +1,15 @@
 use crate::block::{
     BlockBehaviour, GetStateForNeighborUpdateArgs, OnPlaceArgs, PathComputationType,
-    is_exception_for_connection,
 };
 use crate::world::World;
-use sculith_data::block_properties::HorizontalFacing;
 use sculith_data::fluid::Fluid;
 use sculith_data::tag::Taggable;
-use sculith_data::{Block, BlockDirection, BlockState, BlockStateId, HorizontalFacingExt, tag};
+use sculith_data::{Block, BlockState, BlockStateId, tag};
 use sculith_macros::sculith_block_from_tag;
 use sculith_util::math::position::BlockPos;
+use sculith_world::block::connections::connected_fence_state;
 use sculith_world::tick::TickPriority;
 
-type FenceGateProperties = sculith_data::block_properties::OakFenceGateLikeProperties;
 type FenceProperties = sculith_data::block_properties::OakFenceLikeProperties;
 
 #[sculith_block_from_tag("minecraft:fences")]
@@ -73,55 +71,13 @@ pub(crate) fn dry_fence_keeps_state(
         && connected_fence_state(properties, block, position, read) == Some(state)
 }
 
-fn connected_fence_state(
-    mut fence_props: FenceProperties,
-    block: &Block,
-    block_pos: BlockPos,
-    read: impl Fn(BlockPos) -> Option<BlockStateId>,
-) -> Option<BlockStateId> {
-    for direction in BlockDirection::horizontal() {
-        let other_block_pos = block_pos.offset(direction.to_offset());
-        let other = read(other_block_pos)?;
-
-        let connected = connects_to(
-            block,
-            other.to_block(),
-            other.to_state(),
-            direction.to_block_direction(),
-        );
-        match direction {
-            HorizontalFacing::North => fence_props.north = connected,
-            HorizontalFacing::South => fence_props.south = connected,
-            HorizontalFacing::West => fence_props.west = connected,
-            HorizontalFacing::East => fence_props.east = connected,
-        }
-    }
-
-    Some(fence_props.to_state_id(block))
-}
-
-fn is_same_fence(from: &Block, to: &Block) -> bool {
-    to.has_tag(&tag::Block::MINECRAFT_FENCES)
-        && (from.has_tag(&tag::Block::MINECRAFT_WOODEN_FENCES)
-            == to.has_tag(&tag::Block::MINECRAFT_WOODEN_FENCES))
-}
-
-fn connects_to(from: &Block, to: &Block, to_state: &BlockState, direction: BlockDirection) -> bool {
-    let same_fence = is_same_fence(from, to);
-    let gate = to.has_tag(&tag::Block::MINECRAFT_FENCE_GATES) && {
-        let fence_gate_props = FenceGateProperties::from_state_id(to_state.id);
-        BlockDirection::from_cardinal_direction(fence_gate_props.facing).to_axis()
-            == direction.rotate_clockwise().to_axis()
-    };
-    (!is_exception_for_connection(to) && to_state.is_side_solid(direction.opposite()))
-        || same_fence
-        || gate
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::block::blocks::fence_gates::manual_fence_gate_toggle;
+    use sculith_data::block_properties::{
+        HorizontalFacing, OakFenceGateLikeProperties as FenceGateProperties,
+    };
 
     #[test]
     fn regional_gate_toggle_preserves_current_dry_fence_connections() {
