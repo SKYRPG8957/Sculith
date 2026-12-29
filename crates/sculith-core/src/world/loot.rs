@@ -720,6 +720,12 @@ impl ContainerLoot {
         self.distribute(available, |slot, item| inventory.set_stack(slot, item));
     }
 
+    // Detached slots used for scattering are not a payout. Keep their
+    // reservations alive until the corresponding item spawns are approved.
+    pub(crate) fn take_pending_maps(&mut self) -> Vec<super::map::PendingExplorer> {
+        std::mem::take(&mut self.maps)
+    }
+
     pub(crate) fn distribute(
         &mut self,
         mut available: Vec<usize>,

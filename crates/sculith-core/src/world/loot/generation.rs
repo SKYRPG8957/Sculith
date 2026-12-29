@@ -243,14 +243,35 @@ impl Stack {
     }
 }
 
+fn roll(
+    table: Table<'_>,
+    seed: i64,
+    params: &LootContextParameters<'_>,
+    searches: &mut ExplorerSearches,
+) -> (Vec<ItemStack>, Vec<PendingExplorer>) {
+    let mut rng = RandomGenerator::Xoroshiro(Xoroshiro::from_seed(seed as u64));
+    generate_with_rng(table, &mut rng, params, searches)
+}
+
+impl LootTableHandle {
+    /// A command may have no recipient, no free slots or a vetoed spawn.
+    /// Keep IDs and structure claims provisional until actual delivery.
+    pub(crate) fn roll_for_command(
+        &self,
+        seed: i64,
+        params: &LootContextParameters<'_>,
+        searches: &mut ExplorerSearches,
+    ) -> (Vec<ItemStack>, Vec<PendingExplorer>) {
+        roll(self.table(), seed, params, searches)
+    }
+}
+
 pub(super) fn generate(
     table: Table<'_>,
     seed: i64,
     params: &LootContextParameters<'_>,
 ) -> Vec<ItemStack> {
-    let mut rng = RandomGenerator::Xoroshiro(Xoroshiro::from_seed(seed as u64));
-    let (items, mut maps) =
-        generate_with_rng(table, &mut rng, params, &mut ExplorerSearches::default());
+    let (items, mut maps) = roll(table, seed, params, &mut ExplorerSearches::default());
     if !maps.is_empty() {
         for item in &items {
             PendingExplorer::publish_for(&mut maps, item);

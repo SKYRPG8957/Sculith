@@ -3,12 +3,13 @@ import argparse
 from contextlib import closing
 from hashlib import sha256
 from pathlib import Path
+import re
 import struct
 import subprocess
 import tempfile
 import time
 
-from full_pack_encounters import NAME, PROTOCOL, Observer, asset
+from full_pack_encounters import NAME, PROTOCOL, Observer, asset, trap_data
 from java_native import setup
 from java_profiles import wire_id
 from pick_events import WIRE_ITEMS
@@ -36,10 +37,15 @@ def item(fields):
         assert key not in patch
         if key == "map_id":
             patch[key] = fields.vi()
-        elif key in ("enchantments", "suspicious_stew_effects"):
+        elif key in ("enchantments", "stored_enchantments", "suspicious_stew_effects"):
             length = fields.vi()
             assert 0 < length <= 128
             patch[key] = [(fields.vi(), fields.vi()) for _ in range(length)]
+        elif key == "potion_contents":
+            # The ancient city fixture uses a standard potion without overrides.
+            assert fields.take(1) == b"\x01"
+            patch[key] = fields.vi()
+            assert fields.take(3) == b"\0\0\0"
         elif key == "map_decorations":
             patch[key] = read_nbt(fields)
         else:
@@ -124,7 +130,7 @@ class Cartographer(Observer):
         self.contents = self.window = None
         packed = (x << 38) | (z << 12) | y
         self.send(self.sb["use_item_on"], struct.pack(">BQBfffBBB", 0, packed, 1, .5, 1., .5, 0, 0, sequence))
-        self.wait_for(lambda: self.contents, f"no shipwreck {name} inventory")
+        self.wait_for(lambda: self.contents, f"no chest inventory at {x} {y} {z}")
         revision, items = self.contents
         slots = {i: stack for i, stack in enumerate(items[:27]) if stack}
         assert slots == expected, (name, slots)
@@ -142,6 +148,23 @@ class Cartographer(Observer):
         self.send(self.sb["container_click"], varint(self.window) + varint(revision) + bytes([0, 0, 0, 2, 0, 0]))
         self.wait_for(lambda: self.contents[1][0] == hand and self.contents[1][54] == chest,
                       "missing shipwreck swap confirmation")
+
+    def command_maps(self, *, insert):
+        # The shipwreck already issued map 0. Rolling once into a non-container
+        # must not consume ID 1 or claim a new destination. The next two maps
+        # share an item type but must remain separate, including after reload.
+        pos = "221 120 144"
+        if insert:
+            issue = f"execute positioned 224 62 145 run loot insert {pos} loot minecraft:chests/shipwreck_map"
+            command(self.process, f"setblock {pos} minecraft:stone")
+            command(self.process, issue)
+            command(self.process, f"setblock {pos} minecraft:barrel")
+            command(self.process, issue)
+            command(self.process, issue)
+        data = trap_data(self, pos)
+        ids = sorted(map(int, re.findall(r'minecraft:map_id"?\s*:\s*(\d+)', data)))
+        assert ids == [1, 2] and data.count("minecraft:buried_treasure_map") == 2, data
+        print(f"PASS MAP_COMMAND restored={int(not insert)} ids=1,2", flush=True)
 
     def return_map(self):
         # Re-open the saved chest to inspect both inventories in one packet.
@@ -260,9 +283,11 @@ def main():
             command(process, f"gamemode creative {NAME}")
             command(process, "clear @a")
             viewer.open_shipwreck()
+            viewer.command_maps(insert=True)
         with running(args.server, root, log) as process, closing(Cartographer(java, process, log)) as viewer:
             viewer.wait_for(lambda: viewer.image, "map lost after restart")
             viewer.return_map()
+            viewer.command_maps(insert=False)
             bedrock(root, port, args.probe, args.protocol, viewer, "--treasure-chest")
         with running(args.server, root, log) as process, closing(Cartographer(java, process, log)) as viewer:
             viewer.check_transfer()

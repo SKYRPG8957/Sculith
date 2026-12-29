@@ -114,7 +114,7 @@ struct EntityReplaceExecutor {
     has_count: bool,
 }
 
-const fn equipment_slot(slot: usize) -> Option<EquipmentSlot> {
+pub(super) const fn equipment_slot(slot: usize) -> Option<EquipmentSlot> {
     match slot {
         98 => Some(EquipmentSlot::MAIN_HAND),
         99 => Some(EquipmentSlot::OFF_HAND),
@@ -128,12 +128,20 @@ const fn equipment_slot(slot: usize) -> Option<EquipmentSlot> {
     }
 }
 
-fn replace_player_item(player: &Player, mojang_slot: usize, item: &ItemStack) -> bool {
+/// Resolve the slot before committing provisional loot, and publish it
+/// before sending the replacement to either client edition.
+pub(super) fn replace_player_item(
+    player: &Player,
+    mojang_slot: usize,
+    item: &ItemStack,
+    before_write: impl FnOnce(),
+) -> bool {
     if (200..=226).contains(&mojang_slot) {
         let index = mojang_slot - 200;
         if index >= player.ender_chest_inventory.size() {
             return false;
         }
+        before_write();
         player.ender_chest_inventory.set_stack(index, item.clone());
         return true;
     }
@@ -145,6 +153,7 @@ fn replace_player_item(player: &Player, mojang_slot: usize, item: &ItemStack) ->
         _ => equipment_slot(mojang_slot).and_then(|slot| inventory.equipment_slot_index(&slot)),
     };
     let Some(index) = index else { return false };
+    before_write();
     inventory.set_stack(index, item.clone());
 
     // Window zero reserves slot 0 for crafting output. Send the inventory
@@ -186,7 +195,7 @@ impl CommandExecutor for EntityReplaceExecutor {
         for target in &targets {
             if let Some(player) = target.get_player() {
                 if let Some(live) = player.world().get_player_by_uuid(player.gameprofile.id)
-                    && replace_player_item(&live, mojang_slot, &item_stack)
+                    && replace_player_item(&live, mojang_slot, &item_stack, || {})
                 {
                     modified_count += 1;
                 }

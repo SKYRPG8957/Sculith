@@ -1,10 +1,7 @@
-use sculith_data::data_component_impl::EquipmentSlot;
+use sculith_data::data_component_impl::MapIdImpl;
 use sculith_data::item_stack::ItemStack;
 use sculith_data::translation;
 use sculith_inventory::Inventory;
-use sculith_inventory::screen_handler::InventoryPlayer;
-use sculith_protocol::codec::item_stack_seralizer::ItemStackSerializer;
-use sculith_protocol::java::client::play::CSetContainerSlot;
 use sculith_util::PermissionLvl;
 use sculith_util::math::position::BlockPos;
 use sculith_util::math::vector3::Vector3;
@@ -12,6 +9,7 @@ use sculith_util::permission::{Permission, PermissionDefault, PermissionRegistry
 use sculith_util::text::TextComponent;
 use sculith_util::text::hover::HoverEvent;
 
+use super::item::{equipment_slot, replace_player_item};
 use crate::command::argument_builder::{
     ArgumentBuilder, LiteralArgumentBuilder, argument, command, literal,
 };
@@ -31,8 +29,9 @@ use crate::command::node::dispatcher::CommandDispatcher;
 use crate::command::node::{CommandExecutor, CommandExecutorResult};
 use crate::command::suggestion::provider::{SuggestionProvider, SuggestionProviderResult};
 use crate::command::suggestion::suggestions::SuggestionsBuilder;
-use crate::entity::EntityBase;
-use crate::world::loot::LootContextParameters;
+use crate::entity::{EntityBase, player::Player};
+use crate::world::loot::{LootContextParameters, LootTableHandle};
+use crate::world::map::{ExplorerSearches, PendingExplorer};
 
 const DESCRIPTION: &str =
     "Drops the given loot table into the specified inventory or into the world.";
@@ -119,31 +118,95 @@ struct LootExecutor {
     source: Source,
 }
 
-fn distribute_to_container(inventory: &dyn Inventory, mut stack: ItemStack) -> bool {
+fn distribute_to_container(
+    inventory: &dyn Inventory,
+    mut stack: ItemStack,
+    maps: &mut [PendingExplorer],
+) -> bool {
+    let limit = stack
+        .get_max_stack_size()
+        .min(inventory.get_max_count_per_stack());
     let mut changed = false;
     for i in 0..inventory.size() {
         if stack.is_empty() {
             break;
         }
-        let mut slot_stack = inventory.get_stack(i);
-        if slot_stack.is_empty() {
-            inventory.set_stack(i, stack);
-            changed = true;
-            break;
+        if !inventory.is_valid_slot_for(i, &stack) {
+            continue;
         }
-        if slot_stack.get_item().id == stack.get_item().id {
-            let max_stack_size = stack.get_max_stack_size();
-            let space = max_stack_size.saturating_sub(slot_stack.item_count);
-            if space > 0 {
-                let to_add = stack.item_count.min(space);
-                slot_stack.item_count += to_add;
-                stack.item_count -= to_add;
-                inventory.set_stack(i, slot_stack);
-                changed = true;
-            }
+        let mut slot = inventory.get_stack(i);
+        if !slot.is_empty() && !slot.are_items_and_components_equal(&stack) {
+            continue;
         }
+        let capacity = if slot.is_empty() {
+            limit
+        } else {
+            limit.saturating_sub(slot.item_count)
+        };
+        let count = stack.item_count.min(capacity);
+        if count == 0 {
+            continue;
+        }
+        if slot.is_empty() {
+            slot = stack.split(count);
+        } else {
+            slot.increment(count);
+            stack.decrement(count);
+        }
+        PendingExplorer::publish_for(maps, &slot);
+        inventory.set_stack(i, slot);
+        changed = true;
     }
     changed
+}
+
+fn replace_block_slots(
+    inventory: &dyn Inventory,
+    start: usize,
+    count: usize,
+    drops: &[ItemStack],
+    maps: &mut [PendingExplorer],
+) -> Vec<ItemStack> {
+    let mut used = Vec::new();
+    // An explicit count is an arbitrary command integer, not a slot bound.
+    for offset in 0..count.min(inventory.size().saturating_sub(start)) {
+        let slot = start + offset;
+        let item = drops.get(offset).unwrap_or(ItemStack::EMPTY);
+        if !item.is_empty() && !inventory.is_valid_slot_for(slot, item) {
+            continue;
+        }
+        PendingExplorer::publish_for(maps, item);
+        inventory.set_stack(slot, item.clone());
+        used.push(item.clone());
+    }
+    used
+}
+
+fn give_stack(player: &Player, stack: &ItemStack, maps: &mut [PendingExplorer]) -> bool {
+    let mut remaining = stack.clone();
+    let inventory = player.inventory();
+    let inserted = {
+        let _inventory_edit = player.hold_bedrock_inventory_edit();
+        if maps.is_empty() || stack.get_data_component::<MapIdImpl>().is_none() {
+            inventory.insert_stack_anywhere(&mut remaining)
+        } else {
+            // Check the actual slots before publication. The pickup approval runs
+            // under the inventory locks, without calling out to plugins.
+            inventory.plan_pickup(&remaining).is_some_and(|plan| {
+                inventory.commit_pickup(plan, &mut remaining, || {
+                    PendingExplorer::publish_for(maps, stack);
+                    true
+                })
+            })
+        }
+    };
+    if remaining.is_empty() {
+        return inserted;
+    }
+    player.try_drop_item(remaining, || {
+        PendingExplorer::publish_for(maps, stack);
+        true
+    }) || inserted
 }
 
 fn get_hand_item(
@@ -167,122 +230,48 @@ fn get_hand_item(
     )
 }
 
-#[allow(clippy::too_many_lines)]
 fn replace_entity_slots(
     entity: &dyn EntityBase,
     start_slot: usize,
     count: usize,
     drops: &[ItemStack],
     used_items: &mut Vec<ItemStack>,
+    maps: &mut [PendingExplorer],
 ) {
+    // The last supported target is the player's ender chest slot 26.
+    let end = start_slot.saturating_add(count).min(227);
     if let Some(player) = entity.get_player() {
-        if let Some(player_arc) = player.world().get_player_by_uuid(player.gameprofile.id) {
-            for i in 0..count {
-                let mojang_slot = start_slot + i;
-                let item_stack = if i < drops.len() {
-                    drops[i].clone()
-                } else {
-                    ItemStack::EMPTY.clone()
-                };
-                if (200..=226).contains(&mojang_slot) {
-                    let ender_slot = mojang_slot - 200;
-                    if ender_slot < player.ender_chest_inventory.size() {
-                        player_arc
-                            .ender_chest_inventory
-                            .set_stack(ender_slot, item_stack.clone());
-                        used_items.push(item_stack);
-                    }
-                } else {
-                    let inventory = player.inventory();
-                    let mapped_slot = if mojang_slot == 98 {
-                        Some(inventory.get_selected_slot() as usize)
-                    } else if mojang_slot == 99 {
-                        Some(40)
-                    } else if mojang_slot == 100 {
-                        Some(36)
-                    } else if mojang_slot == 101 {
-                        Some(37)
-                    } else if mojang_slot == 102 {
-                        Some(38)
-                    } else if mojang_slot == 103 {
-                        Some(39)
-                    } else if mojang_slot <= 35 {
-                        Some(mojang_slot)
-                    } else {
-                        None
-                    };
-
-                    if let Some(slot) = mapped_slot
-                        && slot < inventory.size()
-                    {
-                        player_arc.inventory().set_stack(slot, item_stack.clone());
-                        let stack_serializer = ItemStackSerializer::from(item_stack.clone());
-                        let packet = CSetContainerSlot::new(0, 0, slot as i16, &stack_serializer);
-                        player_arc.enqueue_slot_packet(&packet, None, 0);
-
-                        let eq_slot = if slot == 36 {
-                            Some(EquipmentSlot::FEET)
-                        } else if slot == 37 {
-                            Some(EquipmentSlot::LEGS)
-                        } else if slot == 38 {
-                            Some(EquipmentSlot::CHEST)
-                        } else if slot == 39 {
-                            Some(EquipmentSlot::HEAD)
-                        } else if slot == 40 {
-                            Some(EquipmentSlot::OFF_HAND)
-                        } else if slot == inventory.get_selected_slot() as usize {
-                            Some(EquipmentSlot::MAIN_HAND)
-                        } else {
-                            None
-                        };
-
-                        if let Some(eq) = eq_slot {
-                            player
-                                .living_entity
-                                .send_equipment_changes(&[(eq, item_stack.clone())]);
-                        }
-                        used_items.push(item_stack);
-                    }
-                }
+        let Some(live) = player.world().get_player_by_uuid(player.gameprofile.id) else {
+            return;
+        };
+        let selected = usize::from(live.inventory().get_selected_slot());
+        for slot in start_slot..end {
+            // A wide range may address the selected hotbar slot again as
+            // weapon.mainhand. Only publish and send its final contents.
+            if slot == selected && end > 98 {
+                continue;
+            }
+            let item = drops.get(slot - start_slot).unwrap_or(ItemStack::EMPTY);
+            if replace_player_item(&live, slot, item, || {
+                PendingExplorer::publish_for(maps, item);
+            }) {
+                used_items.push(item.clone());
             }
         }
     } else if let Some(living) = entity.get_living_entity() {
-        for i in 0..count {
-            let mojang_slot = start_slot + i;
-            let item_stack = if i < drops.len() {
-                drops[i].clone()
-            } else {
-                ItemStack::EMPTY.clone()
+        for slot in start_slot..end {
+            let Some(eq) = equipment_slot(slot) else {
+                continue;
             };
-            let mapped_eq = if mojang_slot == 98 {
-                Some(EquipmentSlot::MAIN_HAND)
-            } else if mojang_slot == 99 {
-                Some(EquipmentSlot::OFF_HAND)
-            } else if mojang_slot == 100 {
-                Some(EquipmentSlot::FEET)
-            } else if mojang_slot == 101 {
-                Some(EquipmentSlot::LEGS)
-            } else if mojang_slot == 102 {
-                Some(EquipmentSlot::CHEST)
-            } else if mojang_slot == 103 {
-                Some(EquipmentSlot::HEAD)
-            } else if mojang_slot == 105 {
-                Some(EquipmentSlot::BODY)
-            } else if mojang_slot == 106 {
-                Some(EquipmentSlot::SADDLE)
-            } else {
-                None
-            };
-
-            if let Some(eq) = mapped_eq {
-                living
-                    .entity_equipment
-                    .lock()
-                    .unwrap_or_else(std::sync::PoisonError::into_inner)
-                    .put(&eq, item_stack.clone());
-                living.send_equipment_changes(&[(eq, item_stack.clone())]);
-                used_items.push(item_stack);
-            }
+            let item = drops.get(slot - start_slot).unwrap_or(ItemStack::EMPTY);
+            PendingExplorer::publish_for(maps, item);
+            living
+                .entity_equipment
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .put(&eq, item.clone());
+            living.send_equipment_changes(&[(eq, item.clone())]);
+            used_items.push(item.clone());
         }
     }
 }
@@ -353,6 +342,15 @@ impl CommandExecutor for LootExecutor {
     #[expect(clippy::too_many_lines)]
     fn execute(&self, context: &CommandContext) -> CommandExecutorResult {
         let mut drops = Vec::new();
+        let mut maps = Vec::new();
+        // Loot and kill use the command origin, including execute positioned.
+        // All victims share one search budget and one set of provisional IDs.
+        let mut searches = ExplorerSearches::default();
+        let mut roll = |table: &LootTableHandle, params: &LootContextParameters<'_>| {
+            let (items, pending) = table.roll_for_command(rand::random(), params, &mut searches);
+            drops.extend(items);
+            maps.extend(pending);
+        };
         let mut table_id_for_callback: Option<String> = None;
 
         match self.source {
@@ -391,8 +389,7 @@ impl CommandExecutor for LootExecutor {
                     tool: Some(tool_stack.unwrap_or_else(|| ItemStack::EMPTY.clone())),
                     ..Default::default()
                 };
-                let seed: i64 = rand::random();
-                drops = crate::world::loot::generate_loot_from_handle(&loot_table, seed, &params);
+                roll(&loot_table, &params);
             }
             Source::Loot => {
                 let loot_table_str = StringArgumentType::get(context, "loot_table")?;
@@ -413,11 +410,10 @@ impl CommandExecutor for LootExecutor {
 
                 let params = LootContextParameters {
                     world: Some(context.world()),
-                    position: context.source.as_player().map(|p| p.position()),
+                    position: Some(context.source.position),
                     ..Default::default()
                 };
-                let seed: i64 = rand::random();
-                drops = crate::world::loot::generate_loot_from_handle(&loot_table, seed, &params);
+                roll(&loot_table, &params);
             }
             Source::Kill => {
                 let target_entities = EntityArgumentType::get_entities(context, "target")?;
@@ -430,7 +426,7 @@ impl CommandExecutor for LootExecutor {
                     world: Some(context.world()),
                     killed_by_player: Some(killer.is_some()),
                     tool: killer_tool,
-                    position: killer.as_ref().map(|p| p.position()),
+                    position: Some(context.source.position),
                     ..Default::default()
                 };
 
@@ -448,7 +444,6 @@ impl CommandExecutor for LootExecutor {
                             direct_killer_entity: killer
                                 .as_ref()
                                 .map(|player| player.as_ref() as &dyn crate::entity::EntityBase),
-                            position: Some(entity.get_entity().pos.load()),
                             is_on_fire: Some(
                                 entity
                                     .get_entity()
@@ -458,12 +453,7 @@ impl CommandExecutor for LootExecutor {
                             ),
                             ..params.clone()
                         };
-                        let seed: i64 = rand::random();
-                        drops.extend(crate::world::loot::generate_loot_from_handle(
-                            &loot_table,
-                            seed,
-                            &params,
-                        ));
+                        roll(&loot_table, &params);
                         last_key = Some(key);
                     }
                 }
@@ -514,8 +504,7 @@ impl CommandExecutor for LootExecutor {
                     )),
                     ..Default::default()
                 };
-                let seed: i64 = rand::random();
-                drops = crate::world::loot::generate_loot_from_handle(&loot_table, seed, &params);
+                roll(&loot_table, &params);
                 table_id_for_callback = Some(key.to_string());
             }
         }
@@ -526,12 +515,9 @@ impl CommandExecutor for LootExecutor {
                 let mut used_items = Vec::new();
                 for stack in &drops {
                     for player in &targets {
-                        let mut remaining = stack.clone();
-                        player.inventory().insert_stack_anywhere(&mut remaining);
-                        if !remaining.is_empty() {
-                            player.drop_item(remaining);
+                        if give_stack(player, stack, &mut maps) {
+                            used_items.push(stack.clone());
                         }
-                        used_items.push(stack.clone());
                     }
                 }
                 send_callback(context, &used_items, table_id_for_callback.as_deref());
@@ -545,9 +531,12 @@ impl CommandExecutor for LootExecutor {
                     pos.y.floor() as i32,
                     pos.z.floor() as i32,
                 );
-                for stack in &drops {
-                    world.drop_stack(&block_pos, stack.clone());
-                }
+                drops.retain(|stack| {
+                    world.try_drop_stack(&block_pos, stack.clone(), || {
+                        PendingExplorer::publish_for(&mut maps, stack);
+                        true
+                    })
+                });
                 send_callback(context, &drops, table_id_for_callback.as_deref());
                 Ok(drops.len() as i32)
             }
@@ -571,7 +560,7 @@ impl CommandExecutor for LootExecutor {
 
                 let mut used_items = Vec::new();
                 for stack in &drops {
-                    if distribute_to_container(inventory.as_ref(), stack.clone()) {
+                    if distribute_to_container(inventory.as_ref(), stack.clone(), &mut maps) {
                         used_items.push(stack.clone());
                     }
                 }
@@ -608,19 +597,8 @@ impl CommandExecutor for LootExecutor {
                         .create_without_context(TextComponent::text(slot.to_string())));
                 }
 
-                let mut used_items = Vec::new();
-                for i in 0..count {
-                    let s = slot + i;
-                    if s < inventory.size() {
-                        let to_add = if i < drops.len() {
-                            drops[i].clone()
-                        } else {
-                            ItemStack::EMPTY.clone()
-                        };
-                        inventory.set_stack(s, to_add.clone());
-                        used_items.push(to_add);
-                    }
-                }
+                let used_items =
+                    replace_block_slots(inventory.as_ref(), slot, count, &drops, &mut maps);
                 send_callback(context, &used_items, table_id_for_callback.as_deref());
                 Ok(used_items.len() as i32)
             }
@@ -635,7 +613,14 @@ impl CommandExecutor for LootExecutor {
 
                 let mut used_items = Vec::new();
                 for target in &entities {
-                    replace_entity_slots(target.as_ref(), slot, count, &drops, &mut used_items);
+                    replace_entity_slots(
+                        target.as_ref(),
+                        slot,
+                        count,
+                        &drops,
+                        &mut used_items,
+                        &mut maps,
+                    );
                 }
 
                 if used_items.is_empty() && !entities.is_empty() {
@@ -797,3 +782,6 @@ pub fn register(dispatcher: &mut CommandDispatcher, registry: &PermissionRegistr
 
     dispatcher.register(builder);
 }
+
+#[cfg(test)]
+mod tests;

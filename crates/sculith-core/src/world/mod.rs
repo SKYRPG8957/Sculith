@@ -7908,16 +7908,38 @@ impl World {
         position: &BlockPos,
         inventory: &Arc<dyn Inventory>,
     ) {
+        self.scatter_inventory_with_maps(position, inventory, &mut []);
+    }
+
+    pub(crate) fn scatter_inventory_with_maps(
+        self: &Arc<Self>,
+        position: &BlockPos,
+        inventory: &Arc<dyn Inventory>,
+        maps: &mut [map::PendingExplorer],
+    ) {
         for i in 0..inventory.size() {
-            self.scatter_stack(
+            self.scatter_stack_with_maps(
                 f64::from(position.0.x),
                 f64::from(position.0.y),
                 f64::from(position.0.z),
                 inventory.remove_stack(i),
+                maps,
             );
         }
     }
-    pub fn scatter_stack(self: &Arc<Self>, x: f64, y: f64, z: f64, mut stack: ItemStack) {
+
+    pub fn scatter_stack(self: &Arc<Self>, x: f64, y: f64, z: f64, stack: ItemStack) {
+        self.scatter_stack_with_maps(x, y, z, stack, &mut []);
+    }
+
+    fn scatter_stack_with_maps(
+        self: &Arc<Self>,
+        x: f64,
+        y: f64,
+        z: f64,
+        mut stack: ItemStack,
+        maps: &mut [map::PendingExplorer],
+    ) {
         const TRIANGULAR_DEVIATION: f64 = 0.114_850_001_711_398_36;
 
         const XZ_MODE: f64 = 0.0;
@@ -7943,8 +7965,29 @@ impl World {
             );
 
             let entity = Entity::new(self.clone(), Vector3::new(x, y, z), &EntityType::ITEM);
+            let has_map = !maps.is_empty()
+                && item
+                    .get_data_component::<sculith_data::data_component_impl::MapIdImpl>()
+                    .is_some();
             let entity = Arc::new(ItemEntity::new_with_velocity(entity, item, velocity, 10));
-            self.spawn_entity(entity);
+            if !has_map {
+                self.spawn_entity(entity);
+                continue;
+            }
+            // Splits can share one reservation. The first accepted drop
+            // publishes it before the item becomes visible to viewers.
+            self.spawn_entity_with_init(
+                entity.clone(),
+                || {
+                    let item = entity
+                        .get_item_stack()
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner);
+                    map::PendingExplorer::publish_for(maps, &item);
+                    true
+                },
+                EntityBase::init_data_tracker,
+            );
         }
     }
     /* End ItemScatterer.java */

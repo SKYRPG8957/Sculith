@@ -247,8 +247,8 @@ pub(super) fn unpack(
 }
 
 // Removing a deferred container may require a cold structure lookup. Prepare
-// its contents before changing either block. The detached inventory receives
-// its maps and scatters exactly once after the state comparison succeeds.
+// its contents before changing either block. The detached inventory scatters
+// exactly once after the state comparison succeeds.
 pub fn pending_removal(
     world: &World,
     position: &BlockPos,
@@ -296,12 +296,13 @@ impl<'a> PendingRemoval<'a> {
     }
 
     pub(crate) fn scatter(mut self, world: &Arc<World>, position: &BlockPos) {
+        let mut maps = self.loot.take_pending_maps();
         self.opening.fill(&mut self.loot);
         self.opening
             .pending
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .take();
-        world.scatter_inventory(position, &self.opening.inventory);
+        world.scatter_inventory_with_maps(position, &self.opening.inventory, &mut maps);
     }
 }
