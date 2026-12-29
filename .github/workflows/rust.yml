@@ -221,6 +221,8 @@ jobs:
           failure=0
           python3 tests/interop/content_pack.py "$server" || failure=1
           python3 tests/interop/full_pack_damage.py "$server" --rounds 1 || failure=1
+          python3 tests/interop/full_pack_encounters.py "$server" --case interactions || failure=1
+          python3 tests/interop/full_pack_encounters.py "$server" --case structures || failure=1
           python3 tests/interop/full_pack_encounters.py "$server" --case edge || failure=1
           python3 tests/interop/full_pack_encounters.py "$server" --case shared || failure=1
           python3 tests/interop/native_world.py "$server" "$native" || failure=1
@@ -238,6 +240,8 @@ jobs:
             "$RUNNER_TEMP/probe-2225" "$RUNNER_TEMP/probe-2259" || failure=1
           for protocol in 2225 2259; do
             probe="$RUNNER_TEMP/probe-$protocol"
+            python3 tests/interop/bedrock_survival.py "$server" "$probe" "$protocol" || failure=1
+            python3 tests/interop/bedrock_survival.py "$server" "$probe" "$protocol" --end-simulation 4 || failure=1
             for versions in "777 778 779" "779 778 777"; do
               read -ra versions_to_test <<< "$versions"
               echo "Bedrock $protocol and Java $versions"
