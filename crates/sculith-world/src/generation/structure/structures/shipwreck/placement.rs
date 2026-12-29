@@ -59,7 +59,7 @@ impl ShipwreckPiece {
             }
         }
         let terrain = |pos: BlockPos| GenerationCache::get_block_state(region, &pos.0);
-        waterlog(&mut states, terrain);
+        waterlog(&mut states, chunk_box, terrain);
         settle_stairs(&mut states, terrain);
         let read = |pos| states.get(&pos).copied().unwrap_or_else(|| terrain(pos));
         // Keep template order for block entities and their loot seeds.
@@ -129,11 +129,16 @@ fn source(id: BlockStateId) -> bool {
         )
 }
 
-fn waterlog(states: &mut Layout, terrain: impl Fn(BlockPos) -> BlockStateId) {
+fn waterlog(states: &mut Layout, slice: &BlockBox, terrain: impl Fn(BlockPos) -> BlockStateId) {
     let mut variants = FxHashMap::default();
     let mut pending = Layout::default();
     let mut wet = Vec::new();
     for (&pos, &id) in states.iter() {
+        // Fluid propagation runs after each placement pass. A stair on the
+        // far side of the slice can supply water only if it already exists.
+        if !slice.contains_pos(&pos.0) {
+            continue;
+        }
         if id.is_waterlogged() {
             wet.push(pos);
             continue;
@@ -149,7 +154,10 @@ fn waterlog(states: &mut Layout, terrain: impl Fn(BlockPos) -> BlockStateId) {
         if source(terrain(pos))
             || [pos.up(), pos.north(), pos.east(), pos.south(), pos.west()]
                 .into_iter()
-                .any(|other| !states.contains_key(&other) && source(terrain(other)))
+                .any(|other| {
+                    (!slice.contains_pos(&other.0) || !states.contains_key(&other))
+                        && source(terrain(other))
+                })
         {
             wet.push(pos);
         }
@@ -174,7 +182,9 @@ fn waterlog(states: &mut Layout, terrain: impl Fn(BlockPos) -> BlockStateId) {
 
 #[cfg(test)]
 mod tests {
-    use super::{Block, BlockPos, BlockStateId, Layout, connect_block, settle_stairs, waterlog};
+    use super::{
+        Block, BlockBox, BlockPos, BlockStateId, Layout, connect_block, settle_stairs, waterlog,
+    };
     use sculith_data::block_properties::{
         HorizontalFacing, OakFenceLikeProperties, StairsProperties, StairsShape,
     };
@@ -195,7 +205,8 @@ mod tests {
             blocks.insert(p, stair);
         }
         blocks.insert(pos.west(), Block::OAK_PLANKS.default_state.id);
-        waterlog(&mut blocks, |p| {
+        let slice = BlockBox::new(12, 48, -4, 18, 54, 3);
+        waterlog(&mut blocks, &slice, |p| {
             if p == pos.north() {
                 Block::KELP.default_state.id
             } else if p == pos.south().south() {
@@ -211,6 +222,36 @@ mod tests {
             assert_eq!(blocks[&p], stair);
         }
         assert_eq!(blocks[&pos.west()], Block::OAK_PLANKS.default_state.id);
+    }
+
+    #[test]
+    fn dry_edge_waits_for_real_water_in_the_next_chunk() {
+        // Seed 0, beached sideways_full. Both stairs replace buried soil.
+        // The eastern stair meets water only when its own slice is placed.
+        let pos = BlockPos::new(223, 59, 143);
+        let stair = Block::SPRUCE_STAIRS.default_state.id;
+        let mut blocks = Layout::from_iter([(pos, stair), (pos.east(), stair)]);
+        let slice = BlockBox::new(208, 57, 128, 223, 67, 143);
+        waterlog(&mut blocks, &slice, |at| {
+            if at == pos.east().east() {
+                Block::WATER.default_state.id
+            } else {
+                Block::DIRT.default_state.id
+            }
+        });
+        assert_eq!(blocks[&pos], stair);
+        assert_eq!(blocks[&pos.east()], stair);
+
+        // A neighbouring chunk that has already been decorated does supply water.
+        waterlog(&mut blocks, &slice, |at| {
+            if at == pos.east() {
+                Block::WATER.default_state.id
+            } else {
+                Block::DIRT.default_state.id
+            }
+        });
+        assert!(blocks[&pos].is_waterlogged());
+        assert_eq!(blocks[&pos.east()], stair);
     }
 
     #[test]

@@ -276,7 +276,6 @@ mod tests {
             Vec::new(),
             String::new(),
         );
-        let mut random = create_chunk_random(0, -95, -64);
         let mut pieces = start
             .collector
             .lock()
@@ -284,10 +283,11 @@ mod tests {
 
         // Sixteen rows at 35 and twelve at 49 give mean Y=41. The position
         // seed for (-1520, 41, -1024) selects palette 6 (spruce, dark oak).
-        for (cx, plank) in [
-            (-95, Vector3::new(-1509, 43, -1013)),
-            (-96, Vector3::new(-1522, 41, -1012)),
+        for (cx, plank, chests) in [
+            (-95, Vector3::new(-1509, 43, -1013), 2),
+            (-96, Vector3::new(-1522, 41, -1012), 1),
         ] {
+            let mut random = create_chunk_random(0, cx, -64);
             let mut cache = Cache::new(cx - 1, -65, 3);
             for x in cx - 1..=cx + 1 {
                 for z in -65..=-63 {
@@ -317,15 +317,22 @@ mod tests {
             let center = cache.get_center_chunk();
             let wood = center.get_block_state(&plank).to_block_id();
             assert_eq!(wood, Block::SPRUCE_PLANKS.id);
-            assert!(
+            assert_eq!(
                 center
                     .pending_block_entities
                     .iter()
-                    .any(|nbt| nbt.get_string("LootTable").is_some())
+                    .filter(|nbt| nbt.get_string("LootTable").is_some())
+                    .count(),
+                chests
             );
+            // The palette uses the adjusted structure origin. Only chest
+            // placement and its loot marker draw from the per-chunk stream.
+            let mut expected = create_chunk_random(0, cx, -64);
+            for _ in 0..2 * chests {
+                let _ = expected.next_i64();
+            }
+            assert_eq!(random.next_i32(), expected.next_i32());
         }
-        let expected = create_chunk_random(0, -95, -64).next_i32();
-        assert_eq!(random.next_i32(), expected);
         Ok(())
     }
 

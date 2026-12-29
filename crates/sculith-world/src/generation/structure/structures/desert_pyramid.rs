@@ -7,10 +7,8 @@ use sculith_data::{
 use sculith_nbt::compound::NbtCompound;
 use sculith_util::{
     BlockDirection, HeightMap,
-    math::{block_box::BlockBox, position::BlockPos},
-    random::{
-        RandomDeriverImpl, RandomGenerator, RandomImpl, hash_block_pos, legacy_rand::LegacyRand,
-    },
+    math::{block_box::BlockBox, position::BlockPos, vector3::Vector3},
+    random::{RandomDeriverImpl, RandomGenerator, RandomImpl, legacy_rand::LegacyRand},
 };
 
 use crate::{
@@ -112,132 +110,63 @@ impl DesertPyramidPiece {
         true
     }
 
-    fn place_sand(
-        &self,
-        chunk: &mut ProtoChunk,
-        bb: &BlockBox,
-        x: i32,
-        y: i32,
-        z: i32,
-        potential_positions: &mut Vec<sculith_util::math::vector3::Vector3<i32>>,
-    ) {
-        self.piece
-            .add_block(chunk, Block::SAND.default_state, x, y, z, bb);
-        let world_pos = self.piece.offset_pos(x, y, z);
-        potential_positions.push(world_pos);
-    }
-
-    #[expect(clippy::too_many_arguments)]
-    fn place_sand_box(
-        &self,
-        chunk: &mut ProtoChunk,
-        bb: &BlockBox,
-        x0: i32,
-        y0: i32,
-        z0: i32,
-        x1: i32,
-        y1: i32,
-        z1: i32,
-        potential_positions: &mut Vec<sculith_util::math::vector3::Vector3<i32>>,
-    ) {
-        for y in y0..=y1 {
-            for x in x0..=x1 {
-                for z in z0..=z1 {
-                    self.place_sand(chunk, bb, x, y, z, potential_positions);
+    // The cellar crosses chunk boundaries. Shuffle the whole room in world
+    // order first so every slice agrees on the same deposits.
+    fn cellar_sand(&self, seed: i64) -> impl Iterator<Item = (Vector3<i32>, bool)> {
+        let mut sites = Vec::with_capacity(83);
+        for y in -3..=-1 {
+            for x in 14..=18 {
+                for z in 11..=15 {
+                    sites.push(self.piece.offset_pos(x, y, z));
                 }
             }
         }
-    }
-
-    fn place_collapsed_roof_piece(
-        &self,
-        chunk: &mut ProtoChunk,
-        bb: &BlockBox,
-        random: &mut RandomGenerator,
-        x: i32,
-        y: i32,
-        z: i32,
-    ) {
-        let state = if random.next_f32() < 0.33 {
-            Block::SANDSTONE.default_state
-        } else {
-            Block::SAND.default_state
-        };
-
-        self.piece.add_block(chunk, state, x, y, z, bb);
-    }
-
-    #[expect(clippy::too_many_arguments)]
-    fn place_collapsed_roof(
-        &self,
-        chunk: &mut ProtoChunk,
-        bb: &BlockBox,
-        random: &mut RandomGenerator,
-        x0: i32,
-        y0: i32,
-        z0: i32,
-        x1: i32,
-        z1: i32,
-        potential_positions: &mut Vec<sculith_util::math::vector3::Vector3<i32>>,
-    ) {
-        for x in x0..=x1 {
-            for z in z0..=z1 {
-                self.place_collapsed_roof_piece(chunk, bb, random, x, y0, z);
+        for y in -3..=-2 {
+            for (x, z) in [(13, 13), (19, 13), (16, 10), (16, 16)] {
+                sites.push(self.piece.offset_pos(x, y, z));
             }
         }
-        let rx = x0 + random.next_bounded_i32(x1 - x0 + 1);
-        let rz = z0 + random.next_bounded_i32(z1 - z0 + 1);
-        let sus_pos = self.piece.offset_pos(rx, y0, rz);
-        potential_positions.push(sus_pos);
+        sites.sort_unstable_by_key(|p| (p.y, p.z, p.x));
+
+        let splitter = LegacyRand::from_seed(seed as u64).next_splitter();
+        let center = self.piece.bounding_box.get_center();
+        let mut room = splitter.split_pos(center.x, center.y, center.z);
+        for i in (1..sites.len()).rev() {
+            let j = room.next_bounded_i32(i as i32 + 1) as usize;
+            sites.swap(i, j);
+        }
+        let count = 5 + room.next_bounded_i32(3) as usize;
+
+        // The roof has its own guaranteed drop independent of room selection
+        // and the cosmetic sand/sandstone draws.
+        let corner = self.piece.offset_pos(14, 0, 11);
+        let mut roof = splitter.split_pos(corner.x, corner.y, corner.z);
+        let deposit = self.piece.offset_pos(
+            14 + roof.next_bounded_i32(5),
+            0,
+            11 + roof.next_bounded_i32(5),
+        );
+        sites
+            .into_iter()
+            .enumerate()
+            .map(move |(i, pos)| (pos, i < count))
+            .chain(std::iter::once((deposit, true)))
     }
 
-    fn try_place_chest(
-        &mut self,
+    fn add_cellar(
+        &self,
         chunk: &mut ProtoChunk,
         bb: &BlockBox,
-        index: usize,
-        x: i32,
-        y: i32,
-        z: i32,
+        random: &mut RandomGenerator,
+        seed: i64,
     ) {
-        if self.has_placed_chest[index] {
-            return;
-        }
-
-        let world_pos = self.piece.offset_pos(x, y, z);
-        let mut random = RandomGenerator::Legacy(LegacyRand::from_seed(hash_block_pos(
-            world_pos.x,
-            world_pos.y,
-            world_pos.z,
-        ) as u64));
-
-        if self.piece.add_chest(
-            chunk,
-            bb,
-            &mut random,
-            x,
-            y,
-            z,
-            "minecraft:chests/desert_pyramid",
-        ) {
-            self.has_placed_chest[index] = true;
-        }
-    }
-
-    fn add_cellar(&self, chunk: &mut ProtoChunk, bb: &BlockBox, random: &mut RandomGenerator) {
-        let mut potential_positions = Vec::new();
-        self.add_cellar_stairs(chunk, bb, random, &mut potential_positions);
-        self.add_cellar_room(chunk, bb, random, &mut potential_positions);
-
-        for i in (1..potential_positions.len()).rev() {
-            let j = random.next_bounded_i32(i as i32 + 1) as usize;
-            potential_positions.swap(i, j);
-        }
-
-        let sus_count =
-            (random.next_bounded_i32(5) + 4).min(potential_positions.len() as i32) as usize;
-        for pos in potential_positions.into_iter().take(sus_count) {
-            if bb.contains_pos(&pos) {
+        self.add_cellar_stairs(chunk, bb, random);
+        self.add_cellar_room(chunk, bb, random);
+        for (pos, suspicious) in self.cellar_sand(seed) {
+            if !bb.contains_pos(&pos) {
+                continue;
+            }
+            if suspicious {
                 chunk.set_block_state(pos.x, pos.y, pos.z, Block::SUSPICIOUS_SAND.default_state);
                 let mut nbt = NbtCompound::new();
                 nbt.put_string("id", "minecraft:brushable_block".to_string());
@@ -253,6 +182,8 @@ impl DesertPyramidPiece {
                     BlockPos::new(pos.x, pos.y, pos.z).as_long(),
                 );
                 chunk.add_block_entity(nbt);
+            } else {
+                chunk.set_block_state(pos.x, pos.y, pos.z, Block::SAND.default_state);
             }
         }
     }
@@ -262,7 +193,6 @@ impl DesertPyramidPiece {
         chunk: &mut ProtoChunk,
         bb: &BlockBox,
         random: &mut RandomGenerator,
-        potential_positions: &mut Vec<sculith_util::math::vector3::Vector3<i32>>,
     ) {
         let west_stairs = Self::sandstone_stairs(HorizontalFacing::West);
         self.piece.add_block(chunk, west_stairs, 13, -1, 17, bb);
@@ -274,12 +204,10 @@ impl DesertPyramidPiece {
         let (x, y, z) = (16, -4, 13);
         let variant = random.next_bool();
 
-        self.place_sand(chunk, bb, x - 4, y + 4, z + 4, potential_positions);
-        self.place_sand(chunk, bb, x - 3, y + 4, z + 4, potential_positions);
-        self.place_sand(chunk, bb, x - 2, y + 4, z + 4, potential_positions);
-        self.place_sand(chunk, bb, x - 1, y + 4, z + 4, potential_positions);
-        self.place_sand(chunk, bb, x, y + 4, z + 4, potential_positions);
-        self.place_sand(chunk, bb, x - 2, y + 3, z + 4, potential_positions);
+        for sx in (x - 4)..=x {
+            self.piece.add_block(chunk, sand, sx, y + 4, z + 4, bb);
+        }
+        self.piece.add_block(chunk, sand, x - 2, y + 3, z + 4, bb);
         self.piece.add_block(
             chunk,
             if variant { sand } else { sandstone },
@@ -296,19 +224,13 @@ impl DesertPyramidPiece {
             z + 4,
             bb,
         );
-        self.place_sand(chunk, bb, x - 1, y + 2, z + 4, potential_positions);
+        self.piece.add_block(chunk, sand, x - 1, y + 2, z + 4, bb);
         self.piece.add_block(chunk, sandstone, x, y + 2, z + 4, bb);
-        self.place_sand(chunk, bb, x, y + 1, z + 4, potential_positions);
+        self.piece.add_block(chunk, sand, x, y + 1, z + 4, bb);
     }
 
     #[expect(clippy::too_many_lines)]
-    fn add_cellar_room(
-        &self,
-        chunk: &mut ProtoChunk,
-        bb: &BlockBox,
-        random: &mut RandomGenerator,
-        potential_positions: &mut Vec<sculith_util::math::vector3::Vector3<i32>>,
-    ) {
+    fn add_cellar_room(&self, chunk: &mut ProtoChunk, bb: &BlockBox, random: &mut RandomGenerator) {
         let (x, y, z) = (16, -4, 13);
         let cut = Block::CUT_SANDSTONE.default_state;
         let chiseled = Block::CHISELED_SANDSTONE.default_state;
@@ -471,28 +393,17 @@ impl DesertPyramidPiece {
             cut,
         );
 
-        self.place_sand_box(
-            chunk,
-            bb,
-            x - 2,
-            y + 1,
-            z - 2,
-            x + 2,
-            y + 3,
-            z + 2,
-            potential_positions,
-        );
-        self.place_collapsed_roof(
-            chunk,
-            bb,
-            random,
-            x - 2,
-            y + 4,
-            z - 2,
-            x + 2,
-            z + 2,
-            potential_positions,
-        );
+        for sx in (x - 2)..=(x + 2) {
+            for sz in (z - 2)..=(z + 2) {
+                let roof = if random.next_f32() < 0.33 {
+                    &Block::SANDSTONE
+                } else {
+                    &Block::SAND
+                };
+                self.piece
+                    .add_block(chunk, roof.default_state, sx, y + 4, sz, bb);
+            }
+        }
         self.piece.add_block(chunk, blue, x, y, z, bb);
         self.piece.add_block(chunk, orange, x + 1, y, z - 1, bb);
         self.piece.add_block(chunk, orange, x + 1, y, z + 1, bb);
@@ -504,24 +415,16 @@ impl DesertPyramidPiece {
         self.piece.add_block(chunk, orange, x, y, z - 2, bb);
 
         self.piece.add_block(chunk, orange, x + 3, y, z, bb);
-        self.place_sand(chunk, bb, x + 3, y + 1, z, potential_positions);
-        self.place_sand(chunk, bb, x + 3, y + 2, z, potential_positions);
         self.piece.add_block(chunk, cut, x + 4, y + 1, z, bb);
         self.piece.add_block(chunk, chiseled, x + 4, y + 2, z, bb);
 
         self.piece.add_block(chunk, orange, x - 3, y, z, bb);
-        self.place_sand(chunk, bb, x - 3, y + 1, z, potential_positions);
-        self.place_sand(chunk, bb, x - 3, y + 2, z, potential_positions);
         self.piece.add_block(chunk, cut, x - 4, y + 1, z, bb);
         self.piece.add_block(chunk, chiseled, x - 4, y + 2, z, bb);
 
         self.piece.add_block(chunk, orange, x, y, z + 3, bb);
-        self.place_sand(chunk, bb, x, y + 1, z + 3, potential_positions);
-        self.place_sand(chunk, bb, x, y + 2, z + 3, potential_positions);
 
         self.piece.add_block(chunk, orange, x, y, z - 3, bb);
-        self.place_sand(chunk, bb, x, y + 1, z - 3, potential_positions);
-        self.place_sand(chunk, bb, x, y + 2, z - 3, potential_positions);
         self.piece.add_block(chunk, cut, x, y + 1, z - 4, bb);
         self.piece.add_block(chunk, chiseled, x, -2, z - 4, bb);
     }
@@ -881,10 +784,176 @@ impl StructurePieceBase for DesertPyramidPiece {
         self.piece.add_block(chunk, chiseled, 10, -10, 13, bb);
         self.piece.add_block(chunk, cut, 10, -11, 13, bb);
 
-        for (index, x, z) in [(0, 10, 12), (1, 8, 10), (2, 10, 8), (3, 12, 10)] {
-            self.try_place_chest(chunk, bb, index, x, -11, z);
+        // Draw a seed only for each chest placed in this chunk, visiting the
+        // chamber in local north, east, south, west order.
+        for (index, x, z) in [(2, 10, 8), (3, 12, 10), (0, 10, 12), (1, 8, 10)] {
+            if !self.has_placed_chest[index] {
+                self.has_placed_chest[index] = self.piece.add_chest(
+                    chunk,
+                    bb,
+                    random,
+                    x,
+                    -11,
+                    z,
+                    "minecraft:chests/desert_pyramid",
+                );
+            }
         }
 
-        self.add_cellar(chunk, bb, &mut level_random);
+        self.add_cellar(chunk, bb, &mut level_random, seed);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const fn pyramid(facing: BlockDirection) -> DesertPyramidPiece {
+        let mut piece = StructurePiece::new(
+            StructurePieceType::DesertTemple,
+            BlockBox::new(0, 71, -3008, 20, 85, -2988),
+            0,
+        );
+        piece.set_facing(Some(facing));
+        DesertPyramidPiece {
+            piece,
+            height_adjusted: true,
+            has_placed_chest: [false; 4],
+        }
+    }
+
+    #[test]
+    fn desert_pyramid_chests_use_the_chunk_decoration_stream() -> Result<(), &'static str> {
+        use crate::generation::{get_world_gen, proto_chunk_test::stage_parity::TestBlockRegistry};
+        use sculith_data::dimension::Dimension;
+        use sculith_util::{random::worldgen_random::WorldgenRandom, world_seed::Seed};
+
+        let world = get_world_gen(
+            Seed(0),
+            Dimension::OVERWORLD,
+            false,
+            Vec::new(),
+            String::new(),
+        );
+        let mut chunk = ProtoChunk::new(0, -188, &world);
+        let mut pyramid = pyramid(BlockDirection::North);
+        let slice = BlockBox::new(0, -64, -3008, 15, 319, -2993);
+        let mut random =
+            RandomGenerator::Worldgen(WorldgenRandom::from_seed(0x66e0_8c9f_b036_1a93));
+        pyramid.place(&mut chunk, &TestBlockRegistry, &mut random, 0, &slice);
+        let mut chests = Vec::new();
+        for nbt in chunk.take_pending_block_entities() {
+            if nbt.get_string("id") != Some("minecraft:chest") {
+                continue;
+            }
+            assert_eq!(nbt.get_int("y"), Some(60));
+            assert_eq!(
+                nbt.get_string("LootTable"),
+                Some("minecraft:chests/desert_pyramid")
+            );
+            chests.push((
+                nbt.get_int("x").ok_or("missing x")?,
+                nbt.get_int("z").ok_or("missing z")?,
+                nbt.get_long("LootTableSeed").ok_or("missing chest seed")?,
+            ));
+        }
+        chests.sort_unstable();
+        assert_eq!(
+            chests,
+            [
+                (8, -2998, -7_618_255_613_980_865_770),
+                (10, -3000, 6_193_389_373_970_412_027),
+                (10, -2996, -917_966_660_916_193_817),
+                (12, -2998, 3_131_128_463_550_264_907),
+            ]
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn desert_pyramid_brushable_sand_matches_both_chunks() -> Result<(), &'static str> {
+        use crate::generation::get_world_gen;
+        use sculith_data::dimension::Dimension;
+        use sculith_util::world_seed::Seed;
+
+        // Paper 26.4.1, seed zero. The roof and chamber are in different chunks.
+        let pyramid = pyramid(BlockDirection::North);
+        let world = get_world_gen(
+            Seed(0),
+            Dimension::OVERWORLD,
+            false,
+            Vec::new(),
+            String::new(),
+        );
+        let mut sites = Vec::new();
+        let mut decoration = RandomGenerator::Legacy(LegacyRand::from_seed(111));
+        for cx in [1, 0] {
+            let mut chunk = ProtoChunk::new(cx, -188, &world);
+            let slice = BlockBox::new(cx * 16, -64, -3008, cx * 16 + 15, 319, -2993);
+            pyramid.add_cellar(&mut chunk, &slice, &mut decoration, 0);
+            for nbt in chunk.take_pending_block_entities() {
+                let x = nbt.get_int("x").ok_or("missing x")?;
+                let y = nbt.get_int("y").ok_or("missing y")?;
+                let z = nbt.get_int("z").ok_or("missing z")?;
+                let pos = Vector3::new(x, y, z);
+                assert!(slice.contains_pos(&pos));
+                assert_eq!(
+                    chunk.get_block_state(&pos).to_block_id(),
+                    Block::SUSPICIOUS_SAND.id
+                );
+                assert_eq!(nbt.get_string("id"), Some("minecraft:brushable_block"));
+                assert_eq!(
+                    nbt.get_string("LootTable"),
+                    Some("minecraft:archaeology/desert_pyramid")
+                );
+                assert_eq!(
+                    nbt.get_long("LootTableSeed"),
+                    Some(BlockPos::new(x, y, z).as_long())
+                );
+                sites.push((x, y, z));
+            }
+        }
+        sites.sort_unstable();
+        assert_eq!(
+            sites,
+            [
+                (15, 71, -3003),
+                (16, 68, -2999),
+                (16, 68, -2998),
+                (16, 69, -3000),
+                (16, 69, -2999),
+                (17, 70, -3002),
+                (18, 70, -3003),
+            ]
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn desert_pyramid_reserves_one_roof_site_in_every_orientation() {
+        for facing in [
+            BlockDirection::North,
+            BlockDirection::South,
+            BlockDirection::East,
+            BlockDirection::West,
+        ] {
+            let pyramid = pyramid(facing);
+            for seed in [0, 1, -1, i64::MAX, i64::MIN] {
+                let mut positions = std::collections::HashSet::new();
+                let (mut room, mut roof) = (0, 0);
+                for (pos, selected) in pyramid.cellar_sand(seed) {
+                    assert!(positions.insert(pos));
+                    if pos.y == 71 {
+                        assert!(selected);
+                        roof += 1;
+                    } else if selected {
+                        room += 1;
+                    }
+                }
+                assert_eq!(positions.len(), 84);
+                assert!((5..=7).contains(&room));
+                assert_eq!(roof, 1);
+            }
+        }
     }
 }

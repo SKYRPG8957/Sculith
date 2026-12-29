@@ -1,11 +1,11 @@
 use std::sync::Arc;
 
-use sculith_data::{Mirror, Rotation, block_properties::blocks_movement};
+use sculith_data::{BlockId, Mirror, Rotation, block_properties::blocks_movement};
 
 use sculith_nbt::compound::NbtCompound;
 use sculith_util::{
     math::{block_box::BlockBox, position::BlockPos, vector3::Vector3},
-    random::{RandomGenerator, RandomImpl, hash_block_pos, legacy_rand::LegacyRand},
+    random::{RandomGenerator, RandomImpl},
 };
 
 use crate::{
@@ -25,6 +25,8 @@ use crate::{
 };
 
 mod placement;
+#[cfg(test)]
+mod tests;
 
 const NUMBER_OF_BLOCKS_ALLOWED_IN_WORLD_GEN_REGION: i32 = 32;
 pub const PIVOT: Vector3<i32> = Vector3::new(4, 0, 15);
@@ -245,6 +247,7 @@ impl ShipwreckPiece {
         marker_id: &str,
         position: Vector3<i32>,
         chunk: &mut ProtoChunk,
+        random: &mut RandomGenerator,
         chunk_box: &BlockBox,
     ) {
         let Some((_, loot_table)) = MARKERS_TO_LOOT.iter().find(|(k, _)| *k == marker_id) else {
@@ -256,26 +259,14 @@ impl ShipwreckPiece {
             return;
         }
 
-        if let Some(existing) = chunk.pending_block_entities.iter_mut().find(|nbt| {
+        if let Some(existing) = chunk.pending_block_entities.iter_mut().rfind(|nbt| {
             nbt.get_int("x") == Some(chest_pos.x)
                 && nbt.get_int("y") == Some(chest_pos.y)
                 && nbt.get_int("z") == Some(chest_pos.z)
+                && nbt.get_string("id") == Some("minecraft:chest")
         }) {
             existing.put_string("LootTable", (*loot_table).to_string());
-            let mut rng =
-                LegacyRand::from_seed(hash_block_pos(chest_pos.x, chest_pos.y, chest_pos.z) as u64);
-            existing.put_long("LootTableSeed", rng.next_i64());
-        } else {
-            let mut chest_nbt = NbtCompound::new();
-            chest_nbt.put_string("id", "minecraft:chest".to_string());
-            chest_nbt.put_int("x", chest_pos.x);
-            chest_nbt.put_int("y", chest_pos.y);
-            chest_nbt.put_int("z", chest_pos.z);
-            chest_nbt.put_string("LootTable", (*loot_table).to_string());
-            let mut rng =
-                LegacyRand::from_seed(hash_block_pos(chest_pos.x, chest_pos.y, chest_pos.z) as u64);
-            chest_nbt.put_long("LootTableSeed", rng.next_i64());
-            chunk.add_block_entity(chest_nbt);
+            existing.put_long("LootTableSeed", random.next_i64());
         }
     }
 }
@@ -342,7 +333,7 @@ impl StructurePieceBase for ShipwreckPiece {
             self.adjust_position_height(target_y);
         }
 
-        // The final template origin seeds both blocks and data markers.
+        // The final origin selects a shared palette for blocks and markers.
         let palettes = self.template.palettes();
         if palettes.is_empty() {
             return;
@@ -376,16 +367,13 @@ impl StructurePieceBase for ShipwreckPiece {
                             placed_nbt.child_tags.insert(key.clone(), value.clone());
                         }
                     }
-                }
-
-                if placed_nbt.get_string("LootTable").is_some()
-                    && placed_nbt.get_long("LootTableSeed").is_none()
-                {
-                    let mut rng =
-                        LegacyRand::from_seed(
-                            hash_block_pos(world_pos.x, world_pos.y, world_pos.z) as u64,
-                        );
-                    placed_nbt.put_long("LootTableSeed", rng.next_i64());
+                    // Vanilla seeds all template chests in this chunk first.
+                    // The later marker pass replaces each seed in marker order.
+                    if final_block.id == BlockId::CHEST
+                        || placed_nbt.get_string("LootTable").is_some()
+                    {
+                        placed_nbt.put_long("LootTableSeed", random.next_i64());
+                    }
                 }
 
                 chunk.add_block_entity(placed_nbt);
@@ -408,7 +396,7 @@ impl StructurePieceBase for ShipwreckPiece {
                         PIVOT,
                     );
                     let world_pos = self.template_position + rel_pos;
-                    Self::handle_data_marker(metadata, world_pos, chunk, chunk_box);
+                    Self::handle_data_marker(metadata, world_pos, chunk, random, chunk_box);
                 }
             }
         }

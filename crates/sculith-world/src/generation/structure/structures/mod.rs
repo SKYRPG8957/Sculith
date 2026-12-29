@@ -647,14 +647,16 @@ impl StructurePiece {
         use sculith_nbt::compound::NbtCompound;
 
         let world_pos = self.offset_pos(x, y, z);
-        if !bb.contains_pos(&world_pos) {
+        if !bb.contains_pos(&world_pos)
+            || chunk.get_block_state(&world_pos).to_block_id() == BlockId::DISPENSER
+        {
             return false;
         }
 
         let mut props = DispenserLikeProperties::default(&Block::DISPENSER);
         props.facing = facing;
         let state = BlockState::from_id(props.to_state_id(&Block::DISPENSER));
-        chunk.set_block_state(world_pos.x, world_pos.y, world_pos.z, state);
+        self.add_block(chunk, state, x, y, z, bb);
 
         let mut nbt = NbtCompound::new();
         nbt.put_string("id", "minecraft:dispenser".to_string());
@@ -960,6 +962,69 @@ pub enum StructureInstance {
 #[cfg(test)]
 mod structure_random_tests {
     use super::*;
+
+    #[test]
+    fn jungle_traps_follow_the_rotated_tripwires() {
+        use crate::generation::get_world_gen;
+        use sculith_data::{
+            block_properties::{DispenserLikeProperties, Facing},
+            dimension::Dimension,
+        };
+        use sculith_util::world_seed::Seed;
+
+        let world = get_world_gen(
+            Seed(0),
+            Dimension::OVERWORLD,
+            false,
+            Vec::new(),
+            String::new(),
+        );
+        let slice = BlockBox::new(0, -64, 0, 15, 319, 15);
+        let mut random = create_chunk_random(0, 0, 0);
+        for (direction, first, second) in [
+            (BlockDirection::North, Facing::North, Facing::West),
+            (BlockDirection::South, Facing::South, Facing::West),
+            (BlockDirection::East, Facing::East, Facing::North),
+            (BlockDirection::West, Facing::West, Facing::North),
+        ] {
+            let mut piece = StructurePiece::new(
+                StructurePieceType::JungleTemple,
+                BlockBox::new(0, 70, 0, 14, 79, 14),
+                0,
+            );
+            piece.set_facing(Some(direction));
+            let mut chunk = ProtoChunk::new(0, 0, &world);
+            for (x, z, local, facing) in
+                [(3, 1, Facing::North, first), (9, 3, Facing::West, second)]
+            {
+                let table = "minecraft:chests/jungle_temple_dispenser";
+                assert!(piece.add_dispenser(
+                    &mut chunk,
+                    &slice,
+                    &mut random,
+                    x,
+                    -2,
+                    z,
+                    local,
+                    table
+                ));
+                let id = chunk.get_block_state(&piece.offset_pos(x, -2, z));
+                assert_eq!(id.to_block_id(), BlockId::DISPENSER);
+                assert_eq!(DispenserLikeProperties::from_state_id(id).facing, facing);
+                assert!(!piece.add_dispenser(
+                    &mut chunk,
+                    &slice,
+                    &mut random,
+                    x,
+                    -2,
+                    z,
+                    local,
+                    table
+                ));
+            }
+            assert_eq!(chunk.take_pending_block_entities().len(), 2);
+        }
+    }
 
     #[test]
     fn large_feature_seed_matches_java_random() {
