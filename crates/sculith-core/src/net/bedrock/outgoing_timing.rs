@@ -84,6 +84,22 @@ impl QueuedSpawn {
     }
 }
 
+/// One queue entry has one publication timestamp, even if the writer later
+/// splits it across batches. Record only accepted groups, outside the queue lock.
+#[cold]
+pub(super) fn record_group(connection: u64, frames: &[bytes::Bytes], queued_ns: u128) {
+    for runtime_id in frames.iter().filter_map(|frame| sampled_actor(frame)) {
+        if !reserve_event(&QUEUE_EVENTS) {
+            break;
+        }
+        QueuedSpawn {
+            runtime_id,
+            queued_ns,
+        }
+        .record_queued(connection);
+    }
+}
+
 pub(super) struct BatchTiming {
     connection: u64,
     viewer_runtime_id: u64,

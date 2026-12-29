@@ -2353,21 +2353,22 @@ impl BedrockClient {
         group: &ActorBatch,
         delivery: &mut ActorDelivery,
     ) -> bool {
-        if !self.is_current_protocol()
-            || group.winter_layout != self.uses_26_70_layout()
-            || outgoing_timing::enabled(self.id)
-        {
+        if !self.is_current_protocol() || group.winter_layout != self.uses_26_70_layout() {
             return false;
         }
         let Some(bytes) = self.reserve_bytes(group.byte_len) else {
             return false;
         };
+        let queued_ns = outgoing_timing::enabled(self.id).then(outgoing_timing::unix_ns);
         if let Err(err) = self
             .outgoing_packet_queue_send
             .send_actors(&group.frames, delivery)
         {
             self.rollback_outgoing(bytes, err);
             return false;
+        }
+        if let Some(queued_ns) = queued_ns {
+            outgoing_timing::record_group(self.id, &group.frames, queued_ns);
         }
         true
     }
@@ -4222,7 +4223,7 @@ mod tests {
 
         let address = "127.0.0.1:0".parse()?;
         let client = BedrockClient::new(
-            1,
+            16,
             NetherNetSession::test_session(address).await,
             address,
             Arc::new(Mutex::new(HashMap::new())),
@@ -4243,7 +4244,7 @@ mod tests {
         };
         let frames = [
             actor(1, "minecraft:frostbite")?,
-            actor(2, "minecraft:arrow")?,
+            actor(8, "minecraft:arrow")?,
         ];
         let mut delivery = ActorDelivery::begin(frames.len());
         client.protocol_version.store(2225, Ordering::Relaxed);
@@ -4264,7 +4265,13 @@ mod tests {
         let new = client
             .prepare_initial_actors(frames.iter().map(Some))
             .ok_or("current layout")?;
-        assert!(client.try_enqueue_actor_batch(&new, &mut delivery));
+        // Sampling one viewer must not force that viewer and all subsequent
+        // viewers back through individual actor pairing.
+        tracing::subscriber::with_default(tracing_subscriber::registry(), || {
+            assert!(outgoing_timing::enabled(client.id));
+            assert!(client.try_enqueue_actor_batch(&new, &mut delivery));
+            assert_eq!(Arc::strong_count(&new.frames), 2);
+        });
         rx.close();
         assert!(!client.try_enqueue_actor_batch(&new, &mut delivery));
         let expected = legacy.iter().chain(&frames).map(Bytes::len).sum::<usize>();
