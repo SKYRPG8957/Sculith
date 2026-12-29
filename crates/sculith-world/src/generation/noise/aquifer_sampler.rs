@@ -380,17 +380,20 @@ impl WorldAquiferSampler {
 
         let p = &self.packed_positions;
 
+        // Java visits X, then Y, then Z and lets the last equidistant
+        // centre win. The strict comparisons below keep the first, so visit
+        // the same twelve cells in reverse without sorting each voxel.
         Some([
             p[i11 + 2],
             p[i10 + 2],
-            p[i01 + 2],
-            p[i00 + 2],
             p[i11 + 1],
             p[i10 + 1],
-            p[i01 + 1],
-            p[i00 + 1],
             p[i11],
             p[i10],
+            p[i01 + 2],
+            p[i00 + 2],
+            p[i01 + 1],
+            p[i00 + 1],
             p[i01],
             p[i00],
         ])
@@ -699,7 +702,6 @@ impl WorldAquiferSampler {
             }};
         }
 
-        // Same insertion order as the original array literal; sort behaviour is preserved.
         for packed in random_positions {
             process!(packed);
         }
@@ -977,6 +979,22 @@ mod random_positions_and_hypot {
     fn create_carver_aquifer() -> CarverAquiferSampler<'static> {
         let settings = NoiseSettings::from_dimension(&Dimension::OVERWORLD);
         CarverAquiferSampler::new(7, 4, &PROTO_ROUTER, &RANDOM_CONFIG, settings)
+    }
+
+    #[test]
+    fn equidistant_aquifers_break_ties_by_x_before_y() {
+        // Both positions are tied between a flooded centre in the lower X
+        // cell and a dry one in the higher X cell, one layer down.
+        let settings = NoiseSettings::from_dimension(&Dimension::OVERWORLD);
+        let mut sampler =
+            CarverAquiferSampler::new(286, -46, &PROTO_ROUTER, &RANDOM_CONFIG, settings);
+        for pos in [Vector3::new(4587, -24, -728), Vector3::new(4586, -24, -726)] {
+            let result = sampler.compute(&pos, -10.0);
+            assert!(
+                result.state.is_some_and(sculith_data::BlockState::is_air),
+                "{pos:?}"
+            );
+        }
     }
 
     #[test]

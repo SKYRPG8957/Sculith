@@ -19,7 +19,8 @@ fn fnv1a_hash_f32(values: impl Iterator<Item = f32>) -> u64 {
     hash
 }
 
-/// This just detects if a mass set of hashes is the same as it was previously, should reliably detect regressions.
+/// Paper 26.4.1 build 93, four unblended routers, 40,320 f32 samples.
+/// Hash the little-endian bits to catch differences in interpolation order.
 #[test]
 fn overworld_density_fingerprint_is_stable() {
     let mut results = Vec::new();
@@ -48,7 +49,7 @@ fn overworld_density_fingerprint_is_stable() {
 
     let hash = fnv1a_hash_f32(results.into_iter());
     assert_eq!(
-        hash, 2_949_980_303_647_690_266,
+        hash, 2_394_732_274_407_580_563,
         "Overworld density fingerprint changed"
     );
 }

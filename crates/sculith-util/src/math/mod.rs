@@ -22,14 +22,19 @@ const SIN_MASK: i64 = 65535;
 static SIN: LazyLock<[f32; 65536]> =
     LazyLock::new(|| std::array::from_fn(|i| (f64::from(i as u32) / SIN_SCALE).sin() as f32));
 
+/// Quantize the magnitude first. Java 26.4 rounds to the nearest sample
+/// and mirrors the result for negative angles.
 #[must_use]
 pub fn sin(value: f32) -> f32 {
-    SIN[((value as f64 * SIN_SCALE) as i64 & SIN_MASK) as usize]
+    let index = ((f64::from(value.abs()) * SIN_SCALE + 0.5) as i64 & SIN_MASK) as usize;
+    let sample = SIN[index];
+    if value < 0.0 { -sample } else { sample }
 }
 
 #[must_use]
 pub fn cos(value: f32) -> f32 {
-    SIN[(((value as f64 * SIN_SCALE) + 16384.0) as i64 & SIN_MASK) as usize]
+    let index = ((f64::from(value.abs()) * SIN_SCALE + 16384.0 + 0.5) as i64 & SIN_MASK) as usize;
+    SIN[index]
 }
 
 /// Returns the sign of a number while preserving signed zero, like Java's `Math.signum`.
@@ -587,5 +592,29 @@ fn java_hash() {
 
     for (string, _, value) in values {
         assert_eq!(java_array_hash(string.as_bytes()), value);
+    }
+}
+
+#[cfg(test)]
+mod angle_tests {
+    use super::{SIN, SIN_SCALE, cos, sin};
+
+    #[test]
+    fn angle_lookup_rounds_before_reflection() {
+        for (ticks, index) in [
+            (0.25, 0),
+            (0.75, 1),
+            (1024.75, 1025),
+            (32768.75, 32769),
+            (65535.75, 0),
+        ] {
+            let angle = (ticks / SIN_SCALE) as f32;
+            assert_eq!(sin(angle).to_bits(), SIN[index].to_bits());
+            assert_eq!(sin(-angle).to_bits(), (-SIN[index]).to_bits());
+            let expected = SIN[(index + 16384) & 65535].to_bits();
+            assert_eq!(cos(angle).to_bits(), expected);
+            assert_eq!(cos(-angle).to_bits(), expected);
+        }
+        assert_eq!(sin(-0.0).to_bits(), 0);
     }
 }

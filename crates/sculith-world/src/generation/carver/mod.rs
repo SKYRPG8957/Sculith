@@ -86,6 +86,23 @@ impl CarvingContext<'_> {
         under_fluid: bool,
         steep: bool,
     ) -> Option<&'static BlockState> {
+        self.surface_material_at(
+            chunk,
+            Vector3::new(x, y, z),
+            if under_fluid { y + 1 } else { i32::MIN },
+            1,
+            steep,
+        )
+    }
+
+    fn surface_material_at(
+        &mut self,
+        chunk: &mut ProtoChunk,
+        pos: Vector3<i32>,
+        fluid_height: i32,
+        stone_depth_below: i32,
+        steep: bool,
+    ) -> Option<&'static BlockState> {
         let mut context = MaterialRuleContext::new(
             self.min_y,
             self.height,
@@ -97,9 +114,9 @@ impl CarvingContext<'_> {
             self.secondary_noise,
             self.sea_level,
         );
-        context.init_horizontal(x, z);
+        context.init_horizontal(pos.x, pos.z);
         context.set_steep_material_condition(steep);
-        context.init_vertical(1, 1, y, if under_fluid { y + 1 } else { i32::MIN });
+        context.init_vertical(1, stone_depth_below, pos.y, fluid_height);
 
         try_apply_material_rule(
             self.surface_rule,
@@ -342,6 +359,70 @@ pub fn carve(chunk: &mut ProtoChunk, generator: &VanillaGenerator) {
     }
 }
 
+/// Geometry of a water-covered floor before any part of its column is carved.
+/// The terrain rule rechecks the first exposed dirt with depth above reset to
+/// one, retaining the original water height and distance to the ceiling below.
+struct SubmergedFloor {
+    y: i32,
+    bottom: i32,
+    water_height: i32,
+}
+
+impl SubmergedFloor {
+    fn capture(
+        chunk: &ProtoChunk,
+        mask: &mask::CarvingMask,
+        x: usize,
+        z: usize,
+        min_y: i32,
+    ) -> Option<Self> {
+        let y = chunk.ocean_floor_height_exclusive(x as i32, z as i32) - 1;
+        if !mask.get(x, y, z) {
+            return None;
+        }
+        let (x, z) = (x as i32, z as i32);
+        let water_height = chunk.top_block_height_exclusive(x, z);
+        let at = |y| chunk.get_block_state(&Vector3::new(x, y, z));
+        if water_height <= y + 1
+            || !(y + 1..water_height)
+                .all(|level| at(level).to_block_id() == sculith_data::BlockId::WATER)
+        {
+            return None;
+        }
+        let bottom = (min_y..y)
+            .rev()
+            .find(|&level| {
+                let state = at(level).to_state();
+                state.is_air() || state.is_liquid()
+            })
+            .map_or(min_y, |level| level + 1);
+        Some(Self {
+            y,
+            bottom,
+            water_height,
+        })
+    }
+
+    fn restore(&self, run: &mut CarveRun, x: i32, z: i32) {
+        let y = run.chunk.ocean_floor_height_exclusive(x, z) - 1;
+        let pos = Vector3::new(x, y, z);
+        if y >= self.y || y < self.bottom || run.chunk.get_block_state(&pos) != run.ids.dirt.id {
+            return;
+        }
+        let steep = steep_material_condition(run.chunk, x, z);
+        if let Some(material) = run.ctx.surface_material_at(
+            run.chunk,
+            pos,
+            self.water_height,
+            y - self.bottom + 1,
+            steep,
+        ) {
+            run.chunk.set_block_state(x, y, z, material);
+            schedule_fluid_tick_for_state(run.chunk, x, y, z, material);
+        }
+    }
+}
+
 fn apply_carving_mask(run: &mut CarveRun, mask: &mask::CarvingMask) {
     let chunk_x = run.chunk.x;
     let chunk_z = run.chunk.z;
@@ -350,7 +431,15 @@ fn apply_carving_mask(run: &mut CarveRun, mask: &mask::CarvingMask) {
     let grass_block_id = sculith_data::Block::GRASS_BLOCK.default_state.id;
     let mycelium_id = sculith_data::Block::MYCELIUM.default_state.id;
 
+    // Mask runs are grouped by column, bottom first. Capture the original
+    // floor before a separate lower run can create a new ceiling beneath it.
+    let mut last_column = None;
+    let mut submerged = None;
     mask.visit(|x, z, bottom_y, top_y| {
+        if overworld && last_column != Some((x, z)) {
+            last_column = Some((x, z));
+            submerged = SubmergedFloor::capture(run.chunk, mask, x, z, i32::from(run.ctx.min_y));
+        }
         let mut has_grass = false;
         let world_x = (chunk_x << 4) + x as i32;
         let world_z = (chunk_z << 4) + z as i32;
@@ -376,6 +465,11 @@ fn apply_carving_mask(run: &mut CarveRun, mask: &mask::CarvingMask) {
                     overworld,
                 );
             }
+        }
+        if let Some(floor) = &submerged
+            && (bottom_y..=top_y).contains(&floor.y)
+        {
+            floor.restore(run, world_x, world_z);
         }
     });
 }
@@ -717,6 +811,59 @@ mod tests {
         assert!(std::ptr::eq(Biome::NETHER_WASTES.carvers[0], &NETHER_CAVE));
 
         assert!(Biome::THE_END.carvers.is_empty());
+    }
+
+    #[test]
+    fn submerged_carves_recheck_only_exposed_dirt_with_original_depths() {
+        use sculith_data::biome::Biome;
+
+        // Work above the local terrain so the aquifer cuts unconditionally.
+        // A shallow or deep pool over the same soil isolates the water test.
+        const FLOOR: i32 = 204;
+        const Z: i32 = 8;
+        with_carve_run(Dimension::OVERWORLD, |run| {
+            run.chunk.flat_biome_map.fill(Biome::OCEAN.id);
+            let mut mask = mask::CarvingMask::new(-63, 312);
+            for x in 3..=9 {
+                for y in FLOOR - 2..=FLOOR + 2 {
+                    run.chunk
+                        .set_block_state(x, y, Z, Block::DIRT.default_state);
+                }
+                let water_top = match x {
+                    4 => FLOOR + 3,
+                    5 => FLOOR + 2,
+                    _ => FLOOR + 20,
+                };
+                for y in FLOOR + 3..=water_top {
+                    run.chunk
+                        .set_block_state(x, y, Z, Block::WATER.default_state);
+                }
+                mask.set(x as usize, FLOOR + 1, Z as usize);
+                if x != 9 {
+                    mask.set(x as usize, FLOOR + 2, Z as usize);
+                }
+            }
+            run.chunk
+                .set_block_state(6, FLOOR, Z, Block::STONE.default_state);
+            // A ceiling carved in a separate run must not change the original
+            // depth below. An existing ceiling, however, suppresses gravel.
+            mask.set(7, FLOOR - 1, Z as usize);
+            run.chunk
+                .set_block_state(8, FLOOR - 1, Z, Block::AIR.default_state);
+            apply_carving_mask(run, &mask);
+
+            let at = |x, y| run.chunk.get_block_state(&Vector3::new(x, y, Z));
+            assert_eq!(at(3, FLOOR), Block::GRAVEL.default_state.id);
+            assert_eq!(at(3, FLOOR - 1), Block::DIRT.default_state.id);
+            assert_eq!(at(4, FLOOR), Block::DIRT.default_state.id);
+            assert_eq!(at(5, FLOOR), Block::DIRT.default_state.id);
+            assert_eq!(at(6, FLOOR), Block::STONE.default_state.id);
+            assert!(at(7, FLOOR - 1).to_state().is_air());
+            assert_eq!(at(7, FLOOR), Block::GRAVEL.default_state.id);
+            assert_eq!(at(8, FLOOR), Block::STONE.default_state.id);
+            assert_eq!(at(9, FLOOR), Block::DIRT.default_state.id);
+            assert_eq!(at(9, FLOOR + 2), Block::DIRT.default_state.id);
+        });
     }
 
     #[test]
