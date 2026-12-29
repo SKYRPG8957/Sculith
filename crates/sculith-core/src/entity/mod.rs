@@ -63,6 +63,7 @@ use sculith_util::math::{
 use sculith_util::text::TextComponent;
 use sculith_util::text::hover::HoverEvent;
 use sculith_util::version::JavaMinecraftVersion;
+use std::borrow::Cow;
 use std::collections::HashSet;
 use std::sync::{
     Arc, Weak,
@@ -433,6 +434,26 @@ fn push_pair<T: EntityBase + ?Sized>(target: &T, pusher: &dyn EntityBase, mode: 
             other.push_back_by(Vector3::new(dx, 0.0, dz));
         }
     }
+}
+
+fn entity_name_component(entity: &Entity) -> TextComponent {
+    entity
+        .custom_name
+        .load()
+        .as_ref()
+        .clone()
+        .unwrap_or_else(|| {
+            let key = entity.entity_type.builtin_name_key().map_or_else(
+                || {
+                    Cow::Owned(format!(
+                        "entity.minecraft.{}",
+                        entity.entity_type.resource_name
+                    ))
+                },
+                Cow::Borrowed,
+            );
+            TextComponent::translate_cross(key.clone(), key, [])
+        })
 }
 
 pub trait EntityBase: Send + Sync + std::any::Any {
@@ -1408,41 +1429,20 @@ pub trait EntityBase: Send + Sync + std::any::Any {
 
     /// Should return the name of the entity without click or hover events.
     fn get_name(&self) -> TextComponent {
-        let entity = self.get_entity();
-        entity
-            .custom_name
-            .load()
-            .as_ref()
-            .clone()
-            .unwrap_or(TextComponent::translate_cross(
-                format!("entity.minecraft.{}", entity.entity_type.resource_name),
-                format!("entity.minecraft.{}", entity.entity_type.resource_name),
-                [],
-            ))
+        entity_name_component(self.get_entity())
     }
 
     fn get_display_name(&self) -> TextComponent {
         // TODO: team color
         let entity = self.get_entity();
-        let mut name =
-            entity
-                .custom_name
-                .load()
-                .as_ref()
-                .clone()
-                .unwrap_or(TextComponent::translate_cross(
-                    format!("entity.minecraft.{}", entity.entity_type.resource_name),
-                    format!("entity.minecraft.{}", entity.entity_type.resource_name),
-                    [],
-                ));
-        let name_clone = name.clone();
-        name = name.hover_event(HoverEvent::show_entity(
-            entity.entity_uuid.to_string(),
-            entity.entity_type.resource_name.into(),
-            Some(name_clone),
-        ));
-        name = name.insertion(entity.entity_uuid.to_string());
-        name
+        let name = entity_name_component(entity);
+        let uuid = entity.entity_uuid.to_string();
+        let hover = HoverEvent::show_entity(
+            Cow::Owned(uuid.clone()),
+            Cow::Borrowed(entity.entity_type.resource_name),
+            Some(name.clone()),
+        );
+        name.hover_event(hover).insertion(uuid)
     }
 
     /// Kills the Entity.
@@ -7073,6 +7073,74 @@ impl Flag {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn builtin_name_keys_follow_the_registry_and_reject_reused_ids() {
+        for kind in EntityType::ALL {
+            let expected = format!("entity.minecraft.{}", kind.resource_name);
+            assert_eq!(kind.builtin_name_key(), Some(expected.as_str()));
+        }
+        let mut alias = EntityType::ARROW;
+        alias.resource_name = "custom_arrow";
+        assert_eq!(alias.builtin_name_key(), None);
+    }
+
+    #[tokio::test]
+    async fn execute_names_keep_custom_text_hover_and_uuid()
+    -> Result<(), Box<dyn std::error::Error>> {
+        use JavaMinecraftVersion::{V_26_3, V_26_4, V_26_4_1};
+        use sculith_util::text::TextContent;
+
+        let folder = tempfile::tempdir()?;
+        let world = crate::entity::ai::test_support::world(&folder);
+        let actor = crate::entity::r#type::from_type(
+            &EntityType::ARROW,
+            Vector3::new(0.5, 80.0, 0.5),
+            &world,
+            Uuid::new_v4(),
+        );
+        let entity = actor.get_entity();
+        let key = "entity.minecraft.arrow";
+        let ordinary = TextComponent::translate_cross(key.to_owned(), key.to_owned(), []);
+        let custom = TextComponent::text("named").insertion("previous".to_owned());
+        for name in [None, Some(custom), None] {
+            if let Some(value) = &name {
+                entity.set_custom_name(value.clone());
+            } else {
+                entity.clear_custom_name();
+                assert!(matches!(
+                    actor.get_name().0.content.as_ref(),
+                    TextContent::Translate {
+                        translate: Cow::Borrowed("entity.minecraft.arrow"),
+                        bedrock_translate: Some(Cow::Borrowed("entity.minecraft.arrow")),
+                        ..
+                    }
+                ));
+            }
+            let plain = name.unwrap_or_else(|| ordinary.clone());
+            let uuid = entity.entity_uuid.to_string();
+            let expected = plain
+                .clone()
+                .hover_event(HoverEvent::show_entity(
+                    uuid.clone(),
+                    "arrow".to_owned(),
+                    Some(plain.clone()),
+                ))
+                .insertion(uuid);
+            let actual = actor.get_display_name();
+            assert_eq!(actor.get_name(), plain);
+            assert_eq!(actual, expected);
+            assert_eq!(actual.0.to_bedrock_string(), expected.0.to_bedrock_string());
+            for version in [V_26_3, V_26_4, V_26_4_1] {
+                assert_eq!(
+                    actual.to_nbt_tag_for_version(&version),
+                    expected.to_nbt_tag_for_version(&version)
+                );
+            }
+        }
+        world.level.shutdown().await;
+        Ok(())
+    }
 
     #[tokio::test]
     async fn completed_portal_charge_expires_before_the_return_trip()

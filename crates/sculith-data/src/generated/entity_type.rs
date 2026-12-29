@@ -13873,6 +13873,378 @@ impl EntityType {
         &Self::ZOMBIE_VILLAGER,
         &Self::ZOMBIFIED_PIGLIN,
     ];
+    #[doc = r" Only use the built-in key when a custom type has not reused this ID."]
+    #[must_use]
+    pub fn builtin_name_key(&self) -> Option<&'static str> {
+        match self.id {
+            0 if self.resource_name == "acacia_boat" => {
+                Some(concat!("entity.minecraft.", "acacia_boat"))
+            }
+            1 if self.resource_name == "acacia_chest_boat" => {
+                Some(concat!("entity.minecraft.", "acacia_chest_boat"))
+            }
+            2 if self.resource_name == "allay" => Some(concat!("entity.minecraft.", "allay")),
+            3 if self.resource_name == "area_effect_cloud" => {
+                Some(concat!("entity.minecraft.", "area_effect_cloud"))
+            }
+            4 if self.resource_name == "armadillo" => {
+                Some(concat!("entity.minecraft.", "armadillo"))
+            }
+            5 if self.resource_name == "armor_stand" => {
+                Some(concat!("entity.minecraft.", "armor_stand"))
+            }
+            6 if self.resource_name == "arrow" => Some(concat!("entity.minecraft.", "arrow")),
+            7 if self.resource_name == "axolotl" => Some(concat!("entity.minecraft.", "axolotl")),
+            8 if self.resource_name == "bamboo_chest_raft" => {
+                Some(concat!("entity.minecraft.", "bamboo_chest_raft"))
+            }
+            9 if self.resource_name == "bamboo_raft" => {
+                Some(concat!("entity.minecraft.", "bamboo_raft"))
+            }
+            10 if self.resource_name == "bat" => Some(concat!("entity.minecraft.", "bat")),
+            11 if self.resource_name == "bee" => Some(concat!("entity.minecraft.", "bee")),
+            12 if self.resource_name == "birch_boat" => {
+                Some(concat!("entity.minecraft.", "birch_boat"))
+            }
+            13 if self.resource_name == "birch_chest_boat" => {
+                Some(concat!("entity.minecraft.", "birch_chest_boat"))
+            }
+            14 if self.resource_name == "blaze" => Some(concat!("entity.minecraft.", "blaze")),
+            15 if self.resource_name == "block_display" => {
+                Some(concat!("entity.minecraft.", "block_display"))
+            }
+            16 if self.resource_name == "bogged" => Some(concat!("entity.minecraft.", "bogged")),
+            17 if self.resource_name == "breeze" => Some(concat!("entity.minecraft.", "breeze")),
+            18 if self.resource_name == "breeze_wind_charge" => {
+                Some(concat!("entity.minecraft.", "breeze_wind_charge"))
+            }
+            19 if self.resource_name == "camel" => Some(concat!("entity.minecraft.", "camel")),
+            20 if self.resource_name == "camel_husk" => {
+                Some(concat!("entity.minecraft.", "camel_husk"))
+            }
+            21 if self.resource_name == "cat" => Some(concat!("entity.minecraft.", "cat")),
+            22 if self.resource_name == "cave_spider" => {
+                Some(concat!("entity.minecraft.", "cave_spider"))
+            }
+            23 if self.resource_name == "cherry_boat" => {
+                Some(concat!("entity.minecraft.", "cherry_boat"))
+            }
+            24 if self.resource_name == "cherry_chest_boat" => {
+                Some(concat!("entity.minecraft.", "cherry_chest_boat"))
+            }
+            25 if self.resource_name == "chest_minecart" => {
+                Some(concat!("entity.minecraft.", "chest_minecart"))
+            }
+            26 if self.resource_name == "chicken" => Some(concat!("entity.minecraft.", "chicken")),
+            27 if self.resource_name == "cod" => Some(concat!("entity.minecraft.", "cod")),
+            29 if self.resource_name == "command_block_minecart" => {
+                Some(concat!("entity.minecraft.", "command_block_minecart"))
+            }
+            28 if self.resource_name == "copper_golem" => {
+                Some(concat!("entity.minecraft.", "copper_golem"))
+            }
+            30 if self.resource_name == "cow" => Some(concat!("entity.minecraft.", "cow")),
+            31 if self.resource_name == "creaking" => {
+                Some(concat!("entity.minecraft.", "creaking"))
+            }
+            32 if self.resource_name == "creeper" => Some(concat!("entity.minecraft.", "creeper")),
+            33 if self.resource_name == "cushion" => Some(concat!("entity.minecraft.", "cushion")),
+            34 if self.resource_name == "dark_oak_boat" => {
+                Some(concat!("entity.minecraft.", "dark_oak_boat"))
+            }
+            35 if self.resource_name == "dark_oak_chest_boat" => {
+                Some(concat!("entity.minecraft.", "dark_oak_chest_boat"))
+            }
+            36 if self.resource_name == "dolphin" => Some(concat!("entity.minecraft.", "dolphin")),
+            37 if self.resource_name == "donkey" => Some(concat!("entity.minecraft.", "donkey")),
+            38 if self.resource_name == "dragon_fireball" => {
+                Some(concat!("entity.minecraft.", "dragon_fireball"))
+            }
+            39 if self.resource_name == "drowned" => Some(concat!("entity.minecraft.", "drowned")),
+            40 if self.resource_name == "egg" => Some(concat!("entity.minecraft.", "egg")),
+            41 if self.resource_name == "elder_guardian" => {
+                Some(concat!("entity.minecraft.", "elder_guardian"))
+            }
+            46 if self.resource_name == "end_crystal" => {
+                Some(concat!("entity.minecraft.", "end_crystal"))
+            }
+            44 if self.resource_name == "ender_dragon" => {
+                Some(concat!("entity.minecraft.", "ender_dragon"))
+            }
+            45 if self.resource_name == "ender_pearl" => {
+                Some(concat!("entity.minecraft.", "ender_pearl"))
+            }
+            42 if self.resource_name == "enderman" => {
+                Some(concat!("entity.minecraft.", "enderman"))
+            }
+            43 if self.resource_name == "endermite" => {
+                Some(concat!("entity.minecraft.", "endermite"))
+            }
+            47 if self.resource_name == "evoker" => Some(concat!("entity.minecraft.", "evoker")),
+            48 if self.resource_name == "evoker_fangs" => {
+                Some(concat!("entity.minecraft.", "evoker_fangs"))
+            }
+            49 if self.resource_name == "experience_bottle" => {
+                Some(concat!("entity.minecraft.", "experience_bottle"))
+            }
+            50 if self.resource_name == "experience_orb" => {
+                Some(concat!("entity.minecraft.", "experience_orb"))
+            }
+            51 if self.resource_name == "eye_of_ender" => {
+                Some(concat!("entity.minecraft.", "eye_of_ender"))
+            }
+            52 if self.resource_name == "falling_block" => {
+                Some(concat!("entity.minecraft.", "falling_block"))
+            }
+            53 if self.resource_name == "fireball" => {
+                Some(concat!("entity.minecraft.", "fireball"))
+            }
+            54 if self.resource_name == "firework_rocket" => {
+                Some(concat!("entity.minecraft.", "firework_rocket"))
+            }
+            160 if self.resource_name == "fishing_bobber" => {
+                Some(concat!("entity.minecraft.", "fishing_bobber"))
+            }
+            55 if self.resource_name == "fox" => Some(concat!("entity.minecraft.", "fox")),
+            56 if self.resource_name == "frog" => Some(concat!("entity.minecraft.", "frog")),
+            161 if self.resource_name == "frostbite" => {
+                Some(concat!("entity.minecraft.", "frostbite"))
+            }
+            57 if self.resource_name == "furnace_minecart" => {
+                Some(concat!("entity.minecraft.", "furnace_minecart"))
+            }
+            58 if self.resource_name == "ghast" => Some(concat!("entity.minecraft.", "ghast")),
+            60 if self.resource_name == "giant" => Some(concat!("entity.minecraft.", "giant")),
+            61 if self.resource_name == "glow_item_frame" => {
+                Some(concat!("entity.minecraft.", "glow_item_frame"))
+            }
+            62 if self.resource_name == "glow_squid" => {
+                Some(concat!("entity.minecraft.", "glow_squid"))
+            }
+            63 if self.resource_name == "goat" => Some(concat!("entity.minecraft.", "goat")),
+            64 if self.resource_name == "guardian" => {
+                Some(concat!("entity.minecraft.", "guardian"))
+            }
+            59 if self.resource_name == "happy_ghast" => {
+                Some(concat!("entity.minecraft.", "happy_ghast"))
+            }
+            65 if self.resource_name == "hoglin" => Some(concat!("entity.minecraft.", "hoglin")),
+            66 if self.resource_name == "hopper_minecart" => {
+                Some(concat!("entity.minecraft.", "hopper_minecart"))
+            }
+            67 if self.resource_name == "horse" => Some(concat!("entity.minecraft.", "horse")),
+            68 if self.resource_name == "husk" => Some(concat!("entity.minecraft.", "husk")),
+            162 if self.resource_name == "ice_ball" => {
+                Some(concat!("entity.minecraft.", "ice_ball"))
+            }
+            69 if self.resource_name == "illusioner" => {
+                Some(concat!("entity.minecraft.", "illusioner"))
+            }
+            70 if self.resource_name == "interaction" => {
+                Some(concat!("entity.minecraft.", "interaction"))
+            }
+            71 if self.resource_name == "iron_golem" => {
+                Some(concat!("entity.minecraft.", "iron_golem"))
+            }
+            72 if self.resource_name == "item" => Some(concat!("entity.minecraft.", "item")),
+            73 if self.resource_name == "item_display" => {
+                Some(concat!("entity.minecraft.", "item_display"))
+            }
+            74 if self.resource_name == "item_frame" => {
+                Some(concat!("entity.minecraft.", "item_frame"))
+            }
+            75 if self.resource_name == "jungle_boat" => {
+                Some(concat!("entity.minecraft.", "jungle_boat"))
+            }
+            76 if self.resource_name == "jungle_chest_boat" => {
+                Some(concat!("entity.minecraft.", "jungle_chest_boat"))
+            }
+            77 if self.resource_name == "leash_knot" => {
+                Some(concat!("entity.minecraft.", "leash_knot"))
+            }
+            78 if self.resource_name == "lightning_bolt" => {
+                Some(concat!("entity.minecraft.", "lightning_bolt"))
+            }
+            109 if self.resource_name == "lingering_potion" => {
+                Some(concat!("entity.minecraft.", "lingering_potion"))
+            }
+            79 if self.resource_name == "llama" => Some(concat!("entity.minecraft.", "llama")),
+            80 if self.resource_name == "llama_spit" => {
+                Some(concat!("entity.minecraft.", "llama_spit"))
+            }
+            81 if self.resource_name == "magma_cube" => {
+                Some(concat!("entity.minecraft.", "magma_cube"))
+            }
+            82 if self.resource_name == "mangrove_boat" => {
+                Some(concat!("entity.minecraft.", "mangrove_boat"))
+            }
+            83 if self.resource_name == "mangrove_chest_boat" => {
+                Some(concat!("entity.minecraft.", "mangrove_chest_boat"))
+            }
+            84 if self.resource_name == "mannequin" => {
+                Some(concat!("entity.minecraft.", "mannequin"))
+            }
+            85 if self.resource_name == "marker" => Some(concat!("entity.minecraft.", "marker")),
+            86 if self.resource_name == "minecart" => {
+                Some(concat!("entity.minecraft.", "minecart"))
+            }
+            87 if self.resource_name == "mooshroom" => {
+                Some(concat!("entity.minecraft.", "mooshroom"))
+            }
+            88 if self.resource_name == "mule" => Some(concat!("entity.minecraft.", "mule")),
+            89 if self.resource_name == "nautilus" => {
+                Some(concat!("entity.minecraft.", "nautilus"))
+            }
+            90 if self.resource_name == "oak_boat" => {
+                Some(concat!("entity.minecraft.", "oak_boat"))
+            }
+            91 if self.resource_name == "oak_chest_boat" => {
+                Some(concat!("entity.minecraft.", "oak_chest_boat"))
+            }
+            92 if self.resource_name == "ocelot" => Some(concat!("entity.minecraft.", "ocelot")),
+            93 if self.resource_name == "ominous_item_spawner" => {
+                Some(concat!("entity.minecraft.", "ominous_item_spawner"))
+            }
+            94 if self.resource_name == "painting" => {
+                Some(concat!("entity.minecraft.", "painting"))
+            }
+            95 if self.resource_name == "pale_oak_boat" => {
+                Some(concat!("entity.minecraft.", "pale_oak_boat"))
+            }
+            96 if self.resource_name == "pale_oak_chest_boat" => {
+                Some(concat!("entity.minecraft.", "pale_oak_chest_boat"))
+            }
+            97 if self.resource_name == "panda" => Some(concat!("entity.minecraft.", "panda")),
+            98 if self.resource_name == "parched" => Some(concat!("entity.minecraft.", "parched")),
+            99 if self.resource_name == "parrot" => Some(concat!("entity.minecraft.", "parrot")),
+            100 if self.resource_name == "phantom" => Some(concat!("entity.minecraft.", "phantom")),
+            101 if self.resource_name == "pig" => Some(concat!("entity.minecraft.", "pig")),
+            102 if self.resource_name == "piglin" => Some(concat!("entity.minecraft.", "piglin")),
+            103 if self.resource_name == "piglin_brute" => {
+                Some(concat!("entity.minecraft.", "piglin_brute"))
+            }
+            104 if self.resource_name == "pillager" => {
+                Some(concat!("entity.minecraft.", "pillager"))
+            }
+            159 if self.resource_name == "player" => Some(concat!("entity.minecraft.", "player")),
+            105 if self.resource_name == "polar_bear" => {
+                Some(concat!("entity.minecraft.", "polar_bear"))
+            }
+            106 if self.resource_name == "poplar_boat" => {
+                Some(concat!("entity.minecraft.", "poplar_boat"))
+            }
+            107 if self.resource_name == "poplar_chest_boat" => {
+                Some(concat!("entity.minecraft.", "poplar_chest_boat"))
+            }
+            110 if self.resource_name == "pufferfish" => {
+                Some(concat!("entity.minecraft.", "pufferfish"))
+            }
+            111 if self.resource_name == "rabbit" => Some(concat!("entity.minecraft.", "rabbit")),
+            112 if self.resource_name == "ravager" => Some(concat!("entity.minecraft.", "ravager")),
+            113 if self.resource_name == "salmon" => Some(concat!("entity.minecraft.", "salmon")),
+            114 if self.resource_name == "sheep" => Some(concat!("entity.minecraft.", "sheep")),
+            115 if self.resource_name == "shulker" => Some(concat!("entity.minecraft.", "shulker")),
+            116 if self.resource_name == "shulker_bullet" => {
+                Some(concat!("entity.minecraft.", "shulker_bullet"))
+            }
+            117 if self.resource_name == "silverfish" => {
+                Some(concat!("entity.minecraft.", "silverfish"))
+            }
+            118 if self.resource_name == "skeleton" => {
+                Some(concat!("entity.minecraft.", "skeleton"))
+            }
+            119 if self.resource_name == "skeleton_horse" => {
+                Some(concat!("entity.minecraft.", "skeleton_horse"))
+            }
+            120 if self.resource_name == "slime" => Some(concat!("entity.minecraft.", "slime")),
+            121 if self.resource_name == "small_fireball" => {
+                Some(concat!("entity.minecraft.", "small_fireball"))
+            }
+            122 if self.resource_name == "sniffer" => Some(concat!("entity.minecraft.", "sniffer")),
+            124 if self.resource_name == "snow_golem" => {
+                Some(concat!("entity.minecraft.", "snow_golem"))
+            }
+            123 if self.resource_name == "snowball" => {
+                Some(concat!("entity.minecraft.", "snowball"))
+            }
+            125 if self.resource_name == "spawner_minecart" => {
+                Some(concat!("entity.minecraft.", "spawner_minecart"))
+            }
+            126 if self.resource_name == "spectral_arrow" => {
+                Some(concat!("entity.minecraft.", "spectral_arrow"))
+            }
+            127 if self.resource_name == "spider" => Some(concat!("entity.minecraft.", "spider")),
+            108 if self.resource_name == "splash_potion" => {
+                Some(concat!("entity.minecraft.", "splash_potion"))
+            }
+            128 if self.resource_name == "spruce_boat" => {
+                Some(concat!("entity.minecraft.", "spruce_boat"))
+            }
+            129 if self.resource_name == "spruce_chest_boat" => {
+                Some(concat!("entity.minecraft.", "spruce_chest_boat"))
+            }
+            130 if self.resource_name == "squid" => Some(concat!("entity.minecraft.", "squid")),
+            131 if self.resource_name == "stray" => Some(concat!("entity.minecraft.", "stray")),
+            132 if self.resource_name == "strider" => Some(concat!("entity.minecraft.", "strider")),
+            133 if self.resource_name == "sulfur_cube" => {
+                Some(concat!("entity.minecraft.", "sulfur_cube"))
+            }
+            134 if self.resource_name == "tadpole" => Some(concat!("entity.minecraft.", "tadpole")),
+            135 if self.resource_name == "text_display" => {
+                Some(concat!("entity.minecraft.", "text_display"))
+            }
+            136 if self.resource_name == "tnt" => Some(concat!("entity.minecraft.", "tnt")),
+            137 if self.resource_name == "tnt_minecart" => {
+                Some(concat!("entity.minecraft.", "tnt_minecart"))
+            }
+            138 if self.resource_name == "trader_llama" => {
+                Some(concat!("entity.minecraft.", "trader_llama"))
+            }
+            139 if self.resource_name == "trident" => Some(concat!("entity.minecraft.", "trident")),
+            140 if self.resource_name == "tropical_fish" => {
+                Some(concat!("entity.minecraft.", "tropical_fish"))
+            }
+            141 if self.resource_name == "turtle" => Some(concat!("entity.minecraft.", "turtle")),
+            142 if self.resource_name == "vex" => Some(concat!("entity.minecraft.", "vex")),
+            143 if self.resource_name == "villager" => {
+                Some(concat!("entity.minecraft.", "villager"))
+            }
+            144 if self.resource_name == "vindicator" => {
+                Some(concat!("entity.minecraft.", "vindicator"))
+            }
+            145 if self.resource_name == "wandering_trader" => {
+                Some(concat!("entity.minecraft.", "wandering_trader"))
+            }
+            146 if self.resource_name == "warden" => Some(concat!("entity.minecraft.", "warden")),
+            147 if self.resource_name == "wind_charge" => {
+                Some(concat!("entity.minecraft.", "wind_charge"))
+            }
+            148 if self.resource_name == "witch" => Some(concat!("entity.minecraft.", "witch")),
+            149 if self.resource_name == "wither" => Some(concat!("entity.minecraft.", "wither")),
+            150 if self.resource_name == "wither_skeleton" => {
+                Some(concat!("entity.minecraft.", "wither_skeleton"))
+            }
+            151 if self.resource_name == "wither_skull" => {
+                Some(concat!("entity.minecraft.", "wither_skull"))
+            }
+            152 if self.resource_name == "wolf" => Some(concat!("entity.minecraft.", "wolf")),
+            153 if self.resource_name == "zoglin" => Some(concat!("entity.minecraft.", "zoglin")),
+            154 if self.resource_name == "zombie" => Some(concat!("entity.minecraft.", "zombie")),
+            155 if self.resource_name == "zombie_horse" => {
+                Some(concat!("entity.minecraft.", "zombie_horse"))
+            }
+            156 if self.resource_name == "zombie_nautilus" => {
+                Some(concat!("entity.minecraft.", "zombie_nautilus"))
+            }
+            157 if self.resource_name == "zombie_villager" => {
+                Some(concat!("entity.minecraft.", "zombie_villager"))
+            }
+            158 if self.resource_name == "zombified_piglin" => {
+                Some(concat!("entity.minecraft.", "zombified_piglin"))
+            }
+            _ => None,
+        }
+    }
     pub const fn from_raw(id: u16) -> Option<&'static Self> {
         match id {
             0 => Some(&Self::ACACIA_BOAT),

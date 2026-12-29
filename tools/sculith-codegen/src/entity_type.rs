@@ -473,6 +473,7 @@ pub fn build() -> TokenStream {
     let mut consts = TokenStream::new();
     let mut type_from_raw_id_arms = TokenStream::new();
     let mut type_from_name = TokenStream::new();
+    let mut name_key_arms = TokenStream::new();
     let mut all_variants = TokenStream::new();
 
     for (name, entity) in &json {
@@ -492,6 +493,10 @@ pub fn build() -> TokenStream {
 
         type_from_name.extend(quote! {
             #name => Some(&Self::#upper_name),
+        });
+
+        name_key_arms.extend(quote! {
+            #id_lit if self.resource_name == #name => Some(concat!("entity.minecraft.", #name)),
         });
 
         all_variants.extend(quote! {
@@ -757,6 +762,15 @@ pub fn build() -> TokenStream {
             #consts
 
             pub const ALL: &'static [&'static Self] = &[#all_variants];
+
+            /// Only use the built-in key when a custom type has not reused this ID.
+            #[must_use]
+            pub fn builtin_name_key(&self) -> Option<&'static str> {
+                match self.id {
+                    #name_key_arms
+                    _ => None,
+                }
+            }
 
             pub const fn from_raw(id: u16) -> Option<&'static Self> {
                 match id {
