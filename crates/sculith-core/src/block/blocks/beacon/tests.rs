@@ -21,7 +21,7 @@ use sculith_protocol::{
         },
     },
     codec::var_int::VarInt,
-    java::server::play::SSetBeacon,
+    java::server::play::{SSetBeacon, SlotActionType},
 };
 use sculith_util::{
     math::{position::BlockPos, vector3::Vector3},
@@ -88,7 +88,13 @@ fn pay(player: &Player, menu: &SharedScreenHandler) -> Result<()> {
     let mut guard = menu.try_lock().map_err(|_| "busy menu")?;
     let payment = &guard.get_behaviour().slots[0];
     assert!(!payment.can_insert(&ItemStack::new(1, &Item::STONE)));
-    assert!(!guard.quick_move(player, 28).is_empty());
+    // Shift-click moves a stack intact. Pick up the stack, pay one and
+    // return the remaining emeralds to the original hotbar slot.
+    guard.on_slot_click(28, 0, SlotActionType::Pickup, player);
+    guard.on_slot_click(0, 1, SlotActionType::Pickup, player);
+    guard.on_slot_click(28, 0, SlotActionType::Pickup, player);
+    let paid = guard.get_behaviour().slots[0].get_stack();
+    assert_eq!((paid.item.id, paid.item_count), (Item::EMERALD.id, 1));
     assert_eq!(player.inventory.get_slot(0).item_count, 2);
     Ok(())
 }
