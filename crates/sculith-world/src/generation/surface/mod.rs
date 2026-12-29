@@ -31,6 +31,9 @@ use super::{
 pub mod rule;
 pub mod terrain;
 
+#[cfg(test)]
+mod tests;
+
 pub struct MaterialRuleContext<'a> {
     pub min_y: i8,
     pub height: u16,
@@ -68,6 +71,8 @@ pub struct MaterialRuleContext<'a> {
     /// reused for the lifetime of the context. Surface rules reference very few
     /// distinct noises, so a linear scan beats hashing here.
     noise_threshold_samplers: Vec<(usize, DoublePerlinNoiseSampler)>,
+    // Consecutive bands test the same noise at the same point.
+    last_threshold_sample: Option<(usize, [i32; 3], f64)>,
     pub vein_context: Option<&'a mut VeinContext<'a>>,
 }
 
@@ -171,6 +176,7 @@ impl<'a> MaterialRuleContext<'a> {
             sea_level,
             steep_material_condition: None,
             noise_threshold_samplers: Vec::new(),
+            last_threshold_sample: None,
             vein_context: None,
         }
     }
@@ -477,6 +483,21 @@ pub fn test_noise_threshold(
     condition: &NoiseThresholdMaterialCondition,
     context: &mut MaterialRuleContext,
 ) -> bool {
+    let point = [
+        context.block_pos_x,
+        if condition.is_3d {
+            context.block_pos_y
+        } else {
+            0
+        },
+        context.block_pos_z,
+    ];
+    if let Some((id, last_point, value)) = context.last_threshold_sample
+        && id == condition.noise.id
+        && last_point == point
+    {
+        return value >= condition.min_threshold && value <= condition.max_threshold;
+    }
     let cached = context
         .noise_threshold_samplers
         .iter()
@@ -493,11 +514,9 @@ pub fn test_noise_threshold(
             .push((condition.noise.id, sampler));
         context.noise_threshold_samplers.len() - 1
     });
-    let value = f64::from(context.noise_threshold_samplers[index].1.sample(
-        context.block_pos_x as f64,
-        0.0,
-        context.block_pos_z as f64,
-    ));
+    let [x, y, z] = point.map(f64::from);
+    let value = f64::from(context.noise_threshold_samplers[index].1.sample(x, y, z));
+    context.last_threshold_sample = Some((condition.noise.id, point, value));
     value >= condition.min_threshold && value <= condition.max_threshold
 }
 

@@ -57,27 +57,50 @@ impl PlacedFeature {
         random: &mut RandomGenerator,
         pos: BlockPos,
     ) -> bool {
-        let Some(feature) = (match &self.feature {
-            Feature::Named(name) => CONFIGURED_FEATURES.get(name),
-            Feature::Inlined(feature) => Some(feature.as_ref()),
-        }) else {
-            return false;
-        };
-        if let ConfiguredFeature::SculkPatch(feature) = feature {
-            feature.generate_in_proto_chunk(chunk, random, pos)
-        } else {
-            let min_y = chunk.generation_bottom_y();
-            let height = chunk.generation_height();
-            self.generate(
-                chunk,
-                block_registry,
-                min_y,
-                height,
-                feature_name,
-                random,
-                pos,
-            )
-        }
+        let min_y = chunk.generation_bottom_y();
+        let height = chunk.generation_height();
+        self.place_with(
+            chunk,
+            block_registry,
+            min_y,
+            height,
+            feature_name,
+            random,
+            pos,
+            |feature, chunk, random, pos| {
+                // A jigsaw feature receives a single proto chunk. Keep the
+                // guarded sculk view even when the patch is an inline step.
+                if (pos.0.x >> 4, pos.0.z >> 4) != (chunk.x, chunk.z) {
+                    return false;
+                }
+                match feature {
+                    ConfiguredFeature::SculkPatch(patch) => {
+                        patch.generate_in_proto_chunk(chunk, random, pos)
+                    }
+                    ConfiguredFeature::Sequence(steps) => {
+                        super::features::template::sequence_ready(steps, chunk, pos)
+                            && steps.iter().all(|step| {
+                                step.generate_in_proto_chunk(
+                                    chunk,
+                                    block_registry,
+                                    feature_name,
+                                    random,
+                                    pos,
+                                )
+                            })
+                    }
+                    _ => feature.generate(
+                        chunk,
+                        block_registry,
+                        min_y,
+                        height,
+                        feature_name,
+                        random,
+                        pos,
+                    ),
+                }
+            },
+        )
     }
 
     #[expect(clippy::too_many_arguments)]
@@ -90,6 +113,40 @@ impl PlacedFeature {
         feature_name: sculith_data::placed_feature::PlacedFeature, // This placed feature
         random: &mut RandomGenerator,
         pos: BlockPos,
+    ) -> bool {
+        self.place_with(
+            chunk,
+            block_registry,
+            min_y,
+            height,
+            feature_name,
+            random,
+            pos,
+            |feature, chunk, random, pos| {
+                feature.generate(
+                    chunk,
+                    block_registry,
+                    min_y,
+                    height,
+                    feature_name,
+                    random,
+                    pos,
+                )
+            },
+        )
+    }
+
+    #[expect(clippy::too_many_arguments)]
+    fn place_with<T: GenerationCache>(
+        &self,
+        chunk: &mut T,
+        block_registry: &dyn WorldPortalExt,
+        min_y: i8,
+        height: u16,
+        feature_name: sculith_data::placed_feature::PlacedFeature,
+        random: &mut RandomGenerator,
+        pos: BlockPos,
+        place: impl Fn(&ConfiguredFeature, &mut T, &mut RandomGenerator, BlockPos) -> bool,
     ) -> bool {
         let feature = match &self.feature {
             Feature::Named(name) => CONFIGURED_FEATURES.get(name),
@@ -113,19 +170,7 @@ impl PlacedFeature {
                     pos,
                 )
             },
-            &|chunk, random, pos| {
-                feature.is_some_and(|feature| {
-                    feature.generate(
-                        chunk,
-                        block_registry,
-                        min_y,
-                        height,
-                        feature_name,
-                        random,
-                        pos,
-                    )
-                })
-            },
+            &|chunk, random, pos| feature.is_some_and(|feature| place(feature, chunk, random, pos)),
         )
     }
 }
@@ -168,6 +213,7 @@ where
 pub enum PlacementModifier {
     BlockPredicateFilter(BlockFilterPlacementModifier),
     RarityFilter(RarityFilterPlacementModifier),
+    RandomChance(f32),
     SurfaceRelativeThresholdFilter(SurfaceThresholdFilterPlacementModifier),
     SurfaceWaterDepthFilter(SurfaceWaterDepthFilterPlacementModifier),
     Biome(BiomePlacementModifier),
@@ -199,6 +245,9 @@ impl PlacementModifier {
         match self {
             Self::BlockPredicateFilter(modifier) => {
                 modifier.get_positions(block_registry, chunk, feature, random, pos)
+            }
+            Self::RandomChance(chance) => {
+                Box::new((random.next_f32() < *chance).then_some(pos).into_iter())
             }
             Self::RarityFilter(modifier) => {
                 modifier.get_positions(block_registry, chunk, feature, random, pos)

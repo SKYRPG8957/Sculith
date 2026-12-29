@@ -100,6 +100,9 @@ pub static BONE_MEAL_FEATURES: LazyLock<
 
 pub enum ConfiguredFeature {
     NoOp,
+    Sequence(Vec<super::placed_features::PlacedFeature>),
+    Template(super::features::template::TemplateFeature),
+    IceCave(super::features::ice_cave::IceCaveFeature),
     Tree(Box<TreeFeature>),
     FallenTree(FallenTreeFeature),
     Flower(RandomPatchFeature),
@@ -455,7 +458,7 @@ impl ConfiguredFeature {
                 random,
                 pos,
             ),
-            Self::DripstoneCluster(feature) => feature.generate(chunk, pos),
+            Self::DripstoneCluster(feature) => feature.generate(chunk, random, pos),
             Self::LargeDripstone(feature) => feature.generate(chunk, random, pos),
             Self::EndGateway(feature) => feature.generate(chunk, pos),
             Self::FillLayer(feature) => {
@@ -537,6 +540,24 @@ impl ConfiguredFeature {
                 feature.generate(chunk, block_registry, random, pos)
             }
             Self::NoOp => false,
+            Self::IceCave(feature) => feature.generate(chunk, random, pos),
+            Self::Template(feature) => feature.generate(chunk, random, pos),
+            // A failed host must not place a vein or catalyst, or advance
+            // the random source on behalf of a later placement.
+            Self::Sequence(steps) => {
+                super::features::template::sequence_ready(steps, chunk, pos)
+                    && steps.iter().all(|step| {
+                        step.generate(
+                            chunk,
+                            block_registry,
+                            min_y,
+                            height,
+                            feature_name,
+                            random,
+                            pos,
+                        )
+                    })
+            }
         }
     }
 }

@@ -1,5 +1,5 @@
 use sculith_data::noise_router::{SplinePoint, SplineRepr};
-use sculith_util::math::vector3::Vector3;
+use sculith_util::math::{lerp, vector3::Vector3};
 
 use crate::generation::noise::router::{
     chunk_noise_router::{ChunkNoiseFunctionComponent, StaticChunkNoiseFunctionComponentImpl},
@@ -122,13 +122,13 @@ fn sample_spline_with(spline: &SplineRepr, location_of: &mut impl FnMut(usize) -
             if index_greater_than_x == 0 {
                 let point = &points[0];
                 let val = sample_spline_with(point.value, location_of);
-                return val + point.derivative * (location - point.location);
+                return sample_outside_range(point, location, val);
             }
 
             if index_greater_than_x == n {
                 let point = &points[n - 1];
                 let val = sample_spline_with(point.value, location_of);
-                return val + point.derivative * (location - point.location);
+                return sample_outside_range(point, location, val);
             }
 
             let previous = &points[index_greater_than_x - 1];
@@ -143,20 +143,15 @@ fn sample_spline_with(spline: &SplineRepr, location_of: &mut impl FnMut(usize) -
             let start_derivative = previous.derivative;
             let end_derivative = current.derivative;
 
-            let t = (location - start_x) / (end_x - start_x);
-
-            let h00 = (1.0 + 2.0 * t) * (1.0 - t) * (1.0 - t);
-            let h10 = t * (1.0 - t) * (1.0 - t);
-            let h01 = t * t * (3.0 - 2.0 * t);
-            let h11 = t * t * (t - 1.0);
-
-            h00.mul_add(
-                start_value,
-                h10.mul_add(
-                    start_derivative * (end_x - start_x),
-                    h01.mul_add(end_value, h11 * (end_derivative * (end_x - start_x))),
-                ),
-            )
+            // The depth sampler quantizes the f32 result before biome lookup.
+            // Expanded Hermite weights and fused operations can move ties across
+            // a quantization boundary. Keep the two linear interpolations separate.
+            let width = end_x - start_x;
+            let rise = end_value - start_value;
+            let t = (location - start_x) / width;
+            let left = start_derivative * width - rise;
+            let right = rise - end_derivative * width;
+            lerp(t, start_value, end_value) + t * (1.0 - t) * lerp(t, left, right)
         }
     }
 }

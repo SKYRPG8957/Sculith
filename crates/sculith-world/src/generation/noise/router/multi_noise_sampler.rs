@@ -284,6 +284,27 @@ mod test {
     }
 
     #[test]
+    fn overworld_depth_preserves_cave_boundary_tie() {
+        let config = GlobalRandomConfig::new(13579, false);
+        let router = ProtoNoiseRouters::generate(&OVERWORLD_BASE_NOISE_ROUTER, &config);
+        let mut sampler = MultiNoiseSampler::generate(&router.multi_noise);
+        // 26.4.1 quart samples. At depth 3850 the previous dripstone cavern and
+        // the surface have equal scores. Rounding down picks the surface early.
+        assert_eq!(
+            sampler.sample(-1_689_167, 9, -1_499_156),
+            NoiseValuePoint {
+                temperature: -5580,
+                humidity: -2380,
+                continentalness: 4149,
+                erosion: 5010,
+                depth: 3850,
+                weirdness: 4134,
+            },
+        );
+        assert_eq!(sampler.sample(-1_689_167, 11, -1_499_156).depth, 3225);
+    }
+
+    #[test]
     fn sample_2() {
         // we use a different seed
         let seed = 13579;

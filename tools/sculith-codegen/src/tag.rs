@@ -3,6 +3,7 @@ use std::{
     fs,
 };
 
+use crate::biome::ice_caves;
 use crate::block::BlockAssets;
 use crate::entity_type::EntityType;
 use crate::fluid::Fluid;
@@ -339,6 +340,41 @@ fn static_tags(
     Ok(entries)
 }
 
+// Dynamic Java tag members are indices into the advertised registry order,
+// not local (persistent) biome IDs. Keep the lists in the received order.
+fn ordered_tags(
+    table: &java_network_tags::NetworkTags,
+    ids: &BTreeMap<String, u16>,
+) -> Result<TagMap, String> {
+    let local = table
+        .order
+        .iter()
+        .map(|&entry| {
+            let name = entry.strip_prefix("minecraft:").unwrap_or(entry);
+            if !ids.contains_key(name) {
+                return Err(format!("unknown local {} entry {entry}", table.id));
+            }
+            Ok(name)
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    table
+        .tags
+        .iter()
+        .map(|&(name, members)| {
+            let values = members
+                .iter()
+                .map(|&id| {
+                    local
+                        .get(usize::from(id))
+                        .map(|s| (*s).to_owned())
+                        .ok_or_else(|| format!("unknown {} ID {id} in {name}", table.id))
+                })
+                .collect::<Result<Vec<_>, _>>()?;
+            Ok((name.to_owned(), values))
+        })
+        .collect()
+}
+
 /// Generates the `TokenStream` for the `Tag` type, `RegistryKey` enum, tag
 /// modules, and the `Taggable` trait with its lookup helpers.
 pub(crate) fn build() -> TokenStream {
@@ -421,7 +457,7 @@ pub(crate) fn build() -> TokenStream {
         all_registry_keys.insert(key.clone());
         let key_pascal = format_ident!("{}", key.to_pascal_case());
         let dict_name = format_ident!("{}_TAGS", key.to_pascal_case().to_uppercase());
-        let dynamic;
+        let mut dynamic;
         let ids = match key.as_str() {
             "block" => &block_id_map,
             "item" => &item_id_map,
@@ -437,19 +473,32 @@ pub(crate) fn build() -> TokenStream {
                 } else {
                     BTreeMap::new()
                 };
+                if key == "worldgen/biome" {
+                    let name = ice_caves::NAME;
+                    let id = u16::from(ice_caves::ID);
+                    assert!(dynamic.insert(name.to_owned(), id).is_none());
+                    assert!(dynamic.insert(format!("minecraft:{name}"), id).is_none());
+                }
                 &dynamic
             }
         };
         let mut current = previous.clone();
-        let versioned = matches!(key.as_str(), "block" | "item" | "entity_type");
+        let ordered = key == "worldgen/biome";
+        let versioned = ordered || matches!(key.as_str(), "block" | "item" | "entity_type");
         if versioned {
             let Some(table) = java_network_tags::NETWORK_TAGS.iter().find(|table| {
-                table.id.strip_prefix("minecraft:") == Some(&key) && table.order.is_empty()
+                table.id.strip_prefix("minecraft:") == Some(&key)
+                    && table.order.is_empty() != ordered
             }) else {
-                let message = format!("missing static Java 26.4 tags for {key}");
+                let message = format!("missing Java 26.4 tags for {key}");
                 return quote! { compile_error!(#message); };
             };
-            match static_tags(&key, table, &ranges, ids) {
+            let tags = if ordered {
+                ordered_tags(table, ids)
+            } else {
+                static_tags(&key, table, &ranges, ids)
+            };
+            match tags {
                 Ok(tags) => current.extend(tags),
                 Err(message) => return quote! { compile_error!(#message); },
             }
@@ -594,5 +643,49 @@ pub(crate) fn build() -> TokenStream {
                 })
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{TagMap, java_network_tags, ordered_tags};
+    use std::collections::BTreeMap;
+
+    #[test]
+    fn latest_cave_tags_use_local_names_even_when_the_id_is_not_the_wire_index()
+    -> Result<(), String> {
+        let table = java_network_tags::NETWORK_TAGS
+            .iter()
+            .find(|r| r.id == "minecraft:worldgen/biome")
+            .ok_or("worldgen/biome table missing")?;
+        let mut ids = BTreeMap::new();
+        for (i, name) in table
+            .order
+            .iter()
+            .filter(|&&v| v != "minecraft:ice_caves")
+            .enumerate()
+        {
+            ids.insert(
+                name.trim_start_matches("minecraft:").to_owned(),
+                u16::try_from(i).map_err(|e| e.to_string())?,
+            );
+        }
+        ids.insert("ice_caves".to_owned(), 67);
+        let tags: TagMap = ordered_tags(table, &ids)?;
+        let caves = &tags["minecraft:is_cave"];
+        assert_eq!(
+            caves.iter().map(|n| ids[n]).collect::<Vec<_>>(),
+            [31, 11, 16, 54, 67]
+        );
+        let includes_ice = |values: &Vec<String>| values.iter().any(|name| name == "ice_caves");
+        assert_eq!(tags.values().filter(|list| includes_ice(list)).count(), 13);
+        assert!(includes_ice(&tags["minecraft:is_overworld"]));
+        assert!(includes_ice(
+            &tags["minecraft:spawns_cold_variants_underground"]
+        ));
+        assert!(!includes_ice(&tags["minecraft:water_on_map_outlines"]));
+        ids.remove("ice_caves");
+        assert!(ordered_tags(table, &ids).is_err());
+        Ok(())
     }
 }

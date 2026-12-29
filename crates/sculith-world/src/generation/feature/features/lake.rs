@@ -4,12 +4,16 @@ use sculith_util::{
     random::{RandomGenerator, RandomImpl},
 };
 
-use crate::generation::{block_state_provider::BlockStateProvider, proto_chunk::GenerationCache};
+use crate::generation::{
+    block_predicate::BlockPredicate, block_state_provider::BlockStateProvider,
+    proto_chunk::GenerationCache,
+};
 use crate::world::WorldPortalExt;
 
 pub struct LakeFeature {
     pub fluid: BlockStateProvider,
     pub barrier: BlockStateProvider,
+    pub can_place_feature: BlockPredicate,
 }
 
 impl LakeFeature {
@@ -79,6 +83,12 @@ impl LakeFeature {
                         if yyx < 4 && !block_state.is_solid() && block_state != fluid_state {
                             return false;
                         }
+                        if !self
+                            .can_place_feature
+                            .test(block_registry, chunk, &check_pos)
+                        {
+                            return false;
+                        }
                     }
                 }
             }
@@ -143,6 +153,11 @@ impl LakeFeature {
             for xx in 0..16 {
                 for zz in 0..16 {
                     let freeze_pos = origin.add(xx, 4, zz);
+                    // Cold air and the surrounding rock are not freezable.
+                    let current_state = GenerationCache::get_block_state(chunk, &freeze_pos.0);
+                    if current_state.to_block_id() != Block::WATER.id {
+                        continue;
+                    }
                     let biome = chunk.get_biome_for_terrain_gen(
                         freeze_pos.0.x,
                         freeze_pos.0.y,
@@ -152,14 +167,11 @@ impl LakeFeature {
                         freeze_pos.0.x as f64,
                         freeze_pos.0.y,
                         freeze_pos.0.z as f64,
-                        63,
+                        chunk.get_sea_level(),
                     ) < 0.15
+                        && Self::can_replace_block(current_state.to_state())
                     {
-                        let current_state =
-                            GenerationCache::get_block_state(chunk, &freeze_pos.0).to_state();
-                        if Self::can_replace_block(current_state) {
-                            chunk.set_block_state(&freeze_pos.0, Block::ICE.default_state);
-                        }
+                        chunk.set_block_state(&freeze_pos.0, Block::ICE.default_state);
                     }
                 }
             }
@@ -173,5 +185,96 @@ impl LakeFeature {
             .id
             .to_block_id()
             .has_tag(tag::Block::MINECRAFT_FEATURES_CANNOT_REPLACE)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{
+        ProtoChunk,
+        generation::{
+            feature::{
+                configured_features::{CONFIGURED_FEATURES, ConfiguredFeature},
+                placed_features::{Feature, PlacedFeature},
+            },
+            get_world_gen,
+            proto_chunk_test::stage_parity::TestBlockRegistry,
+        },
+    };
+    use sculith_data::{
+        chunk::Biome, configured_feature::ConfiguredFeature as FeatureName, dimension::Dimension,
+    };
+    use sculith_util::{random::legacy_rand::LegacyRand, world_seed::Seed};
+
+    #[test]
+    fn sulfur_pool_checks_the_entire_boundary_before_carving() -> Result<(), &'static str> {
+        let Some(ConfiguredFeature::Sequence(steps)) =
+            CONFIGURED_FEATURES.get(&FeatureName::SulfurPool)
+        else {
+            return Err("missing sulfur pool sequence");
+        };
+        let Some(PlacedFeature {
+            feature: Feature::Inlined(host),
+            ..
+        }) = steps.first()
+        else {
+            return Err("missing pool host");
+        };
+        let ConfiguredFeature::Lake(lake) = host.as_ref() else {
+            return Err("missing lake");
+        };
+        let world = get_world_gen(
+            Seed(0),
+            Dimension::OVERWORLD,
+            true,
+            Vec::new(),
+            String::new(),
+        );
+        let pos = BlockPos::new(8, 32, 8);
+        let solid = || {
+            let mut chunk = ProtoChunk::new(0, 0, &world);
+            chunk.flat_biome_map.fill(Biome::SNOWY_PLAINS.id);
+            for x in 0..16 {
+                for z in 0..16 {
+                    for y in 28..36 {
+                        chunk.set_block_state(x, y, z, Block::STONE.default_state);
+                    }
+                }
+            }
+            chunk
+        };
+        let generate = |chunk: &mut ProtoChunk| {
+            let mut random = RandomGenerator::Legacy(LegacyRand::from_seed(42));
+            lake.generate(&TestBlockRegistry, chunk, &mut random, pos)
+        };
+        let mut allowed = solid();
+        assert!(generate(&mut allowed));
+        assert!(
+            allowed
+                .flat_block_map
+                .contains(&Block::WATER.default_state.id)
+        );
+        // At the freeze check height the fixture holds only air and rock.
+        assert!(
+            !allowed
+                .flat_block_map
+                .contains(&Block::ICE.default_state.id)
+        );
+
+        // A spike just above the highest carved air cell is on the boundary,
+        // above the lake's fluid level. Repeat the same shape with that obstacle.
+        let rim = (32..35)
+            .rev()
+            .flat_map(|y| (1..15).flat_map(move |x| (1..15).map(move |z| BlockPos::new(x, y, z))))
+            .find(|p| allowed.get_block_state(&p.0) == Block::CAVE_AIR.default_state.id)
+            .ok_or("missing pool cavity")?
+            .up();
+        let mut blocked = solid();
+        blocked.set_block_state(rim.0.x, rim.0.y, rim.0.z, Block::SULFUR_SPIKE.default_state);
+        let before = blocked.flat_block_map.clone();
+        assert!(!generate(&mut blocked));
+        assert!(blocked.flat_block_map.iter().eq(before.iter()));
+        Ok(())
     }
 }

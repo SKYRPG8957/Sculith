@@ -3,6 +3,8 @@ pub mod badlands;
 #[cfg(test)]
 pub mod biome_hashes;
 #[cfg(test)]
+mod cave_materials;
+#[cfg(test)]
 pub mod dumps;
 #[cfg(test)]
 pub mod resume;

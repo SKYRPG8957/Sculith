@@ -1,6 +1,9 @@
 use crate::population_seed_fn;
 
-use super::{RandomDeriver, RandomImpl, gaussian::GaussianGenerator, xoroshiro128::Xoroshiro};
+use super::{
+    RandomDeriver, RandomGenerator, RandomImpl, gaussian::GaussianGenerator, get_decorator_seed,
+    xoroshiro128::Xoroshiro,
+};
 
 /// A Xoroshiro source accessed through Java `WorldgenRandom` bit-source semantics.
 ///
@@ -9,6 +12,36 @@ use super::{RandomDeriver, RandomImpl, gaussian::GaussianGenerator, xoroshiro128
 pub struct WorldgenRandom {
     source: Xoroshiro,
     internal_next_gaussian: Option<f64>,
+}
+
+/// The shared random source for one chunk's structure and feature decoration.
+pub struct DecorationRandom {
+    population_seed: u64,
+    random: RandomGenerator,
+}
+
+impl DecorationRandom {
+    /// Start at the block coordinates of the chunk's northwest corner.
+    #[must_use]
+    pub fn new(world_seed: u64, block_x: i32, block_z: i32) -> Self {
+        let population_seed = WorldgenRandom::get_population_seed(world_seed, block_x, block_z);
+        Self {
+            population_seed,
+            random: RandomGenerator::Worldgen(WorldgenRandom::from_seed(population_seed)),
+        }
+    }
+
+    /// Java's feature reseed resets the bit source. The spare normal sample
+    /// belongs to the enclosing worldgen generator and survives until used.
+    pub const fn for_feature(&mut self, index: usize, step: usize) -> &mut RandomGenerator {
+        let seed = get_decorator_seed(self.population_seed, index as u64, step as u64);
+        if let RandomGenerator::Worldgen(random) = &mut self.random {
+            random.source = Xoroshiro::from_seed(seed);
+        } else {
+            self.random = RandomGenerator::Worldgen(WorldgenRandom::from_seed(seed));
+        }
+        &mut self.random
+    }
 }
 
 impl WorldgenRandom {
@@ -96,7 +129,6 @@ impl RandomImpl for WorldgenRandom {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::random::get_decorator_seed;
 
     const SEED: u64 = 1_786_192_857_164_469_025;
 
@@ -108,6 +140,55 @@ mod tests {
         assert_eq!(chunk_87, 0xcdc9_553d_e86a_6171);
         assert_eq!(get_decorator_seed(chunk_86, 69, 9), 0x36e9_895d_da2d_0d56);
         assert_eq!(get_decorator_seed(chunk_87, 69, 9), 0xcdc9_553d_e86b_c146);
+    }
+
+    #[test]
+    fn decoration_keeps_one_gaussian_across_features_but_not_chunks() {
+        // Paper 26.4.1, world seed zero, chunk (280, -52), decoration step 7.
+        // Force one Gaussian draw to leave the second sample of the pair.
+        let mut chunk = DecorationRandom::new(0, 280 << 4, -52 << 4);
+        let first = chunk.for_feature(2, 7);
+        assert_eq!(first.next_i32(), 1_477_792_235);
+        assert!((first.next_gaussian() + 0.558_886_855_144_134).abs() < 1e-14);
+
+        // Interleave another chunk on the same worker while the spare is live.
+        let mut other = DecorationRandom::new(0, 276 << 4, -56 << 4);
+        let second = other.for_feature(2, 7);
+        assert_eq!(second.next_i32(), -547_154_212);
+        assert!((second.next_gaussian() + 0.287_370_142_713_409_27).abs() < 1e-14);
+
+        let next = chunk.for_feature(3, 7);
+        assert_eq!(next.next_i32(), -1_923_425_641);
+        assert!((next.next_gaussian() + 0.007_213_748_467_309_054).abs() < 1e-14);
+        assert_eq!(next.next_i32(), -1_161_876_727);
+
+        let second_next = other.for_feature(3, 7);
+        assert_eq!(second_next.next_i32(), -1_595_062_665);
+        assert!((second_next.next_gaussian() + 0.408_494_593_548_075_6).abs() < 1e-14);
+        assert_eq!(second_next.next_i32(), -1_735_592_415);
+
+        let mut independent = DecorationRandom::new(0, 280 << 4, -52 << 4);
+        let fresh = independent.for_feature(3, 7);
+        assert_eq!(fresh.next_i32(), -1_923_425_641);
+        assert!((fresh.next_gaussian() - 1.626_940_572_640_867_7).abs() < 1e-14);
+        assert_eq!(fresh.next_i32(), 232_624_880);
+    }
+
+    #[test]
+    fn reseeding_keeps_each_decorators_ordinary_random_sequence() {
+        let mut chunk = DecorationRandom::new(SEED, 86 << 4, 600 << 4);
+        let population = WorldgenRandom::get_population_seed(SEED, 86 << 4, 600 << 4);
+        for (index, step) in [(0, 0), (2, 7), (3, 7), (69, 9)] {
+            let shared = chunk.for_feature(index, step);
+            let seed = get_decorator_seed(population, index as u64, step as u64);
+            let mut fresh = WorldgenRandom::from_seed(seed);
+            for _ in 0..8 {
+                assert_eq!(shared.next_i64(), fresh.next_i64());
+                assert_eq!(shared.next_bounded_i32(17), fresh.next_bounded_i32(17));
+                assert_eq!(shared.next_f32().to_bits(), fresh.next_f32().to_bits());
+            }
+            let _ = shared.next_gaussian();
+        }
     }
 
     #[test]

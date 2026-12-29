@@ -60,14 +60,28 @@ fn collect_noise_files(
 }
 
 pub fn build() -> TokenStream {
+    const ICE_GRADIENT: &str = "minecraft:ice_cave_gradient";
     let dir = std::path::Path::new("../../assets/datapack/data/minecraft/worldgen/noise");
     let mut json: BTreeMap<String, DoublePerlinNoiseParametersCodec> = BTreeMap::new();
     collect_noise_files(dir, dir, &mut json);
 
+    // The bundled registry predates the 26.4 ice cave gradient. Append its
+    // missing entry so existing sampler IDs stay stable across regeneration.
+    let mut parameters: Vec<_> = json.into_iter().collect();
+    if !parameters.iter().any(|(name, _)| name == ICE_GRADIENT) {
+        parameters.push((
+            ICE_GRADIENT.to_owned(),
+            DoublePerlinNoiseParametersCodec {
+                first_octave: -4,
+                amplitudes: vec![1.0, 0.0, 1.0],
+            },
+        ));
+    }
+
     let mut variants = TokenStream::new();
     let mut match_variants = TokenStream::new();
 
-    for (i, (raw_name, parameter)) in json.iter().enumerate() {
+    for (i, (raw_name, parameter)) in parameters.iter().enumerate() {
         let name = raw_name
             .strip_prefix("minecraft:")
             .unwrap()
@@ -99,7 +113,7 @@ pub fn build() -> TokenStream {
             #name => &Self::#name_ident,
         }]);
     }
-    let count = json.len();
+    let count = parameters.len();
 
     quote! {
         pub struct DoublePerlinNoiseParameters {

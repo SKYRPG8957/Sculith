@@ -62,6 +62,7 @@ const OVERWORLD_BIOMES: &[&Biome] = &[
     &Biome::LUSH_CAVES,
     &Biome::SULFUR_CAVES,
     &Biome::DEEP_DARK,
+    &Biome::ICE_CAVES,
 ];
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -280,6 +281,48 @@ mod tests {
         let once = select_features(&[Biome::DESERT.id], 9);
         let repeated = select_features(&[Biome::DESERT.id, Biome::DESERT.id, Biome::DESERT.id], 9);
         assert_eq!(once, repeated);
+    }
+
+    #[test]
+    fn ice_cave_deposits_reserve_global_indices_outside_the_cave() {
+        // Paper 26.4.1 FeatureSorter, overworld underground ores. Decoration
+        // seeds use these global indices even when the source biome is absent.
+        let ores = &OVERWORLD_FEATURES_PER_STEP[6];
+        assert_eq!(ores.len(), 55);
+        for (index, feature) in [
+            (8, PlacedFeature::OreTuff),
+            (9, PlacedFeature::IceCaveOreCoalUpper),
+            (29, PlacedFeature::IceCaveOreAndesiteLower),
+            (30, PlacedFeature::OreCoalUpper),
+            (39, PlacedFeature::OreDiamond),
+            (54, PlacedFeature::OreEmerald),
+        ] {
+            assert_eq!(ores.get(index), Some(&feature));
+        }
+        let plains = select_features(&[Biome::PLAINS.id], 6);
+        assert!(plains.contains(&(30, PlacedFeature::OreCoalUpper)));
+        assert!(!plains.iter().any(|(index, _)| (9..30).contains(index)));
+    }
+
+    #[test]
+    fn ice_caves_uses_the_overworld_feature_order() {
+        use crate::generation::generator::biome_finder::possible_biomes;
+        use sculith_data::dimension::Dimension;
+
+        let possible = possible_biomes(&Dimension::OVERWORLD);
+        assert_eq!(possible.len(), OVERWORLD_BIOMES.len());
+        assert!(possible.iter().all(|id| OVERWORLD_BIOME_IDS.contains(id)));
+
+        let biome = &Biome::ICE_CAVES;
+        assert!(possible.contains(&biome.id));
+        assert!(biome.features.iter().any(|step| !step.is_empty()));
+        for (step, &expected) in biome.features.iter().enumerate() {
+            let selected: Vec<_> = select_features(&[biome.id, biome.id], step)
+                .into_iter()
+                .map(|(_, feature)| feature)
+                .collect();
+            assert_eq!(selected.as_slice(), expected, "step {step}");
+        }
     }
 
     #[test]

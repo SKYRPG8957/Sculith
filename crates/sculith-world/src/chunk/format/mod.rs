@@ -34,6 +34,29 @@ mod header_journal;
 pub mod linear;
 pub mod pump;
 
+// Java 26.4 saves the lowercase key. Older worlds and prior Sculith
+// releases wrote the legacy capitalized spelling.
+pub(super) fn stored_chunk_status(root: &NbtCompound) -> ChunkStatus {
+    let status_str = root
+        .get_string("status")
+        .or_else(|| root.get_string("Status"))
+        .unwrap_or("minecraft:empty");
+    match status_str {
+        "minecraft:structure_starts" => ChunkStatus::StructureStarts,
+        "minecraft:structure_references" => ChunkStatus::StructureReferences,
+        "minecraft:biomes" => ChunkStatus::Biomes,
+        "minecraft:terrain" | "minecraft:noise" | "minecraft:surface" | "minecraft:carvers" => {
+            ChunkStatus::Terrain
+        }
+        "minecraft:features" => ChunkStatus::Features,
+        "minecraft:initialize_light" => ChunkStatus::InitializeLight,
+        "minecraft:light" => ChunkStatus::Light,
+        "minecraft:spawn" => ChunkStatus::Spawn,
+        "minecraft:full" => ChunkStatus::Full,
+        _ => ChunkStatus::Empty,
+    }
+}
+
 pub(super) fn region_or_journal_exists(path: &std::path::Path) -> std::io::Result<bool> {
     Ok(path.try_exists()? || header_journal::path(path).try_exists()?)
 }
@@ -471,21 +494,7 @@ impl ChunkData {
 
         let light_correct = root_tag.get_bool("isLightOn").unwrap_or(false);
 
-        let status_str = root_tag.get_string("Status").unwrap_or("minecraft:empty");
-        let status = match status_str {
-            "minecraft:structure_starts" => ChunkStatus::StructureStarts,
-            "minecraft:structure_references" => ChunkStatus::StructureReferences,
-            "minecraft:biomes" => ChunkStatus::Biomes,
-            "minecraft:terrain" | "minecraft:noise" | "minecraft:surface" | "minecraft:carvers" => {
-                ChunkStatus::Terrain
-            }
-            "minecraft:features" => ChunkStatus::Features,
-            "minecraft:initialize_light" => ChunkStatus::InitializeLight,
-            "minecraft:light" => ChunkStatus::Light,
-            "minecraft:spawn" => ChunkStatus::Spawn,
-            "minecraft:full" => ChunkStatus::Full,
-            _ => ChunkStatus::Empty,
-        };
+        let status = stored_chunk_status(&root_tag);
 
         if let Some(tag) = root_tag.child_tags.remove("structures") {
             // The optional structures field cannot invalidate the rest of a
@@ -595,7 +604,8 @@ impl ChunkData {
             ChunkStatus::Spawn => "minecraft:spawn",
             ChunkStatus::Full => "minecraft:full",
         };
-        root_compound.put_string("Status", status_str.to_string());
+        root_compound.put_string("status", status_str.to_owned());
+        root_compound.put_string("Status", status_str.to_owned());
 
         let mut heightmaps_compound = NbtCompound::new();
         if let Some(ref arr) = heightmap_lock.world_surface {
@@ -1817,6 +1827,107 @@ mod tests {
             NbtTag::List(sections.into_iter().map(NbtTag::Compound).collect()),
         );
         sculith_nbt::Nbt::new(String::new(), root)
+    }
+
+    #[test]
+    fn java_chunk_status_survives_new_and_legacy_worlds() -> Result<(), Box<dyn std::error::Error>>
+    {
+        use sculith_nbt::deserializer::NbtReadHelperJava;
+        let pos = Vector2::new(0, 0);
+        let mut source = test_chunk(vec![test_section(-1, "minecraft:stone", true)]);
+        let legacy = ChunkData::internal_from_bytes(&source.clone().write(), pos)?;
+        assert_eq!(legacy.status, ChunkStatus::Full);
+        source.root_tag.child_tags.remove("Status");
+        source.root_tag.put_int("DataVersion", 5141);
+        source
+            .root_tag
+            .put_string("status", "minecraft:full".to_owned());
+        let loaded = ChunkData::internal_from_bytes(&source.write(), pos)?;
+        assert_eq!(loaded.status, ChunkStatus::Full);
+        let bytes = loaded.internal_to_bytes();
+        let mut reader = NbtReadHelperJava::new(std::io::Cursor::new(bytes.as_ref()));
+        let saved = sculith_nbt::Nbt::read(&mut reader)?;
+        for key in ["status", "Status"] {
+            assert_eq!(saved.root_tag.get_string(key), Some("minecraft:full"));
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn ice_caves_round_trip_in_a_mixed_anvil_and_pump_palette() -> Result<(), ChunkParsingError> {
+        let mut section = test_section(-1, "minecraft:stone", false);
+        let mut biomes = NbtCompound::new();
+        let names = ["ice_spikes", "ice_caves", "plains", "wooded_badlands"];
+        biomes.put_list(
+            "palette",
+            names
+                .into_iter()
+                .map(|name| NbtTag::String(format!("minecraft:{name}").into()))
+                .collect(),
+        );
+        // The first four quart cells have two-bit indices 0, 1, 2, 3 along X.
+        biomes.put("data", NbtTag::LongArray(vec![0b11_10_01_00, 0]));
+        section.put_compound("biomes", biomes);
+        let mut source = test_chunk(vec![section]);
+        source.root_tag.put_int("DataVersion", WORLD_DATA_VERSION);
+        let position = Vector2::new(0, 0);
+        let check = |chunk: &ChunkData| {
+            for (x, id) in [27, 67, 41, 66].into_iter().enumerate() {
+                assert_eq!(
+                    chunk.section.get_rough_biome_absolute_y(x * 4, -16, 0),
+                    Some(id)
+                );
+            }
+        };
+
+        let chunk = ChunkData::internal_from_bytes(&source.write(), position)?;
+        check(&chunk);
+        let restored =
+            ChunkData::internal_from_pump_bytes(&chunk.internal_to_pump_bytes(), position)?;
+        check(&restored);
+        let saved = restored.internal_to_bytes();
+        let name = b"minecraft:ice_caves";
+        assert!(saved.windows(name.len()).any(|window| window == name));
+        check(&ChunkData::internal_from_bytes(&saved, position)?);
+        Ok(())
+    }
+
+    #[test]
+    fn pump_biome_ids_before_ice_caves_still_resolve() -> Result<(), ChunkParsingError> {
+        use sculith_data::chunk::Biome;
+
+        // A v1 column encoded independently of the current biome registry.
+        // Inserting ice_caves alphabetically would shift IDs starting at 27.
+        let mut raw = b"PCHK".to_vec();
+        raw.put_u8(1);
+        raw.put_i32(5023);
+        raw.put_i32(0);
+        raw.put_i32(0);
+        raw.put_i32(-64);
+        raw.put_u8(9); // full
+        raw.put_u8(0); // no optional fields
+        raw.put_u64(0); // inhabited time
+        raw.put_u16(4);
+        for id in [27, 41, 54, 66] {
+            // Homogeneous air, homogeneous biome, no light arrays.
+            raw.extend_from_slice(&[0, 0, 0, 0, id, 0]);
+        }
+        raw.extend_from_slice(&[0; 12]); // no ticks or block entities
+
+        let loaded = ChunkData::internal_from_bytes(&raw, Vector2::new(0, 0))?;
+        for (y, name) in [
+            (-64, "ice_spikes"),
+            (-48, "plains"),
+            (-32, "sulfur_caves"),
+            (-16, "wooded_badlands"),
+        ] {
+            let id = loaded.section.get_rough_biome_absolute_y(0, y, 0);
+            assert_eq!(
+                id.and_then(Biome::from_id).map(|biome| biome.registry_id),
+                Some(name)
+            );
+        }
+        Ok(())
     }
 
     #[test]

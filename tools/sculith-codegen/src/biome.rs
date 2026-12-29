@@ -1,3 +1,5 @@
+pub(crate) mod ice_caves;
+
 use heck::ToPascalCase;
 use std::{collections::BTreeMap, fs};
 
@@ -235,12 +237,12 @@ enum TemperatureModifier {
     Frozen,
 }
 
-/// An inclusive range used as one dimension in the multi-noise biome source tree.
+/// A half-open range used as one dimension in the multi-noise biome source tree.
 #[derive(Deserialize)]
 struct ParameterRange {
     /// Lower bound of the noise range (inclusive).
     min: i64,
-    /// Upper bound of the noise range (inclusive).
+    /// Upper bound of the noise range (exclusive).
     max: i64,
 }
 
@@ -353,10 +355,23 @@ pub fn build() -> TokenStream {
         biomes.insert(stem, biome);
     }
 
-    let biome_trees: MultiNoiseBiomeSuppliers = serde_json::from_str(
+    assert_eq!(
+        biomes.len(),
+        usize::from(ice_caves::ID),
+        "26.3 save IDs must not shift"
+    );
+    assert!(
+        biomes
+            .insert(ice_caves::NAME.to_owned(), ice_caves::definition())
+            .is_none()
+    );
+    let mut biome_trees: MultiNoiseBiomeSuppliers = serde_json::from_str(
         &fs::read_to_string("../../assets/multi_noise_biome_tree.json").unwrap(),
     )
     .expect("Failed to parse multi_noise_biome_tree.json");
+    if let Err(reason) = ice_caves::update_overworld(&mut biome_trees.overworld) {
+        return quote! {compile_error!(#reason);};
+    }
     let bedrock_biomes: BTreeMap<String, GeyserBiomeMapping> =
         serde_json::from_str(&fs::read_to_string("../../assets/bedrock/biomes.json").unwrap())
             .expect("Failed to parse biomes.json");
@@ -366,7 +381,10 @@ pub fn build() -> TokenStream {
     let mut id_to_type = TokenStream::new();
     let mut all_variants = TokenStream::new();
 
-    for (name, biome) in biomes {
+    // ALL is indexed by the stable world ID, not alphabetically by name.
+    let mut ordered: Vec<_> = biomes.into_iter().collect();
+    ordered.sort_unstable_by_key(|(_, biome)| biome.id);
+    for (name, biome) in ordered {
         let full_name = format!("minecraft:{name}");
         let be_network_id = bedrock_biomes
             .get(&full_name)
@@ -715,15 +733,15 @@ pub fn build() -> TokenStream {
                 self.distance(noise)
             }
 
+            // 26.4 assigns a shared climate boundary to the next interval.
+            // This also applies to point parameters (min == max).
             #[inline]
             #[must_use]
             pub const fn distance(&self, target: i64) -> i64 {
-                let above = target - self.max;
-                let below = self.min - target;
-                if above > 0 {
-                    above
-                } else if below > 0 {
-                    below
+                if target >= self.max {
+                    target.saturating_sub(self.max).saturating_add(1)
+                } else if target < self.min {
+                    self.min.saturating_sub(target)
                 } else {
                     0
                 }

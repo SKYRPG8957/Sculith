@@ -202,6 +202,8 @@ pub enum MaterialConditionStruct {
         noise: String,
         min_threshold: f64,
         max_threshold: f64,
+        #[serde(default)]
+        is_3d: bool,
     },
     #[serde(rename = "minecraft:vertical_gradient")]
     VerticalGradient {
@@ -264,6 +266,7 @@ impl ToTokens for MaterialConditionStruct {
                 noise,
                 min_threshold,
                 max_threshold,
+                is_3d,
             } => {
                 let noise_id = quote::format_ident!(
                     "{}",
@@ -278,6 +281,7 @@ impl ToTokens for MaterialConditionStruct {
                         noise: DoublePerlinNoiseParameters::#noise_id,
                         min_threshold: #min_threshold,
                         max_threshold: #max_threshold,
+                        is_3d: #is_3d,
                     })
                 ));
             }
@@ -476,11 +480,12 @@ pub fn resolve_condition(
                 noise,
                 min_threshold,
                 max_threshold,
-                is_3d: _,
+                is_3d,
             } => MaterialConditionStruct::NoiseThreshold {
                 noise: noise.clone(),
                 min_threshold: *min_threshold,
                 max_threshold: *max_threshold,
+                is_3d: *is_3d,
             },
             DirectMaterialCondition::VerticalGradient {
                 random_name,
@@ -533,6 +538,73 @@ pub fn resolve_condition(
     }
 }
 
+// Complete the 26.4 Overworld rules when the bundled datapack predates ice
+// caves. Keep the existing sequence positions and defer to native rules
+// once the pack contains them.
+fn add_ice_caves(rule: &mut MaterialRuleStruct, surface: bool) {
+    let MaterialRuleStruct::Sequence { sequence } = rule else {
+        return;
+    };
+    let applies_to = |rule: &MaterialRuleStruct, name: &str| {
+        matches!(
+            rule,
+            MaterialRuleStruct::Condition {
+                if_true: MaterialConditionStruct::Biome { biome_is },
+                ..
+            } if matches!(biome_is.as_slice(), [id] if id == name)
+        )
+    };
+    if sequence
+        .iter()
+        .any(|r| applies_to(r, "minecraft:ice_caves"))
+    {
+        return;
+    }
+    let Some(index) = sequence
+        .iter()
+        .position(|r| applies_to(r, "minecraft:sulfur_caves"))
+    else {
+        for nested in sequence {
+            add_ice_caves(nested, surface);
+        }
+        return;
+    };
+
+    // Adjacent inclusive bands share an endpoint. The first matching
+    // interval wins, and the thresholds have single-precision values.
+    let edges = [-0.6_f32, -0.5, 0.2, 0.3, 0.5, 0.7];
+    let block = |name: &str| MaterialRuleStruct::Block {
+        result_state: BlockStateCodecStruct::Name(name.to_owned()),
+    };
+    let mut bands = Vec::new();
+    for (i, pair) in edges.windows(2).enumerate() {
+        let material = if i % 2 == 0 { "calcite" } else { "packed_ice" };
+        bands.push(MaterialRuleStruct::Condition {
+            if_true: MaterialConditionStruct::NoiseThreshold {
+                noise: "minecraft:ice_cave_gradient".to_owned(),
+                min_threshold: f64::from(pair[0]),
+                max_threshold: f64::from(pair[1]),
+                is_3d: true,
+            },
+            then_run: Box::new(block(material)),
+        });
+    }
+    // Exposed surfaces finish with stone. Underground, leave the ordinary
+    // deepslate gradient and stone fallback in charge outside the bands.
+    if surface {
+        bands.push(block("stone"));
+    }
+    sequence.insert(
+        index + 1,
+        MaterialRuleStruct::Condition {
+            if_true: MaterialConditionStruct::Biome {
+                biome_is: vec!["minecraft:ice_caves".to_owned()],
+            },
+            then_run: Box::new(MaterialRuleStruct::Sequence { sequence: bands }),
+        },
+    );
+}
+
 pub fn resolve_rule(
     raw: &RawMaterialRule,
     rule_dir: &std::path::Path,
@@ -546,7 +618,15 @@ pub fn resolve_rule(
                 .unwrap_or_else(|_| panic!("Failed to read rule file {:?}", path));
             let parsed: RawMaterialRule = serde_json::from_str(&content)
                 .unwrap_or_else(|e| panic!("Failed to parse rule file {:?}: {}", path, e));
-            resolve_rule(&parsed, rule_dir, cond_dir)
+            let mut resolved = resolve_rule(&parsed, rule_dir, cond_dir)?;
+            match ref_name {
+                "overworld/biome_surface" | "overworld/under_biome_surface" => {
+                    add_ice_caves(&mut resolved, true);
+                }
+                "overworld/underground" => add_ice_caves(&mut resolved, false),
+                _ => {}
+            }
+            Some(resolved)
         }
         RawMaterialRule::Direct(direct) => match direct {
             DirectMaterialRule::Block { result_state } => Some(MaterialRuleStruct::Block {
@@ -701,6 +781,7 @@ pub fn build() -> TokenStream {
             pub noise: DoublePerlinNoiseParameters,
             pub min_threshold: f64,
             pub max_threshold: f64,
+            pub is_3d: bool,
         }
 
         pub struct VerticalGradientMaterialCondition {

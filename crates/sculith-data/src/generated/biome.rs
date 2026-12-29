@@ -10333,6 +10333,159 @@ impl Biome {
         },
         spawn_costs: phf::phf_map! {},
     };
+    pub const ICE_CAVES: Biome = Biome {
+        id: 67,
+        registry_id: "ice_caves",
+        be_network_id: 196u8,
+        weather: Weather::new(true, 0f32, TemperatureModifier::None, 0f32),
+        features: &[
+            &[],
+            &[
+                crate::placed_feature::PlacedFeature::LakeLavaUnderground,
+                crate::placed_feature::PlacedFeature::LakeLavaSurface,
+            ],
+            &[
+                crate::placed_feature::PlacedFeature::AmethystGeode,
+                crate::placed_feature::PlacedFeature::LargeIcicle,
+            ],
+            &[
+                crate::placed_feature::PlacedFeature::MonsterRoom,
+                crate::placed_feature::PlacedFeature::MonsterRoomDeep,
+            ],
+            &[],
+            &[],
+            &[
+                crate::placed_feature::PlacedFeature::OreTuff,
+                crate::placed_feature::PlacedFeature::IceCaveOreCoalUpper,
+                crate::placed_feature::PlacedFeature::IceCaveOreCoalLower,
+                crate::placed_feature::PlacedFeature::IceCaveOreIronUpper,
+                crate::placed_feature::PlacedFeature::IceCaveOreIronMiddle,
+                crate::placed_feature::PlacedFeature::IceCaveOreIronSmall,
+                crate::placed_feature::PlacedFeature::IceCaveOreGold,
+                crate::placed_feature::PlacedFeature::IceCaveOreGoldLower,
+                crate::placed_feature::PlacedFeature::IceCaveOreRedstone,
+                crate::placed_feature::PlacedFeature::IceCaveOreRedstoneLower,
+                crate::placed_feature::PlacedFeature::IceCaveOreDiamond,
+                crate::placed_feature::PlacedFeature::IceCaveOreDiamondMedium,
+                crate::placed_feature::PlacedFeature::IceCaveOreDiamondLarge,
+                crate::placed_feature::PlacedFeature::IceCaveOreDiamondBuried,
+                crate::placed_feature::PlacedFeature::IceCaveOreLapis,
+                crate::placed_feature::PlacedFeature::IceCaveOreLapisBuried,
+                crate::placed_feature::PlacedFeature::IceCaveOreCopper,
+                crate::placed_feature::PlacedFeature::IceCaveOreGravel,
+                crate::placed_feature::PlacedFeature::IceCaveOreDioriteUpper,
+                crate::placed_feature::PlacedFeature::IceCaveOreDioriteLower,
+                crate::placed_feature::PlacedFeature::IceCaveOreAndesiteUpper,
+                crate::placed_feature::PlacedFeature::IceCaveOreAndesiteLower,
+                crate::placed_feature::PlacedFeature::DiskSand,
+                crate::placed_feature::PlacedFeature::DiskClay,
+                crate::placed_feature::PlacedFeature::DiskGravel,
+            ],
+            &[
+                crate::placed_feature::PlacedFeature::SnowLayers,
+                crate::placed_feature::PlacedFeature::IceCrystals,
+                crate::placed_feature::PlacedFeature::IcicleCluster,
+                crate::placed_feature::PlacedFeature::IceCrevasse,
+            ],
+            &[
+                crate::placed_feature::PlacedFeature::SpringWater,
+                crate::placed_feature::PlacedFeature::SpringLava,
+            ],
+            &[],
+            &[crate::placed_feature::PlacedFeature::FreezeTopLayer],
+        ],
+        carvers: &[
+            &crate::carver::CAVE,
+            &crate::carver::CAVE_EXTRA_UNDERGROUND,
+            &crate::carver::CANYON,
+        ],
+        creature_spawn_probability: 0.1f32,
+        increased_fire_burnout: false,
+        snow_golem_melts: false,
+        can_pillager_patrol_spawn: true,
+        spawners: SpawnGroups {
+            monster: &[
+                Spawner {
+                    r#type: "minecraft:creeper",
+                    weight: 100u32,
+                    min_count: 4i32,
+                    max_count: 4i32,
+                },
+                Spawner {
+                    r#type: "minecraft:skeleton",
+                    weight: 90u32,
+                    min_count: 4i32,
+                    max_count: 4i32,
+                },
+                Spawner {
+                    r#type: "minecraft:stray",
+                    weight: 10u32,
+                    min_count: 4i32,
+                    max_count: 4i32,
+                },
+                Spawner {
+                    r#type: "minecraft:frostbite",
+                    weight: 50u32,
+                    min_count: 4i32,
+                    max_count: 4i32,
+                },
+                Spawner {
+                    r#type: "minecraft:slime",
+                    weight: 100u32,
+                    min_count: 4i32,
+                    max_count: 4i32,
+                },
+                Spawner {
+                    r#type: "minecraft:spider",
+                    weight: 100u32,
+                    min_count: 4i32,
+                    max_count: 4i32,
+                },
+                Spawner {
+                    r#type: "minecraft:zombie",
+                    weight: 50u32,
+                    min_count: 4i32,
+                    max_count: 4i32,
+                },
+                Spawner {
+                    r#type: "minecraft:enderman",
+                    weight: 10u32,
+                    min_count: 1i32,
+                    max_count: 4i32,
+                },
+                Spawner {
+                    r#type: "minecraft:witch",
+                    weight: 5u32,
+                    min_count: 1i32,
+                    max_count: 1i32,
+                },
+                Spawner {
+                    r#type: "minecraft:zombie_villager",
+                    weight: 5u32,
+                    min_count: 1i32,
+                    max_count: 1i32,
+                },
+            ],
+            ambient: &[Spawner {
+                r#type: "minecraft:bat",
+                weight: 10u32,
+                min_count: 8i32,
+                max_count: 8i32,
+            }],
+            axolotls: &[],
+            creature: &[],
+            misc: &[],
+            underground_water_creature: &[Spawner {
+                r#type: "minecraft:glow_squid",
+                weight: 10u32,
+                min_count: 2i32,
+                max_count: 4i32,
+            }],
+            water_ambient: &[],
+            water_creature: &[],
+        },
+        spawn_costs: phf::phf_map! {},
+    };
     pub const ALL: &'static [&'static Self] = &[
         &Self::BADLANDS,
         &Self::BAMBOO_JUNGLE,
@@ -10401,6 +10554,7 @@ impl Biome {
         &Self::WINDSWEPT_HILLS,
         &Self::WINDSWEPT_SAVANNA,
         &Self::WOODED_BADLANDS,
+        &Self::ICE_CAVES,
     ];
     pub fn from_name(name: &str) -> Option<&'static Self> {
         match name {
@@ -10471,6 +10625,7 @@ impl Biome {
             "windswept_hills" => Some(&Self::WINDSWEPT_HILLS),
             "windswept_savanna" => Some(&Self::WINDSWEPT_SAVANNA),
             "wooded_badlands" => Some(&Self::WOODED_BADLANDS),
+            "ice_caves" => Some(&Self::ICE_CAVES),
             _ => None,
         }
     }
@@ -10543,6 +10698,7 @@ impl Biome {
             64 => Some(&Self::WINDSWEPT_HILLS),
             65 => Some(&Self::WINDSWEPT_SAVANNA),
             66 => Some(&Self::WOODED_BADLANDS),
+            67 => Some(&Self::ICE_CAVES),
             _ => None,
         }
     }
@@ -10608,12 +10764,10 @@ impl Parameter {
     #[inline]
     #[must_use]
     pub const fn distance(&self, target: i64) -> i64 {
-        let above = target - self.max;
-        let below = self.min - target;
-        if above > 0 {
-            above
-        } else if below > 0 {
-            below
+        if target >= self.max {
+            target.saturating_sub(self.max).saturating_add(1)
+        } else if target < self.min {
+            self.min.saturating_sub(target)
         } else {
             0
         }
@@ -130327,7 +130481,7 @@ pub const OVERWORLD_BIOME_SOURCE: BiomeTree = BiomeTree::Branch {
                                         },
                                         ParameterRange {
                                             min: -10000i64,
-                                            max: 10000i64,
+                                            max: 7000i64,
                                         },
                                         ParameterRange {
                                             min: 8000i64,
@@ -130558,7 +130712,7 @@ pub const OVERWORLD_BIOME_SOURCE: BiomeTree = BiomeTree::Branch {
                                         },
                                         ParameterRange {
                                             min: -10000i64,
-                                            max: 10000i64,
+                                            max: 7000i64,
                                         },
                                         ParameterRange {
                                             min: -1900i64,
@@ -275887,6 +276041,39 @@ pub const OVERWORLD_BIOME_SOURCE: BiomeTree = BiomeTree::Branch {
                     ],
                 },
             ],
+        },
+        BiomeTree::Leaf {
+            parameters: [
+                ParameterRange {
+                    min: -10000i64,
+                    max: -8000i64,
+                },
+                ParameterRange {
+                    min: -10000i64,
+                    max: 7000i64,
+                },
+                ParameterRange {
+                    min: -10500i64,
+                    max: -1900i64,
+                },
+                ParameterRange {
+                    min: -10000i64,
+                    max: 10000i64,
+                },
+                ParameterRange {
+                    min: 2000i64,
+                    max: 9000i64,
+                },
+                ParameterRange {
+                    min: 5000i64,
+                    max: 11000i64,
+                },
+                ParameterRange {
+                    min: 0i64,
+                    max: 0i64,
+                },
+            ],
+            biome: &Biome::ICE_CAVES,
         },
     ],
 };

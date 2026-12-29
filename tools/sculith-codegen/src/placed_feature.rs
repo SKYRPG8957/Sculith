@@ -5,7 +5,7 @@ use serde_json::{Map, Value};
 use std::collections::BTreeMap;
 use std::fs;
 
-fn load_placed_features() -> BTreeMap<String, Value> {
+fn load_placed_features() -> Result<BTreeMap<String, Value>, String> {
     let dir = std::path::Path::new("../../assets/datapack/data/minecraft/worldgen/placed_feature");
     let mut map = BTreeMap::new();
     let mut entries: Vec<_> = fs::read_dir(dir)
@@ -23,12 +23,16 @@ fn load_placed_features() -> BTreeMap<String, Value> {
             serde_json::from_str(&content).expect("Failed to parse placed_feature JSON");
         map.insert(stem, val);
     }
-    map
+    crate::biome::ice_caves::features::placed(&mut map)?;
+    Ok(map)
 }
 
 /// Reads placed_feature files from 26.3 datapack and emits the complete `PlacedFeature` enum `TokenStream`.
 pub fn build_enum() -> TokenStream {
-    let json = load_placed_features();
+    let json = match load_placed_features() {
+        Ok(data) => data,
+        Err(reason) => return quote! {compile_error!(#reason);},
+    };
 
     let mut from_name_arms = Vec::new();
     let mut to_name_arms = Vec::new();
@@ -85,7 +89,10 @@ pub fn build_enum() -> TokenStream {
 
 /// Reads placed_feature files from 26.3 datapack and emits the complete `build_placed_features()` function `TokenStream`.
 pub fn build() -> TokenStream {
-    let json = load_placed_features();
+    let json = match load_placed_features() {
+        Ok(data) => data,
+        Err(reason) => return quote! {compile_error!(#reason);},
+    };
 
     let entries: Vec<TokenStream> = json
         .iter()
@@ -234,6 +241,13 @@ fn value_to_placement_modifier(v: &Value) -> TokenStream {
                     count: #count,
                 })
             }
+        }
+        "minecraft:random_chance" => {
+            let Some(probability) = v["chance"].as_f64().filter(|p| (0.0..=1.0).contains(p)) else {
+                return quote! {compile_error!("invalid placement chance")};
+            };
+            let probability = probability as f32;
+            quote! { PlacementModifier::RandomChance(#probability) }
         }
         "minecraft:rarity_filter" => {
             let chance = v["chance"].as_u64().unwrap_or(1) as u32;

@@ -326,10 +326,10 @@ pub(crate) struct TestGridCache {
 
 impl crate::generation::height_limit::HeightLimitView for TestGridCache {
     fn height(&self) -> u16 {
-        384
+        crate::generation::proto_chunk::GenerationCache::get_center_chunk(self).height()
     }
     fn bottom_y(&self) -> i8 {
-        -64
+        crate::generation::proto_chunk::GenerationCache::get_center_chunk(self).bottom_y()
     }
 }
 
@@ -643,11 +643,22 @@ fn assert_stage_hashes(
     assert_eq!(actual_hash, expected.hash);
 }
 
-fn verify_stage_parity(seed: u64, stage_dumps: &[ChunkStageDump]) {
+fn verify_stage_parity(seed: u64, dimension: &str, stage_dumps: &[ChunkStageDump]) {
     let block_registry = TestBlockRegistry;
 
+    // Empty or repeated samples cannot establish decoration parity.
+    let mut seen = std::collections::HashSet::new();
+    let mut changed = false;
     for chunk_dump in stage_dumps {
-        let dim = match chunk_dump.dimension.as_str() {
+        assert_eq!(chunk_dump.dimension, dimension);
+        assert!(seen.insert((chunk_dump.x, chunk_dump.z)));
+        let terrain = &chunk_dump.stages["minecraft:carvers"];
+        let features = &chunk_dump.stages["minecraft:features"];
+        changed |= terrain.hash != features.hash;
+        if dimension == "nether" {
+            assert!(chunk_dump.stages.contains_key("minecraft:surface"));
+        }
+        let dim = match dimension {
             "nether" => Dimension::THE_NETHER,
             "end" => Dimension::THE_END,
             _ => Dimension::OVERWORLD,
@@ -694,10 +705,8 @@ fn verify_stage_parity(seed: u64, stage_dumps: &[ChunkStageDump]) {
 
         // Stage 3: Carvers
         center.step_to_carvers(generator);
-        if let Some(expected) = chunk_dump.stages.get("minecraft:carvers") {
-            let (actual_hash, actual_sections) = compute_chunk_stage_hashes(center);
-            assert_stage_hashes("carvers", cx, cz, &actual_hash, &actual_sections, expected);
-        }
+        let (actual_hash, actual_sections) = compute_chunk_stage_hashes(center);
+        assert_stage_hashes("carvers", cx, cz, &actual_hash, &actual_sections, terrain);
 
         // Stage 4: Features
         // Advance 3x3 neighbors to carvers for feature decoration context
@@ -723,30 +732,38 @@ fn verify_stage_parity(seed: u64, stage_dumps: &[ChunkStageDump]) {
         );
 
         let center = grid_cache.chunks.get(&(cx, cz)).unwrap();
-        if let Some(expected) = chunk_dump.stages.get("minecraft:features") {
-            let (actual_hash, actual_sections) = compute_chunk_stage_hashes(center);
-            assert_stage_hashes("features", cx, cz, &actual_hash, &actual_sections, expected);
-        }
+        let (actual_hash, actual_sections) = compute_chunk_stage_hashes(center);
+        assert_stage_hashes("features", cx, cz, &actual_hash, &actual_sections, features);
     }
+    assert!(
+        changed,
+        "{dimension} has no sample distinguishing terrain from features"
+    );
 }
 
+/// Paper 26.4.1 build 93 exposes the combined TERRAIN status after carving
+/// and FEATURES after decoration. The intermediate noise and surface
+/// fingerprints remain independent checks from the previous fixture.
 #[test]
 fn stage_parity_hashes() {
     let stages: Vec<ChunkStageDump> =
         include_json!("../../../../../assets/tests/stage_hashes.json");
-    verify_stage_parity(0, &stages);
+    verify_stage_parity(0, "overworld", &stages);
 }
 
+/// The Nether uses the same seed and Paper 26.4.1 build 93 statuses.
+/// The surface sample uses the same generator with cave carving disabled.
+/// Chunk (-13, -7) also checks the basalt delta at the dimension floor.
 #[test]
 fn nether_stage_parity_hashes() {
     let stages: Vec<ChunkStageDump> =
         include_json!("../../../../../assets/tests/nether_stage_hashes.json");
-    verify_stage_parity(0, &stages);
+    verify_stage_parity(0, "nether", &stages);
 }
 
 #[test]
 fn end_stage_parity_hashes() {
     let stages: Vec<ChunkStageDump> =
         include_json!("../../../../../assets/tests/end_stage_hashes.json");
-    verify_stage_parity(0, &stages);
+    verify_stage_parity(0, "end", &stages);
 }

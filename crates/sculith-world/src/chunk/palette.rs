@@ -452,8 +452,16 @@ impl<V: Hash + Eq + Copy + Default, const DIM: usize> PalettedContainer<V, DIM> 
     }
 
     pub fn to_palette_and_packed_data(&self, bits_per_entry: u8) -> (Box<[V]>, Box<[i64]>) {
+        self.map_palette_and_pack(bits_per_entry, std::convert::identity)
+    }
+
+    fn map_palette_and_pack<T>(
+        &self,
+        bits_per_entry: u8,
+        map: impl Fn(V) -> T,
+    ) -> (Box<[T]>, Box<[i64]>) {
         match self {
-            Self::Homogeneous(registry_id) => (Box::new([*registry_id]), Box::new([])),
+            Self::Homogeneous(registry_id) => (Box::new([map(*registry_id)]), Box::new([])),
             Self::Heterogeneous(data) => {
                 debug_assert!(bits_per_entry >= encompassing_bits(data.counts.len()));
                 debug_assert!(bits_per_entry <= 15);
@@ -498,7 +506,10 @@ impl<V: Hash + Eq + Copy + Default, const DIM: usize> PalettedContainer<V, DIM> 
                         .collect(),
                 };
 
-                (data.palette.clone().into_boxed_slice(), packed_indices)
+                (
+                    data.palette.iter().copied().map(map).collect(),
+                    packed_indices,
+                )
             }
         }
     }
@@ -708,18 +719,67 @@ impl<V: Default + Hash + Eq + Copy, const DIM: usize> Default for PalettedContai
 }
 
 impl BiomePalette {
+    /// Direct palettes use this width for an unmodified vanilla registry.
+    pub const DIRECT_BITS: u8 = BIOME_NETWORK_MAX_BITS;
+
     #[must_use]
     pub fn convert_network(&self) -> NetworkSerialization<u8> {
+        self.encode_biomes(Self::DIRECT_BITS, std::convert::identity)
+    }
+
+    /// Java keeps the original biome IDs, but a pack can precede Ice Caves in
+    /// the synchronized registry. Only the directly packed cells use its width.
+    #[must_use]
+    pub fn convert_java_network(
+        &self,
+        ice_caves_id: i32,
+        direct_bits: u8,
+    ) -> NetworkSerialization<i32> {
+        use sculith_data::biome::Biome;
+
+        let direct_bits = direct_bits.clamp(Self::DIRECT_BITS, 31);
+        // A legacy projection can merge two entries. Rebuild the palette only
+        // in that case, including when nine distinct biomes shrink to eight.
+        if let Self::Heterogeneous(data) = self
+            && let Ok(fallback) = u8::try_from(ice_caves_id)
+            && fallback != Biome::ICE_CAVES.id
+            && data.palette.contains(&Biome::ICE_CAVES.id)
+            && data.palette.contains(&fallback)
+        {
+            return Self::from_fn(|x, y, z| {
+                let id = data.get(x, y, z);
+                if id == Biome::ICE_CAVES.id {
+                    fallback
+                } else {
+                    id
+                }
+            })
+            .encode_biomes(direct_bits, i32::from);
+        }
+        self.encode_biomes(direct_bits, |id| {
+            if id == Biome::ICE_CAVES.id {
+                ice_caves_id
+            } else {
+                i32::from(id)
+            }
+        })
+    }
+
+    fn encode_biomes<T: Into<i64>>(
+        &self,
+        direct_bits: u8,
+        registry_id: impl Fn(u8) -> T,
+    ) -> NetworkSerialization<T> {
         match self {
-            Self::Homogeneous(registry_id) => NetworkSerialization {
+            Self::Homogeneous(id) => NetworkSerialization {
                 bits_per_entry: 0,
-                palette: NetworkPalette::Single(*registry_id),
+                palette: NetworkPalette::Single(registry_id(*id)),
                 packed_data: Box::new([]),
             },
             Self::Heterogeneous(data) => {
                 let raw_bits_per_entry = encompassing_bits(data.counts.len());
                 if raw_bits_per_entry > BIOME_NETWORK_MAX_MAP_BITS {
-                    let bits_per_entry = BIOME_NETWORK_MAX_BITS;
+                    let bits_per_entry = direct_bits;
                     let values_per_i64 = 64 / bits_per_entry;
                     let mut packed_data =
                         Vec::with_capacity(Self::VOLUME.div_ceil(values_per_i64 as usize));
@@ -731,8 +791,8 @@ impl BiomePalette {
                                 let y = (current_idx + i) / (Self::SIZE * Self::SIZE);
                                 let z = ((current_idx + i) / Self::SIZE) % Self::SIZE;
                                 let x = (current_idx + i) % Self::SIZE;
-                                let value = data.get(x, y, z);
-                                debug_assert!((1 << bits_per_entry) > value);
+                                let value: i64 = registry_id(data.get(x, y, z)).into();
+                                debug_assert!((0..(1i64 << bits_per_entry)).contains(&value));
                                 acc |= (value as u64) << (bits_per_entry as u64 * i as u64);
                             }
                         }
@@ -747,7 +807,7 @@ impl BiomePalette {
                     }
                 } else {
                     let bits_per_entry = raw_bits_per_entry.max(BIOME_NETWORK_MIN_MAP_BITS);
-                    let (palette, packed) = self.to_palette_and_packed_data(bits_per_entry);
+                    let (palette, packed) = self.map_palette_and_pack(bits_per_entry, registry_id);
 
                     NetworkSerialization {
                         bits_per_entry,
@@ -761,13 +821,24 @@ impl BiomePalette {
 
     #[must_use]
     pub fn convert_be_network(&self) -> BeNetworkSerialization<u8> {
+        self.convert_be_network_for_protocol(false)
+    }
+
+    /// Protocol 2225 has no ice caves entry. Change the view, never the saved ID.
+    #[must_use]
+    pub fn convert_be_network_for_protocol(&self, legacy: bool) -> BeNetworkSerialization<u8> {
+        use sculith_data::biome::Biome;
+        let mapped = |id| {
+            if legacy && id == Biome::ICE_CAVES.id {
+                Biome::FROZEN_OCEAN.be_network_id
+            } else {
+                Biome::from_id(id).map_or(1, |b| b.be_network_id)
+            }
+        };
         match self {
             Self::Homogeneous(registry_id) => BeNetworkSerialization {
                 bits_per_entry: 0,
-                palette: NetworkPalette::Single(
-                    sculith_data::biome::Biome::from_id(*registry_id)
-                        .map_or(1, |b| b.be_network_id),
-                ),
+                palette: NetworkPalette::Single(mapped(*registry_id)),
                 packed_data: Box::new([]),
             },
             Self::Heterogeneous(data) => {
@@ -827,10 +898,8 @@ impl BiomePalette {
                     palette: NetworkPalette::Indirect(
                         data.palette
                             .iter()
-                            .map(|&id| {
-                                sculith_data::biome::Biome::from_id(id)
-                                    .map_or(1, |b| b.be_network_id)
-                            })
+                            .copied()
+                            .map(mapped)
                             .collect::<Vec<_>>()
                             .into_boxed_slice(),
                     ),

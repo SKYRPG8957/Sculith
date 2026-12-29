@@ -15,6 +15,7 @@ fn load_configured_features() -> BTreeMap<String, Value> {
     let dir = Path::new("../../assets/datapack/data/minecraft/worldgen/feature");
     let mut map = BTreeMap::new();
     collect_configured_features(dir, "", &mut map);
+    crate::biome::ice_caves::features::configured(&mut map);
     map
 }
 
@@ -250,6 +251,85 @@ fn value_to_fossil_processor(value: &Value) -> TokenStream {
 
     quote! {
         crate::generation::feature::features::fossil::FossilProcessor::#variant
+    }
+}
+
+fn speleothem_base(config: &Value) -> TokenStream {
+    let block = speleothem_block(config.get("base_block"), "dripstone_block");
+    let replaceable = match config.get("replaceable_blocks") {
+        Some(Value::String(id)) if !id.starts_with('#') => {
+            value_to_block_list(&serde_json::json!([id]))
+        }
+        Some(blocks) => value_to_block_list(blocks),
+        None => quote! { sculith_data::tag::Block::MINECRAFT_DRIPSTONE_REPLACEABLE_BLOCKS.1 },
+    };
+    quote! {
+        crate::generation::feature::features::drip_stone::Base {
+            block: #block,
+            replaceable: #replaceable,
+        }
+    }
+}
+
+fn speleothem_block(value: Option<&Value>, legacy_name: &str) -> TokenStream {
+    let fallback = Value::String(legacy_name.to_owned());
+    let state = value_to_block_state(value.unwrap_or(&fallback));
+    quote! { sculith_data::Block::from_state_id((#state).id) }
+}
+
+fn speleothem_material(config: &Value) -> TokenStream {
+    let base = speleothem_base(config);
+    let pointed = speleothem_block(config.get("pointed_block"), "pointed_dripstone");
+    quote! {
+        crate::generation::feature::features::drip_stone::Speleothem {
+            base: #base,
+            pointed: #pointed,
+        }
+    }
+}
+
+fn value_to_speleothem_int(value: &Value) -> TokenStream {
+    let Some(number) = value.as_i64().and_then(|n| i32::try_from(n).ok()) else {
+        return quote! { compile_error!("missing integer speleothem property") };
+    };
+    quote! { #number }
+}
+
+fn value_to_speleothem_float(value: &Value) -> TokenStream {
+    let Some(number) = value.as_f64() else {
+        return quote! { compile_error!("missing float speleothem property") };
+    };
+    let number = number as f32;
+    quote! { #number }
+}
+
+fn speleothem_distribution(value: &Value) -> TokenStream {
+    let ty = quote! { crate::generation::feature::features::drip_stone::Distribution };
+    let field = |key: &str| value[key].as_f64().map(|v| v as f32);
+    if let Some(number) = value.as_f64() {
+        let number = number as f32;
+        return quote! { #ty::Constant(#number) };
+    }
+    match value["type"].as_str() {
+        Some("minecraft:constant") => speleothem_distribution(&value["value"]),
+        Some("minecraft:uniform") => {
+            let Some((min, max)) = field("min_inclusive").zip(field("max_exclusive")) else {
+                return quote! { compile_error!("missing uniform speleothem bounds") };
+            };
+            quote! { #ty::Uniform { min: #min, max: #max } }
+        }
+        Some("minecraft:clamped_normal") => {
+            let (Some(mean), Some(deviation), Some(min), Some(max)) = (
+                field("mean"),
+                field("deviation"),
+                field("min"),
+                field("max"),
+            ) else {
+                return quote! { compile_error!("missing normal speleothem parameters") };
+            };
+            quote! { #ty::ClampedNormal { mean: #mean, deviation: #deviation, min: #min, max: #max } }
+        }
+        _ => quote! { compile_error!("unknown speleothem distribution") },
     }
 }
 
@@ -532,7 +612,11 @@ pub fn value_to_configured_feature(v: &Value) -> TokenStream {
             quote! { ConfiguredFeature::Tree(Box::new(#tree)) }
         }
         "minecraft:pointed_dripstone" | "minecraft:speleothem" => {
-            let taller = config["chance_of_taller_dripstone"].as_f64().unwrap_or(0.2) as f32;
+            let material = speleothem_material(config);
+            let taller = config["chance_of_taller_generation"]
+                .as_f64()
+                .or_else(|| config["chance_of_taller_dripstone"].as_f64())
+                .unwrap_or(0.2) as f32;
             let dir_spread = config["chance_of_directional_spread"]
                 .as_f64()
                 .unwrap_or(0.7) as f32;
@@ -540,6 +624,7 @@ pub fn value_to_configured_feature(v: &Value) -> TokenStream {
             let r3 = config["chance_of_spread_radius3"].as_f64().unwrap_or(0.5) as f32;
             quote! {
                 ConfiguredFeature::PointedDripstone(SmallDripstoneFeature {
+                    material: #material,
                     taller_dripstone: #taller,
                     directional_spread: #dir_spread,
                     spread_radius2: #r2,
@@ -812,10 +897,12 @@ pub fn value_to_configured_feature(v: &Value) -> TokenStream {
         "minecraft:lake" => {
             let fluid = value_to_block_state_provider(&config["fluid"]);
             let barrier = value_to_block_state_provider(&config["barrier"]);
+            let can_place = value_to_block_predicate(&config["can_place_feature"]);
             quote! {
                 ConfiguredFeature::Lake(crate::generation::feature::features::lake::LakeFeature {
                     fluid: #fluid,
                     barrier: #barrier,
+                    can_place_feature: #can_place,
                 })
             }
         }
@@ -833,6 +920,8 @@ pub fn value_to_configured_feature(v: &Value) -> TokenStream {
             let required_vertical_space_for_tree = config["required_vertical_space_for_tree"]
                 .as_i64()
                 .unwrap_or(0) as i32;
+            let level_test_distance = config["level_test_distance"].as_i64().unwrap_or(0) as i32;
+            let max_level_deviation = config["max_level_deviation"].as_i64().unwrap_or(0) as i32;
             let root_radius = config["root_radius"].as_i64().unwrap_or(0) as i32;
             let root_replaceable = value_to_block_predicate(&config["root_replaceable"]);
             let root_state_provider = value_to_block_state_provider(&config["root_state_provider"]);
@@ -859,6 +948,8 @@ pub fn value_to_configured_feature(v: &Value) -> TokenStream {
                 ConfiguredFeature::RootSystem(crate::generation::feature::features::root_system::RootSystemFeature {
                     feature: Box::new(#feature),
                     required_vertical_space_for_tree: #required_vertical_space_for_tree,
+                    level_test_distance: #level_test_distance,
+                    max_level_deviation: #max_level_deviation,
                     root_radius: #root_radius,
                     root_replaceable: #root_replaceable,
                     root_state_provider: #root_state_provider,
@@ -1001,10 +1092,62 @@ pub fn value_to_configured_feature(v: &Value) -> TokenStream {
             quote! { ConfiguredFeature::BonusChest(crate::generation::feature::features::bonus_chest::BonusChestFeature {}) }
         }
         "minecraft:dripstone_cluster" | "minecraft:speleothem_cluster" => {
-            quote! { ConfiguredFeature::DripstoneCluster(crate::generation::feature::features::drip_stone::cluster::DripstoneClusterFeature {}) }
+            let material = speleothem_material(config);
+            let field = |name: &str, old: &str| config.get(name).unwrap_or(&config[old]);
+            let search_range = value_to_speleothem_int(&config["floor_to_ceiling_search_range"]);
+            let height = value_to_int_provider(&config["height"]);
+            let radius = value_to_int_provider(&config["radius"]);
+            let height_diff =
+                value_to_speleothem_int(&config["max_stalagmite_stalactite_height_diff"]);
+            let height_deviation = value_to_speleothem_int(&config["height_deviation"]);
+            let thickness = value_to_int_provider(field(
+                "speleothem_block_layer_thickness",
+                "dripstone_block_layer_thickness",
+            ));
+            let density = speleothem_distribution(&config["density"]);
+            let wetness = speleothem_distribution(&config["wetness"]);
+            let chance = value_to_speleothem_float(field(
+                "chance_of_speleothem_at_max_distance_from_center",
+                "chance_of_dripstone_column_at_max_distance_from_center",
+            ));
+            let edge = value_to_speleothem_int(field(
+                "max_distance_from_edge_affecting_chance_of_speleothem",
+                "max_distance_from_edge_affecting_chance_of_dripstone_column",
+            ));
+            let bias =
+                value_to_speleothem_int(&config["max_distance_from_center_affecting_height_bias"]);
+            quote! {
+                ConfiguredFeature::DripstoneCluster(
+                    crate::generation::feature::features::drip_stone::cluster::DripstoneClusterFeature {
+                        material: #material,
+                        search_range: #search_range,
+                        height: #height,
+                        radius: #radius,
+                        height_diff: #height_diff,
+                        height_deviation: #height_deviation,
+                        layer_thickness: #thickness,
+                        density: #density,
+                        wetness: #wetness,
+                        edge_chance: #chance,
+                        edge_distance: #edge,
+                        bias_distance: #bias,
+                    }
+                )
+            }
         }
         "minecraft:sequence" => {
-            quote! { ConfiguredFeature::NoOp }
+            let Some(parts) = config["features"].as_array() else {
+                return quote! {compile_error!("sequence must have steps")};
+            };
+            let steps = parts.iter().map(value_to_inline_placed_feature);
+            quote! { ConfiguredFeature::Sequence(vec![#(#steps),*]) }
+        }
+        "sculith:ice_cave" => {
+            let Some(kind) = config["kind"].as_str() else {
+                return quote! {compile_error!("missing ice cave kind")};
+            };
+            let variant = format_ident!("{}", kind.to_pascal_case());
+            quote! { ConfiguredFeature::IceCave(crate::generation::feature::features::ice_cave::IceCaveFeature::#variant) }
         }
         "minecraft:stepped_column_cluster" => {
             let block = value_to_block_state_provider(&config["block"]);
@@ -1037,17 +1180,68 @@ pub fn value_to_configured_feature(v: &Value) -> TokenStream {
                 )
             }
         }
-        "minecraft:large_dripstone" => {
-            quote! { ConfiguredFeature::LargeDripstone(crate::generation::feature::features::drip_stone::large::LargeDripstoneFeature {}) }
+        "minecraft:large_dripstone" | "minecraft:large_speleothem" => {
+            let base = speleothem_base(config);
+            let search_range = config
+                .get("floor_to_ceiling_search_range")
+                .map_or_else(|| quote! { 30 }, value_to_speleothem_int);
+            let radius = value_to_int_provider(&config["column_radius"]);
+            let height_scale = speleothem_distribution(&config["height_scale"]);
+            let radius_to_height =
+                value_to_speleothem_float(&config["max_column_radius_to_cave_height_ratio"]);
+            let upper = speleothem_distribution(&config["stalactite_bluntness"]);
+            let lower = speleothem_distribution(&config["stalagmite_bluntness"]);
+            let wind = speleothem_distribution(&config["wind_speed"]);
+            let wind_radius = value_to_speleothem_int(&config["min_radius_for_wind"]);
+            let wind_bluntness = value_to_speleothem_float(&config["min_bluntness_for_wind"]);
+            quote! {
+                ConfiguredFeature::LargeDripstone(
+                    crate::generation::feature::features::drip_stone::large::LargeDripstoneFeature {
+                        base: #base,
+                        search_range: #search_range,
+                        column_radius: #radius,
+                        height_scale: #height_scale,
+                        radius_to_height: #radius_to_height,
+                        stalactite_bluntness: #upper,
+                        stalagmite_bluntness: #lower,
+                        wind_speed: #wind,
+                        min_radius_for_wind: #wind_radius,
+                        min_bluntness_for_wind: #wind_bluntness,
+                    }
+                )
+            }
         }
         "minecraft:sculk_patch" => {
-            let charge_count = config["charge_count"].as_u64().unwrap() as i32;
-            let amount_per_charge = config["amount_per_charge"].as_u64().unwrap() as i32;
-            let spread_attempts = config["spread_attempts"].as_u64().unwrap() as i32;
-            let growth_rounds = config["growth_rounds"].as_u64().unwrap() as i32;
-            let spread_rounds = config["spread_rounds"].as_u64().unwrap() as i32;
+            let integer = |name: &str| config[name].as_u64().and_then(|v| i32::try_from(v).ok());
+            let (
+                Some(charge_count),
+                Some(amount_per_charge),
+                Some(spread_attempts),
+                Some(growth_rounds),
+                Some(spread_rounds),
+            ) = (
+                integer("charge_count"),
+                integer("amount_per_charge"),
+                integer("spread_attempts"),
+                integer("growth_rounds"),
+                integer("spread_rounds"),
+            )
+            else {
+                return quote! { compile_error!("invalid sculk patch spread parameters") };
+            };
+            // The modern sequence places catalysts and shriekers in later
+            // steps. An absent chance must not consume a random draw.
             let extra_rare_growths = value_to_int_provider(&config["extra_rare_growths"]);
-            let catalyst_chance = config["catalyst_chance"].as_f64().unwrap() as f32;
+            let catalyst_chance = match config.get("catalyst_chance") {
+                None => quote! { None },
+                Some(value) => {
+                    let Some(chance) = value.as_f64().filter(|v| (0.0..=1.0).contains(v)) else {
+                        return quote! { compile_error!("invalid sculk catalyst chance") };
+                    };
+                    let chance = chance as f32;
+                    quote! { Some(#chance) }
+                }
+            };
             quote! {
                 ConfiguredFeature::SculkPatch(crate::generation::feature::features::sculk_patch::SculkPatchFeature {
                     charge_count: #charge_count,
@@ -1169,7 +1363,36 @@ pub fn value_to_configured_feature(v: &Value) -> TokenStream {
             }
         }
         "minecraft:template" => {
-            quote! { ConfiguredFeature::NoOp }
+            // The spring templates are single-palette block placements with
+            // default rotations. Processor-backed features need separate handling.
+            let Some(entries) = config["templates"].as_array() else {
+                return quote! { compile_error!("missing template feature entries") };
+            };
+            let mut choices = Vec::new();
+            for entry in entries {
+                let Some(name) = entry["data"]["id"].as_str() else {
+                    return quote! { compile_error!("missing structure template name") };
+                };
+                if !name.starts_with("minecraft:spring/")
+                    || config.get("processors").is_some()
+                    || entry["data"].get("rotations").is_some()
+                {
+                    return quote! { ConfiguredFeature::NoOp };
+                }
+                let Some(weight) = entry["weight"]
+                    .as_u64()
+                    .and_then(|value| i32::try_from(value).ok())
+                    .filter(|weight| *weight > 0)
+                else {
+                    return quote! { compile_error!("invalid template weight") };
+                };
+                choices.push(quote! { (#name, #weight) });
+            }
+            quote! {
+                ConfiguredFeature::Template(crate::generation::feature::features::template::TemplateFeature {
+                    choices: &[#(#choices),*],
+                })
+            }
         }
         other => {
             let msg = format!("unknown configured feature type: {other}");
@@ -2054,6 +2277,13 @@ fn value_to_placement_modifier_cf(v: &Value) -> TokenStream {
         "minecraft:count_on_every_layer" => {
             let c = value_to_int_provider(&v["count"]);
             quote! { PlacementModifier::CountOnEveryLayer(CountOnEveryLayerPlacementModifier { count: #c }) }
+        }
+        "minecraft:random_chance" => {
+            let Some(probability) = v["chance"].as_f64().filter(|p| (0.0..=1.0).contains(p)) else {
+                return quote! {compile_error!("invalid placement chance")};
+            };
+            let probability = probability as f32;
+            quote! { PlacementModifier::RandomChance(#probability) }
         }
         "minecraft:rarity_filter" => {
             let ch = v["chance"].as_u64().unwrap_or(1) as u32;

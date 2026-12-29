@@ -2,7 +2,7 @@ use core::f32;
 
 use sculith_data::{BlockDirection, BlockState, BlockStateId};
 use sculith_util::{
-    math::{lerp, position::BlockPos, vector3::Vector3},
+    math::{lerp, position::BlockPos},
     random::{RandomGenerator, RandomImpl},
 };
 
@@ -20,6 +20,65 @@ pub struct OreTarget {
     pub state: &'static BlockState,
 }
 
+/// Inclusive voxel centres touched by one or more overlapping vein samples.
+#[derive(Clone, Copy)]
+struct Column {
+    low: i32,
+    high: i32,
+}
+
+impl Column {
+    const EMPTY: Self = Self {
+        low: i32::MAX,
+        high: i32::MIN,
+    };
+
+    fn include(&mut self, centre: f64, half_height: f64, bounds: Self) {
+        // The surface itself is excluded. Shift from block centres to integer Y
+        // before taking the first and last strictly interior coordinates.
+        let bottom = ((centre - 0.5 - half_height).floor() as i32 + 1).max(bounds.low);
+        let top = ((centre - 0.5 + half_height).ceil() as i32 - 1).min(bounds.high);
+        if bottom <= top {
+            self.low = self.low.min(bottom);
+            self.high = self.high.max(top);
+        }
+    }
+}
+
+struct Vein {
+    min_x: i32,
+    min_z: i32,
+    width: i32,
+    y: Column,
+    columns: Vec<Column>,
+}
+
+impl Vein {
+    fn sample(&mut self, x: f64, y: f64, z: f64, radius: f64) {
+        let x0 = ((x - radius).floor() as i32).max(self.min_x);
+        let x1 = ((x + radius).floor() as i32).min(self.min_x + self.width - 1);
+        let z0 = ((z - radius).floor() as i32).max(self.min_z);
+        let z1 = ((z + radius).floor() as i32).min(self.min_z + self.width - 1);
+        let radius_sq = radius * radius;
+        for bx in x0..=x1 {
+            let dx = f64::from(bx) + 0.5 - x;
+            let cross_section = radius_sq - dx * dx;
+            if cross_section <= 0.0 {
+                continue;
+            }
+            let row = (bx - self.min_x) * self.width;
+            for bz in z0..=z1 {
+                let dz = f64::from(bz) + 0.5 - z;
+                let remaining = cross_section - dz * dz;
+                if remaining > 0.0 {
+                    let index = row + (bz - self.min_z);
+                    self.columns[index as usize].include(y, remaining.sqrt(), self.y);
+                }
+            }
+        }
+    }
+}
+
 impl OreFeature {
     #[expect(clippy::too_many_arguments)]
     pub fn generate<T: GenerationCache>(
@@ -28,179 +87,95 @@ impl OreFeature {
         _block_registry: &dyn WorldPortalExt,
         _min_y: i8,
         _height: u16,
-        _feature: sculith_data::placed_feature::PlacedFeature, // This placed feature
+        _feature: sculith_data::placed_feature::PlacedFeature,
         random: &mut RandomGenerator,
         pos: BlockPos,
     ) -> bool {
-        let f = random.next_f32() * f32::consts::PI;
-        let g = self.size as f32 / 8.0f32;
-        let i = f32::midpoint(self.size as f32 / 16.0f32 * 2.0, 1.0).ceil() as i32;
-
-        let d = pos.0.x as f64 + (f as f64).sin() * g as f64;
-        let e = pos.0.x as f64 - (f as f64).sin() * g as f64;
-        let h = pos.0.z as f64 + (f as f64).cos() * g as f64;
-        let j = pos.0.z as f64 - (f as f64).cos() * g as f64;
-
-        let l = pos.0.y as f64 + random.next_bounded_i32(3) as f64 - 2.0;
-        let m = pos.0.y as f64 + random.next_bounded_i32(3) as f64 - 2.0;
-
-        let n = pos.0.x - g.ceil() as i32 - i;
-        let o = pos.0.y - 2 - i;
-        let p = pos.0.z - g.ceil() as i32 - i;
-        let q = 2 * (g.ceil() as i32 + i);
-        let r = 2 * (2 + i);
-
-        for xprobe in n..=(n + q) {
-            for zprobe in p..=(p + q) {
-                if o <= chunk.ocean_floor_wg_height_exclusive(xprobe, zprobe) {
-                    return self.generate_vein_part(chunk, random, d, e, h, j, l, m, n, o, p, q, r);
-                }
-            }
+        // Vanilla ore configurations have at most 64 samples.
+        if !(1..=64).contains(&self.size) {
+            return false;
         }
-        false
+        let angle = f64::from(random.next_f32() * f32::consts::PI);
+        let extent = f64::from(self.size) / 8.0;
+        let margin = (extent * 0.5 + 0.5).ceil() as i32;
+        let half_width = extent.ceil() as i32 + margin;
+        let width = 2 * half_width;
+        let min_x = pos.0.x - half_width;
+        let min_z = pos.0.z - half_width;
+        let start_y = pos.0.y + random.next_bounded_i32(3) - 2;
+        let end_y = pos.0.y + random.next_bounded_i32(3) - 2;
+        let lowest = pos.0.y - 2 - margin;
+        // Only columns in the vein's footprint count. A taller block just
+        // past either edge must not trigger the radius draws for this attempt.
+        if !(min_x..min_x + width).any(|x| {
+            (min_z..min_z + width).any(|z| lowest <= chunk.ocean_floor_wg_height_exclusive(x, z))
+        }) {
+            return false;
+        }
+
+        let mut vein = Vein {
+            min_x,
+            min_z,
+            width,
+            y: Column {
+                low: i32::from(chunk.bottom_y()),
+                high: i32::from(chunk.top_y()) - 1,
+            },
+            columns: vec![Column::EMPTY; (width * width) as usize],
+        };
+        let dx = angle.sin() * extent;
+        let dz = angle.cos() * extent;
+        let x = f64::from(pos.0.x);
+        let z = f64::from(pos.0.z);
+        for index in 0..self.size {
+            let t = index as f32 / self.size as f32;
+            let scale = random.next_f64() * f64::from(self.size) / 16.0;
+            let radius = (f64::from(sculith_util::math::sin(f32::consts::PI * t) + 1.0) * scale)
+                .midpoint(1.0);
+            vein.sample(
+                lerp(f64::from(t), x + dx, x - dx),
+                lerp(f64::from(t), f64::from(start_y), f64::from(end_y)),
+                lerp(f64::from(t), z + dz, z - dz),
+                radius,
+            );
+        }
+        self.place_columns(chunk, random, &vein)
     }
 
-    #[expect(clippy::too_many_arguments)]
-    #[expect(clippy::too_many_lines)]
-    fn generate_vein_part<T: GenerationCache>(
+    fn place_columns<T: GenerationCache>(
         &self,
         chunk: &mut T,
         random: &mut RandomGenerator,
-        start_x: f64,
-        end_x: f64,
-        start_z: f64,
-        end_z: f64,
-        start_y: f64,
-        end_y: f64,
-        x_bound: i32,
-        y_bound: i32,
-        z_bound: i32,
-        horizontal_size: i32,
-        vertical_size: i32,
+        vein: &Vein,
     ) -> bool {
-        let mut placed_blocks_count = 0;
-        let bitset_size = (horizontal_size * vertical_size * horizontal_size) as usize;
-        let mut bit_set = vec![false; bitset_size];
-        let mut mutable_pos = BlockPos::ZERO;
-        let j = self.size;
-        let mut ds = vec![0.0; (j * 4) as usize];
-        for k in 0..j {
-            let f = k as f32 / j as f32;
-            let d = lerp(f as f64, start_x, end_x);
-            let e = lerp(f as f64, start_y, end_y);
-            let g = lerp(f as f64, start_z, end_z);
-            let h = random.next_f64() * j as f64 / 16.0;
-            let l = f64::midpoint(
-                (sculith_util::math::sin(f32::consts::PI * f) + 1.0) as f64 * h,
-                1.0,
-            );
-
-            ds[k as usize * 4] = d;
-            ds[k as usize * 4 + 1] = e;
-            ds[k as usize * 4 + 2] = g;
-            ds[k as usize * 4 + 3] = l;
-        }
-
-        for k in 0..(j - 1) {
-            if ds[k as usize * 4 + 3] <= 0.0 {
+        // Air exposure consumes random values, so visit each block once in
+        // X, Z, Y order, independently of the spheres that touched its column.
+        let mut placed = false;
+        for (index, span) in vein.columns.iter().enumerate() {
+            if span.low > span.high {
                 continue;
             }
-            for m in (k + 1)..j {
-                if ds[m as usize * 4 + 3] <= 0.0 {
+            let x = vein.min_x + index as i32 / vein.width;
+            let z = vein.min_z + index as i32 % vein.width;
+            for y in span.low..=span.high {
+                let pos = BlockPos::new(x, y, z);
+                let state = GenerationCache::get_block_state(chunk, &pos.0);
+                let Some(target) = self
+                    .targets
+                    .iter()
+                    .find(|t| t.target.test(state, y, random))
+                else {
                     continue;
-                }
-                let h_val = ds[k as usize * 4 + 3] - ds[m as usize * 4 + 3];
-                let d_val = ds[k as usize * 4] - ds[m as usize * 4];
-                let e_val = ds[k as usize * 4 + 1] - ds[m as usize * 4 + 1];
-                let g_val = ds[k as usize * 4 + 2] - ds[m as usize * 4 + 2];
-
-                if h_val * h_val > d_val * d_val + e_val * e_val + g_val * g_val {
-                    if h_val > 0.0 {
-                        ds[m as usize * 4 + 3] = -1.0;
-                        continue;
-                    }
-                    ds[k as usize * 4 + 3] = -1.0;
+                };
+                if Self::should_not_discard(random, self.discard_chance_on_air_exposure)
+                    || !Self::is_exposed_to_air(chunk, &pos)
+                {
+                    chunk.set_block_state(&pos.0, target.state);
+                    placed = true;
                 }
             }
         }
-
-        for m_idx in 0..j {
-            let d_val = ds[m_idx as usize * 4 + 3];
-            if d_val < 0.0 {
-                continue;
-            }
-            let e_val = ds[m_idx as usize * 4];
-            let g_val = ds[m_idx as usize * 4 + 1];
-            let h_val = ds[m_idx as usize * 4 + 2];
-
-            let n_bound = ((e_val - d_val).floor() as i32).max(x_bound);
-            let o_bound = ((g_val - d_val).floor() as i32).max(y_bound);
-            let p_bound = ((h_val - d_val).floor() as i32).max(z_bound);
-            let q_bound = ((e_val + d_val).floor() as i32).max(n_bound);
-            let r_bound = ((g_val + d_val).floor() as i32).max(o_bound);
-            let s_bound = ((h_val + d_val).floor() as i32).max(p_bound);
-
-            for t_val in n_bound..=q_bound {
-                let u_val = (t_val as f64 + 0.5 - e_val) / d_val;
-                if u_val * u_val >= 1.0 {
-                    continue;
-                }
-                for v_val in o_bound..=r_bound {
-                    let w_val = (v_val as f64 + 0.5 - g_val) / d_val;
-                    if u_val * u_val + w_val * w_val >= 1.0 {
-                        continue;
-                    }
-                    let base_idx = (t_val - x_bound) + (v_val - y_bound) * horizontal_size;
-
-                    for aa_val in p_bound..=s_bound {
-                        let ab_val = (aa_val as f64 + 0.5 - h_val) / d_val;
-                        if u_val * u_val + w_val * w_val + ab_val * ab_val >= 1.0 {
-                            continue;
-                        }
-                        if chunk.out_of_height(v_val as i16) {
-                            continue;
-                        }
-
-                        let ac = (base_idx + (aa_val - z_bound) * horizontal_size * vertical_size)
-                            as usize;
-
-                        if bit_set[ac] {
-                            continue;
-                        }
-                        bit_set[ac] = true;
-
-                        mutable_pos.0.x = t_val;
-                        mutable_pos.0.y = v_val;
-                        mutable_pos.0.z = aa_val;
-
-                        // if !world.is_valid_for_set_block(&mutable_pos) {
-                        //     continue;
-                        // }
-
-                        // let ad = t_val;
-                        // let ae = v_val;
-                        let pos_vec = Vector3::new(t_val, v_val, aa_val);
-                        let block_state = GenerationCache::get_block_state(chunk, &pos_vec);
-
-                        for target in &self.targets {
-                            if Self::should_place(
-                                self.discard_chance_on_air_exposure,
-                                chunk,
-                                block_state,
-                                random,
-                                target,
-                                &mutable_pos,
-                            ) {
-                                chunk.set_block_state(&pos_vec, target.state);
-                                placed_blocks_count += 1;
-                                break; // Equivalent to 'continue block11;'
-                            }
-                        }
-                    }
-                }
-            }
-        }
-        placed_blocks_count > 0
+        placed
     }
 
     pub fn should_place<T: GenerationCache>(
@@ -240,5 +215,99 @@ impl OreFeature {
             }
         }
         false
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Column;
+
+    #[test]
+    fn height_gate_uses_exact_footprint_before_consuming_radius_draws() {
+        use super::{OreFeature, OreTarget, RuleTest};
+        use crate::generation::{
+            get_world_gen, proto_chunk::ProtoChunk,
+            proto_chunk_test::stage_parity::TestBlockRegistry,
+        };
+        use sculith_data::{Block, dimension::Dimension, placed_feature::PlacedFeature};
+        use sculith_util::{
+            math::position::BlockPos,
+            random::{RandomGenerator, RandomImpl, worldgen_random::WorldgenRandom},
+            world_seed::Seed,
+        };
+
+        let generator = get_world_gen(
+            Seed(0),
+            Dimension::OVERWORLD,
+            false,
+            Vec::new(),
+            String::new(),
+        );
+        let ore = OreFeature {
+            size: 10,
+            discard_chance_on_air_exposure: 0.0,
+            targets: vec![OreTarget {
+                target: RuleTest::AlwaysTrue,
+                state: Block::COPPER_ORE.default_state,
+            }],
+        };
+        // A size-ten vein centred on (8, 8) checks [4, 12) on both axes.
+        // The lowest eligible ocean-floor height (first free Y) is 66.
+        for (x, z, accepted) in [
+            (12, 8, false),
+            (8, 12, false),
+            (12, 12, false),
+            (4, 4, true),
+            (11, 11, true),
+        ] {
+            let mut chunk = ProtoChunk::new(0, 0, &generator);
+            chunk.set_block_state(x, 65, z, Block::STONE.default_state);
+            chunk.snapshot_wg_heightmaps();
+            let mut random = RandomGenerator::Worldgen(WorldgenRandom::from_seed(123));
+            let mut expected = WorldgenRandom::from_seed(123);
+            let _ = expected.next_f32();
+            let _ = expected.next_bounded_i32(3);
+            let _ = expected.next_bounded_i32(3);
+            if accepted {
+                for _ in 0..ore.size {
+                    let _ = expected.next_f64();
+                }
+            }
+            let placed = ore.generate(
+                &mut chunk,
+                &TestBlockRegistry,
+                -64,
+                384,
+                PlacedFeature::OreCopper,
+                &mut random,
+                BlockPos::new(8, 70, 8),
+            );
+            assert_eq!(placed, accepted, "height column ({x}, {z})");
+            assert_eq!(
+                random.next_i64(),
+                expected.next_i64(),
+                "height column ({x}, {z})"
+            );
+        }
+    }
+
+    #[test]
+    fn vein_columns_exclude_tangent_voxels_clip_to_build_height_and_merge() {
+        let range = Column {
+            low: -64,
+            high: 319,
+        };
+        let mut span = Column::EMPTY;
+        span.include(32.0, 0.5, range);
+        assert!(span.low > span.high);
+        span.include(-63.0, 2.5, range);
+        assert_eq!((span.low, span.high), (-64, -62));
+        span.include(-61.0, 1.0, range);
+        assert_eq!((span.low, span.high), (-64, -61));
+        span.include(325.0, 1.0, range);
+        assert_eq!((span.low, span.high), (-64, -61));
+        let mut top = Column::EMPTY;
+        top.include(320.0, 1.0, range);
+        assert_eq!((top.low, top.high), (319, 319));
     }
 }

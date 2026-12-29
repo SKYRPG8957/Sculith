@@ -8,7 +8,7 @@ pub struct DoublePerlinNoiseParameters {
     pub string_hash: i32,
 }
 impl DoublePerlinNoiseParameters {
-    pub const COUNT: usize = 64usize;
+    pub const COUNT: usize = 65usize;
     pub const fn new(
         id: usize,
         first_octave: i32,
@@ -96,6 +96,7 @@ impl DoublePerlinNoiseParameters {
             "temperature_large" => &Self::TEMPERATURE_LARGE,
             "vegetation" => &Self::VEGETATION,
             "vegetation_large" => &Self::VEGETATION_LARGE,
+            "ice_cave_gradient" => &Self::ICE_CAVE_GRADIENT,
             _ => return None,
         })
     }
@@ -640,5 +641,13 @@ impl DoublePerlinNoiseParameters {
         8194488175179944705u64,
         13502879989887892011u64,
         2101059319i32,
+    );
+    pub const ICE_CAVE_GRADIENT: DoublePerlinNoiseParameters = DoublePerlinNoiseParameters::new(
+        64usize,
+        -4i32,
+        &[1f64, 0f64, 1f64],
+        18031194586941138607u64,
+        13092078931842518709u64,
+        -1870464927i32,
     );
 }

@@ -510,7 +510,58 @@ fn write_biome<W: Write>(writer: &mut W, entry: &NbtCompound) -> Result<(), Erro
     write_optional_compound(writer, data, "chunkGenData", write_chunk_gen_data)
 }
 
-fn encode_biome_definitions(document: &[u8]) -> Result<(Vec<u8>, usize), Error> {
+// Only the current Bedrock layout knows about ice caves. Keep the 26.63
+// definition table intact: its generation rules reference the old string indices.
+struct Registry {
+    legacy: Vec<u8>,
+    count: usize,
+    entries: std::ops::Range<usize>,
+    strings: usize,
+    current_header: Vec<u8>,
+    extension: Vec<u8>,
+    extra_strings: Vec<u8>,
+}
+
+fn write_ice_caves<W: Write>(out: &mut W, strings: &mut Vec<String>) -> Result<(), Error> {
+    let mut index = |s: &str| -> Result<u16, Error> {
+        let i = strings.iter().position(|v| v == s).unwrap_or_else(|| {
+            strings.push(s.to_owned());
+            strings.len() - 1
+        });
+        u16::try_from(i).map_err(|_| Error::new(ErrorKind::InvalidData, "too many biome strings"))
+    };
+    // As in BDS 1.26.71.1, client-known biomes carry -1 in this field.
+    // The numeric palette ID (196) is only sent in terrain.
+    index("minecraft:ice_caves")?.write(out)?;
+    u16::MAX.write(out)?;
+    for v in [0.0_f32, 0.0, 0.0, 0.1, 0.2] {
+        v.write(out)?;
+    }
+    (-1_503_610_881_i32).write(out)?;
+    false.write(out)?;
+    true.write(out)?;
+    let tags = [
+        "caves",
+        "ice_caves",
+        "frozen",
+        "overworld",
+        "monster",
+        "spawns_cold_variant_farm_animals",
+        "spawns_cold_variant_frogs",
+        "no_dirt",
+        "no_granite",
+        "hosted_ores",
+        "intrusive_deposits",
+        "no_glow_lichen",
+    ];
+    write_len(out, tags.len())?;
+    for tag in tags {
+        index(tag)?.write(out)?;
+    }
+    false.write(out)
+}
+
+fn encode_biome_definitions(document: &[u8]) -> Result<Registry, Error> {
     let root = read_gzip_compound_tag(Cursor::new(document))
         .map_err(|error| Error::new(ErrorKind::InvalidData, error))?;
     let biomes = compounds(&root, "biomeData");
@@ -520,38 +571,80 @@ fn encode_biome_definitions(document: &[u8]) -> Result<(Vec<u8>, usize), Error> 
             "biome definitions contain no biomeData",
         ));
     }
-
-    let mut payload = Vec::new();
-    write_len(&mut payload, biomes.len())?;
-    let biome_count = biomes.len();
+    let count = biomes.len();
+    let mut legacy = Vec::new();
+    write_len(&mut legacy, count)?;
+    let start = legacy.len();
     for biome in biomes {
-        write_biome(&mut payload, biome)?;
+        write_biome(&mut legacy, biome)?;
     }
-
+    let entries = start..legacy.len();
     let strings = root
         .get_list("biomeStringList")
         .ok_or_else(|| Error::new(ErrorKind::InvalidData, "missing biomeStringList"))?;
-    write_len(&mut payload, strings.len())?;
+    let original = strings.len();
+    write_len(&mut legacy, original)?;
+    let string_offset = legacy.len();
+    let mut table = Vec::with_capacity(original);
     for string in strings {
-        string
+        let value = string
             .extract_string()
-            .ok_or_else(|| Error::new(ErrorKind::InvalidData, "invalid biome string"))?
-            .write(&mut payload)?;
+            .ok_or_else(|| Error::new(ErrorKind::InvalidData, "invalid biome string"))?;
+        value.write(&mut legacy)?;
+        table.push(value.to_owned());
     }
-
-    Ok((payload, biome_count))
+    if table.iter().any(|s| s == "minecraft:ice_caves") {
+        return Err(Error::new(
+            ErrorKind::InvalidData,
+            "legacy table already includes ice caves",
+        ));
+    }
+    let mut current_header = Vec::new();
+    let mut extension = Vec::new();
+    let mut extra_strings = Vec::new();
+    write_len(&mut current_header, count + 1)?;
+    write_ice_caves(&mut extension, &mut table)?;
+    write_len(&mut extension, table.len())?;
+    for entry in &table[original..] {
+        entry.as_str().write(&mut extra_strings)?;
+    }
+    Ok(Registry {
+        legacy,
+        count,
+        entries,
+        strings: string_offset,
+        current_header,
+        extension,
+        extra_strings,
+    })
 }
 
 pub fn build() -> TokenStream {
     let document = fs::read("../../assets/bedrock/biome_definitions.nbt")
         .expect("Failed to read bedrock/biome_definitions.nbt");
-    let (payload, biome_count) = encode_biome_definitions(&document)
+    let registry = encode_biome_definitions(&document)
         .expect("Failed to encode bedrock/biome_definitions.nbt");
-    let payload_len = payload.len();
-    let payload = Literal::byte_string(&payload);
+    let payload_len = registry.legacy.len();
+    let payload = Literal::byte_string(&registry.legacy);
+    let biome_count = registry.count;
+    let header = Literal::byte_string(&registry.current_header);
+    let extension = Literal::byte_string(&registry.extension);
+    let extra = Literal::byte_string(&registry.extra_strings);
+    let start = registry.entries.start;
+    let end = registry.entries.end;
+    let strings = registry.strings;
 
     quote! {
-        pub const BIOME_DEFINITIONS: &[u8; #payload_len] = #payload;
-        pub const BIOME_COUNT: usize = #biome_count;
+        pub const BIOME_DEFINITIONS:&[u8;#payload_len]=#payload;
+        pub const BIOME_COUNT:usize=#biome_count;
+
+        /// Reuse the shared registry data, appending names without shifting old indices.
+        pub fn write_26_70<W:std::io::Write>(out:&mut W)->std::io::Result<()>{
+            out.write_all(#header)?;
+            out.write_all(&BIOME_DEFINITIONS[#start..#end])?;
+            out.write_all(#extension)?;
+            out.write_all(&BIOME_DEFINITIONS[#strings..])?;
+            out.write_all(#extra)
+        }
     }
 }

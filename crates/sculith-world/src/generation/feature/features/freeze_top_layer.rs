@@ -37,19 +37,20 @@ impl FreezeTopLayerFeature {
 
                 let biome = chunk.get_biome_for_terrain_gen(x, y, z);
 
-                // Freeze check
-                if biome.weather.base_temperature() <= 0.15 && below_block == BlockId::WATER {
+                let sea_level = chunk.get_sea_level();
+                // Frozen oceans have local warm patches. Test the water itself
+                // for freezing and the cell above for falling snow.
+                if below == Block::WATER.default_state.id
+                    && !biome.weather.warm_enough_to_rain(x, below_y, z, sea_level)
+                    && block_light_at(chunk, x, below_y, z) < 10
+                {
                     chunk.set_block_state(&below_vec, Block::ICE.default_state);
                     continue;
                 }
 
-                // Snow check
-                let top_temp =
-                    biome
-                        .weather
-                        .compute_temperature(x as f64, y, z as f64, chunk.get_sea_level());
-
-                if biome.weather.has_precipitation() && top_temp < 0.15 {
+                if biome.weather.has_precipitation()
+                    && !biome.weather.warm_enough_to_rain(x, y, z, sea_level)
+                {
                     let top_raw = GenerationCache::get_block_state(chunk, &top_vec);
                     // topPos must be air; belowPos must not be air (something to stand on)
                     // with a full top face (unless overridden), in darkness (vanilla
@@ -186,6 +187,57 @@ mod tests {
             "test setup is wrong: expected ground top at Y={TOP_Y}",
         );
         GenerationCache::get_block_state(chunk, &Vector3::new(x, TOP_Y, 0))
+    }
+
+    #[test]
+    fn only_dark_water_sources_freeze() {
+        let mut chunk = snowy_test_chunk();
+        let water = &Block::WATER;
+        for x in 0..3 {
+            chunk.set_block_state(x, GROUND_Y, 0, water.default_state);
+        }
+        chunk.set_block_state(2, GROUND_Y, 0, &water.states[1]);
+        let section = ((GROUND_Y - i32::from(chunk.bottom_y())) / 16) as usize;
+        for (x, level) in [(0, 9), (1, 10)] {
+            chunk.light.block_light[section].set(x, (GROUND_Y & 15) as usize, 0, level);
+        }
+        run_freeze(&mut chunk);
+        let state = |x| GenerationCache::get_block_state(&chunk, &Vector3::new(x, GROUND_Y, 0));
+        assert_eq!(state(0), Block::ICE.default_state.id);
+        assert_eq!(state(1), water.default_state.id);
+        assert_eq!(state(2), water.states[1].id);
+    }
+
+    #[test]
+    fn warm_patches_in_frozen_ocean_stay_liquid() {
+        let mut chunk = snowy_test_chunk();
+        chunk.flat_biome_map.fill(Biome::FROZEN_OCEAN.id);
+        for x in 0..16 {
+            for z in 0..16 {
+                chunk.set_block_state(x, GROUND_Y, z, Block::WATER.default_state);
+            }
+        }
+        run_freeze(&mut chunk);
+        let mut warm = 0;
+        for x in 0..16 {
+            for z in 0..16 {
+                let expected = if Biome::FROZEN_OCEAN
+                    .weather
+                    .warm_enough_to_rain(x, GROUND_Y, z, GROUND_Y)
+                {
+                    warm += 1;
+                    Block::WATER.default_state.id
+                } else {
+                    Block::ICE.default_state.id
+                };
+                assert_eq!(
+                    GenerationCache::get_block_state(&chunk, &Vector3::new(x, GROUND_Y, z)),
+                    expected,
+                    "x={x}, z={z}"
+                );
+            }
+        }
+        assert!((1..256).contains(&warm));
     }
 
     #[test]

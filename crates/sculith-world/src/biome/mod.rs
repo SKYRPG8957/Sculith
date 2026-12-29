@@ -71,7 +71,10 @@ impl FlatBiomeTree {
                     }
                 };
                 let min = std::array::from_fn(|d| params[d].min as i32);
-                let max = std::array::from_fn(|d| params[d].max as i32);
+                // Keep the same half-open distance as Parameter::distance
+                // without adding work to the seven-axis inner loop. Even a
+                // point has distance one at its upper bound on Java 26.4.
+                let max = std::array::from_fn(|d| params[d].max as i32 - 1);
                 match child {
                     BiomeTree::Leaf { biome, .. } => {
                         let leaf_idx = leaves.len();
@@ -405,6 +408,41 @@ mod test {
     };
 
     use super::{BiomeSupplier, MultiNoiseBiomeSupplier, hash_seed};
+
+    #[test]
+    fn climate_edges_match_java_26_4_in_both_searches() {
+        use super::Parameter;
+        use sculith_data::chunk::OVERWORLD_BIOME_SOURCE;
+
+        let band = Parameter::span_quantized(-500, 500);
+        for (value, distance) in [(-501, 1), (-500, 0), (499, 0), (500, 1), (501, 2)] {
+            assert_eq!(band.distance(value), distance);
+        }
+        let point = Parameter::span_quantized(0, 0);
+        assert_eq!(
+            [point.distance(-1), point.distance(0), point.distance(1)],
+            [1, 1, 2]
+        );
+
+        // Sea-level samples from Paper 26.4.1, seed zero. The preceding
+        // sample is on the wet side of each boundary and warms the cache.
+        let mut leaf = None;
+        let mut previous = None;
+        for (climate, expected) in [
+            ([2301, -699, -1732, 808, -863, 392, 0], &Biome::RIVER),
+            ([2302, -678, -1733, 808, -832, 500, 0], &Biome::BEACH),
+            ([-299, 504, -2050, 1167, -925, -3310, 0], &Biome::OCEAN),
+            ([-273, 526, -1900, 1131, -925, -3140, 0], &Biome::BEACH),
+        ] {
+            let flat =
+                super::OVERWORLD_FLAT_TREE.get(super::FlatTreeKind::Overworld, &climate, &mut leaf);
+            assert_eq!(flat, expected);
+            assert_eq!(
+                OVERWORLD_BIOME_SOURCE.get(&climate, &mut previous),
+                expected
+            );
+        }
+    }
 
     #[test]
     fn biome_desert() {

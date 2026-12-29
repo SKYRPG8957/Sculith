@@ -16,7 +16,7 @@ use sculith_util::random::{RandomImpl, get_large_feature_seed, legacy_rand::Lega
 use sculith_util::{
     HeightMap,
     math::{block_box::BlockBox, position::BlockPos, vector3::Vector3},
-    random::{RandomGenerator, get_decorator_seed, worldgen_random::WorldgenRandom},
+    random::worldgen_random::DecorationRandom,
 };
 
 use super::{
@@ -103,6 +103,9 @@ pub trait GenerationCache: HeightLimitView + BlockAccessor {
 }
 
 const AIR_BLOCK: Block = Block::AIR;
+// Java NoiseColumn uses this relative index if the solid run reaches the
+// bottom of the column without a non-solid cell below it.
+const NO_CEILING_INDEX: i32 = -32_512;
 
 pub struct StandardChunkFluidLevelSampler {
     top_fluid: FluidLevel,
@@ -1369,7 +1372,7 @@ impl ProtoChunk {
                 context.init_horizontal(x, z);
 
                 let mut stone_depth_above = 0;
-                let mut min = i32::MAX;
+                let mut ceiling_y = i32::MAX;
                 let mut fluid_height = i32::MIN;
                 for y in (min_y as i32..=top_block).rev() {
                     let pos = Vector3::new(x, y, z);
@@ -1391,32 +1394,24 @@ impl ProtoChunk {
                         }
                         continue;
                     }
-                    if min >= y {
-                        let shift = min_y << 4;
-                        min = shift as i32;
-
-                        for search_y in ((min_y as i32 - 1)..y).rev() {
-                            if search_y < min_y as i32 {
-                                min = search_y + 1;
-                                break;
-                            }
-
+                    if ceiling_y >= y {
+                        ceiling_y = i32::from(min_y) + NO_CEILING_INDEX;
+                        for search_y in (i32::from(min_y)..y).rev() {
                             let block_id = self
                                 .get_block_state(&Vector3::new(local_x, search_y, local_z))
                                 .to_block_id();
-
-                            if !(block_id != AIR_BLOCK
-                                && block_id != WATER_BLOCK
-                                && block_id != LAVA_BLOCK)
+                            if block_id == AIR_BLOCK
+                                || block_id == WATER_BLOCK
+                                || block_id == LAVA_BLOCK
                             {
-                                min = search_y + 1;
+                                ceiling_y = search_y + 1;
                                 break;
                             }
                         }
                     }
 
                     stone_depth_above += 1;
-                    let stone_depth_below = y - min + 1;
+                    let stone_depth_below = y - ceiling_y + 1;
                     context.init_vertical(stone_depth_above, stone_depth_below, y, fluid_height);
 
                     let new_state = try_apply_material_rule(
@@ -1486,8 +1481,8 @@ impl ProtoChunk {
         let start_block_z = chunk_pos::start_block_z(center_z);
         let origin_pos = BlockPos::new(start_block_x, min_y, start_block_z);
 
-        let population_seed =
-            WorldgenRandom::get_population_seed(random_config.seed, start_block_x, start_block_z);
+        let mut decoration =
+            DecorationRandom::new(random_config.seed, start_block_x, start_block_z);
 
         for chunk_x in center_x - 1..=center_x + 1 {
             for chunk_z in center_z - 1..=center_z + 1 {
@@ -1505,7 +1500,7 @@ impl ProtoChunk {
                 cache,
                 block_registry,
                 step,
-                population_seed,
+                &mut decoration,
                 random_config.seed as i64,
             );
 
@@ -1513,18 +1508,13 @@ impl ProtoChunk {
 
             for (global_index, feature_enum) in selected {
                 if let Some(feature) = PLACED_FEATURES.get(&feature_enum) {
-                    let decorator_seed =
-                        get_decorator_seed(population_seed, global_index as u64, step as u64);
-                    let mut random =
-                        RandomGenerator::Worldgen(WorldgenRandom::from_seed(decorator_seed));
-
                     feature.generate(
                         cache,
                         block_registry,
                         generation_min_y,
                         generation_height,
                         feature_enum,
-                        &mut random,
+                        decoration.for_feature(global_index, step),
                         origin_pos,
                     );
                 }
@@ -1538,7 +1528,7 @@ impl ProtoChunk {
         cache: &mut T,
         block_registry: &dyn WorldPortalExt,
         step: usize,
-        population_seed: u64,
+        decoration: &mut DecorationRandom,
         world_seed: i64,
     ) {
         static STRUCTURES_PER_STEP: LazyLock<[Vec<StructureKeys>; 11]> = LazyLock::new(|| {
@@ -1622,14 +1612,13 @@ impl ProtoChunk {
                 continue;
             }
 
-            let decorator_seed = get_decorator_seed(population_seed, index as u64, step as u64);
-            let mut random = RandomGenerator::Worldgen(WorldgenRandom::from_seed(decorator_seed));
+            let random = decoration.for_feature(index, step);
 
             for collector_arc in tasks {
                 let mut collector = collector_arc
                     .lock()
                     .unwrap_or_else(std::sync::PoisonError::into_inner);
-                collector.generate_in_chunk(cache, block_registry, &mut random, world_seed);
+                collector.generate_in_chunk(cache, block_registry, random, world_seed);
             }
         }
     }

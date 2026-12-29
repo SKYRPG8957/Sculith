@@ -1,9 +1,9 @@
 use rustc_hash::FxHashSet;
-use sculith_data::chunk::{Biome, BiomeTree, NETHER_BIOME_SOURCE, OVERWORLD_BIOME_SOURCE};
+use sculith_data::chunk::Biome;
 use sculith_data::dimension::Dimension;
 use sculith_util::math::position::BlockPos;
 
-use crate::biome::{BiomeSupplier, MultiNoiseBiomeSupplier, end::TheEndBiomeSupplier};
+use crate::biome::{ActiveBiomeSupplier, BiomeSupplier};
 use crate::generation::biome_coords;
 use crate::generation::noise::router::multi_noise_sampler::MultiNoiseSampler;
 
@@ -60,21 +60,15 @@ fn find_in_noise_world(
     horizontal_step: i32,
     vertical_step: i32,
 ) -> Option<(BlockPos, &'static Biome)> {
-    // Vanilla intersects the request with `BiomeSource#possibleBiomes` first,
-    // so asking for a biome that cannot generate in this dimension returns
-    // immediately instead of scanning the whole search radius.
-    if targets.is_disjoint(&possible_biomes(&generator.dimension)) {
+    // A noise world may override the dimension's default biome source.
+    // Use the same precomputed set and sampler as terrain generation.
+    if !targets
+        .iter()
+        .any(|&id| generator.possible_biomes.contains(&u16::from(id)))
+    {
         return None;
     }
-
-    let supplier: &dyn BiomeSupplier = if generator.dimension == Dimension::THE_END {
-        &TheEndBiomeSupplier
-    } else if generator.dimension == Dimension::THE_NETHER {
-        &MultiNoiseBiomeSupplier::NETHER
-    } else {
-        &MultiNoiseBiomeSupplier::OVERWORLD
-    };
-
+    let supplier = &generator.biome_supplier;
     let mut sampler = MultiNoiseSampler::generate(&generator.base_router.multi_noise);
 
     // `level.getMinY() + 1` to `level.getMaxY() + 1` in vanilla.
@@ -128,40 +122,14 @@ fn find_in_noise_world(
     None
 }
 
-/// The ids of every biome the given dimension's biome source can produce.
+/// Biomes in the dimension's default source, before any world-specific override.
 #[must_use]
 pub fn possible_biomes(dimension: &Dimension) -> FxHashSet<u8> {
-    let mut out = FxHashSet::default();
-    if *dimension == Dimension::THE_END {
-        // Matches the fixed set in `TheEndBiomeSupplier`.
-        for biome in [
-            &Biome::THE_END,
-            &Biome::END_HIGHLANDS,
-            &Biome::END_MIDLANDS,
-            &Biome::SMALL_END_ISLANDS,
-            &Biome::END_BARRENS,
-        ] {
-            out.insert(biome.id);
-        }
-    } else if *dimension == Dimension::THE_NETHER {
-        collect_tree_biomes(&NETHER_BIOME_SOURCE, &mut out);
-    } else {
-        collect_tree_biomes(&OVERWORLD_BIOME_SOURCE, &mut out);
-    }
-    out
-}
-
-fn collect_tree_biomes(tree: &'static BiomeTree, out: &mut FxHashSet<u8>) {
-    match tree {
-        BiomeTree::Leaf { biome, .. } => {
-            out.insert(biome.id);
-        }
-        BiomeTree::Branch { nodes, .. } => {
-            for node in *nodes {
-                collect_tree_biomes(node, out);
-            }
-        }
-    }
+    ActiveBiomeSupplier::from_dimension(dimension)
+        .possible_biomes()
+        .into_iter()
+        .filter_map(|id| u8::try_from(id).ok())
+        .collect()
 }
 
 /// Y levels to probe, ordered outwards from `origin` (upwards first) and
@@ -233,6 +201,71 @@ mod test {
         .expect("a desert should be within range");
         assert_eq!(biome.id, Biome::DESERT.id);
         assert_eq!(pos, BlockPos::new(-96, 4, 32));
+    }
+
+    #[test]
+    fn locate_seed_zero_ice_caves_by_name_and_tag() -> Result<(), &'static str> {
+        use sculith_data::tag::{self, RegistryKey};
+
+        let ice = Biome::from_name("ice_caves").ok_or("ice_caves missing from registry")?;
+        let caves: FxHashSet<_> =
+            tag::get_tag_values(RegistryKey::WorldgenBiome, "minecraft:is_cave")
+                .ok_or("is_cave tag missing")?
+                .iter()
+                .filter_map(|name| Biome::from_name(name))
+                .map(|biome| biome.id)
+                .collect();
+        assert!(caves.contains(&ice.id));
+
+        let world = WorldGenerator::Noise(Box::new(VanillaGenerator::new_with_all_settings(
+            Seed(0),
+            Dimension::OVERWORLD,
+            None,
+            None,
+            Some(&[]),
+        )));
+        // Paper 26.4.1 sampled ice caves at these block positions. A zero
+        // horizontal radius prevents a nearby column from masking a mismatch.
+        for (x, z) in [(4416, -896), (4480, -832), (4480, -768), (4544, -896)] {
+            let origin = BlockPos::new(x, -8, z);
+            for query in [&targets(&[ice]), &caves] {
+                let found = find_closest_biome_3d(&world, origin, query, 0, 32, 64);
+                assert_eq!(
+                    found.map(|(pos, biome)| (pos, biome.id)),
+                    Some((origin, ice.id))
+                );
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn locate_uses_the_configured_fixed_biome_in_a_noise_world() -> Result<(), &'static str> {
+        use crate::world_info::BiomeSource;
+
+        // This position is desert in the default Overworld. A fixed source
+        // may also select a biome outside the dimension's usual set.
+        let origin = BlockPos::new(-96, 4, 32);
+        let source = BiomeSource::Fixed {
+            biome_type: "minecraft:fixed".to_owned(),
+            biome: "minecraft:ice_caves".to_owned(),
+        };
+        for dimension in [Dimension::OVERWORLD, Dimension::THE_NETHER] {
+            let world = WorldGenerator::Noise(Box::new(VanillaGenerator::new_with_all_settings(
+                Seed(13579),
+                dimension,
+                None,
+                Some(&source),
+                Some(&[]),
+            )));
+            let locate =
+                |biome| find_closest_biome_3d(&world, origin, &targets(&[biome]), 0, 32, 64);
+            let (pos, found) = locate(&Biome::ICE_CAVES).ok_or("missing fixed biome")?;
+            assert_eq!(pos, origin);
+            assert_eq!(found.registry_id, "ice_caves");
+            assert!(locate(&Biome::DESERT).is_none());
+        }
+        Ok(())
     }
 
     #[test]

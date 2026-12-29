@@ -5,6 +5,7 @@ use sculith_util::math::{square_f64, vector3::Vector3};
 use super::biome_coords;
 
 // This blends biome boundaries, returning which biome to populate the surface on based on the seed
+#[must_use]
 pub fn get_biome_blend(
     bottom_y: i8,
     height: u16,

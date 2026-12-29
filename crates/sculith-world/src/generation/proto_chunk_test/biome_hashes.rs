@@ -1,3 +1,9 @@
+//! The overworld and Nether references use Paper 26.4.1 build 93,
+//! seed 13579.
+//!
+//! Each reference digest covers one column of quart biomes
+//! sampled from the dimension's own climate sampler in the preset registry.
+//! Keep the original 2,500 sample coordinates per dimension (seed 123456).
 #![allow(clippy::print_stdout, clippy::needless_pass_by_value)]
 
 use crate::generation::{generator::WorldGenerator, get_world_gen, proto_chunk::ProtoChunk};
