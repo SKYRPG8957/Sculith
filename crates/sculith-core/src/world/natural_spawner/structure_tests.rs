@@ -598,6 +598,7 @@ fn fill_monster_cap(world: &Arc<World>, player: &Player) -> TestResult {
         position(0),
         &EntityType::ZOMBIE_VILLAGER,
     ));
+    EntitySpawnReason::Natural.record_origin(patient.as_ref());
     patient.start_converting(None, 200);
     assert!(patient.is_converting());
     world.add_entity_silent(patient);
@@ -618,9 +619,9 @@ fn fill_monster_cap(world: &Arc<World>, player: &Player) -> TestResult {
     let cap = MobCategory::MONSTER.max;
     for i in 1..cap {
         let kind = kinds.next().unwrap_or(&EntityType::ZOMBIE);
-        world.add_entity_silent(from_type(kind, position(i), world, Uuid::new_v4()));
+        world.add_entity_silent(tests::natural_monster(world, kind, position(i)));
     }
-    let named = from_type(&EntityType::ZOMBIE, position(cap), world, Uuid::new_v4());
+    let named = tests::natural_monster(world, &EntityType::ZOMBIE, position(cap));
     let name = TextComponent::text("Keeper");
     named.get_entity().set_custom_name(name);
     named
@@ -640,7 +641,14 @@ async fn full_pack_fortress_uses_the_last_local_slot_across_overlapping_spawn_ar
     let server = open(&directory).await?;
     let world = server.get_world_from_dimension(&Dimension::THE_NETHER);
     let west = survival_player(&server, &world, FORTRESS)?;
-    let east = survival_player(&server, &world, Vector2::new(FORTRESS.x + 8, FORTRESS.y))?;
+    // Separate the two simulation squares at each player's position, while
+    // keeping the eight-chunk spawn areas overlapped between them.
+    let distance = i32::from(chunker::simulation_distance(&west, &server.advanced_config));
+    let east = survival_player(
+        &server,
+        &world,
+        Vector2::new(FORTRESS.x + distance + 1, FORTRESS.y),
+    )?;
     world
         .players
         .store(Arc::new(vec![east.clone(), west.clone()]));
@@ -657,7 +665,7 @@ async fn full_pack_fortress_uses_the_last_local_slot_across_overlapping_spawn_ar
     for (player, sign) in [(&west, -1.0), (&east, 1.0)] {
         for i in 0..existing {
             let pos = position(player, sign, i);
-            world.add_entity_silent(from_type(&EntityType::ZOMBIE, pos, &world, Uuid::new_v4()));
+            world.add_entity_silent(tests::natural_monster(&world, &EntityType::ZOMBIE, pos));
         }
     }
     world.update_active_chunks();
@@ -699,7 +707,7 @@ async fn full_pack_fortress_uses_the_last_local_slot_across_overlapping_spawn_ar
     assert!(state.can_spawn_for_category_global(monsters));
     assert!(!state.can_spawn(&EntityType::BLAZE, &bridge, &world));
     let last = position(&east, 1.0, existing);
-    world.add_entity_silent(from_type(&EntityType::ZOMBIE, last, &world, Uuid::new_v4()));
+    world.add_entity_silent(tests::natural_monster(&world, &EntityType::ZOMBIE, last));
     assert!(!state.can_spawn_for_category_global(monsters));
     assert_eq!(monster_count(&world), 2 * monsters.max);
 

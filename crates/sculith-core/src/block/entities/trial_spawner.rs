@@ -1313,6 +1313,7 @@ impl TrialSpawner {
             entity.init_data_tracker();
             return;
         };
+        crate::entity::mob::spawn::EntitySpawnReason::TrialSpawner.record_origin(entity);
         mob.get_mob_entity().set_persistence_required();
         let Some((settings, table)) = equipment.and_then(|cfg| {
             let table = world.get_loot_table(cfg.get_string("loot_table")?)?;

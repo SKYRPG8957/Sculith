@@ -210,6 +210,7 @@ fn tick_with_template(
             continue;
         }
         let added = if let Some((owner, template)) = configured {
+            crate::entity::mob::spawn::EntitySpawnReason::Spawner.record_origin(entity.as_ref());
             // A spawn callback can replace the template, even with the same mob ID.
             world.spawn_entity_with_init(
                 entity,

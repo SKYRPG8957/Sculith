@@ -162,6 +162,8 @@ pub struct MobEntity {
     pub breeding_cooldown: AtomicI32,
     pub breeder: AtomicCell<Option<Uuid>>,
     pub persistence_required: AtomicBool,
+    // This affects the full pack's monster budget, never despawn or tracked data.
+    non_natural_spawn: AtomicBool,
     pub death_loot_table: std::sync::Mutex<Option<String>>,
     pub death_loot_table_seed: AtomicI64,
     pub ambient_sound_time: AtomicI32,
@@ -289,6 +291,9 @@ impl MobEntity {
 
     #[must_use]
     pub fn new(entity: Entity) -> Self {
+        // Raw plugin spawns bypass finalize_spawn. Natural spawns opt in before
+        // registration, and loading NBT restores the original or legacy status.
+        let monster = entity.entity_type.category == &sculith_data::entity::MobCategory::MONSTER;
         Self {
             living_entity: LivingEntity::new(entity),
             goals_selector: GoalSelector::default(),
@@ -312,6 +317,7 @@ impl MobEntity {
             breeding_cooldown: AtomicI32::new(0),
             breeder: AtomicCell::new(None),
             persistence_required: AtomicBool::new(false),
+            non_natural_spawn: AtomicBool::new(monster),
             death_loot_table: std::sync::Mutex::new(None),
             death_loot_table_seed: AtomicI64::new(0),
             ambient_sound_time: AtomicI32::new(0),
@@ -864,7 +870,16 @@ impl MobEntity {
         }
     }
 
+    const NON_NATURAL_SPAWN_KEY: &str = "SculithNonNaturalSpawn";
+
+    pub(crate) fn is_non_natural_spawn(&self) -> bool {
+        self.non_natural_spawn.load(Relaxed)
+    }
+
     pub fn write_mob_nbt(&self, mob: &dyn Mob, nbt: &mut NbtCompound) {
+        if self.is_non_natural_spawn() {
+            nbt.put_bool(Self::NON_NATURAL_SPAWN_KEY, true);
+        }
         nbt.put_compound(
             "Brain",
             self.with_brain(mob, |brain| brain.pack().into_nbt()),
@@ -898,6 +913,11 @@ impl MobEntity {
     }
 
     pub fn read_mob_nbt(&self, nbt: &NbtCompound) {
+        // Older saves have no origin. Leave those mobs eligible as before.
+        self.non_natural_spawn.store(
+            nbt.get_bool(Self::NON_NATURAL_SPAWN_KEY).unwrap_or(false),
+            Relaxed,
+        );
         self.set_can_pick_up_loot(nbt.get_bool("CanPickUpLoot").unwrap_or(false));
         self.persistence_required.store(
             nbt.get_bool("PersistenceRequired").unwrap_or(false),

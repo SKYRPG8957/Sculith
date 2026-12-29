@@ -47,6 +47,7 @@ pub fn convert_to(
     convert_single(from, to, params);
     after_conversion(to);
     let leash_holder = from_entity.get_leash_holder();
+    crate::entity::mob::spawn::EntitySpawnReason::Conversion.record_origin(converted.as_ref());
     world.spawn_entity(converted.clone());
     if let Some(holder) = leash_holder {
         converted.get_entity().attach_leash(&holder);
@@ -75,6 +76,7 @@ pub fn split_on_death(
     };
     convert_common(from, to, ConversionParams::single(false, false));
     after_conversion(to);
+    crate::entity::mob::spawn::EntitySpawnReason::Conversion.record_origin(converted.as_ref());
     world.spawn_entity(converted);
 }
 

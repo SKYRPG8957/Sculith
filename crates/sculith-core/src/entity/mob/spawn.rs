@@ -5,6 +5,7 @@ use std::sync::Arc;
 use rand::RngExt;
 use sculith_data::attributes::Attributes;
 use sculith_data::effect::StatusEffect;
+use sculith_data::entity::MobCategory;
 use sculith_data::entity_variant::{HorseVariant, RabbitVariant};
 
 use crate::entity::EntityBase;
@@ -139,6 +140,20 @@ pub enum EntitySpawnReason {
 }
 
 impl EntitySpawnReason {
+    /// Custom NBT and configured spawners may skip the vanilla initializer.
+    /// Record their source without rolling equipment or overwriting traits.
+    pub(crate) fn record_origin(self, entity: &dyn EntityBase) {
+        if !matches!(self, Self::Load | Self::DimensionTravel)
+            && entity.get_entity().entity_type.category == &MobCategory::MONSTER
+            && let Some(mob) = entity.get_mob()
+        {
+            let natural = matches!(self, Self::Natural | Self::ChunkGeneration);
+            mob.get_mob_entity()
+                .non_natural_spawn
+                .store(!natural, std::sync::atomic::Ordering::Relaxed);
+        }
+    }
+
     #[must_use]
     pub const fn is_spawner(self) -> bool {
         matches!(self, Self::Spawner | Self::TrialSpawner)
@@ -157,6 +172,7 @@ pub fn finalize_spawn(
     reason: EntitySpawnReason,
     group_data: Option<SpawnGroupData>,
 ) -> Option<SpawnGroupData> {
+    reason.record_origin(entity.as_ref());
     match entity.get_mob() {
         Some(mob) => mob.finalize_spawn(world, reason, group_data),
         None => group_data,

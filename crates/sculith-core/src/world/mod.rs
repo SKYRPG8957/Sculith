@@ -6292,7 +6292,18 @@ impl World {
             return false;
         }
 
-        self.spawn_entity_with_init(entity, commit, EntityBase::init_data_tracker)
+        self.spawn_entity_with_init(entity, commit, |entity| {
+            use crate::entity::mob::spawn::EntitySpawnReason;
+            use crate::plugin::api::events::entity::creature_spawn::CreatureSpawnReason;
+            let origin = match reason {
+                CreatureSpawnReason::Natural => EntitySpawnReason::Natural,
+                CreatureSpawnReason::SpawnerEgg => EntitySpawnReason::SpawnItemUse,
+                CreatureSpawnReason::DispenseEgg => EntitySpawnReason::Dispenser,
+                CreatureSpawnReason::Bucket => EntitySpawnReason::Bucket,
+            };
+            origin.record_origin(entity);
+            entity.init_data_tracker();
+        })
     }
 
     #[expect(clippy::needless_pass_by_value)]
@@ -10132,6 +10143,9 @@ impl WorldPortalExt for WorldPortal {
                 if let Some(mob) = entity.get_mob() {
                     mob.finalize_spawn_in_biome(biome);
                 }
+                // Template actors are distinct from natural structure-area spawns.
+                crate::entity::mob::spawn::EntitySpawnReason::Structure
+                    .record_origin(entity.as_ref());
                 self.0.spawn_entity(entity);
             }
         }

@@ -81,14 +81,23 @@ impl MobCounts {
 #[derive(Clone, Copy)]
 struct ActiveSpawnPlayer {
     entity_id: i32,
+    spectator: bool,
     pos: Vector3<f64>,
     simulation_distance: u8,
+}
+
+#[derive(Clone, Copy)]
+enum PlayerRange {
+    Nearby,
+    SpawnCandidate,
+    MonsterCap,
 }
 
 impl ActiveSpawnPlayer {
     fn snapshot(player: &Player, server: Option<&Server>) -> Self {
         Self {
             entity_id: player.entity_id(),
+            spectator: player.gamemode.load() == GameMode::Spectator,
             pos: player.position(),
             simulation_distance: server.map_or(SPAWN_DISTANCE_CHUNK, |server| {
                 chunker::simulation_distance(player, &server.advanced_config)
@@ -96,15 +105,17 @@ impl ActiveSpawnPlayer {
         }
     }
 
-    fn in_range(self, chunk: Vector2<i32>, ticking_only: bool) -> bool {
-        if LocalMobCapCalculator::calc_distance(chunk, &self.pos) >= 16384.0 {
+    fn in_range(self, chunk: Vector2<i32>, range: PlayerRange) -> bool {
+        // The full pack charges a monster to everyone ticking its column,
+        // even in the corners beyond the circular spawn radius.
+        if !matches!(range, PlayerRange::MonsterCap)
+            && (self.spectator || LocalMobCapCalculator::calc_distance(chunk, &self.pos) >= 16384.0)
+        {
             return false;
         }
-        if !ticking_only || self.simulation_distance >= SPAWN_DISTANCE_CHUNK {
+        if matches!(range, PlayerRange::Nearby) {
             return true;
         }
-        // Only a shorter simulation distance can cut into the spawn radius.
-        // Use the same center and radius throughout this tick's spawn pass.
         let center = BlockPos::floored_v(self.pos).chunk_position();
         let radius = u32::from(self.simulation_distance);
         center.x.abs_diff(chunk.x) <= radius && center.y.abs_diff(chunk.y) <= radius
@@ -112,22 +123,27 @@ impl ActiveSpawnPlayer {
 }
 
 // A player in range of a chunk center is at most one tile away on each axis.
-// The index lasts exactly as long as the non-spectator snapshot for this tick.
+// Spectators share monster caps in the full pack but cannot attract spawns.
 struct SpawnRoster {
+    tile_chunks: i32,
     players: Box<[ActiveSpawnPlayer]>,
     tiles: FxHashMap<Vector2<i32>, Vec<ActiveSpawnPlayer>>,
 }
 
 impl SpawnRoster {
-    const TILE_CHUNKS: i32 = SPAWN_DISTANCE_CHUNK as i32;
-    const TILE_BLOCKS: i32 = Self::TILE_CHUNKS * 16;
-
-    fn new(players: Vec<ActiveSpawnPlayer>) -> Self {
+    fn new(players: Vec<ActiveSpawnPlayer>, per_player_monsters: bool) -> Self {
+        // Keep the index at nine entries per player for any simulation distance.
+        let mut tile_chunks = i32::from(SPAWN_DISTANCE_CHUNK);
+        if per_player_monsters && players.len() >= 32 {
+            for player in &players {
+                tile_chunks = tile_chunks.max(i32::from(player.simulation_distance));
+            }
+        }
         let mut tiles = FxHashMap::<Vector2<i32>, Vec<ActiveSpawnPlayer>>::default();
         if players.len() >= 32 {
             for player in &players {
-                let x = (player.pos.x.floor() as i32).div_euclid(Self::TILE_BLOCKS);
-                let z = (player.pos.z.floor() as i32).div_euclid(Self::TILE_BLOCKS);
+                let x = (player.pos.x.floor() as i32).div_euclid(tile_chunks * 16);
+                let z = (player.pos.z.floor() as i32).div_euclid(tile_chunks * 16);
                 for tx in x - 1..=x + 1 {
                     for tz in z - 1..=z + 1 {
                         tiles.entry(Vector2::new(tx, tz)).or_default().push(*player);
@@ -136,6 +152,7 @@ impl SpawnRoster {
             }
         }
         Self {
+            tile_chunks,
             players: players.into_boxed_slice(),
             tiles,
         }
@@ -143,20 +160,20 @@ impl SpawnRoster {
 
     fn area(&self, chunk: Vector2<i32>) -> SpawnArea<'_> {
         let tile = Vector2::new(
-            chunk.x.div_euclid(Self::TILE_CHUNKS),
-            chunk.y.div_euclid(Self::TILE_CHUNKS),
+            chunk.x.div_euclid(self.tile_chunks),
+            chunk.y.div_euclid(self.tile_chunks),
         );
         let nearby = if self.tiles.is_empty() {
             &self.players[..]
         } else {
             self.tiles.get(&tile).map_or(&[][..], Vec::as_slice)
         };
-        let center = |n: i32| {
-            f64::from(n) * f64::from(Self::TILE_BLOCKS) + f64::from(Self::TILE_BLOCKS) * 0.5
-        };
+        let tile_blocks = f64::from(self.tile_chunks * 16);
+        let center = |n: i32| f64::from(n) * tile_blocks + tile_blocks * 0.5;
         SpawnArea {
             nearby,
             all: &self.players,
+            tile_blocks,
             center: Vector2::new(center(tile.x), center(tile.y)),
         }
     }
@@ -167,20 +184,28 @@ struct SpawnArea<'a> {
     nearby: &'a [ActiveSpawnPlayer],
     all: &'a [ActiveSpawnPlayer],
     center: Vector2<f64>,
+    tile_blocks: f64,
 }
 
 impl SpawnArea<'_> {
-    fn players_in_range(self, chunk: Vector2<i32>, ticking: bool) -> impl Iterator<Item = i32> {
+    fn players_in_range(
+        self,
+        chunk: Vector2<i32>,
+        range: PlayerRange,
+    ) -> impl Iterator<Item = i32> {
         // Use the position snapshot shared with the tile index, even during a teleport.
         self.nearby
             .iter()
-            .filter_map(move |player| player.in_range(chunk, ticking).then_some(player.entity_id))
+            .filter_map(move |player| player.in_range(chunk, range).then_some(player.entity_id))
     }
 
     fn nearest(self, x: f64, y: f64, z: f64) -> Option<f64> {
         let minimum = |players: &[ActiveSpawnPlayer]| {
             let mut best = f64::MAX;
             for player in players {
+                if player.spectator {
+                    continue;
+                }
                 let dx = x - player.pos.x;
                 let dy = y - player.pos.y;
                 let dz = z - player.pos.z;
@@ -196,7 +221,7 @@ impl SpawnArea<'_> {
             // The nine tiles cover a square. Group attempts can drift across its
             // boundary and a player on another floor may be farther in 3D.
             let offset = (x - self.center.x).abs().max((z - self.center.y).abs());
-            let edge = 1.5 * f64::from(SpawnRoster::TILE_BLOCKS) - offset;
+            let edge = 1.5 * self.tile_blocks - offset;
             if edge <= 0.0 || best >= edge * edge {
                 best = minimum(self.all);
             }
@@ -254,18 +279,21 @@ impl LocalMobCapCalculator {
     fn for_world(world: &World) -> Self {
         let server = world.server.upgrade();
         let players = world.players.load();
+        let per_player_monsters = server
+            .as_ref()
+            .is_some_and(|server| server.content.full_vanilla);
         let mut active = Vec::with_capacity(players.len());
         for player in players.iter() {
-            if player.gamemode.load() == GameMode::Spectator {
-                continue;
+            let snapshot = ActiveSpawnPlayer::snapshot(player, server.as_deref());
+            if per_player_monsters || !snapshot.spectator {
+                active.push(snapshot);
             }
-            active.push(ActiveSpawnPlayer::snapshot(player, server.as_deref()));
         }
         Self {
             player_mob_counts: ShardMap::new(),
             players_near_chunk: ShardMap::new(),
-            active_players: Some(Arc::new(SpawnRoster::new(active))),
-            per_player_monsters: server.is_some_and(|server| server.content.full_vanilla),
+            active_players: Some(Arc::new(SpawnRoster::new(active, per_player_monsters))),
+            per_player_monsters,
         }
     }
 
@@ -305,6 +333,13 @@ impl LocalMobCapCalculator {
 
     fn players_for(&self, world: &World, chunk_pos: Vector2<i32>, ticking: bool) -> NearbyPlayers {
         let area = self.area(chunk_pos);
+        let range = if !ticking {
+            PlayerRange::Nearby
+        } else if self.per_player_monsters {
+            PlayerRange::MonsterCap
+        } else {
+            PlayerRange::SpawnCandidate
+        };
         // A sparse column is usually visited only once before the next snapshot.
         // Skip both the per-column allocation and the shared cache in that case.
         if let Some(area) = area
@@ -312,7 +347,7 @@ impl LocalMobCapCalculator {
         {
             let mut ids = [0; INLINE_PLAYERS];
             let mut len = 0;
-            for id in area.players_in_range(chunk_pos, ticking) {
+            for id in area.players_in_range(chunk_pos, range) {
                 ids[len] = id;
                 len += 1;
             }
@@ -325,15 +360,12 @@ impl LocalMobCapCalculator {
 
         let mut players = Vec::new();
         if let Some(area) = area {
-            players.extend(area.players_in_range(chunk_pos, ticking));
+            players.extend(area.players_in_range(chunk_pos, range));
         } else {
             let server = world.server.upgrade();
             for player in world.players.load().iter() {
-                if player.gamemode.load() == GameMode::Spectator {
-                    continue;
-                }
                 let player = ActiveSpawnPlayer::snapshot(player, server.as_deref());
-                if player.in_range(chunk_pos, ticking) {
+                if player.in_range(chunk_pos, range) {
                     players.push(player.entity_id);
                 }
             }
@@ -381,6 +413,9 @@ impl LocalMobCapCalculator {
         world: &World,
         chunk_pos: Vector2<i32>,
     ) -> bool {
+        if self.per_player_monsters && category == &MobCategory::MONSTER {
+            return self.accepts_monster(world, chunk_pos);
+        }
         let players = self.players_for(world, chunk_pos, category == &MobCategory::MONSTER);
         self.can_spawn_among(category, &players)
     }
@@ -396,6 +431,15 @@ impl LocalMobCapCalculator {
     }
 
     fn accepts_monster(&self, world: &World, column: Vector2<i32>) -> bool {
+        if self.per_player_monsters
+            && !self.area(column).is_some_and(|area| {
+                area.nearby
+                    .iter()
+                    .any(|player| player.in_range(column, PlayerRange::SpawnCandidate))
+            })
+        {
+            return false;
+        }
         let owners = self.players_for(world, column, true);
         let monsters = &MobCategory::MONSTER;
         !owners.is_empty() && owners.iter().all(|&id| self.has_room(id, monsters))
@@ -566,7 +610,13 @@ impl SpawnState {
     ) {
         if let Some(mob) = entity.get_mob()
             && (mob.get_mob_entity().persistence_required.load(Relaxed)
-                || mob.requires_custom_persistence())
+                || mob.requires_custom_persistence()
+                || (self.local_mob_cap_calculator.per_player_monsters
+                    && entity.get_entity().entity_type.category == &MobCategory::MONSTER
+                    && (mob.get_mob_entity().is_non_natural_spawn()
+                        // Riding and leashing only exempt a mob while attached.
+                        || entity.is_passenger()
+                        || entity.get_entity().is_leashed())))
         {
             return;
         }
@@ -677,7 +727,7 @@ impl SpawnState {
                         roster
                             .players
                             .iter()
-                            .any(|p| caps.has_room(p.entity_id, category))
+                            .any(|p| !p.spectator && caps.has_room(p.entity_id, category))
                     });
             }
             self.ticking_monsters.load(Relaxed)
@@ -797,7 +847,12 @@ fn spawn_for_chunk_with<R: rand::Rng>(
     let mut random = Xoroshiro::from_seed(rng().random());
     for category in spawn_list {
         // Keep the player list stable and recheck the live counters after each group.
-        if caps.can_spawn_among(category, &players) {
+        let has_room = if caps.per_player_monsters && *category == &MobCategory::MONSTER {
+            caps.accepts_monster(world, chunk_pos)
+        } else {
+            caps.can_spawn_among(category, &players)
+        };
+        if has_room {
             let random_pos = sample_origin(world.min_y, chunk_pos, chunk, &mut random);
             if random_pos.0.y > world.min_y {
                 let state = origin_state(world, chunk, random_pos);
@@ -1596,11 +1651,23 @@ fn is_burning_block(block: &Block) -> bool {
 #[cfg(test)]
 mod cap_tests;
 #[cfg(test)]
+mod source_tests;
+#[cfg(test)]
 mod structure_tests;
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    pub(super) fn natural_monster(
+        world: &Arc<World>,
+        kind: &'static EntityType,
+        position: Vector3<f64>,
+    ) -> Arc<dyn EntityBase> {
+        let mob = from_type(kind, position, world, Uuid::new_v4());
+        EntitySpawnReason::Natural.record_origin(mob.as_ref());
+        mob
+    }
 
     pub(super) fn roster(players: &[(f64, f64, f64)]) -> SpawnRoster {
         SpawnRoster::new(
@@ -1609,10 +1676,12 @@ mod tests {
                 .enumerate()
                 .map(|(i, &(x, y, z))| ActiveSpawnPlayer {
                     entity_id: i as i32,
+                    spectator: false,
                     simulation_distance: SPAWN_DISTANCE_CHUNK,
                     pos: Vector3::new(x, y, z),
                 })
                 .collect(),
+            false,
         )
     }
 
@@ -1974,7 +2043,7 @@ mod tests {
     #[tokio::test]
     async fn spawn_state_counts_entities_outside_active_chunks()
     -> Result<(), Box<dyn std::error::Error>> {
-        use crate::entity::{ai::test_support::world, r#type::from_type};
+        use crate::entity::ai::test_support::world;
 
         let folder = tempfile::tempdir()?;
         let world = world(&folder);
@@ -1987,12 +2056,7 @@ mod tests {
                 .unwrap_or_else(std::sync::PoisonError::into_inner)
                 .is_empty()
         );
-        let entity: Arc<dyn EntityBase> = from_type(
-            &EntityType::ZOMBIE,
-            Vector3::new(8.0, 64.0, 8.0),
-            &world,
-            Uuid::new_v4(),
-        );
+        let entity = natural_monster(&world, &EntityType::ZOMBIE, Vector3::new(8.0, 64.0, 8.0));
         let entities = ArcCell::from_pointee(vec![entity]);
 
         let state = SpawnState::new(289, &entities, &world);

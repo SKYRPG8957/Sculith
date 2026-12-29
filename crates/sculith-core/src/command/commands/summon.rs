@@ -18,7 +18,7 @@ use crate::command::context::command_context::CommandContext;
 use crate::command::errors::error_types::CommandErrorType;
 use crate::command::node::dispatcher::CommandDispatcher;
 use crate::command::node::{CommandExecutor, CommandExecutorResult};
-use crate::entity::mob::spawn::finalize_spawn;
+use crate::entity::mob::spawn::{EntitySpawnReason, finalize_spawn};
 use crate::entity::r#type::{can_spawn_at_difficulty, from_type, load_entity, self_and_passengers};
 use crate::world::World;
 
@@ -112,14 +112,12 @@ impl CommandExecutor for SummonExecutor {
         let name = entity.get_display_name();
         // Vanilla only finalizes the spawn when no NBT argument was given.
         if !self.has_nbt {
-            finalize_spawn(
-                &entity,
-                world,
-                crate::entity::mob::spawn::EntitySpawnReason::Command,
-                None,
-            );
+            finalize_spawn(&entity, world, EntitySpawnReason::Command, None);
         }
         for entity in entities {
+            if self.has_nbt {
+                EntitySpawnReason::Command.record_origin(entity.as_ref());
+            }
             if !world.spawn_entity(entity) {
                 const FAILED: CommandErrorType<0> = CommandErrorType::new(
                     translation::java::COMMANDS_SUMMON_FAILED,
@@ -204,12 +202,7 @@ impl CommandExecutor for SummonExecutor {
         world.try_spawn_arrow_group(server, sources.len(), || {
             let entity = create_summoned_entity(kind, pos, nbt, world);
             if nbt.is_none() {
-                finalize_spawn(
-                    &entity,
-                    world,
-                    crate::entity::mob::spawn::EntitySpawnReason::Command,
-                    None,
-                );
+                finalize_spawn(&entity, world, EntitySpawnReason::Command, None);
             }
             entity
         })?;
