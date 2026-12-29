@@ -29,12 +29,11 @@ struct Beam {
 
 impl Beam {
     fn read(nbt: &NbtCompound) -> Option<Self> {
-        let target = match nbt.get("beam_target") {
-            Some(tag) => block_pos_from_tag(tag)?,
-            None => {
-                let pos = nbt.get_compound("BeamTarget")?;
-                BlockPos::new(pos.get_int("X")?, pos.get_int("Y")?, pos.get_int("Z")?)
-            }
+        let target = if let Some(tag) = nbt.get("beam_target") {
+            block_pos_from_tag(tag)?
+        } else {
+            let pos = nbt.get_compound("BeamTarget")?;
+            BlockPos::new(pos.get_int("X")?, pos.get_int("Y")?, pos.get_int("Z")?)
         };
         Some(Self {
             target,

@@ -229,8 +229,8 @@ async fn rebuilding_a_cold_pillar_waits_for_its_protected_crystal() -> TestResul
         state.respawn_stage = Some(stage);
         state.respawn_time = 39;
         assert!(state.tick_respawn_stage(&world, stage).is_none());
-        assert_eq!(state.respawn_time, 39);
-    }
+        assert_eq!(state.respawn_time, 39)
+    };
     load_ritual_columns(&world, fight).await?;
     let effect = fight
         .lock()
@@ -277,8 +277,8 @@ async fn old_ritual_save_restores_only_finished_pillars_and_keeps_its_cursor() -
             let mut state = fight.lock().map_err(|_| "fight")?;
             state.ritual_id = None;
             state.respawn_stage = Some(stage);
-            state.respawn_time = 41;
-        }
+            state.respawn_time = 41
+        };
         world.shutdown().await;
         (altar, ids)
     };
@@ -367,8 +367,8 @@ async fn a_cold_pillar_releases_only_ritual_protection_when_the_fight_ends() -> 
             .collect();
         state.respawn_dragon(&world, ids);
         assert!(state.is_respawning());
-        assert_ne!(state.ritual_id, Some(ritual));
-    }
+        assert_ne!(state.ritual_id, Some(ritual))
+    };
     for (record, protected, bottom) in [(&pillar, false, true), (&custom, true, false)] {
         let restored = load_entity_from_nbt(record, pos, &world).ok_or("crystal")?;
         let actor = restored
