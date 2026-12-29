@@ -270,8 +270,67 @@ def verify_gameplay(server, folder):
                 print(f"RAIL_RESULT ticks=10 dx={dx} dz={dz} target=2 tolerance=0.7")
             print("PASS powered rails launch four minecarts away from the end stops")
 
+        def floor_explosions():
+            # A fresh iron golem survives all three hits without armour or a
+            # player login grace period. Space the arenas beyond blast range.
+            command(process, "difficulty normal")
+            scenarios = (
+                (112, "creeper", 3, "{ignited:1b,Fuse:1s}", 16750),
+                (136, "end_crystal", 2, "{}", 65167),
+                (160, "tnt", 2, "{fuse:1s}", 37742),
+            )
+
+            def health(tag):
+                return number(f"data get entity @e[type=minecraft:iron_golem,tag={tag},limit=1] Health 1000",
+                              "after scale factor of 1000.00 is ")
+
+            failures = []
+            for y, kind, distance, data, expected in scenarios:
+                command(process, f"fill 3 {y-1} 6 13 {y-1} 10 minecraft:obsidian")
+                command(process, f"fill 7 {y} 6 7 {y+2} 10 minecraft:obsidian")
+                exposed, covered = f"east{y}", f"west{y}"
+                for x, tag in ((8 + distance, exposed), (5, covered)):
+                    command(process, f'summon minecraft:iron_golem {x}.5 {y} 8.5 {{NoAI:1b,Tags:["{tag}"]}}')
+                    assert health(tag) == 100000, (kind, tag)
+                command(process, f"summon minecraft:{kind} 8.5 {y} 8.5 {data}")
+                if kind == "end_crystal":
+                    command(process, "damage @e[type=minecraft:end_crystal,limit=1] 1")
+                else:
+                    sprint(1)
+                hit, behind = 100000 - health(exposed), 100000 - health(covered)
+                print(f"BLAST_RESULT source={kind} range={distance} damage={hit/1000:.3f} "
+                      f"covered_range=3 covered_damage={behind/1000:.3f}")
+                # 'data get' rounds the scaled remaining health down to an integer.
+                if abs(hit - expected) > 1 or behind != 1000:
+                    failures.append((kind, hit, expected, behind))
+            assert not failures, failures
+            print("PASS floor blasts on obsidian with and without a three-block wall")
+
+        speeds = (("cow", 0.20), ("sheep", 0.23), ("pig", 0.25))
+
+        def attribute(kind):
+            return f"attribute @e[type=minecraft:{kind},tag=herd,limit=1] minecraft:movement_speed base"
+
+        def verify_speed(kind, expected, stage):
+            marker = "The base value of attribute "
+            reply = check(f"{attribute(kind)} get", marker)
+            match = re.search(marker + r".*? is ([\d.]+)", reply)
+            assert match, (kind, reply)
+            value = float(match[1])
+            print(f"SPEED_RESULT animal={kind} stage={stage} base={value}")
+            assert abs(value - expected) < 1e-7, (kind, stage, value, expected)
+
+        def herd():
+            command(process, "fill 2 185 7 13 185 9 minecraft:stone")
+            for x, (kind, rate) in zip((3, 7, 11), speeds):
+                command(process, f'summon minecraft:{kind} {x}.5 186 8.5 '
+                        '{NoAI:1b,PersistenceRequired:1b,Tags:["herd"]}')
+                verify_speed(kind, rate, "default")
+            command(process, f"{attribute('cow')} set 0.375")
+            verify_speed("cow", 0.375, "changed")
+
         errors = []
-        for scenario in (hopper, sensor, daylight, powered_rails):
+        for scenario in (hopper, sensor, daylight, powered_rails, floor_explosions, herd):
             try:
                 scenario()
             except AssertionError as error:
@@ -280,6 +339,19 @@ def verify_gameplay(server, folder):
     with running(server, folder, log) as process:
         command(process, f"gamerule {rule}")
         wait(process, log, "max_entity_cramming is currently set to 0")
+        if not any(error.startswith("herd:") for error in errors):
+            command(process, "forceload add 8 8")
+            deadline = time.monotonic() + 30
+            while time.monotonic() < deadline:
+                command(process, "execute if entity @e[type=minecraft:cow,tag=herd] run time query gametime")
+                if b"The game time is " in log.read_bytes():
+                    break
+                time.sleep(0.1)
+            else:
+                raise AssertionError("the saved herd did not return after restart")
+            for kind, rate in speeds:
+                verify_speed(kind, 0.375 if kind == "cow" else rate, "reloaded")
+            print("PASS full pack animal speeds and a custom movement speed after restart")
     print("PASS full pack starts at 24 and preserves a saved crowding limit of 0")
     if errors:
         raise AssertionError("\n".join(errors))
