@@ -4,7 +4,7 @@
 `--build-revision` 결과와 SHA-256을 기록한다. 서버나 플러그인을 바꾸면
 새 회차로 분리한다. 운영 월드는 중지한 상태에서 복사해 사용한다.
 
-이 후보의 네이티브 Rust 플러그인은 ABI 80를 사용한다. 서버와 같은 커밋과 Rust 버전으로
+이 후보의 네이티브 Rust 플러그인 ABI 버전은 80이다. 서버와 같은 커밋과 Rust 버전으로
 다시 빌드한다. Wasm은 기존 0.1과 0.2 구성 요소로 각각 호환성을 확인한다.
 
 ## 서버와 테스트 클라이언트
@@ -115,6 +115,7 @@ Bedrock 2225와 2259에서 먼저 들어온 플레이어와 나중에 들어온 
 ```sh
 cargo test --locked -p sculith-core --lib -- \
   first_end_arrival_builds_both_halves_of_the_platform \
+  wind_charges_and_snowballs_reach_the_perched_head_in_flight \
   explosions_hit_each_dragon_part_without_stacking_on_the_body \
   only_the_linked_end_crystal_heals_and_hurts_the_dragon \
   fresh_orbit_reaches_both_attacks_without_a_crystal_hit \
@@ -180,13 +181,22 @@ cargo test --locked -p sculith-core --lib -- \
   splash_rounds_before_the_twenty_tick_cutoff_and_keeps_infinite_effects \
   both_water_bottles_extinguish_nearby_actors_and_douse_the_struck_face \
   lingering_potion_tracks_the_owner_and_refreshes_at_ticks_ten_and_thirty \
+  cloud_callbacks_see_the_reachable_disk_before_any_cost_is_charged \
   cancelled_and_filtered_cloud_pulses_only_charge_accepted_targets \
   mud_counts_one_water_bottle_use_and_other_clicks_pass_on_both_editions \
   paid_beacon_pulses_after_cold_pump_restart_without_reopening \
   private_offers_survive_player_saves_and_retire_with_the_paid_selection \
+  unloading_a_live_column_preserves_its_actor_after_save_and_restart \
+  failed_move_save_preserves_the_last_source_image_on_shutdown \
+  pending_checkpoint_does_not_park_shutdown_on_a_cold_column \
+  unreadable_entity_column_keeps_live_actors_and_fails_the_save \
+  minimum_reach_only_shortcuts_a_confirmed_dominant_island \
   full_storage_preserves_the_cursor_and_one_deferred_offer
 cargo test --locked -p sculith-world --lib -- temple shipwreck portal_columns cold_fortress_lookup saved_starts
 cargo test --locked -p sculith-world --lib -- \
+  actor_discovery_waits_for_the_first_save_during_retirement \
+  actor_records_require_coordinates_and_a_list_of_compounds \
+  negative_actor_probe_leaves_a_restored_region_visible \
   failed_read_keeps_generation_blocked_and_releases_only_dependent_waiters \
   a_chunk_pointing_into_the_header_is_unreadable \
   overlapping_sectors_preserve_both_slots_and_leave_the_next_one_readable \
@@ -207,6 +217,9 @@ cargo test --locked -p sculith-world --lib -- \
 월드 손상 검사는 별도 임시 폴더를 사용한다. 깨진 청크를 요청했을 때 원본을 새 지형이나 빈 엔티티 목록으로 덮어쓰면 실패다.
 같은 지역 파일의 정상 청크는 계속 읽을 수 있어야 한다. 저장을 시도한 뒤 원본 바이트를 대조하고,
 서버를 멈춘 상태에서 파일을 복원한 다음 다시 열어 저장했던 블록과 엔티티를 확인한다.
+몹을 다른 지역으로 옮긴 뒤 목적지 파일 손상으로 저장에 실패하면 출발지 파일은 그대로여야 한다.
+서버를 재시작해 마지막으로 저장한 위치에서 같은 UUID의 몹이 한 마리만 남는지 확인한다.
+정상 파일에서는 몹이 있는 청크를 내리고 저장한 뒤 서버를 다시 열어 개체 수와 UUID를 대조한다.
 [파일 복구 순서](worlds.md#recovering-an-unreadable-region)를 따른다.
 
 난이도 전환은 복사한 월드에서만 검사한다. 평화로움으로 바꾸면 이름을 붙인 좀비와 치료 중인 좀비 주민도 사라진다.
@@ -239,6 +252,8 @@ Bedrock은 본인 ID로 온 순간이동 한 건에서 눈높이 보정을 빼�
 엔드 첫 진입은 Z 좌표가 음수인 쪽까지 발판 25칸과 그 위의 빈 공간을 검사한다.
 
 발밑에 투척용 물병을 던져 두 에디션의 플레이어와 모닥불, 양초의 불이 꺼지는지 확인한다.
+플러그인이 잔류 효과의 대상 목록을 받을 때는 먼저 닿은 대상이 줄일 반경도 반영한다.
+반경 3인 구름에 중심의 대상부터 검사하면 중심에서 2.8블록 떨어진 다음 대상은 목록에 없어야 한다.
 투척용 신속 물약이 바로 위 3블록 높이에 서 있는 플레이어에게 적용되면 실패다.
 잔류 물약은 직격한 대상의 발밑을 중심으로 10틱째에 처음 작용한다. 같은 대상은 30틱째에 다시 효과를 받을 수 있다.
 플러그인이 첫 적용을 취소하면 다음 검사 시점인 15틱째에 다시 시도한다. 한 명만 제외한 경우 그 사람의 대기 시간이 생기면 안 된다.
@@ -254,7 +269,7 @@ Bedrock은 본인 ID로 온 순간이동 한 건에서 눈높이 보정을 빼�
 비행 중 발사기에서 쏜 화살은 드래곤에 닿아도 체력을 깎지 않는다. 플레이어가 쏜 관통 화살로 같은 경로를 확인한다.
 부위별 폭발은 가림이 없는 머리와 꼬리에서 각각 시작한다. 위력 4일 때 체력 감소는 57과 15.25이며 여러 부위의 피해를 합산하지 않는다.
 회복에 사용 중인 엔드 수정만 드래곤과 연결된다. 체력이 줄어든 상태에서 10틱마다 1이 회복되고,
-직접 폭발 반경 밖에서 해당 수정을 깨면 체력이 10 줄어야 한다. 다른 수정을 깨면 이 추가 피해가 없어야 한다.
+수정을 깼을 때 드래곤이 폭발 반경 밖에 있으면 체력이 10 줄어야 한다. 다른 수정을 깨면 이 추가 피해가 없어야 한다.
 
 착지한 드래곤의 입 높이에서 화살을 쏘면 불이 붙고 튕겨야 한다. 날개 위 빈 공간을 통과한 화살은 궤도를 유지해야 한다. 비행 중 관통 화살 한 발은 여러 부위와 겹쳐도 드래곤 한 마리로 계산한다.
 근접 공격력이 8일 때 머리·목은 8, 몸통은 3의 피해를 받는다. Bedrock은 본체 ID를 보내므로 두 부위 사이에서 시선을 돌려 각각 공격한다. 부위가 닿지 않는 빈 공간에서는 공격 대기시간도 유지돼야 한다.
@@ -372,6 +387,13 @@ Dragonfly 계측은 별도 세션에서 처리한 입력 시간을 포함하지 
 * `timing.mean_ms`는 측정 월드의 틱당 평균이다. 준비, 추적 대상 수집, 가시성 판정,
   패킷 준비를 뺀 `remaining`에 청크·플레이어·엔티티 처리 등이 들어간다.
   `command_tick_ms`에는 화살을 생성한 틱의 같은 항목이 기록된다.
+  `first_tick_ms`와 `last_tick_ms`에서 같은 단계의 시간을 비교해 어느 단계가
+  측정 구간 양 끝의 처리 시간 차이에 기여했는지 확인한다.
+* `play`의 `motion_timeline`에는 가장 긴 이동 수신 공백을 기록한다.
+  `boundary`가 `play_start`면 첫 이동까지 걸린 시간이다. `between_updates`면
+  수신 공백과 해당 입력의 간격(`matched_input_spacing_ms`)을 비교한다.
+  종료 시각(`end_after_play_start_ms`)에서 공백 길이(`duration_ms`)를 뺀 값이 시작 시각이다.
+  화살 생성 틱(`command_start_ms`부터 `command_end_ms`까지)과 겹치는지 확인한다.
 * `_play`로 끝나는 CPU와 이동 수신 값은 전체 이동 구간 기준이다.
   서버·Bedrock 클라이언트·Java 수신 스레드의 평균 사용 코어 수와 호스트
   한도를 대조한다. 테스트 클라이언트의 수신 간격과 실제 화면 FPS는 별도로 기록한다.

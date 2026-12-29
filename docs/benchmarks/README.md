@@ -12,21 +12,22 @@ Each run used 75 Bedrock and 25 Java protocol clients with up to 2,048 arrows. A
 | --- | ---: | ---: | ---: | ---: | ---: |
 | [`125dc9bd3`](https://github.com/SKYRPG8957/Sculith/actions/runs/52304802362/job/161760481336) | 8/27 | 2/9 | 16/36 | 36/36 | 4/27 |
 | [`2363a2688`](https://github.com/SKYRPG8957/Sculith/actions/runs/52349306979/job/161912682860) | 7/27 | 0/9 | 12/36 | 36/36 | 4/27 |
+| [`cc8e4eab7`](https://github.com/SKYRPG8957/Sculith/actions/runs/52402021703/job/162092597418) | 7/27 | 1/9 | 10/36 | 35/36 | 0/27 |
 
-`2363a2688` exceeded 50 ms on the arrow spawn tick in 16 trials. 4 trials passed all checks, including that tick and packet delivery. The longest overrun for a measured interval was 5.198 ms. The TPS check uses unrounded values.
+In `cc8e4eab7`, the arrow spawn tick exceeded 50 ms in 26 trials. The longest gap between movement updates with the full pack was 365.22 ms. All checks include the spawn tick and packet delivery. The TPS check uses unrounded values. Both tables below use this build.
 
 | Profile | Both tick targets | All checks | Lowest TPS | Worst P95 ms | Peak spawn tick ms | CPU cores | Peak RSS MiB |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| Base | 2/9 | 1/9 | 19.998961 | 19.49 | 84.07 | 0.688 | 297.3 |
-| Full vanilla pack | 5/9 | 3/9 | 19.999071 | 23.41 | 74.12 | 0.698 | 312.2 |
-| Base + Wasm RPG | 0/9 | 0/9 | 19.998351 | 20.93 | 85.01 | 0.738 | 384.6 |
+| Base | 3/9 | 0/9 | 19.995917 | 45.83 | 86.18 | 0.979 | 296.7 |
+| Full vanilla pack | 2/9 | 0/9 | 19.998086 | 38.63 | 83.76 | 0.973 | 315.9 |
+| Base + Wasm RPG | 2/9 | 0/9 | 19.997173 | 54.08 | 82.39 | 1.026 | 386.7 |
 
 CPU is the median of mean logical cores used by the server per trial. RSS measures resident memory of the server process. The next table shows medians of three movement runs with 100 Bedrock clients on the same build. Client FPS remains unmeasured.
 
 | Server | Both tick targets | Tick P95 ms | Movement latency P95 ms | Receipt gap P95 ms | CPU cores | Peak RSS MiB |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| Sculith | 2/3 | 10.73 | 21.46 | 59.12 | 0.598 | 224.4 |
-| Dragonfly | 2/3 | 5.93 | 40.67 | 55.14 | 0.856 | 303.7 |
+| Sculith | 3/3 | 17.53 | 26.38 | 62.10 | 0.921 | 225.9 |
+| Dragonfly | 3/3 | 4.44 | 61.38 | 86.78 | 1.204 | 299.6 |
 
 ### Earlier protocol combinations
 

@@ -109,6 +109,11 @@ For Anvil and Pump, overlapping locations or broken region headers block writes
 to that file. The server can still read independent valid entries. An unreadable
 entity record can also block discovery of a saved End fight.
 
+If an actor moves into a region the server cannot read, a direct world save
+reports an error before clearing its previous column. After recovery, check
+the UUID and position from the last successful save. A pending checkpoint
+can delay further saves until its journal has been replayed.
+
 1. Stop the server and keep a separate copy of the affected world and logs.
 2. Restore a verified offline snapshot into a new directory. Keep the terrain,
    entities, points of interest and dimension data from the same snapshot.

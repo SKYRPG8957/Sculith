@@ -363,6 +363,19 @@ The detailed traces stay in `diagnostic.*.tsv`. A missing trace or a clock
 mismatch produces `MIXED_PROFILE_INVALID`. Neither result changes the
 27 trials or their release scores.
 
+In each `MIXED_RESULT`, compare `timing.first_tick_ms` with
+`timing.last_tick_ms` to see which work changed between the two endpoints.
+The difference of the totals explains `work_delta_ns` after conversion to
+nanoseconds. Add `start_delta_ns` to recover the full completion time error.
+
+For the play interval, `motion_timeline` locates the longest gap between
+matched movement updates for a Bedrock viewer. Subtract `duration_ms` from
+`end_after_play_start_ms` to find its start. Compare that interval with
+`command_start_ms` through `command_end_ms` on the same host clock.
+`play_start` and `play_end` include the time to the nearest matched update.
+For `between_updates`, compare the receive gap with `matched_input_spacing_ms`.
+A gap may occur outside the arrow wave or span several world ticks.
+
 For the full play interval, `MIXED_RESULT.cleanup.command_round_trip_ms`
 measures the time from submitting the arrow removal command to observing
 its console reply. When consecutive ticks show the matching drop in entity
