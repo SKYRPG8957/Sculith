@@ -27,7 +27,9 @@ use sculith_util::math::{position::BlockPos, vector3::Vector3};
 use sculith_world::world::BlockFlags;
 use std::sync::{Arc, PoisonError, atomic::Ordering::Relaxed};
 
+mod bedrock_drop;
 mod cartographer;
+mod recovery;
 
 type Result<T = ()> = std::result::Result<T, Box<dyn std::error::Error>>;
 const POS: Vector3<f64> = Vector3::new(10.5, 100.0, 10.5);

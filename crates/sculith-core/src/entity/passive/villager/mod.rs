@@ -12,7 +12,9 @@ use sculith_data::potion::Effect;
 use sculith_data::tag::{Enchantment as EnchantmentTag, Taggable};
 use sculith_data::tracked_data;
 use sculith_inventory::SimpleInventory;
-use sculith_inventory::merchant::merchant_screen_handler::MerchantScreenHandler;
+use sculith_inventory::merchant::merchant_screen_handler::{
+    MerchantScreenHandler, TradeCallback, TradeRewards,
+};
 use sculith_inventory::screen_handler::{
     InventoryPlayer, ScreenHandlerFactory, SharedScreenHandler,
 };
@@ -63,19 +65,19 @@ use trade_generation::{PENDING_TRADE_LEVEL, TradeBatch};
 // Bind the original session, not a later connection that reuses its UUID.
 pub(super) fn merchant_trade_callback(
     player: Option<&Player>,
-    commit: impl Fn(usize) + Send + Sync + 'static,
-) -> Box<dyn Fn(usize) + Send + Sync> {
+    commit: impl Fn(usize, &mut TradeRewards) + Send + Sync + 'static,
+) -> TradeCallback {
     let buyer = player.and_then(|p| {
         p.world()
             .get_player_by_uuid(p.gameprofile.id)
             .filter(|current| std::ptr::eq(current.as_ref(), p))
             .map(|current| Arc::downgrade(&current))
     });
-    Box::new(move |index| {
+    Box::new(move |index, rewards| {
         if let Some(player) = buyer.as_ref().and_then(Weak::upgrade) {
             player.record_merchant_trade();
         }
-        commit(index);
+        commit(index, rewards);
     })
 }
 
@@ -813,7 +815,13 @@ impl VillagerEntity {
                 < range * range
     }
 
-    fn complete_trade(&self, offer_index: usize, world: &Arc<World>, player_uuid: Uuid) {
+    fn complete_trade(
+        &self,
+        offer_index: usize,
+        world: &Arc<World>,
+        player_uuid: Uuid,
+        rewards: &mut TradeRewards,
+    ) {
         // A checkpoint must see the charge and promotion together, including
         // the first missing level if its maps have not yet been issued.
         let (villager_data, current_xp, reward_exp, promoted) = {
@@ -858,11 +866,9 @@ impl VillagerEntity {
             .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(player_uuid);
 
         if reward_exp {
-            ExperienceOrbEntity::spawn(
-                world,
-                self.get_entity().pos.load().add_raw(0.0, 0.5, 0.0),
-                pop_xp as u32,
-            );
+            let world = world.clone();
+            let position = self.get_entity().pos.load().add_raw(0.0, 0.5, 0.0);
+            rewards.defer(move || ExperienceOrbEntity::spawn(&world, position, pop_xp as u32));
         }
 
         if !self
@@ -1113,6 +1119,11 @@ impl ScreenHandlerFactory for VillagerEntity {
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .clone()?;
+        // InventoryOpenEvent can admit another buyer after mob_interact.
+        // Claim these shared payment slots before changing buyer-specific prices.
+        if self.is_trading.swap(true, Ordering::AcqRel) {
+            return None;
+        }
         let server_player = player.as_any().downcast_ref::<Player>();
         let player_uuid =
             server_player.map_or_else(uuid::Uuid::nil, |p| p.get_entity().entity_uuid);
@@ -1133,7 +1144,6 @@ impl ScreenHandlerFactory for VillagerEntity {
             offers,
         );
 
-        self.is_trading.store(true, Ordering::Relaxed);
         *self
             .trading_player
             .lock()
@@ -1164,20 +1174,23 @@ impl ScreenHandlerFactory for VillagerEntity {
         let close_weak = self_weak.clone();
         handler.on_close = Some(Box::new(move || {
             if let Some(villager) = close_weak.upgrade() {
-                villager.is_trading.store(false, Ordering::Relaxed);
                 *villager
                     .trading_player
                     .lock()
                     .unwrap_or_else(std::sync::PoisonError::into_inner) = None;
                 villager.reset_special_prices();
+                villager.is_trading.store(false, Ordering::Release);
             }
         }));
 
-        handler.on_trade = Some(merchant_trade_callback(server_player, move |offer_index| {
-            if let Some(villager) = self_weak.upgrade() {
-                villager.complete_trade(offer_index, &world, player_uuid);
-            }
-        }));
+        handler.on_trade = Some(merchant_trade_callback(
+            server_player,
+            move |offer_index, rewards| {
+                if let Some(villager) = self_weak.upgrade() {
+                    villager.complete_trade(offer_index, &world, player_uuid, rewards);
+                }
+            },
+        ));
 
         Some(Arc::new(std::sync::Mutex::new(handler)) as SharedScreenHandler)
     }

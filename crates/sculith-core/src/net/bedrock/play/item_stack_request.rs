@@ -4,10 +4,12 @@ use crate::block::entities::beacon::BeaconBlockEntity;
 use sculith_data::screen::WindowType;
 use sculith_inventory::mount_screen_handler::MountScreenHandler;
 use sculith_inventory::{
-    anvil::anvil_screen_handler::AnvilScreenHandler, beacon_screen_handler::BeaconScreenHandler,
+    anvil::anvil_screen_handler::AnvilScreenHandler,
+    beacon_screen_handler::BeaconScreenHandler,
     cartography_table_screen_handler::CartographyTableScreenHandler,
-    grindstone_screen_handler::GrindstoneScreenHandler, loom_screen_handler::LoomScreenHandler,
-    merchant::merchant_screen_handler::MerchantScreenHandler,
+    grindstone_screen_handler::GrindstoneScreenHandler,
+    loom_screen_handler::LoomScreenHandler,
+    merchant::merchant_screen_handler::{MerchantScreenHandler, TradeRewards},
     smithing_table_screen_handler::SmithingTableScreenHandler,
     stonecutter_screen_handler::StonecutterScreenHandler,
 };
@@ -220,7 +222,7 @@ impl BedrockClient {
     ) {
         use sculith_protocol::bedrock::server::item_stack_request::ItemStackRequestAction;
 
-        let (responses, inventory_updated) = {
+        let (responses, inventory_updated, rewards) = {
             let current_screen_handler = player
                 .current_screen_handler
                 .lock()
@@ -232,7 +234,12 @@ impl BedrockClient {
 
             let mut responses = Vec::with_capacity(packet.requests.len());
 
+            let mut current = true;
             for mut request in packet.requests {
+                if !current {
+                    responses.push(build_stack_response(request.request_id, 1, Vec::new()));
+                    continue;
+                }
                 let mut created_item: Option<ItemStack> = None;
                 let mut crafting_inputs_consumed = false;
                 let mut updates = Vec::new();
@@ -285,15 +292,7 @@ impl BedrockClient {
                             }
                             let count = count.min(source_stack.item_count);
                             if count > 0 {
-                                let merchant_result = screen_handler.window_type()
-                                    == Some(sculith_data::screen::WindowType::Merchant)
-                                    && matches!(
-                                        source.container_name.container_name,
-                                        ContainerName::CreatedOutput
-                                            | ContainerName::TradeResultPreview
-                                            | ContainerName::Trade2ResultPreview
-                                    );
-                                if merchant_result {
+                                if merchant_result(&*screen_handler, &source) {
                                     let Some(handler) = screen_handler
                                         .as_any_mut()
                                         .downcast_mut::<MerchantScreenHandler>()
@@ -310,7 +309,10 @@ impl BedrockClient {
                                         result = 1;
                                         break;
                                     };
-                                    if !handler.complete_bedrock_trade(player.as_ref()) {
+                                    if player.is_spectator()
+                                        || !player.can_use_screen(handler)
+                                        || !handler.complete_bedrock_trade(player.as_ref())
+                                    {
                                         result = 1;
                                         break;
                                     }
@@ -464,6 +466,50 @@ impl BedrockClient {
                             if source_stack.is_empty() {
                                 result = 1;
                                 break;
+                            }
+                            if merchant_result(&*screen_handler, &source) {
+                                if count != source_stack.item_count
+                                    || player.is_spectator()
+                                    || !player.can_use_screen(&*screen_handler)
+                                {
+                                    result = 1;
+                                    break;
+                                }
+                                let Some(drop_result) =
+                                    crate::entity::player::MerchantDrop::capture(
+                                        player,
+                                        &current_screen_handler,
+                                        &*screen_handler,
+                                    )
+                                else {
+                                    result = 1;
+                                    break;
+                                };
+                                drop(screen_handler);
+                                let paid = drop_result.drop_result(player);
+                                current = Arc::ptr_eq(
+                                    &current_screen_handler,
+                                    &player
+                                        .current_screen_handler
+                                        .lock()
+                                        .unwrap_or_else(std::sync::PoisonError::into_inner),
+                                );
+                                screen_handler = current_screen_handler
+                                    .lock()
+                                    .unwrap_or_else(std::sync::PoisonError::into_inner);
+                                if !current || !paid {
+                                    result = 1;
+                                    break;
+                                }
+                                let Some(handler) = screen_handler
+                                    .as_any()
+                                    .downcast_ref::<MerchantScreenHandler>()
+                                else {
+                                    result = 1;
+                                    break;
+                                };
+                                record_merchant_updates(handler, &mut updates, Some(&source));
+                                continue;
                             }
                             if let Some(out_slot) =
                                 get_output_screen_slot(&*screen_handler, &source)
@@ -878,7 +924,9 @@ impl BedrockClient {
             }
 
             // Send updates to Java client
-            screen_handler.send_content_updates();
+            if current {
+                screen_handler.send_content_updates();
+            }
 
             // Collect inventory updates if we modified player inventory
             let mut inventory_updated = false;
@@ -896,7 +944,8 @@ impl BedrockClient {
                 }
             }
 
-            (responses, inventory_updated)
+            let rewards = TradeRewards::take_from(&mut *screen_handler);
+            (responses, inventory_updated, rewards)
         };
 
         // Send Bedrock specific responses and updates
@@ -922,6 +971,7 @@ impl BedrockClient {
                 storage_item: NetworkItemStackDescriptor::default(),
             });
         }
+        rewards.grant();
     }
 }
 
@@ -1047,6 +1097,11 @@ fn touches_unroutable_slot(
 ) -> bool {
     use sculith_protocol::bedrock::server::item_stack_request::ItemStackRequestAction as A;
     let slots = match action {
+        A::Destroy { source, .. } | A::Consume { source, .. }
+            if merchant_result(screen_handler, source) =>
+        {
+            return true;
+        }
         A::Take {
             source,
             destination,
@@ -1456,6 +1511,9 @@ fn get_output_screen_slot(
     screen_handler: &dyn ScreenHandler,
     source: &ItemStackRequestSlotInfo,
 ) -> Option<usize> {
+    if merchant_result(screen_handler, source) {
+        return Some(2);
+    }
     match source.container_name.container_name {
         ContainerName::CreatedOutput | ContainerName::CraftingOutputPreview => {
             map_bedrock_container_slot(
@@ -1487,9 +1545,6 @@ fn get_output_screen_slot(
             Some(WindowType::Furnace | WindowType::BlastFurnace | WindowType::Smoker)
         )
         .then_some(2),
-        ContainerName::TradeResultPreview | ContainerName::Trade2ResultPreview => {
-            (screen_handler.window_type() == Some(WindowType::Merchant)).then_some(2)
-        }
         ContainerName::BrewingStandResult => {
             (matches!(screen_handler.window_type(), Some(WindowType::BrewingStand))
                 && source.slot_id < 3)
@@ -1497,6 +1552,14 @@ fn get_output_screen_slot(
         }
         _ => None,
     }
+}
+
+// Merchant previews have several network names. Every route to the
+// virtual result must settle the two payment slots through the same menu.
+fn merchant_result(screen: &dyn ScreenHandler, source: &ItemStackRequestSlotInfo) -> bool {
+    screen.window_type() == Some(WindowType::Merchant)
+        && map_bedrock_container_slot(screen, source.container_name.container_name, source.slot_id)
+            == Some(2)
 }
 
 // A trade consumes both payment stacks at once. Plan delivery of the entire
@@ -1515,6 +1578,10 @@ fn merchant_destination(
         result.get_max_stack_size()
     } else {
         let index = map_bedrock_container_slot(handler, container, destination.slot_id)?;
+        // The destination must not restore a payment consumed by this sale.
+        if index < handler.get_behaviour().container_slots {
+            return None;
+        }
         let slot = handler.get_behaviour().slots.get(index)?;
         if !slot.can_insert(result) {
             return None;

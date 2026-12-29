@@ -16,7 +16,7 @@ use sculith_data::villager::{
     TRADES_WANDERING_TRADER_UNCOMMON, VillagerTrade,
 };
 use sculith_inventory::SimpleInventory;
-use sculith_inventory::merchant::merchant_screen_handler::MerchantScreenHandler;
+use sculith_inventory::merchant::merchant_screen_handler::{MerchantScreenHandler, TradeRewards};
 use sculith_inventory::screen_handler::{
     InventoryPlayer, ScreenHandlerFactory, SharedScreenHandler,
 };
@@ -379,7 +379,7 @@ impl WanderingTraderEntity {
                 < range * range
     }
 
-    fn complete_trade(&self, offer_index: usize, world: &Arc<World>) {
+    fn complete_trade(&self, offer_index: usize, world: &Arc<World>, rewards: &mut TradeRewards) {
         let (reward_exp, reward_amount) = {
             let mut offers = self
                 .offers
@@ -399,7 +399,8 @@ impl WanderingTraderEntity {
 
         if reward_exp {
             let position = self.get_entity().pos.load().add_raw(0.0, 0.5, 0.0);
-            ExperienceOrbEntity::spawn(world, position, reward_amount);
+            let world = world.clone();
+            rewards.defer(move || ExperienceOrbEntity::spawn(&world, position, reward_amount));
         }
     }
 }
@@ -419,6 +420,11 @@ impl ScreenHandlerFactory for WanderingTraderEntity {
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .clone()?;
+        // InventoryOpenEvent can admit another buyer after mob_interact.
+        // Claim these shared payment slots before changing buyer-specific prices.
+        if self.is_trading.swap(true, Ordering::AcqRel) {
+            return None;
+        }
         let server_player = player.as_any().downcast_ref::<Player>();
         let player_uuid =
             server_player.map_or_else(uuid::Uuid::nil, |p| p.get_entity().entity_uuid);
@@ -437,7 +443,6 @@ impl ScreenHandlerFactory for WanderingTraderEntity {
             offers,
         );
 
-        self.is_trading.store(true, Ordering::Relaxed);
         *self
             .trading_player
             .lock()
@@ -470,19 +475,22 @@ impl ScreenHandlerFactory for WanderingTraderEntity {
         let close_weak = self_weak.clone();
         handler.on_close = Some(Box::new(move || {
             if let Some(trader) = close_weak.upgrade() {
-                trader.is_trading.store(false, Ordering::Relaxed);
                 *trader
                     .trading_player
                     .lock()
                     .unwrap_or_else(std::sync::PoisonError::into_inner) = None;
+                trader.is_trading.store(false, Ordering::Release);
             }
         }));
 
-        handler.on_trade = Some(merchant_trade_callback(server_player, move |offer_index| {
-            if let Some(trader) = self_weak.upgrade() {
-                trader.complete_trade(offer_index, &world);
-            }
-        }));
+        handler.on_trade = Some(merchant_trade_callback(
+            server_player,
+            move |offer_index, rewards| {
+                if let Some(trader) = self_weak.upgrade() {
+                    trader.complete_trade(offer_index, &world, rewards);
+                }
+            },
+        ));
 
         Some(Arc::new(std::sync::Mutex::new(handler)) as SharedScreenHandler)
     }

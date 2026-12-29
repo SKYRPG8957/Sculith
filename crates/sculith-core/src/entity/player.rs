@@ -10,6 +10,9 @@ mod experience_pickup;
 pub mod forms;
 mod item_use;
 pub(crate) mod maps;
+mod merchant;
+mod merchant_inputs;
+pub(crate) use merchant::MerchantDrop;
 mod picking;
 pub(crate) mod respawn;
 pub(crate) use respawn::bedrock_dimension_id;
@@ -288,6 +291,7 @@ use sculith_inventory::cartography_table_screen_handler::CartographyTableScreenH
 use sculith_inventory::crafting::crafting_inventory::CraftingInventory;
 use sculith_inventory::double::DoubleInventory;
 use sculith_inventory::generic_container_screen_handler::GenericContainerScreenHandler;
+use sculith_inventory::merchant::merchant_screen_handler::{MerchantScreenHandler, TradeRewards};
 use sculith_inventory::mount_screen_handler::MountScreenHandler;
 use sculith_inventory::player::{
     player_inventory::PlayerInventory, player_screen_handler::PlayerScreenHandler,
@@ -899,6 +903,7 @@ pub struct Player {
     /// One carried stack follows the player through every inventory screen.
     inventory_cursor: Arc<Mutex<ItemStack>>,
     pub screen_handler_sync_id: AtomicU8,
+    changing_screen: AtomicBool,
     pub screen_handler_listener: Arc<dyn ScreenHandlerListener>,
     pub inventory_changed: Arc<AtomicBool>,
     pending_trade_advancement: AtomicU8,
@@ -937,6 +942,17 @@ pub struct Player {
     /// Persistence key for this admission. Network identity and permissions use the profile.
     pub(crate) save_id: uuid::Uuid,
     beacon_payment: beacon_payment::BeaconPayment,
+    merchant_inputs: merchant_inputs::MerchantInputs,
+}
+
+// Packet listeners run synchronously before the open or close reaches the
+// wire. A recursive change would replace an unpublished screen or close twice.
+struct ScreenChange<'a>(&'a AtomicBool);
+
+impl Drop for ScreenChange<'_> {
+    fn drop(&mut self) {
+        self.0.store(false, Ordering::Release);
+    }
 }
 
 use base64::prelude::*;
@@ -1264,6 +1280,7 @@ impl Player {
             personal_crafting_inventory,
             inventory_cursor,
             screen_handler_sync_id: AtomicU8::new(0),
+            changing_screen: AtomicBool::new(false),
             screen_handler_listener: Arc::new(ScreenListener(inventory_changed.clone())),
             inventory_changed,
             pending_trade_advancement: AtomicU8::new(0),
@@ -1293,6 +1310,7 @@ impl Player {
             world_change: AtomicCell::new(world_transfer::WorldChange::Idle),
             tps_action_bar: AtomicBool::new(false),
             beacon_payment: beacon_payment::BeaconPayment::default(),
+            merchant_inputs: merchant_inputs::MerchantInputs::default(),
         }
     }
 
@@ -6850,16 +6868,35 @@ impl Player {
         self.world().spawn_entity(entity);
     }
 
+    /// Publish a generated reward only after spawn approval and before its
+    /// item entity becomes visible. No inventory lock crosses the spawn hook.
+    pub(crate) fn try_drop_item(
+        &self,
+        item_stack: ItemStack,
+        commit: impl FnOnce() -> bool,
+    ) -> bool {
+        let id = item_stack.item.id;
+        let count = item_stack.item_count;
+        let entity = self.prepare_drop(item_stack);
+        let world = entity.get_entity().world.load_full();
+        if !world.spawn_entity_with_init(entity, commit, EntityBase::init_data_tracker) {
+            return false;
+        }
+        self.record_drop_stats(id, count);
+        true
+    }
+
     fn record_drop(&self, item_stack: &ItemStack) {
+        self.record_drop_stats(item_stack.item.id, item_stack.item_count);
+    }
+
+    fn record_drop_stats(&self, item_id: u16, count: u8) {
         self.increment_stat(
             statistics::StatisticCategory::Dropped,
-            item_stack.item.id as i32,
-            item_stack.item_count as i32,
+            i32::from(item_id),
+            i32::from(count),
         );
-        self.increment_custom_stat(
-            statistics::CustomStatistic::Drop,
-            item_stack.item_count as i32,
-        );
+        self.increment_custom_stat(statistics::CustomStatistic::Drop, i32::from(count));
     }
 
     fn prepare_drop(&self, item_stack: ItemStack) -> Arc<ItemEntity> {
@@ -7332,8 +7369,18 @@ impl Player {
         })
     }
 
+    fn begin_screen_change(&self) -> Option<ScreenChange<'_>> {
+        self.changing_screen
+            .compare_exchange(false, true, Ordering::Acquire, Ordering::Relaxed)
+            .ok()
+            .map(|_| ScreenChange(&self.changing_screen))
+    }
+
     pub fn close_handled_screen(&self) {
         let _screen_edit = self.hold_bedrock_inventory_edit();
+        let Some(change) = self.begin_screen_change() else {
+            return;
+        };
         let (sync_id, bedrock_window_type) = {
             let current_handler_guard = self
                 .current_screen_handler
@@ -7365,7 +7412,7 @@ impl Player {
                 server_initiated_close: true,
             },
         );
-        self.on_handled_screen_closed();
+        self.finish_screen_close(Some(sync_id), change);
     }
 
     pub fn on_handled_screen_closed(&self) {
@@ -7374,12 +7421,20 @@ impl Player {
 
     pub(crate) fn close_screen_if_current(&self, expected_id: Option<u8>) -> bool {
         let _screen_edit = self.hold_bedrock_inventory_edit();
+        let Some(change) = self.begin_screen_change() else {
+            return false;
+        };
+        self.finish_screen_close(expected_id, change)
+    }
+
+    fn finish_screen_close(&self, expected_id: Option<u8>, change: ScreenChange<'_>) -> bool {
         let current_screen_handler: Arc<std::sync::Mutex<dyn ScreenHandler>> = self
             .current_screen_handler
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .clone();
 
+        let mut refund = None;
         let window_type = {
             let mut handler = current_screen_handler
                 .lock()
@@ -7393,25 +7448,16 @@ impl Player {
                 client.clear_cursor_drag();
             }
             let wt = handler.window_type();
-            handler.on_closed(self);
+            if let Some(menu) = handler.as_any_mut().downcast_mut::<MerchantScreenHandler>() {
+                refund = self.close_merchant(menu);
+            } else {
+                handler.on_closed(self);
+            }
             if let Some(menu) = handler.as_any().downcast_ref::<BeaconScreenHandler>() {
                 self.beacon_payment.closed(menu);
             }
             wt
         };
-
-        let world = self.living_entity.entity.world.load();
-        let server = world.server.upgrade();
-        if let Some(server) = server
-            && let Some(player_arc) = world.get_player_by_uuid(self.gameprofile.id)
-        {
-            let mut event =
-                crate::plugin::api::events::player::inventory_close::InventoryCloseEvent::new(
-                    &player_arc,
-                    window_type,
-                );
-            server.plugin_manager.fire_blocking(&server, &mut event);
-        }
 
         let player_screen_handler: Arc<std::sync::Mutex<dyn ScreenHandler>> =
             self.player_screen_handler.clone();
@@ -7430,6 +7476,28 @@ impl Player {
             self.player_screen_handler.clone();
         self.open_container_pos.store(None);
         self.bedrock_mount_screen.store(None);
+
+        // Refund and close listeners may now open a replacement menu.
+        drop(change);
+        if let Some(refund) = refund {
+            refund.finish();
+        }
+
+        // A close listener can open another screen. Finish detaching the old
+        // one first so it cannot be closed twice or replace the listener's menu.
+        let world = self.living_entity.entity.world.load();
+        let server = world.server.upgrade();
+        if let Some(server) = server
+            && let Some(player_arc) = world.get_player_by_uuid(self.gameprofile.id)
+        {
+            let mut event =
+                crate::plugin::api::events::player::inventory_close::InventoryCloseEvent::new(
+                    &player_arc,
+                    window_type,
+                );
+            server.plugin_manager.fire_blocking(&server, &mut event);
+        }
+
         true
     }
 
@@ -7449,6 +7517,12 @@ impl Player {
             .downcast_ref::<BeaconScreenHandler>()
         {
             self.beacon_payment.opened(menu);
+        }
+        if let Some(menu) = screen_handler
+            .as_any_mut()
+            .downcast_mut::<MerchantScreenHandler>()
+        {
+            self.merchant_inputs.opened(menu);
         }
         screen_handler.get_behaviour_mut().cursor_stack = self.inventory_cursor.clone();
         screen_handler.add_listener(self.screen_handler_listener.clone());
@@ -7487,6 +7561,48 @@ impl Player {
         }
     }
 
+    fn player_screen_is_current(&self) -> bool {
+        let current = self
+            .current_screen_handler
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        std::ptr::addr_eq(
+            Arc::as_ptr(&current),
+            Arc::as_ptr(&self.player_screen_handler),
+        )
+    }
+
+    // Both inventory events can synchronously open another menu. Leave that
+    // menu and its private payment alone, before reserving a second merchant.
+    fn prepare_screen_open(&self, notify: bool) -> Option<ScreenChange<'_>> {
+        if self.changing_screen.load(Ordering::Acquire) {
+            return None;
+        }
+        if !self.player_screen_is_current() {
+            self.close_handled_screen();
+            if !self.player_screen_is_current() {
+                return None;
+            }
+        }
+        if notify {
+            let world = self.world();
+            if let Some(server) = world.server.upgrade()
+                && let Some(player_arc) = world.get_player_by_uuid(self.gameprofile.id)
+            {
+                let mut event =
+                    crate::plugin::api::events::inventory::inventory_open::InventoryOpenEvent::new(
+                        player_arc,
+                    );
+                server.plugin_manager.fire_blocking(&server, &mut event);
+                if event.cancelled {
+                    return None;
+                }
+            }
+        }
+        let change = self.begin_screen_change()?;
+        self.player_screen_is_current().then_some(change)
+    }
+
     pub fn open_handled_screen(
         &self,
         screen_handler_factory: &dyn ScreenHandlerFactory,
@@ -7516,31 +7632,7 @@ impl Player {
             return None;
         }
 
-        if !self
-            .current_screen_handler
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .as_any()
-            .is::<PlayerScreenHandler>()
-        {
-            self.close_handled_screen();
-        }
-
-        let server = self.world().server.upgrade();
-        if let Some(server) = server
-            && let Some(player_arc) = self.world().get_player_by_uuid(self.gameprofile.id)
-        {
-            let mut event =
-                crate::plugin::api::events::inventory::inventory_open::InventoryOpenEvent::new(
-                    player_arc,
-                );
-            server.plugin_manager.fire_blocking(&server, &mut event);
-            if event.cancelled {
-                return None;
-            }
-        }
+        let _change = self.prepare_screen_open(true)?;
 
         self.increment_screen_handler_sync_id();
 
@@ -7662,31 +7754,9 @@ impl Player {
         create_handler: impl FnOnce(u8, &Arc<PlayerInventory>) -> SharedScreenHandler,
     ) -> bool {
         let _screen_edit = self.hold_bedrock_inventory_edit();
-        if !self
-            .current_screen_handler
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .as_any()
-            .is::<PlayerScreenHandler>()
-        {
-            self.close_handled_screen();
-        }
-
-        let world = self.world();
-        if let Some(server) = world.server.upgrade()
-            && let Some(player_arc) = world.get_player_by_uuid(self.gameprofile.id)
-        {
-            let mut event =
-                crate::plugin::api::events::inventory::inventory_open::InventoryOpenEvent::new(
-                    player_arc,
-                );
-            server.plugin_manager.fire_blocking(&server, &mut event);
-            if event.cancelled {
-                return false;
-            }
-        }
+        let Some(_change) = self.prepare_screen_open(true) else {
+            return false;
+        };
 
         self.increment_screen_handler_sync_id();
         let sync_id = self.screen_handler_sync_id.load(Ordering::Relaxed);
@@ -7726,17 +7796,9 @@ impl Player {
         title: &TextComponent,
     ) {
         let _screen_edit = self.hold_bedrock_inventory_edit();
-        if !self
-            .current_screen_handler
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .as_any()
-            .is::<PlayerScreenHandler>()
-        {
-            self.close_handled_screen();
-        }
+        let Some(_change) = self.prepare_screen_open(false) else {
+            return;
+        };
 
         let screen_handler_temp = screen_handler
             .lock()
@@ -7787,6 +7849,7 @@ impl Player {
             window_type,
             smithing_click,
             table_click,
+            merchant_drop,
         ) = {
             let screen_handler = clicked_screen
                 .lock()
@@ -7825,6 +7888,14 @@ impl Player {
                 window_type,
                 smithing_click,
                 cartography::TableClick::capture(self, &clicked_screen, &*screen_handler),
+                if packet.slot == 2
+                    && packet.mode == SlotActionType::Throw
+                    && matches!(packet.button, 0 | 1)
+                {
+                    MerchantDrop::capture(self, &clicked_screen, &*screen_handler)
+                } else {
+                    None
+                },
             )
         };
 
@@ -8091,6 +8162,25 @@ impl Player {
             return;
         }
 
+        if window_type == Some(WindowType::Merchant)
+            && slot == 2
+            && packet.mode == SlotActionType::Throw
+        {
+            let rewards = merchant_drop
+                .filter(|drop| drop.drop_result(self))
+                .map(|_| {
+                    let mut menu = clicked_screen
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner);
+                    TradeRewards::take_from(&mut *menu)
+                });
+            cancel_screen();
+            if let Some(rewards) = rewards {
+                rewards.grant();
+            }
+            return;
+        }
+
         if packet.mode == SlotActionType::Throw
             && let Some(click) = &smithing_click
             && click.single_output()
@@ -8109,10 +8199,13 @@ impl Player {
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
 
-        // Reopening the same beacon gives the viewer a new payment slot.
-        // The numeric window ID can wrap while click callbacks are running.
-        if (window_type == Some(WindowType::Beacon)
-            || screen_handler.window_type() == Some(WindowType::Beacon))
+        // Reopening a beacon or merchant replaces the payment screen. A click
+        // callback must not redirect a previously unrelated click to a trade.
+        if (matches!(window_type, Some(WindowType::Beacon | WindowType::Merchant))
+            || matches!(
+                screen_handler.window_type(),
+                Some(WindowType::Beacon | WindowType::Merchant)
+            ))
             && (!Arc::ptr_eq(&clicked_screen, &screen_handler_arc)
                 || i32::from(screen_handler.sync_id()) != packet.sync_id.0
                 || self.is_spectator()
@@ -8215,6 +8308,9 @@ impl Player {
         } else {
             screen_handler.send_content_updates();
         }
+        let rewards = TradeRewards::take_from(&mut *screen_handler);
+        drop(screen_handler);
+        rewards.grant();
     }
 
     /// Handles when the player clicks a button in a container (e.g. Enchantment Table)
@@ -9241,6 +9337,7 @@ impl EntityBase for Player {
                 .unwrap_or_else(std::sync::PoisonError::into_inner) = cursor;
         }
         self.beacon_payment.restore(self);
+        self.merchant_inputs.restore(self);
         read_personal_crafting_inputs(
             nbt,
             &mut self
@@ -9889,12 +9986,7 @@ impl InventoryPlayer for Player {
     }
 
     fn retain_cursor_on_close(&self) -> bool {
-        self.client.closed()
-            && self
-                .world()
-                .server
-                .upgrade()
-                .is_some_and(|server| server.player_data_storage.is_save_enabled())
+        self.merchant_inputs.returning() || self.saving_disconnected_inventory()
     }
 
     fn experience_level(&self) -> i32 {

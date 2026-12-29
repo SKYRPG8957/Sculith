@@ -733,7 +733,7 @@ impl PlayerInventory {
     }
 
     /// Inserts as much as fits and reports each slot that changed.
-    pub(crate) fn offer_to_slots(&self, stack: &mut ItemStack, mut changed: impl FnMut(i16)) {
+    pub fn offer_to_slots(&self, stack: &mut ItemStack, mut changed: impl FnMut(i16)) {
         while !stack.is_empty() {
             let mut room_for_stack = self.get_occupied_slot_with_room_for_stack(stack);
             if room_for_stack == -1 {

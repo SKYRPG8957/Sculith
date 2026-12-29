@@ -21,13 +21,42 @@ use crate::{
 
 type MerchantValidityCheck = Box<dyn Fn(&dyn InventoryPlayer) -> bool + Send + Sync>;
 
+pub type TradeCallback = Box<dyn Fn(usize, &mut TradeRewards) + Send + Sync>;
+
+/// One click or request batch may buy multiple offers. Keep each reward until
+/// its caller has delivered the results and released the screen's mutex.
+#[derive(Default)]
+#[must_use]
+pub struct TradeRewards(Vec<Box<dyn FnOnce() + Send + Sync>>);
+
+impl TradeRewards {
+    pub fn defer(&mut self, reward: impl FnOnce() + Send + Sync + 'static) {
+        self.0.push(Box::new(reward));
+    }
+
+    pub fn take_from(screen: &mut dyn ScreenHandler) -> Self {
+        screen
+            .as_any_mut()
+            .downcast_mut::<MerchantScreenHandler>()
+            .map(|handler| std::mem::take(&mut handler.rewards))
+            .unwrap_or_default()
+    }
+
+    pub fn grant(self) {
+        for reward in self.0 {
+            reward();
+        }
+    }
+}
+
 pub struct MerchantScreenHandler {
     pub inventory: Arc<dyn Inventory>,
     behaviour: ScreenHandlerBehaviour,
     selected_offer: usize,
     active_offer: Option<usize>,
     pub offers: Vec<sculith_protocol::java::client::play::MerchantOffer>,
-    pub on_trade: Option<Box<dyn Fn(usize) + Send + Sync>>,
+    pub on_trade: Option<TradeCallback>,
+    rewards: TradeRewards,
     pub on_trade_updated: Option<Box<dyn Fn(bool) + Send + Sync>>,
     pub on_close: Option<Box<dyn Fn() + Send + Sync>>,
     pub validity_check: Option<MerchantValidityCheck>,
@@ -51,6 +80,7 @@ impl MerchantScreenHandler {
             active_offer: None,
             offers,
             on_trade: None,
+            rewards: TradeRewards::default(),
             on_trade_updated: None,
             on_close: None,
             validity_check: None,
@@ -194,7 +224,7 @@ impl MerchantScreenHandler {
         self.offers[offer_index].uses += 1;
 
         if let Some(on_trade) = &self.on_trade {
-            on_trade(offer_index);
+            on_trade(offer_index, &mut self.rewards);
         }
         player.increment_stat(
             StatisticCategory::Custom,
@@ -204,12 +234,14 @@ impl MerchantScreenHandler {
         true
     }
 
-    /// Completes a trade selected through Bedrock's item-stack request protocol.
-    ///
-    /// Bedrock moves the result directly between named containers instead of
-    /// sending Java's slot-click action, so the caller has already validated
-    /// that the result can be inserted into its destination.
+    /// Complete a Bedrock request that already has room for the result.
     pub fn complete_bedrock_trade(&mut self, player: &dyn InventoryPlayer) -> bool {
+        self.complete_direct_trade(player)
+    }
+
+    /// Debit one offer after a direct transfer or a drop has been approved.
+    /// The caller has already checked the output and reserved its destination.
+    pub fn complete_direct_trade(&mut self, player: &dyn InventoryPlayer) -> bool {
         if !self.complete_trade(player) {
             return false;
         }
@@ -325,9 +357,6 @@ impl ScreenHandler for MerchantScreenHandler {
     }
 
     fn on_closed(&mut self, player: &dyn InventoryPlayer) {
-        if let Some(on_close) = &self.on_close {
-            on_close();
-        }
         self.default_on_closed(player);
         self.inventory.on_close();
         // Vanilla drops items from merchant container on close
@@ -338,8 +367,11 @@ impl ScreenHandler for MerchantScreenHandler {
                 offer_or_drop_stack(player, stack);
             }
         }
-        // Clear output slot
+        // Release the merchant only after the shared inventory is empty.
         self.inventory.set_stack(2, ItemStack::EMPTY.clone());
+        if let Some(on_close) = &self.on_close {
+            on_close();
+        }
     }
 
     fn quick_move(&mut self, player: &dyn InventoryPlayer, slot_index: i32) -> ItemStack {
@@ -706,7 +738,7 @@ mod tests {
         let trade_count = Arc::new(AtomicUsize::new(0));
         handler.on_trade = Some(Box::new({
             let trade_count = trade_count.clone();
-            move |_| {
+            move |_, _| {
                 trade_count.fetch_add(1, Ordering::Relaxed);
             }
         }));
@@ -745,7 +777,7 @@ mod tests {
         let trade_count = Arc::new(AtomicUsize::new(0));
         handler.on_trade = Some(Box::new({
             let trade_count = trade_count.clone();
-            move |_| {
+            move |_, _| {
                 trade_count.fetch_add(1, Ordering::Relaxed);
             }
         }));
@@ -777,7 +809,7 @@ mod tests {
         let traded_offer = Arc::new(AtomicUsize::new(usize::MAX));
         handler.on_trade = Some(Box::new({
             let traded_offer = traded_offer.clone();
-            move |offer_index| {
+            move |offer_index, _| {
                 traded_offer.store(offer_index, Ordering::Relaxed);
             }
         }));
@@ -802,6 +834,38 @@ mod tests {
     }
 
     #[test]
+    fn trade_rewards_are_deferred_once_per_paid_result() {
+        let (inventory, payment) = inventories();
+        let player = TestPlayer::new(inventory.clone());
+        let mut handler =
+            MerchantScreenHandler::new(1, &inventory, payment.clone(), vec![bookshelf_offer()]);
+        let granted = Arc::new(AtomicUsize::new(0));
+        let count = granted.clone();
+        handler.on_trade = Some(Box::new(move |_, rewards| {
+            let count = count.clone();
+            rewards.defer(move || {
+                count.fetch_add(1, Ordering::Relaxed);
+            });
+        }));
+        payment.set_stack(0, ItemStack::new(18, &Item::EMERALD));
+        handler.update_result_slot();
+        assert!(handler.complete_bedrock_trade(&player));
+        assert!(handler.complete_bedrock_trade(&player));
+        assert!(!handler.complete_bedrock_trade(&player));
+        let rewards = TradeRewards::take_from(&mut handler);
+        assert_eq!(granted.load(Ordering::Relaxed), 0);
+        rewards.grant();
+        TradeRewards::take_from(&mut handler).grant();
+        assert_eq!(granted.load(Ordering::Relaxed), 2);
+
+        payment.set_stack(0, ItemStack::new(9, &Item::EMERALD));
+        handler.on_slot_click(2, 0, SlotActionType::Pickup, &player);
+        assert_eq!(granted.load(Ordering::Relaxed), 2);
+        TradeRewards::take_from(&mut handler).grant();
+        assert_eq!(granted.load(Ordering::Relaxed), 3);
+    }
+
+    #[test]
     fn invalid_payment_does_not_notify_the_merchant() {
         let (player_inventory, merchant_inventory) = inventories();
         merchant_inventory.set_stack(0, ItemStack::new(8, &Item::EMERALD));
@@ -815,7 +879,7 @@ mod tests {
         let trade_count = Arc::new(AtomicUsize::new(0));
         handler.on_trade = Some(Box::new({
             let trade_count = trade_count.clone();
-            move |_| {
+            move |_, _| {
                 trade_count.fetch_add(1, Ordering::Relaxed);
             }
         }));

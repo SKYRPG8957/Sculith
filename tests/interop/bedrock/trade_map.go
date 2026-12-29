@@ -46,11 +46,16 @@ func mapOffer(update *packet.UpdateTrade, exhausted bool) (uint32, error) {
 func tradePreview(r protocol.ItemStackResponse, purchases byte) (int32, error) {
 	left := 2 - purchases
 	var preview int32
-	for _, want := range []struct{ container, slot, count byte }{
+	type expected struct{ container, slot, count byte }
+	wants := []expected{
 		{protocol.ContainerTradeTwoIngredientOne, 4, 15 * left},
 		{protocol.ContainerTradeTwoIngredientTwo, 5, left},
 		{protocol.ContainerTradeTwoResultPreview, 50, min(left, 1)},
-	} {
+	}
+	if purchases == 2 {
+		wants = append(wants, expected{protocol.ContainerCraftingOutputPreview, 50, 0})
+	}
+	for _, want := range wants {
 		found := false
 		for _, g := range r.ContainerInfo {
 			if g.Container.ContainerID != want.container {
@@ -111,6 +116,11 @@ func checkTradeMap(conn *minecraft.Conn, player string, c *inventoryClient) erro
 		take := &protocol.TakeStackRequestAction{}
 		take.Count, take.Destination = 1, p.slot(2+purchases)
 		take.Source = protocol.StackRequestSlotInfo{Container: protocol.FullContainerName{ContainerID: protocol.ContainerTradeTwoResultPreview}, Slot: 50, StackNetworkID: preview}
+		// The same result can be addressed by a generic output slot. It
+		// must still charge both inputs and clear both previews on sellout.
+		if purchases == 1 {
+			take.Source.Container.ContainerID = protocol.ContainerCraftingOutputPreview
+		}
 		purchases++
 		return request(take)
 	}
