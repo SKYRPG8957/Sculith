@@ -700,19 +700,18 @@ async fn projectile_impact_retains_its_shooter_but_not_across_departure() -> Res
         place_sensor(&world, sensor);
         place_shrieker(&world, target);
         let shooter = bedrock.get_entity();
-        {
-            let ball = SnowballEntity::new_shot(
-                Entity::new(world.clone(), hit, &EntityType::SNOWBALL),
-                shooter,
-            );
-            world.emit_game_event_with_context(
-                GameEvent::ProjectileLand.name(),
-                hit,
-                &GameEventContext {
-                    source_entity: Some(&ball),
-                },
-            )
-        };
+        let ball = SnowballEntity::new_shot(
+            Entity::new(world.clone(), hit, &EntityType::SNOWBALL),
+            shooter,
+        );
+        world.emit_game_event_with_context(
+            GameEvent::ProjectileLand.name(),
+            hit,
+            &GameEventContext {
+                source_entity: Some(&ball),
+            },
+        );
+        drop(ball);
         let mut data = NbtCompound::new();
         world
             .get_block_entity(&sensor)
