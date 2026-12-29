@@ -95,6 +95,7 @@ const fn shares_world_batch(header: i32) -> bool {
 enum BatchKind {
     Private,
     World,
+    Actors,
     Roster,
 }
 
@@ -115,6 +116,9 @@ impl Default for BedrockBatchEncoder {
 impl BedrockBatchEncoder {
     /// Includes length prefixes. Keep large roster runs within the wide DEFLATE workspace.
     pub const MAX_ROSTER_BATCH_BYTES: usize = MAX_SHARED_TERRAIN_FRAME;
+
+    /// Bound large runs of spawns to one ordinary DEFLATE history window.
+    pub const MAX_ACTOR_BATCH_BYTES: usize = 1 << BATCH_WINDOW_BITS;
 
     /// Creates a new uncompressed batch encoder.
     #[must_use]
@@ -199,6 +203,7 @@ impl BedrockBatchEncoder {
     ) -> Result<bool, Error> {
         let mut size = 0;
         let mut world_frames = true;
+        let mut actor_frames = true;
         let mut roster_frames = true;
         let mut has_removals = false;
         for packet in packets.clone() {
@@ -207,6 +212,7 @@ impl BedrockBatchEncoder {
                 return Ok(false);
             };
             world_frames &= shares_world_batch(header);
+            actor_frames &= header == sculith_data::bedrock_packet::ADD_ACTOR;
             has_removals |= header == REMOVE_ACTOR;
             roster_frames &= header == PLAYER_LIST;
             let len = u32::try_from(packet.len()).map_err(|_| {
@@ -223,7 +229,12 @@ impl BedrockBatchEncoder {
                         || is_canonical_actor_removal(packet)
                 });
         }
-        let kind = if world_frames {
+        let kind = if actor_frames
+            && (SMALL_BATCH_MAX_SIZE + 1..=Self::MAX_ACTOR_BATCH_BYTES).contains(&size)
+            && packets.clone().nth(1).is_some()
+        {
+            BatchKind::Actors
+        } else if world_frames {
             BatchKind::World
         } else if roster_frames && packets.clone().nth(1).is_some() {
             // Single skins already use LARGE_ROSTERS and the regular packet encoder.
@@ -405,6 +416,7 @@ impl BedrockBatchEncoder {
             // DEFLATE suffix depends only on these bytes and the chosen level.
             let slot = match kind {
                 BatchKind::World if small => Some(SHARED_BATCHES.slot(level, &d.scratch)),
+                BatchKind::Actors => Some(ACTOR_BATCHES.slot(level, &d.scratch)),
                 BatchKind::Roster if size <= Self::MAX_ROSTER_BATCH_BYTES => {
                     Some(ROSTER_BATCHES.slot(level, &d.scratch))
                 }
@@ -607,6 +619,9 @@ impl<const N: usize> SharedBatches<N> {
 // of world data and 64 × 64 KiB of player lists, plus their compressed bytes.
 static SHARED_BATCHES: LazyLock<SharedBatches<256>> = LazyLock::new(SharedBatches::new);
 static ROSTER_BATCHES: LazyLock<SharedBatches<64>> = LazyLock::new(SharedBatches::new);
+// Keep burst traffic separate from player movement. Each entry retains at most
+// one 16 KiB actor batch plus its compressed representation.
+static ACTOR_BATCHES: LazyLock<SharedBatches<64>> = LazyLock::new(SharedBatches::new);
 
 /// Encodes a typed Bedrock clientbound packet with default encoder settings.
 pub fn write_packet<P: crate::BClientPacket + ?Sized>(
@@ -1100,51 +1115,59 @@ mod batch_tests {
 
         let mut encoder = BedrockBatchEncoder::new();
         encoder.set_compression((256, 4));
-        let mut frames = Vec::new();
-        for id in 1..=32 {
-            let mut frame = vec![ADD_ACTOR as u8];
-            CAddActor {
-                target_actor_id: VarLong(id),
-                target_runtime_id: VarULong(id as u64),
-                actor_type: "minecraft:arrow".into(),
-                position: Vector3::default(),
-                velocity: Vector3::default(),
-                rotation: Vector2::default(),
-                y_head_rotation: 0.0,
-                y_body_rotation: 0.0,
-                attributes_list: Vec::new(),
-                actor_data: SyncedActorDataList::new(),
-                synced_properties: PropertySyncData::default(),
-                actor_links: Vec::new(),
-                passenger_of_block: None,
+        for count in [32, 192] {
+            let mut frames = Vec::new();
+            for id in 1..=count {
+                let mut frame = vec![ADD_ACTOR as u8];
+                CAddActor {
+                    target_actor_id: VarLong(id),
+                    target_runtime_id: VarULong(id as u64),
+                    actor_type: "minecraft:arrow".into(),
+                    position: Vector3::default(),
+                    velocity: Vector3::default(),
+                    rotation: Vector2::default(),
+                    y_head_rotation: 0.0,
+                    y_body_rotation: 0.0,
+                    attributes_list: Vec::new(),
+                    actor_data: SyncedActorDataList::new(),
+                    synced_properties: PropertySyncData::default(),
+                    actor_links: Vec::new(),
+                    passenger_of_block: None,
+                }
+                .write_packet(&mut frame)?;
+                frames.push(frame);
             }
-            .write_packet(&mut frame)?;
-            frames.push(frame);
-        }
-        assert!(shares_world_batch(ADD_ACTOR));
-        for pass in 0..4 {
-            match pass {
-                2 => frames.swap(0, 1),
-                3 => frames[12][2] = 77,
-                _ => {}
-            }
-            let packets: Vec<_> = frames
+            let bytes: usize = frames
                 .iter()
-                .map(|frame| (ADD_ACTOR as u16, &frame[1..]))
-                .collect();
-            let mut expected = Vec::new();
-            encoder.write_game_packets(
-                &packets,
-                SubClient::Main,
-                SubClient::Main,
-                &mut expected,
-            )?;
-            let mut actual = Vec::new();
-            assert!(
-                encoder
-                    .try_write_framed_game_packets(frames.iter().map(Vec::as_slice), &mut actual)?
-            );
-            assert_eq!(actual, expected);
+                .map(|f| f.len() + VarUInt(f.len() as u32).written_size())
+                .sum();
+            assert_eq!(bytes > SMALL_BATCH_MAX_SIZE, count > 32);
+            assert!(bytes <= BedrockBatchEncoder::MAX_ACTOR_BATCH_BYTES);
+            assert!(shares_world_batch(ADD_ACTOR));
+            for pass in 0..4 {
+                match pass {
+                    2 => frames.swap(0, 1),
+                    3 => frames[12][2] = 77,
+                    _ => {}
+                }
+                let packets: Vec<_> = frames
+                    .iter()
+                    .map(|frame| (ADD_ACTOR as u16, &frame[1..]))
+                    .collect();
+                let mut expected = Vec::new();
+                encoder.write_game_packets(
+                    &packets,
+                    SubClient::Main,
+                    SubClient::Main,
+                    &mut expected,
+                )?;
+                let mut actual = Vec::new();
+                assert!(encoder.try_write_framed_game_packets(
+                    frames.iter().map(Vec::as_slice),
+                    &mut actual
+                )?);
+                assert_eq!(actual, expected);
+            }
         }
         Ok(())
     }

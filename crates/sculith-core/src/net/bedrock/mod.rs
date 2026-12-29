@@ -344,6 +344,28 @@ fn outgoing_frame(packets: &[OutgoingPacket]) -> (usize, usize) {
         }
         size += len;
     }
+    // A summon burst leaves many identical spawn frames ready for several
+    // viewers. Extend only a full, homogeneous prefix already in this drain.
+    // Never wait for more packets or cross a completion or a gameplay frame.
+    let limit = packets.len().min(MAX_BATCH_PACKETS);
+    if frame_len < limit
+        && is_actor_spawn(&packets[frame_len].data)
+        && packets[..frame_len]
+            .iter()
+            .all(|packet| is_actor_spawn(&packet.data))
+    {
+        for packet in &packets[frame_len..limit] {
+            let len = packet.data.len() + prefix_size;
+            if packet.completion.is_some()
+                || !is_actor_spawn(&packet.data)
+                || len > BedrockBatchEncoder::MAX_ACTOR_BATCH_BYTES - size
+            {
+                break;
+            }
+            size += len;
+            frame_len += 1;
+        }
+    }
     let queued_bytes = size - frame_len * prefix_size;
     let group = &packets[..frame_len];
     let [first, .., last] = group else {
@@ -4052,6 +4074,33 @@ mod tests {
         assert_eq!(packets.len(), MAX_BATCH_PACKETS);
         assert_eq!(receiver.try_recv()?.data, actor);
         assert_eq!(tokio::time::Instant::now(), start);
+        Ok(())
+    }
+
+    #[test]
+    fn extended_actor_batches_end_before_completions_and_unrelated_frames()
+    -> Result<(), Box<dyn std::error::Error>> {
+        use sculith_data::bedrock_packet::{ADD_ACTOR, MOVE_PLAYER};
+
+        let actor = frame_raw_packet(ADD_ACTOR, &[0; 79]).ok_or("invalid actor frame")?;
+        let pose = frame_raw_packet(MOVE_PLAYER, &[0; 79]).ok_or("invalid pose frame")?;
+        let stride = actor.len() + VarUInt::MAX_SIZE.get();
+        let normal = MAX_BATCH_FRAME_BYTES / stride;
+        let extended = BedrockBatchEncoder::MAX_ACTOR_BATCH_BYTES / stride;
+        assert!(normal + 3 < extended && extended < MAX_BATCH_PACKETS);
+        let mut packets: Vec<_> = (0..MAX_BATCH_PACKETS)
+            .map(|_| OutgoingPacket::normal(actor.clone()))
+            .collect();
+        assert_eq!(outgoing_frame(&packets), (extended, extended * actor.len()));
+        let stop = normal + 3;
+        let (completion, _done) = oneshot::channel();
+        packets[stop] = OutgoingPacket::priority(actor.clone(), completion);
+        assert_eq!(outgoing_frame(&packets), (stop, stop * actor.len()));
+        assert_eq!(outgoing_frame(&packets[stop..]), (1, actor.len()));
+        packets[stop] = OutgoingPacket::normal(pose.clone());
+        assert_eq!(outgoing_frame(&packets), (stop, stop * actor.len()));
+        packets[1] = OutgoingPacket::normal(pose);
+        assert_eq!(outgoing_frame(&packets), (normal, normal * actor.len()));
         Ok(())
     }
 
