@@ -30,10 +30,11 @@ func run() error {
 	survival := checkBlasts || (len(os.Args) == 3 && os.Args[2] == "--survival")
 	watchEnd := len(os.Args) == 3 && os.Args[2] == "--watch-end"
 	travel := len(os.Args) == 3 && os.Args[2] == "--watch-portals"
+	iceCaves := len(os.Args) >= 3 && os.Args[2] == "--ice-caves"
 	tradeMap := len(os.Args) == 3 && os.Args[2] == "--trade-map"
 	treasureChest := len(os.Args) == 3 && os.Args[2] == "--treasure-chest"
 	treasureMap := treasureChest || (len(os.Args) == 3 && os.Args[2] == "--treasure-map")
-	if single || sectionFill || survival || watchEnd || travel || treasureMap || tradeMap {
+	if single || sectionFill || survival || watchEnd || travel || treasureMap || tradeMap || iceCaves {
 		setting.SetIPFilter(loopbackOnly)
 	}
 	api := webrtc.NewAPI(webrtc.WithSettingEngine(setting))
@@ -70,6 +71,12 @@ func run() error {
 	reconnect := len(os.Args) == 3 && os.Args[2] == "--reconnect"
 	modelMode := len(os.Args) == 3 && (os.Args[2] == "--models-check" || os.Args[2] == "--model-snapshot" || os.Args[2] == "--model-unavailable")
 	d.IdentityData.DisplayName = "ForkProbe"
+	var ice iceCaveProbe
+	if iceCaves {
+		if err := ice.configure(&d, os.Args[3:]); err != nil {
+			return err
+		}
+	}
 	if tradeMap {
 		d.IdentityData.DisplayName = fmt.Sprintf("TradeBed%d", protocol.CurrentProtocol)
 		inventory.frames = newInventoryFrames(128)
@@ -213,6 +220,9 @@ func run() error {
 	}
 	if err = c.DoSpawn(); err != nil {
 		return fmt.Errorf("spawn: %w", err)
+	}
+	if iceCaves {
+		return ice.check(c)
 	}
 	if tradeMap {
 		return checkTradeMap(c, d.IdentityData.DisplayName, &inventory)
