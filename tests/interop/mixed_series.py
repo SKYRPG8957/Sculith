@@ -234,6 +234,7 @@ def failure_detail(path):
 
 def result_row(name, record, phase, metrics):
     intervals = record["host_intervals"].get("play", {})
+    failed_checks = [key for key, ok in record["checks"].items() if not ok]
     return {
         "name": name, "phase": phase, "profile": record["ticks_sha256"],
         "players": metrics["players"], "ticks": metrics["completed_ticks"],
@@ -269,7 +270,8 @@ def result_row(name, record, phase, metrics):
         "same_arrow_order": record["java"].get("order_matches_bedrock"),
         "tick_delta_ns": metrics["completion_delta_ns"],
         "motion_gap_ms_play": record["per_viewer_max_motion_gap"].get("max_ms"),
-        "failed_checks_play": [key for key, ok in record["checks"].items() if not ok],
+        "failed_checks_play": failed_checks,
+        "all_checks_passed": not failed_checks,
         "passed": metrics["passed"],
     }
 
@@ -299,7 +301,8 @@ def main():
     revision = subprocess.check_output([args.server.resolve(), "--build-revision"], text=True).strip()
     emit("MIXED_INPUT", dict(hashes, revision=revision, rounds=args.rounds, holds=args.holds,
                              java_protocols=args.java_protocol))
-    failures, seen, passed = [], set(), True
+    failures, seen, intervals_passed = [], set(), True
+    failed_checks = {}
     rows = args.output / "results.jsonl"
     append_summary(
         "## Shared world · 75 Bedrock + 25 Java",
@@ -336,12 +339,16 @@ def main():
                 row["timing"]["first_body_ns"] = endpoints[metrics["first_tick"]]
                 row["timing"]["last_body_ns"] = endpoints[metrics["last_tick"]]
                 if phase == "play":
+                    # A hold and its enclosing play interval share one set of
+                    # workload checks. A failed budget is still a valid trial.
+                    if not row["all_checks_passed"]:
+                        failed_checks[name] = row["failed_checks_play"]
                     row["cleanup"] = cleanup_transition(profile, wave)
                     row["motion_timeline"] = motion_timeline(profile, record)
                 emit("MIXED_RESULT", row)
                 with rows.open("a") as output:
                     print(json.dumps(row), file=output)
-                passed &= row["passed"]
+                intervals_passed &= row["passed"]
                 append_summary(mixed_row(row))
         except (OSError, ValueError, KeyError, TypeError, subprocess.TimeoutExpired) as exc:
             failures.append(name)
@@ -369,9 +376,19 @@ def main():
             emit("MIXED_PROFILE_INVALID", {"reason": str(exc), **failure_detail(path)})
     if world_hash(args.world) != hashes["world"] or digest(args.rpg) != hashes["rpg"]:
         raise ValueError("input world or plugin changed")
-    emit("MIXED_SUMMARY", {"valid": len(seen), "invalid": failures, "passed": passed and not failures})
+    intervals_passed = intervals_passed and not failures
+    all_checks_passed = not failed_checks and not failures
+    passed = intervals_passed and all_checks_passed
+    emit("MIXED_SUMMARY", {
+        "valid": len(seen), "invalid": failures, "intervals_passed": intervals_passed,
+        "all_checks_passed": all_checks_passed, "failed_checks": failed_checks, "passed": passed,
+    })
     append_summary("", f"Valid trials **{len(seen)}** · Invalid trials **{len(failures)}** · "
-                   f"All intervals passed **{'Yes' if passed and not failures else 'No'}**", "")
+                   f"All intervals passed **{'Yes' if intervals_passed else 'No'}** · "
+                   f"All workload checks passed **{'Yes' if all_checks_passed else 'No'}** · "
+                   f"Series passed **{'Yes' if passed else 'No'}**", "")
+    for name, checks in failed_checks.items():
+        append_summary(f"- {name} failed " + ", ".join(f"`{key}`" for key in checks))
     if failures:
         return 1
     return 0 if passed else 2

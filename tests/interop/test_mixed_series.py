@@ -16,7 +16,7 @@ from mixed_profile import COLUMNS, diagnostic_outputs, read_arrow_groups, read_c
 from mixed_series import (
     cleanup_transition, command, endpoint_costs, failure_detail, main, motion_timeline, schedule, validate, world_hash,
 )
-from world_ticks import WorldTick
+from world_ticks import WorldTick, measure
 
 
 class MixedSeriesTests(unittest.TestCase):
@@ -98,6 +98,86 @@ class MixedSeriesTests(unittest.TestCase):
         self.assertIn("| Fail | 20.000000 | +1 | 40.000000 | 89.500 |", mixed_row(row))
         row.update(phase="hold", passed=True, tps=20, tick_delta_ns=0)
         self.assertIn("| Pass | 20.000000 | +0 | 40.000000 | — |", mixed_row(row))
+
+    def scored_hold(self, spawn_ns=50_000_000, *, motion_ok=True, status=0, hold_late_ns=0):
+        # One slow command can miss its own deadline without moving any P95
+        # or either completion-rate endpoint. Keep the subsequent tick ordered.
+        ticks = []
+        end = -50_000_000
+        for number in range(-1, 2241):
+            start = max(end, number * 50_000_000)
+            end = start + (spawn_ns if number == 150 else 1_000_000)
+            if number == 1399:
+                end += hold_late_ns
+            ticks.append(WorldTick(number, start, end, 100, 2048, False))
+        phases = {"play": measure(ticks, 0, 112, 100, wave_tick=150),
+                  "hold": measure(ticks, 10_000_000_000, 60, 100, entities=2048)}
+        checks = {"arrow_wave_world_tick_within_50_ms": spawn_ns <= 50_000_000,
+                  "no_viewer_motion_gap_above_250_ms": motion_ok,
+                  "shared_world_tps_and_p95": all(p["passed"] for p in phases.values())}
+        record = {
+            "checks": checks, "ticks_sha256": "trial", "duration_s": 112, "host_intervals": {},
+            "bedrock_protocol": 2259, "server_content": "12 entities, 40 items, 0 modules",
+            "java": {"protocol": 779, "viewers": [{"cpu_ns": 1, "sent": 2239}] * 25},
+            "arrow_wave": {"world": "arena", "command_block_tick": 150, "world_tick_ms": spawn_ns / 1e6,
+                           "dispatch_ns": 1, "entity_ns": 1, "player_ns": 1, "chunk_ns": 1, "block_entity_ns": 1},
+            "arrow_receipts": {"common_runtime_ids": list(range(1, 1025))},
+            "minimum_input_rate_percent": 99.95, "per_viewer_motion_p95": {}, "per_viewer_max_motion_gap": {},
+        }
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            world = root / "world"
+            world.mkdir()
+            binary = world / "level.dat"
+            binary.write_bytes(b"fixture")
+            summary = root / "summary.md"
+            args = ["mixed_series", "--world", str(world), "--output", str(root / "out"),
+                    "--server", str(binary), "--client", str(binary), "--rpg", str(binary)]
+            output = io.StringIO()
+            with (patch.dict(os.environ, GITHUB_STEP_SUMMARY=str(summary)), patch("sys.argv", args),
+                  redirect_stdout(output), patch("mixed_series.subprocess.check_output", return_value="build"),
+                  patch("mixed_series.schedule", return_value=[("hold-01-base", "base", True)]),
+                  patch("mixed_series.run_once", return_value=status),
+                  patch("mixed_series.validate", return_value=(record, phases)),
+                  patch("mixed_series.read_world", return_value=ticks),
+                  patch("mixed_series.log_times", side_effect=lambda path, world, ids: dict.fromkeys(ids, (0,) * 4))):
+                code = main()
+            lines = output.getvalue().splitlines()
+            rows = [json.loads(s.removeprefix("MIXED_RESULT ")) for s in lines if s.startswith("MIXED_RESULT ")]
+            return code, json.loads(lines[-1].removeprefix("MIXED_SUMMARY ")), rows, summary.read_text()
+
+    def test_spawn_budget_failure_preserves_both_passing_tick_intervals(self):
+        code, result, rows, report = self.scored_hold(75_512_705)
+        self.assertEqual(code, 2)
+        self.assertEqual([(r["phase"], r["passed"]) for r in rows], [("play", True), ("hold", True)])
+        self.assertEqual(result["valid"], 1)
+        self.assertTrue(result["intervals_passed"])
+        self.assertFalse(result["passed"])
+        self.assertFalse(result["all_checks_passed"])
+        self.assertEqual(result["failed_checks"], {"hold-01-base": ["arrow_wave_world_tick_within_50_ms"]})
+        self.assertEqual(report.count("arrow_wave_world_tick_within_50_ms"), 1)
+        self.assertIn("Series passed **No**", report)
+
+    def test_all_checks_count_and_interval_failures_are_still_strict(self):
+        code, result, _, _ = self.scored_hold()
+        self.assertEqual(code, 0)
+        self.assertTrue(result["passed"])
+        code, result, _, _ = self.scored_hold(motion_ok=False)
+        self.assertEqual(code, 2)
+        self.assertEqual(result["failed_checks"], {"hold-01-base": ["no_viewer_motion_gap_above_250_ms"]})
+        code, result, rows, _ = self.scored_hold(hold_late_ns=1)
+        self.assertEqual(code, 2)
+        self.assertFalse(result["intervals_passed"])
+        self.assertEqual([(r["passed"], r["tick_delta_ns"]) for r in rows], [(True, 0), (False, 1)])
+
+    def test_nonzero_child_exit_is_invalid_even_with_a_budget_failure(self):
+        for status in (1, 2):
+            with self.subTest(status=status):
+                code, result, rows, _ = self.scored_hold(75_512_705, status=status)
+                self.assertEqual(code, 1)
+                self.assertEqual(rows, [])
+                self.assertEqual(result["invalid"], ["hold-01-base"])
+                self.assertFalse(result["passed"])
 
     def test_step_summary_keeps_invalid_trials_after_an_early_stop(self):
         with tempfile.TemporaryDirectory() as folder:
