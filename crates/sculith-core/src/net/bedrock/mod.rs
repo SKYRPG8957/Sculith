@@ -2346,8 +2346,8 @@ impl BedrockClient {
         }
     }
 
-    /// Observer-free fanout only. A traced connection takes the regular path
-    /// so it still gets one timing record for every actor.
+    /// Only share the batch when no packet hooks are active. Tracing samples
+    /// individual actors with the single timestamp of their queue entry.
     pub(crate) fn try_enqueue_actor_batch(
         &self,
         group: &ActorBatch,

@@ -101,14 +101,14 @@ Bedrock 2225와 2259에서 먼저 들어온 플레이어와 나중에 들어온 
 | --- | --- |
 | 엔더 드래곤 | 생존 플레이어로 전투에 진입한다. 남은 수정 수와 함께 착지, 숨결, 화염구 발사 시각을 기록한다. 시뮬레이션 거리 4에서 플레이어 반대편까지 날아가도 움직이는지 확인한다. |
 | 자연 스폰 | 스포너를 배제하고 네더 요새, 전초기지, 바다 신전 안팎에서 몹 종류와 수를 기록한다. 구조물 후보 목록 검사는 자연 스폰 개체 수 비교와 구분한다. |
-| 구조물 생성 | 시드 0에서 사원이 없는 후보 다섯 곳을 기준 데이터와 대조한다. 난파선은 인접 청크의 생성 순서와 로드 상태에 따라 바닥 높이와 목재가 달라지는지 확인한다. |
+| 구조물 생성 | 시드 0에서 사원이 없는 후보 다섯 곳을 기준 데이터와 대조한다. 난파선은 인접 청크의 생성 순서와 로드 상태를 바꿔 바닥 높이, 목재, 계단 모양, 물, 울타리 연결과 문 방향을 비교한다. 정글 사원의 덫은 단차를 타고 올라가는 배선과 교차점도 확인한다. |
 | 네더 포털 | `sixteen_nether_round_trips`로 16개 경로마다 도착점과 기둥·양면에서 다섯 번 재진입한다. 반경 끝의 입구, 마지막 접촉 후 0.25칸 더 걸었을 때의 귀환, 더 가까운 기존 포털, 준비 도중 대기 시간이 끝나도 실제 도착 시점에 10틱이 새로 부여되는지를 별도로 검사한다. 운영 월드의 복사본에서는 출입구 좌표와 귀환한 프레임을 각각 남긴다. |
 | 폭발과 낙하 | 방어구와 저항 효과를 빼고 폭발 중심과 발 위치 사이의 실제 거리를 기록한다. 크리퍼 3칸, 엔드 수정·TNT 2칸에서 평지와 가림벽을 비교한다. 두 에디션에서 Y=130.5의 반 블록 위로 착지해 같은 거리의 TNT 피해도 확인한다. 돌 바닥에 4·10·22칸 떨어지면 체력이 각각 1·7·19 줄어야 한다. 옆 칸에 슬라임 블록을 놓아도 결과가 같아야 한다. 슬라임 블록 위에 직접 착지하면 피해가 없어야 한다. |
 | 신호기 | 두 플레이어가 열었을 때 결제 칸이 분리되는지 확인한다. 한 명이 결제하면 두 플레이어가 같은 효과를 받아야 한다. 이전 창의 닫기 패킷을 늦게 보내도 새 창과 결제 아이템이 유지돼야 한다. 취소, 지붕, 피라미드 높이 변경도 검사한다. 결제 전후에 저장하고 다시 열어 미사용 아이템이 한 개만 돌아오는지, 사용한 아이템은 소모됐는지 확인한다. |
 | 호퍼·센서 | `python3 tests/interop/content_pack.py <서버 경로>`로 임시 월드를 만든다. 저장을 켜고 월드를 멈춘 뒤 `/tick sprint`로 진행한다. `HOPPER_RESULT`에서 80·81·88·89·160·161·240·241틱의 상자 수량은 10·11·11·12·20·21·30·31개다. 남은 대기 시간은 1틱과 8틱이 번갈아 나와야 하고 호퍼와의 합은 매번 32개여야 한다. 철 다락문 진동, 양털 차단, 맑은 날 정오와 자정의 출력 15·0도 확인한다. |
 | 대량 블록 변경 | `FILL_RESULT`에서 16×16×16 영역에 돌을 채우고 비우는 작업을 3회씩 비교한다. `console_ms`는 틱이 멈춘 임시 월드에서 명령 전송부터 성공 응답 확인까지 걸린 시간이다. 5ms 간격으로 로그를 확인하므로 틱 처리 시간과 구분한다. |
 | 물약과 규칙 | 전체 팩에서 연장 독·재생의 기본 지속 시간은 90초다. 빈 배고픔 칸을 남긴 상태에서 포화 효과의 1회 적용과 5틱 적용을 각각 확인한다. 새 기본 월드의 개체 밀집 제한 24와 기존에 저장한 0을 재시작 후 구별한다. |
-| 지형과 이동 | 사원과 난파선은 같은 시드의 새 청크에서 지표 높이, 위치와 목재를 기록한다. `content_pack.py`의 `RAIL_RESULT` 네 줄을 확인한다. 동서남북에서 벽에 붙여 세운 수레가 전동 레일을 타고 10틱 뒤에 각 벽의 반대 방향으로 2칸 지점에서 0.7칸 이내에 있어야 한다. 벽을 향해 속도를 내던 수레도 충돌한 다음 틱부터 반대 방향으로 움직여야 한다. 새 소·양·돼지의 기본 이동 속성은 각각 0.20·0.23·0.25다. |
+| 지형과 이동 | 사원과 난파선은 같은 시드의 새 청크에서 지표 높이, 위치와 목재를 기록한다. `content_pack.py`의 `RAIL_RESULT` 네 줄을 확인한다. 벽에 붙여 정지시킨 수레는 전동 레일에서 동서남북 네 방향 모두 벽에서 멀어진다. 10틱 뒤 진행 축의 이동 거리와 Paper 26.4.1의 측정값 2.09141442칸의 차이가 0.00002칸 미만이어야 한다. 벽을 향해 속도를 내던 수레도 충돌한 다음 틱부터 반대 방향으로 움직여야 한다. 새 소·양·돼지의 기본 이동 속성은 각각 0.20·0.23·0.25다. |
 
 회귀 검사는 임시 월드에서 실행한다. `content_pack.py`의 `BLAST_RESULT`는 보통 난이도에서
 흑요석 바닥에 선 체력 100의 철 골렘을 사용한다. 크리퍼 3칸, 엔드 수정과 TNT 2칸의
@@ -117,11 +117,22 @@ Bedrock 2225와 2259에서 먼저 들어온 플레이어와 나중에 들어온 
 별도로 측정한다. `SPEED_RESULT`에서는 소의 속성만 0.375로 바꾸고 세 동물의 값을
 재시작 후 다시 읽는다. 실제 이동 거리에는 AI와 지면도 영향을 준다.
 
-최신 Java 프로토콜로 접속하는 생존 플레이어 검사는 시드 0, 보통 난이도, 전체 팩을 쓴다.
+생존 플레이어 검사는 시드 0, 보통 난이도, 전체 팩을 쓴다. 최신 Java 프로토콜에 Bedrock을 함께 접속시켜 두 에디션의 피해와 포화 효과를 비교한다.
 각 명령은 빈 임시 폴더에 별도의 월드를 만든다. 공식 게임 앱의 화면이나 FPS는 측정하지 않는다.
 
 ```sh
+probe_dir=$(mktemp -d)
+(cd tests/interop/bedrock && go build -mod=readonly -o "$probe_dir/probe-2225" .)
+(cd tests/interop/bedrock/protocol-2259 && go build -mod=readonly -o "$probe_dir/probe-2259" ..)
+for protocol in 2259 2225; do
+  python3 tests/interop/bedrock_survival.py target/release/sculith "$probe_dir/probe-$protocol" "$protocol"
+  for distance in 4 9; do
+    python3 tests/interop/bedrock_survival.py target/release/sculith "$probe_dir/probe-$protocol" "$protocol" --end-simulation "$distance"
+  done
+done
 python3 tests/interop/full_pack_damage.py target/release/sculith --rounds 3
+python3 tests/interop/full_pack_encounters.py target/release/sculith --case interactions
+python3 tests/interop/full_pack_encounters.py target/release/sculith --case structures
 python3 tests/interop/full_pack_encounters.py target/release/sculith --case natural --rounds 3
 python3 tests/interop/full_pack_encounters.py target/release/sculith --case portals --pairs 16
 python3 tests/interop/full_pack_encounters.py target/release/sculith --case shared
@@ -131,6 +142,10 @@ python3 tests/interop/full_pack_encounters.py target/release/sculith --case drag
 ```
 
 * 낙하는 체력 20에서 4·10·22칸을 이동시킨다. 착지 후 서버와 수신 패킷의 피해가 각각 1·7·19이고 위치 보정이 없어야 한다. 폭발은 방어구 없이 체력 100으로 높여 한 번의 피해를 전부 측정한다. 물약은 마신 직후 효과 패킷의 종류·단계·시간을 읽고 서버의 남은 시간을 조회한다.
+* `bedrock_survival.py`에서 두 플레이어가 같은 발판에 차례로 착지한다. 흑요석 위 폭발은 중심을 기준으로 두 플레이어를 반대쪽 등거리에 세우고 같은 폭발에 대한 서버 체력, Java 체력 패킷과 Bedrock 속성 패킷을 대조한다. Bedrock에서 허기와 포화도가 내려간 뒤 포화 효과로 둘 다 20까지 회복되는지 확인한다.
+* `--end-simulation`을 지정하면 Java 생존 플레이어가 엔드 중앙에서 드래곤의 공격을 유도한다. 옆에 선 Bedrock 관찰자가 받은 드래곤, 수정 10개, 화염구, 효과 구름의 ID를 Java와 대조한다. 착지 후 울음소리 패킷도 확인한다. 화염구 발사음은 발사 위치가 멀면 들리지 않아 수신 횟수만 기록한다.
+* `structures`는 시드 0에서 원점 기준으로 사막 피라미드, 정글 사원, 늪지 오두막, 난파선을 찾는다. 각 지점의 청크가 열린 뒤 함정과 배선, 지붕, 울타리, 계단과 문의 상태를 확인한다. 기존 월드에서 이미 생성한 청크는 검사에 쓰지 않는다.
+* `interactions`에서는 옆 청크에서 걸을 때 센서의 진동 주파수를 읽는다. 돌 위에서는 1, 양털 벽이나 양털 바닥이 있으면 0, 다시 돌 위에서는 1이어야 한다. 한 칸에 소를 가두고 80틱을 진행한다. 기본 제한에서 24마리는 유지되고 25마리는 줄어야 한다. 제한을 0으로 바꾸면 25마리도 유지된다.
 * 자연 스폰은 바다 신전, 전초기지, 네더 요새에서 시뮬레이션 거리 6으로 검사한다. 주변 16칸의 스포너를 제거하고, 매회 스폰을 끄고 기존 몹을 정리한 뒤 30틱을 더 진행한다. 대상이 0마리인지 먼저 확인하고, 200·600·1,200틱째 반경 128칸의 개체 수를 기록한다. 마지막 시점의 개체 수는 누적 생성 수와 다르다.
 * 포털은 평지에서 320칸씩 떨어진 입구를 사용한다. 양쪽 차원에서 대기 시간을 거친 뒤 실제 차원 전환과 복귀 좌표를 확인한다. 별도의 `shared` 검사에서는 입구 두 개에 네더 출구가 하나다. 양수·음수 좌표 양쪽에서 복귀할 때 출구의 환산 좌표에 가장 가까운 입구가 선택되어야 한다.
 * `edge` 검사는 시드 0의 (4184, 100, 8)에 문을 만든다. 네더의 도착 위치에서 Z 방향으로 0.73칸 비켜 진입해도 원래 문으로 돌아와야 한다. 입구 탐색 범위는 오버월드 128칸, 네더 16칸이다.
@@ -235,7 +250,7 @@ cargo test --locked -p sculith-core --lib -- \
   unreadable_entity_column_keeps_live_actors_and_fails_the_save \
   minimum_reach_only_shortcuts_a_confirmed_dominant_island \
   full_storage_preserves_the_cursor_and_one_deferred_offer
-cargo test --locked -p sculith-world --lib -- temple shipwreck portal_columns cold_fortress_lookup saved_starts
+cargo test --locked -p sculith-world --lib -- temple shipwreck swamp_hut connections:: generation_cache_does_not_wrap portal_columns cold_fortress_lookup saved_starts
 cargo test --locked -p sculith-world --lib -- \
   actor_discovery_waits_for_the_first_save_during_retirement \
   actor_records_require_coordinates_and_a_list_of_compounds \
@@ -371,7 +386,10 @@ Bedrock의 `receipt_ms`는 한 클라이언트가 첫 갱신을 받은 때부터
 일시 정지한 빈 월드의 측정값과 각각 구분해서 기록한다.
 
 `java_native.py`는 이어서 같은 청크에 4단 신호기를 준비한다. 여섯 플레이어가 빈 결제 칸을 확인한 뒤
-한 명이 에메랄드로 신속 II를 선택한다. 모두 340틱짜리 효과를 받으면 `JAVA_BEACON_PASS`가 기록된다.
+한 명이 에메랄드 한 개를 Shift 클릭하고 신속 II를 선택한다. 여섯 명이 340틱짜리 효과를 두 번
+받아야 한다. 최초 적용 패킷의 플래그는 15, 갱신 패킷은 7이다. 두 번 모두 확인하면
+`JAVA_BEACON_PASS`가 기록된다. 에메랄드 두 개를 한꺼번에 Shift 클릭하면 인벤토리와
+단축바 사이에서만 이동한다. 결제하려면 우클릭으로 한 개를 나눠 넣는다.
 Bedrock은 전체 팩에서 `operator_intro.py`의 대량 블록 검사 뒤에 같은 높이의 신호기를 연다.
 에메랄드 두 개 중 하나를 사용해 성급함과 재생을 선택한다. 창을 닫은 뒤 남은 에메랄드와 두 효과의
 갱신을 확인하면 `BEDROCK_BEACON_PASS`가 기록된다.
