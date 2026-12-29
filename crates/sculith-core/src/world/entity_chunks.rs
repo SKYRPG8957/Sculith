@@ -1072,6 +1072,18 @@ mod tests {
         world.level.shutdown().await;
     }
 
+    async fn assert_saved_cow(world: &World, pos: Vector2<i32>, uuid: Uuid) -> io::Result<()> {
+        let saved = world.level.get_entity_chunk(pos).await?;
+        let data = saved.data.lock().unwrap_or_else(PoisonError::into_inner);
+        assert_eq!(data.len(), 1);
+        assert_eq!(data[0].get_uuid("UUID"), Some(uuid));
+        assert_eq!(
+            Entity::saved_position(&data[0]),
+            Some(Vector3::new(8.5, 64.0, 8.5))
+        );
+        Ok(())
+    }
+
     #[tokio::test]
     async fn unloading_a_live_column_preserves_its_actor_after_save_and_restart()
     -> Result<(), Box<dyn std::error::Error>> {
@@ -1100,12 +1112,7 @@ mod tests {
         drop(origin);
 
         let reopened = world(&folder);
-        let saved = reopened.level.get_entity_chunk(pos).await?;
-        {
-            let data = saved.data.lock().unwrap_or_else(PoisonError::into_inner);
-            assert_eq!(data.len(), 1);
-            assert_eq!(data[0].get_uuid("UUID"), Some(uuid));
-        }
+        assert_saved_cow(&reopened, pos, uuid).await?;
         reopened.level.mark_chunks_as_newly_watched(&[pos]);
         reopened.queue_entity_chunk_changes([pos]);
         reopened.apply_entity_chunk_changes();
@@ -1149,16 +1156,7 @@ mod tests {
         drop(origin);
 
         let reopened = world(&folder);
-        let saved = reopened.level.get_entity_chunk(pos).await?;
-        {
-            let data = saved.data.lock().unwrap_or_else(PoisonError::into_inner);
-            assert_eq!(data.len(), 1);
-            assert_eq!(data[0].get_uuid("UUID"), Some(uuid));
-            assert_eq!(
-                Entity::saved_position(&data[0]),
-                Some(Vector3::new(8.5, 64.0, 8.5))
-            );
-        }
+        assert_saved_cow(&reopened, pos, uuid).await?;
         reopened.level.shutdown().await;
         Ok(())
     }

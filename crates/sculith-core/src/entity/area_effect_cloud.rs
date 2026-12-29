@@ -398,13 +398,12 @@ impl AreaEffectCloudEntity {
                             .any(|(effect, ..)| living.can_be_affected_by(effect))
                 })
         });
-        {
-            let cooldowns = self
-                .reapplication_map
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
-            targets.retain(|actor| !cooldowns.contains_key(&actor.get_entity().entity_id))
-        };
+        let cooldowns = self
+            .reapplication_map
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        targets.retain(|actor| !cooldowns.contains_key(&actor.get_entity().entity_id));
+        drop(cooldowns);
         if !targets.is_empty()
             && let Some(server) = world.server.upgrade()
             && let Some(event) = server.plugin_manager.fire_blocking_lazy(&server, || {
