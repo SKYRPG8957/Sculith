@@ -1,15 +1,60 @@
-use super::BlockEntity;
+use super::{
+    BlockEntity,
+    vibration::{IncomingVibration, live_receiver},
+};
 use crate::block::blocks::sculk::sculk_shrieker::SculkShriekerBlock;
 use crate::world::World;
+use crate::world::game_event::{GameEventContext, GameEventListener, vibration_source_allowed};
+use sculith_data::{
+    BlockId, block_properties::SculkShriekerLikeProperties, game_event::GameEvent, tag,
+};
 use sculith_nbt::compound::NbtCompound;
 use sculith_util::math::position::BlockPos;
-use std::sync::atomic::{AtomicBool, Ordering};
+use sculith_util::math::vector3::Vector3;
 use std::sync::{Arc, Mutex};
 
 pub struct SculkShriekerBlockEntity {
     pub position: BlockPos,
     pub warning_level: Mutex<i32>,
-    pub shrieking_can_summon: AtomicBool,
+    vibration: IncomingVibration,
+}
+
+impl GameEventListener for SculkShriekerBlockEntity {
+    fn listener_position(&self) -> Vector3<f64> {
+        self.position.to_centered_f64()
+    }
+
+    fn listener_radius(&self) -> i32 {
+        Self::RADIUS
+    }
+
+    fn handle_game_event(
+        &self,
+        world: &World,
+        event: GameEvent,
+        context: &GameEventContext<'_>,
+        origin: Vector3<f64>,
+    ) -> bool {
+        if !tag::GameEvent::MINECRAFT_SHRIEKER_CAN_LISTEN
+            .0
+            .contains(&event.name())
+            || !vibration_source_allowed(event, context)
+        {
+            return false;
+        }
+        let Some(source) = context.source_entity else {
+            return false;
+        };
+        let (block, state) = world.get_block_and_state_id(&self.position);
+        if block.id != BlockId::SCULK_SHRIEKER
+            || SculkShriekerLikeProperties::from_state_id(state).shrieking
+            || SculkShriekerBlock::try_get_player(world, source).is_none()
+        {
+            return false;
+        }
+        self.vibration
+            .offer(world, event, origin, self.position, Some(source))
+    }
 }
 
 impl BlockEntity for SculkShriekerBlockEntity {
@@ -29,11 +74,17 @@ impl BlockEntity for SculkShriekerBlockEntity {
         Self {
             position,
             warning_level: Mutex::new(warning_level),
-            shrieking_can_summon: AtomicBool::new(false),
+            vibration: IncomingVibration::read_nbt(
+                nbt,
+                position,
+                Self::RADIUS,
+                tag::GameEvent::MINECRAFT_SHRIEKER_CAN_LISTEN.0,
+            ),
         }
     }
 
     fn write_nbt(&self, nbt: &mut NbtCompound) {
+        self.vibration.write_nbt(nbt);
         if let Ok(warning_level) = self.warning_level.lock() {
             nbt.put_int("warning_level", *warning_level);
         }
@@ -45,8 +96,27 @@ impl BlockEntity for SculkShriekerBlockEntity {
         Some(nbt)
     }
 
-    fn on_block_replaced(self: Arc<Self>, world: &Arc<World>, position: &BlockPos) {
-        if self.shrieking_can_summon.swap(false, Ordering::Relaxed) {
+    fn tick(&self, world: &Arc<World>) {
+        if let Some(signal) = self.vibration.tick(world, self.position)
+            && live_receiver(world, self).is_some()
+            && let Some(source) = signal.source(world)
+            && let Some(player) = SculkShriekerBlock::try_get_player(world, source.as_ref())
+        {
+            SculkShriekerBlock::try_shriek(world, &self.position, &player);
+        }
+    }
+
+    fn on_block_replaced_with_state(
+        self: Arc<Self>,
+        world: &Arc<World>,
+        position: &BlockPos,
+        previous: sculith_data::BlockStateId,
+    ) {
+        if previous.to_block_id() != BlockId::SCULK_SHRIEKER {
+            return;
+        }
+        let props = SculkShriekerLikeProperties::from_state_id(previous);
+        if props.shrieking && props.can_summon {
             let warning_level = *self
                 .warning_level
                 .lock()
@@ -61,13 +131,14 @@ impl BlockEntity for SculkShriekerBlockEntity {
 }
 
 impl SculkShriekerBlockEntity {
+    const RADIUS: i32 = 8;
     pub const ID: &'static str = "minecraft:sculk_shrieker";
     #[must_use]
     pub const fn new(position: BlockPos) -> Self {
         Self {
             position,
             warning_level: Mutex::new(0),
-            shrieking_can_summon: AtomicBool::new(false),
+            vibration: IncomingVibration::new(),
         }
     }
 }

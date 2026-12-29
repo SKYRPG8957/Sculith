@@ -56,7 +56,9 @@ cargo build --locked --release --target wasm32-wasip2 --manifest-path examples/s
 
 ## 네이티브 플러그인 업데이트
 
-현재 네이티브 ABI는 85입니다. ABI 84 이하의 Rust 플러그인은 새 서버와 같은 커밋과 Rust 도구 체인으로 다시 빌드하세요. 서버를 종료한 뒤 서버와 플러그인을 함께 교체하세요. Wasm 인터페이스는 그대로입니다.
+현재 네이티브 ABI는 86입니다. ABI 85 이하의 Rust 플러그인은 새 서버와 같은 커밋과 Rust 도구 체인으로 다시 빌드하세요. 서버를 종료한 뒤 서버와 플러그인을 함께 교체하세요. Wasm 인터페이스는 그대로입니다.
+
+블록 교체 시 월드에는 이미 새 블록이 있습니다. 이전 상태가 필요한 블록 엔티티는 `BlockEntity::on_block_replaced_with_state`에서 인자로 받은 상태 ID를 사용하세요. 기본 구현은 기존 `on_block_replaced`를 한 번 호출합니다. 새 메서드를 재정의하면 기존 인벤토리 드롭 처리를 유지할지도 함께 결정해야 합니다.
 
 전체 바닐라 팩에서 `World::spawn_entity`로 새로 만든 몬스터를 등록하면 자연 생성 자리가 줄어들지 않습니다. 두 Wasm API의 `spawn-entity`도 같습니다. Rust에서 자연 생성으로 집계하려면 `World::spawn_creature`에 `CreatureSpawnReason::Natural`을 지정하세요. 저장된 몬스터는 생성 출처를 복원합니다. 출처가 없는 이전 월드의 몬스터는 계속 집계합니다.
 

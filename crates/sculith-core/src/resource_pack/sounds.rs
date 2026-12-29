@@ -61,6 +61,7 @@ fn binding<'a>(sounds: &'a [SoundMapping], name: &str) -> Option<&'a str> {
 // are not LevelSoundEvent keys. Do not invent aliases for other events.
 const fn vanilla_bedrock(sound: Sound) -> Option<&'static str> {
     Some(match sound {
+        Sound::BlockAmethystBlockResonate => "resonate.amethyst_block",
         Sound::EntityExperienceOrbPickup => "random.orb",
         Sound::EntityPlayerLevelup => "random.levelup",
         Sound::UiButtonClick => "random.click",
@@ -138,6 +139,14 @@ const fn vanilla_bedrock(sound: Sound) -> Option<&'static str> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn resonance_uses_the_bedrock_play_sound_event() {
+        assert_eq!(
+            binding(&[], "minecraft:block.amethyst_block.resonate"),
+            Some("resonate.amethyst_block")
+        );
+    }
 
     #[test]
     fn bukkit_aliases_are_unique_and_round_trip_the_registry() {

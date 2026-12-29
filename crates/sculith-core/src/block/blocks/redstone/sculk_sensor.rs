@@ -1,12 +1,14 @@
 use std::sync::Arc;
 
+use crate::block::blocks::note::NoteBlock;
 use crate::block::entities::calibrated_sculk_sensor::CalibratedSculkSensorBlockEntity;
-use crate::block::entities::sculk_sensor::{SculkSensorBlockEntity, sensor_listener};
+use crate::block::entities::sculk_sensor::{SculkSensorBlockEntity, contact};
 use crate::block::{
     BlockBehaviour, BlockMetadata, EmitsRedstonePowerArgs, GetComparatorOutputArgs,
     GetRedstonePowerArgs, GetStateForNeighborUpdateArgs, OnEntityStepArgs, OnPlaceArgs,
     OnScheduledTickArgs, OnStateReplacedArgs, PathComputationType, PlacedArgs,
 };
+use crate::entity::EntityBase;
 use crate::world::{World, game_event::GameEventContext};
 use sculith_data::block_properties::{
     CalibratedSculkSensorLikeProperties, HorizontalFacing, SculkSensorLikeProperties,
@@ -16,6 +18,7 @@ use sculith_data::entity::EntityType;
 use sculith_data::fluid::Fluid;
 use sculith_data::game_event::GameEvent;
 use sculith_data::sound::{Sound, SoundCategory};
+use sculith_data::tag::{self, Taggable};
 use sculith_data::{Block, BlockDirection, BlockId, BlockState, BlockStateId};
 use sculith_util::math::position::BlockPos;
 use sculith_world::tick::TickPriority;
@@ -128,7 +131,13 @@ impl SculkSensorBlock {
         }
     }
 
-    pub(crate) fn trigger(world: &Arc<World>, pos: &BlockPos, power: u8) {
+    pub(crate) fn trigger(
+        world: &Arc<World>,
+        pos: &BlockPos,
+        power: u8,
+        frequency: u8,
+        source: Option<&dyn EntityBase>,
+    ) {
         let (block, state) = world.get_block_and_state_id(pos);
         let duration = match block.id {
             BlockId::SCULK_SENSOR => 30,
@@ -145,13 +154,60 @@ impl SculkSensorBlock {
         // Both callbacks run after the timer ring advances. Delay zero means next tick.
         world.schedule_block_tick(block, *pos, duration - 1, TickPriority::Normal);
         update_neighbors(world, pos);
+        let context = GameEventContext {
+            source_entity: source,
+        };
+        resonate(world, pos, frequency, &context);
+        world.emit_game_event_with_context(
+            GameEvent::SculkSensorTendrilsClicking.name(),
+            pos.to_centered_f64(),
+            &context,
+        );
         if !waterlogged {
             play_click(world, pos, true);
         }
-        world.emit_game_event(
-            GameEvent::SculkSensorTendrilsClicking.name(),
-            pos.to_centered_f64(),
-        );
+    }
+}
+
+// Resonance follows vibration frequency, not the distance-attenuated redstone power.
+const RESONANCE: [(GameEvent, u16); 15] = [
+    (GameEvent::Resonate1, 0),
+    (GameEvent::Resonate2, 2),
+    (GameEvent::Resonate3, 4),
+    (GameEvent::Resonate4, 6),
+    (GameEvent::Resonate5, 7),
+    (GameEvent::Resonate6, 9),
+    (GameEvent::Resonate7, 10),
+    (GameEvent::Resonate8, 12),
+    (GameEvent::Resonate9, 14),
+    (GameEvent::Resonate10, 15),
+    (GameEvent::Resonate11, 18),
+    (GameEvent::Resonate12, 19),
+    (GameEvent::Resonate13, 21),
+    (GameEvent::Resonate14, 22),
+    (GameEvent::Resonate15, 24),
+];
+
+fn resonate(world: &World, pos: &BlockPos, frequency: u8, context: &GameEventContext<'_>) {
+    let Some(&(event, note)) = RESONANCE.get(usize::from(frequency).wrapping_sub(1)) else {
+        return;
+    };
+    for direction in BlockDirection::all() {
+        let neighbor = pos.offset(direction.to_offset());
+        if world
+            .get_block(&neighbor)
+            .has_tag(&tag::Block::MINECRAFT_VIBRATION_RESONATORS)
+        {
+            let origin = neighbor.to_centered_f64();
+            world.emit_game_event_with_context(event.name(), origin, context);
+            world.play_plugin_sound(
+                Sound::BlockAmethystBlockResonate,
+                SoundCategory::Blocks,
+                &origin,
+                1.0,
+                NoteBlock::get_note_pitch(note),
+            );
+        }
     }
 }
 
@@ -176,18 +232,8 @@ impl BlockBehaviour for SculkSensorBlock {
         {
             return;
         }
-        // Direct contact bypasses sneak suppression for this sensor alone.
-        if let Some(entity) = args.world.get_block_entity(args.position)
-            && let Some(listener) = sensor_listener(entity.as_ref())
-        {
-            listener.handle_game_event(
-                args.world,
-                GameEvent::Step,
-                &GameEventContext {
-                    source_entity: None,
-                },
-                args.entity.get_entity().pos.load(),
-            );
+        if let Some(entity) = args.world.get_block_entity(args.position) {
+            contact(args.world, entity.as_ref(), args.entity);
         }
     }
 

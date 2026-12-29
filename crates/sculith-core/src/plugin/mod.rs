@@ -45,7 +45,8 @@ pub type BoxFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
 /// Version 82 adds pending forced actor watches to the world's active chunk tracker.
 /// Version 83 adds region write scheduling to `CheckpointFence` and weights to biome spawners.
 /// Version 85 tracks pending explorer maps and item decoration data.
-pub const PLUGIN_API_VERSION: u32 = 85;
+/// Version 86 tracks vibration sources and passes the old state to block entity removal.
+pub const PLUGIN_API_VERSION: u32 = 86;
 
 pub(crate) const PLUGIN_DIR: &str = "./plugins";
 

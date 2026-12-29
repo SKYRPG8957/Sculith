@@ -1,12 +1,11 @@
 use std::sync::Arc;
-use std::sync::atomic::Ordering;
 
 use crate::block::entities::sculk_shrieker::SculkShriekerBlockEntity;
 use crate::block::{
     BlockBehaviour, BlockMetadata, GetStateForNeighborUpdateArgs, OnEntityStepArgs, OnPlaceArgs,
     OnScheduledTickArgs, PlacedArgs,
 };
-use crate::entity::Entity;
+use crate::entity::EntityBase;
 use crate::entity::mob::warden::WardenEntity;
 use crate::entity::mob::warden_spawn_tracker::{MAX_WARNING_LEVEL, WardenSpawnTracker};
 use crate::entity::player::Player;
@@ -43,16 +42,26 @@ impl BlockMetadata for SculkShriekerBlock {
 }
 
 impl SculkShriekerBlock {
-    fn try_get_player(world: &World, entity: &Entity) -> Option<Arc<Player>> {
+    pub(crate) fn try_get_player(world: &World, source: &dyn EntityBase) -> Option<Arc<Player>> {
+        let entity = source.get_entity();
         if let Some(player) = world.get_player_by_id(entity.entity_id) {
             return Some(player);
         }
-        let passengers = entity
-            .passengers
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        let rider = passengers.first()?;
-        world.get_player_by_id(rider.get_entity().entity_id)
+        // A passenger without control is not responsible for its mount's footsteps.
+        if let Some(controller) = source.get_controlling_passenger()
+            && let Some(player) = world.get_player_by_id(controller.get_entity().entity_id)
+        {
+            return Some(player);
+        }
+        if source.get_projectile_owner().is_some() || entity.entity_type == &EntityType::ITEM {
+            let owner = source.get_owner_entity()?;
+            return world.get_player_by_id(owner.get_entity().entity_id);
+        }
+        if entity.entity_type == &EntityType::ARMOR_STAND {
+            let (_, attacker) = source.get_living_entity()?.get_last_damage_source()?;
+            return world.get_player_by_id(attacker);
+        }
+        None
     }
 
     fn with_shrieker<R>(
@@ -96,10 +105,6 @@ impl SculkShriekerBlock {
                 .warning_level
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner) = warning_level.unwrap_or(0);
-            shrieker.shrieking_can_summon.store(
-                warning_level.is_some() && props.can_summon,
-                Ordering::Relaxed,
-            );
         });
         if warning_level.is_none() {
             return;
@@ -107,16 +112,20 @@ impl SculkShriekerBlock {
 
         props.shrieking = true;
         world.set_block_state(pos, props.to_state_id(block), BlockFlags::NOTIFY_LISTENERS);
-        world.schedule_block_tick(block, *pos, SHRIEKING_TICKS, TickPriority::Normal);
+        // The current slot has already run when block entities deliver vibrations.
+        world.schedule_block_tick(block, *pos, SHRIEKING_TICKS - 1, TickPriority::Normal);
         world.sync_world_event(WorldEvent::ParticlesSculkShriek, *pos, 0);
-        world.emit_game_event(GameEvent::Shriek.name(), pos.to_centered_f64());
+        world.emit_game_event_with_context(
+            GameEvent::Shriek.name(),
+            pos.to_centered_f64(),
+            &crate::world::game_event::GameEventContext {
+                source_entity: Some(player.as_ref()),
+            },
+        );
     }
 
     fn try_respond(world: &Arc<World>, pos: &BlockPos, can_summon: bool) {
         let warning_level = Self::with_shrieker(world, pos, |shrieker| {
-            shrieker
-                .shrieking_can_summon
-                .store(false, Ordering::Relaxed);
             *shrieker
                 .warning_level
                 .lock()
@@ -225,7 +234,7 @@ impl BlockBehaviour for SculkShriekerBlock {
     }
 
     fn on_entity_step(&self, args: OnEntityStepArgs<'_>) {
-        if let Some(player) = Self::try_get_player(args.world, args.entity.get_entity()) {
+        if let Some(player) = Self::try_get_player(args.world, args.entity) {
             Self::try_shriek(args.world, args.position, &player);
         }
     }

@@ -40,28 +40,23 @@ impl WardenSpawnTracker {
         }
 
         let mut players = Self::get_nearby_players(world, pos);
-        if !players
-            .iter()
-            .any(|player| player.entity_id() == trigger_player.entity_id())
-        {
-            players.push(trigger_player.clone());
-        }
-
-        let trackers: Vec<Self> = players.iter().map(|player| *Self::lock(player)).collect();
-        if trackers.iter().any(Self::on_cooldown) {
+        players.push(trigger_player.clone());
+        // Nearby shriekers can tick in parallel. Lock overlapping groups in a common
+        // order, then check and commit one warning without calling back into the world.
+        players.sort_unstable_by_key(|player| player.entity_id());
+        players.dedup_by_key(|player| player.entity_id());
+        let trackers: Vec<_> = players.iter().map(|player| Self::lock(player)).collect();
+        if trackers.iter().any(|tracker| tracker.on_cooldown()) {
             return None;
         }
 
-        let mut highest = trackers.into_iter().reduce(|best, tracker| {
-            if tracker.warning_level >= best.warning_level {
-                tracker
-            } else {
-                best
-            }
-        })?;
+        let mut highest = trackers
+            .iter()
+            .map(|tracker| **tracker)
+            .max_by_key(|tracker| tracker.warning_level)?;
         highest.increase_warning_level();
-        for player in &players {
-            *Self::lock(player) = highest;
+        for mut tracker in trackers {
+            *tracker = highest;
         }
         Some(highest.warning_level)
     }

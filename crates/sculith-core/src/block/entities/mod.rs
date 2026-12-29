@@ -64,6 +64,7 @@ pub mod test_block;
 pub mod test_instance_block;
 pub mod trial_spawner;
 pub mod vault;
+mod vibration;
 
 pub use furnace_like_block_entity::ExperienceContainer;
 pub use sculith_inventory::PropertyDelegate;
@@ -157,6 +158,17 @@ pub trait BlockEntity: Any + Send + Sync {
     /// Runs post-load side effects matching vanilla `BlockEntity.loadAdditional` when NBT is
     /// applied to a live block entity in a world.
     fn on_nbt_loaded(&self, _world: &Arc<World>, _previous: Option<&dyn BlockEntity>) {}
+
+    /// The world already holds the replacement when this hook runs.
+    /// Receivers that depend on a property of the removed block use the old state.
+    fn on_block_replaced_with_state(
+        self: Arc<Self>,
+        world: &Arc<World>,
+        position: &BlockPos,
+        _previous: BlockStateId,
+    ) {
+        self.on_block_replaced(world, position);
+    }
 
     fn on_block_replaced(self: Arc<Self>, world: &Arc<World>, position: &BlockPos) {
         if let Some(inventory) = self.get_inventory() {

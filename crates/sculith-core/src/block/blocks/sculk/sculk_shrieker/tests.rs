@@ -120,3 +120,39 @@ async fn warden_shrieker_veto_stops_search_until_the_next_warning() -> Check {
 async fn warden_shrieker_respects_partial_content_before_spawn_hooks() -> Check {
     check_summon("pigs", false).await
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn simultaneous_receivers_claim_only_one_warning() -> Check {
+    use crate::entity::EntityBase;
+    let root = tempfile::tempdir()?;
+    crate::content::install_for_test(&root)?;
+    let (_server, world, [bedrock, java], client) = mixed_content_session(&root, "all").await;
+    let pos = BlockPos::new(7, 100, 7);
+    for player in [&bedrock, &java] {
+        player.get_entity().set_pos(pos.to_centered_f64());
+    }
+    for round in 1..=12 {
+        let (left, right) = rayon::join(
+            || WardenSpawnTracker::try_warn(&world, &pos.west(), &bedrock),
+            || WardenSpawnTracker::try_warn(&world, &pos.east(), &bedrock),
+        );
+        assert_ne!(left.is_some(), right.is_some());
+        let warning = Some(round.min(MAX_WARNING_LEVEL));
+        assert_eq!(left.or(right), warning);
+        for player in [&bedrock, &java] {
+            let mut tracker = player
+                .warden_spawn_tracker
+                .try_lock()
+                .map_err(|_| "locked tracker")?;
+            assert_eq!(tracker.to_nbt().get_int("warning_level"), warning);
+            for _ in 0..200 {
+                tracker.tick();
+            }
+        }
+    }
+    world.players.store(Arc::default());
+    java.client.java().ok_or("missing Java session")?.close();
+    client.close().await;
+    world.level.shutdown().await;
+    Ok(())
+}

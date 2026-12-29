@@ -16,18 +16,34 @@ use sculith_world::chunk::ChunkData;
 
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 
+fn load_receiver_area(world: &World, pos: BlockPos) {
+    let at = pos.chunk_position();
+    for x in at.x - 1..=at.x + 1 {
+        for z in at.y - 1..=at.y + 1 {
+            let chunk = Vector2::new(x, z);
+            if !world.level.is_chunk_loaded(&chunk) {
+                world
+                    .level
+                    .loaded_chunks
+                    .insert(chunk, ChunkData::empty_sync(x, z));
+            }
+            let mut active = world
+                .active_chunks
+                .write()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            Arc::make_mut(&mut *active).insert(chunk);
+        }
+    }
+}
+
 fn test_world(root: &tempfile::TempDir) -> Arc<World> {
     let world = world(root);
-    for x in 0..=1 {
-        world
-            .level
-            .loaded_chunks
-            .insert(Vector2::new(x, 0), ChunkData::empty_sync(x, 0));
-    }
+    load_receiver_area(&world, BlockPos::new(0, 64, 0));
     world
 }
 
 fn place_sensor(world: &Arc<World>, pos: BlockPos) {
+    load_receiver_area(world, pos);
     world.set_block_state(
         &pos,
         Block::SCULK_SENSOR.default_state.id,
@@ -433,5 +449,295 @@ async fn chest_lid_vibrates_only_for_first_and_last_non_spectator() -> Result<()
     java.client.java().ok_or("missing Java client")?.close();
     client.close().await;
     world.level.shutdown().await;
+    Ok(())
+}
+
+fn place_shrieker(world: &Arc<World>, pos: BlockPos) {
+    load_receiver_area(world, pos);
+    let mut props = sculith_data::block_properties::SculkShriekerLikeProperties::default(
+        &Block::SCULK_SHRIEKER,
+    );
+    props.can_summon = true;
+    world.set_block_state(
+        &pos,
+        props.to_state_id(&Block::SCULK_SHRIEKER),
+        BlockFlags::FORCE_STATE,
+    );
+}
+
+fn shrieking(world: &World, pos: BlockPos) -> bool {
+    sculith_data::block_properties::SculkShriekerLikeProperties::from_state_id(
+        world.get_block_state(&pos).id,
+    )
+    .shrieking
+}
+
+fn tick_receivers(
+    world: &Arc<World>,
+    origin: BlockPos,
+    receivers: &[BlockPos],
+    count: u8,
+) -> Result<()> {
+    for _ in 0..count {
+        tick(world, origin, 1)?;
+        for pos in receivers {
+            world
+                .get_block_entity(pos)
+                .ok_or("missing receiver")?
+                .tick(world);
+        }
+    }
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn player_steps_reach_shriekers_after_both_delays_and_reload() -> Result<()> {
+    use crate::block::entities::sculk_shrieker::SculkShriekerBlockEntity;
+    use sculith_nbt::compound::NbtCompound;
+
+    for use_java in [false, true] {
+        let root = tempfile::tempdir()?;
+        crate::content::install_for_test(&root)?;
+        let (_server, world, [bedrock, java], client) = mixed_content_session(&root, "all").await;
+        world.set_difficulty(sculith_util::Difficulty::Normal);
+        let player = if use_java { &java } else { &bedrock };
+        let sensor = BlockPos::new(5, 100, 5);
+        let origin = sensor.add(-4, 0, 0);
+        let edge = sensor.add(8, 0, 0);
+        let outside = sensor.add(9, 0, 0);
+        let blocked = sensor.add(0, 0, 4);
+        let receivers = [edge, outside, blocked];
+        place_sensor(&world, sensor);
+        for pos in receivers {
+            place_shrieker(&world, pos);
+        }
+        world.set_block_state(
+            &sensor.add(0, 0, 2),
+            Block::WHITE_WOOL.default_state.id,
+            BlockFlags::FORCE_STATE,
+        );
+        player.get_entity().set_pos(origin.to_centered_f64());
+        world.emit_game_event_with_context(
+            GameEvent::Step.name(),
+            origin.to_centered_f64(),
+            &GameEventContext {
+                source_entity: Some(player.as_ref()),
+            },
+        );
+        tick_receivers(&world, sensor, &receivers, 2)?;
+        let mut first = NbtCompound::new();
+        world
+            .get_block_entity(&sensor)
+            .ok_or("first leg missing")?
+            .write_nbt(&mut first);
+        world.add_block_entity(Arc::new(SculkSensorBlockEntity::from_nbt(&first, sensor)));
+        tick_receivers(&world, sensor, &receivers, 2)?;
+        assert_output(&world, sensor, SculkSensorPhase::Active, 8, 1);
+        assert!(!shrieking(&world, edge));
+        tick_receivers(&world, sensor, &receivers, 3)?;
+        let mut second = NbtCompound::new();
+        world
+            .get_block_entity(&edge)
+            .ok_or("second leg missing")?
+            .write_nbt(&mut second);
+        let pending = second.get_compound("listener").ok_or("missing click")?;
+        assert_eq!(pending.get_int("event_delay"), Some(5));
+        assert_eq!(
+            pending
+                .get_compound("event")
+                .and_then(|event| event.get_uuid("source")),
+            Some(player.get_entity().entity_uuid)
+        );
+        world.add_block_entity(Arc::new(SculkShriekerBlockEntity::from_nbt(&second, edge)));
+        tick_receivers(&world, sensor, &receivers, 4)?;
+        assert!(!shrieking(&world, edge));
+        tick_receivers(&world, sensor, &receivers, 1)?;
+        assert!(shrieking(&world, edge));
+        assert!(!shrieking(&world, outside));
+        assert!(!shrieking(&world, blocked));
+        let tracker = player
+            .warden_spawn_tracker
+            .try_lock()
+            .map_err(|_| "busy tracker")?
+            .to_nbt();
+        assert_eq!(tracker.get_int("warning_level"), Some(1));
+        tick_receivers(&world, sensor, &receivers, 89)?;
+        assert!(shrieking(&world, edge));
+        tick_receivers(&world, sensor, &receivers, 1)?;
+        assert!(!shrieking(&world, edge));
+
+        world.players.store(Arc::default());
+        java.client.java().ok_or("missing Java session")?.close();
+        client.close().await;
+        world.level.shutdown().await;
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn resonance_relays_frequency_from_the_amethyst_not_the_sensor() -> Result<()> {
+    for (material, relay) in [(&Block::STONE, false), (&Block::AMETHYST_BLOCK, true)] {
+        let root = tempfile::tempdir()?;
+        let world = test_world(&root);
+        let first = BlockPos::new(12, 100, 5);
+        let second = first.add(7, 0, 0);
+        let shrieker = first.add(0, 0, 3);
+        place_sensor(&world, first);
+        place_sensor(&world, second);
+        place_shrieker(&world, shrieker);
+        world.set_block_state(
+            &first.east(),
+            material.default_state.id,
+            BlockFlags::FORCE_STATE,
+        );
+        // 11 blocks from the second sensor, outside its own listening radius.
+        world.emit_game_event(
+            GameEvent::Step.name(),
+            first.add(-4, 0, 0).to_centered_f64(),
+        );
+        tick_receivers(&world, first, &[second, shrieker], 9)?;
+        assert_output(&world, first, SculkSensorPhase::Active, 8, 1);
+        assert_output(&world, second, SculkSensorPhase::Inactive, 0, 0);
+        tick_receivers(&world, first, &[second, shrieker], 1)?;
+        if relay {
+            assert_output(&world, second, SculkSensorPhase::Active, 4, 1);
+        } else {
+            assert_output(&world, second, SculkSensorPhase::Inactive, 0, 0);
+        }
+        assert!(!shrieking(&world, shrieker));
+        world.level.shutdown().await;
+    }
+    Ok(())
+}
+
+#[test]
+fn resonance_preserves_every_frequency_and_uses_the_note_scale() {
+    for (index, &(event, note)) in RESONANCE.iter().enumerate() {
+        assert_eq!(usize::from(event.vibration_frequency()), index + 1);
+        assert!((0.5..=2.0).contains(&NoteBlock::get_note_pitch(note)));
+    }
+}
+
+#[tokio::test]
+async fn an_isolated_force_ticket_only_releases_its_own_receiver() -> Result<()> {
+    let root = tempfile::tempdir()?;
+    let world = test_world(&root);
+    let pos = BlockPos::new(5, 100, 5);
+    place_sensor(&world, pos);
+    world.set_force_loaded_chunks([Vector2::new(1, 0)], true);
+    world.level.loaded_chunks.remove(&Vector2::new(-1, 1));
+    world.emit_game_event(GameEvent::Step.name(), pos.add(4, 0, 0).to_centered_f64());
+    tick(&world, pos, 5)?;
+    assert_output(&world, pos, SculkSensorPhase::Inactive, 0, 0);
+    world.set_force_loaded_chunks([pos.chunk_position()], true);
+    tick(&world, pos, 1)?;
+    assert_output(&world, pos, SculkSensorPhase::Active, 8, 1);
+    Ok(())
+}
+
+#[tokio::test]
+async fn waiting_vibration_survives_inactive_then_unloaded_neighbour() -> Result<()> {
+    use sculith_nbt::compound::NbtCompound;
+
+    let root = tempfile::tempdir()?;
+    let world = test_world(&root);
+    let pos = BlockPos::new(5, 100, 5);
+    let edge = Vector2::new(-1, 1);
+    place_sensor(&world, pos);
+    let set_active = |enabled| -> Result<()> {
+        let mut active = world.active_chunks.write().map_err(|_| "busy chunk set")?;
+        let set = Arc::make_mut(&mut *active);
+        if enabled {
+            set.insert(edge);
+        } else {
+            set.remove(&edge);
+        }
+        Ok(())
+    };
+    set_active(false)?;
+    world.emit_game_event(GameEvent::Step.name(), pos.add(4, 0, 0).to_centered_f64());
+    tick(&world, pos, 7)?;
+    assert_output(&world, pos, SculkSensorPhase::Inactive, 0, 0);
+    let mut saved = NbtCompound::new();
+    world
+        .get_block_entity(&pos)
+        .ok_or("missing waiting sensor")?
+        .write_nbt(&mut saved);
+    assert_eq!(
+        saved
+            .get_compound("listener")
+            .and_then(|v| v.get_int("event_delay")),
+        Some(0)
+    );
+    world.add_block_entity(Arc::new(SculkSensorBlockEntity::from_nbt(&saved, pos)));
+    world.level.loaded_chunks.remove(&edge);
+    set_active(true)?;
+    tick(&world, pos, 2)?;
+    assert_output(&world, pos, SculkSensorPhase::Inactive, 0, 0);
+    world
+        .level
+        .loaded_chunks
+        .insert(edge, ChunkData::empty_sync(edge.x, edge.y));
+    tick(&world, pos, 1)?;
+    assert_output(&world, pos, SculkSensorPhase::Active, 8, 1);
+    world.level.shutdown().await;
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn projectile_impact_retains_its_shooter_but_not_across_departure() -> Result<()> {
+    use crate::entity::{Entity, projectile::snowball::SnowballEntity};
+    use sculith_nbt::compound::NbtCompound;
+
+    for stay in [true, false] {
+        let root = tempfile::tempdir()?;
+        crate::content::install_for_test(&root)?;
+        let (_server, world, [bedrock, java], client) = mixed_content_session(&root, "all").await;
+        let sensor = BlockPos::new(6, 100, 6);
+        let target = sensor.add(4, 0, 0);
+        let hit = sensor.add(-3, 0, 0).to_centered_f64();
+        place_sensor(&world, sensor);
+        place_shrieker(&world, target);
+        let shooter = bedrock.get_entity();
+        {
+            let ball = SnowballEntity::new_shot(
+                Entity::new(world.clone(), hit, &EntityType::SNOWBALL),
+                shooter,
+            );
+            world.emit_game_event_with_context(
+                GameEvent::ProjectileLand.name(),
+                hit,
+                &GameEventContext {
+                    source_entity: Some(&ball),
+                },
+            );
+        }
+        let mut data = NbtCompound::new();
+        world
+            .get_block_entity(&sensor)
+            .ok_or("missing sensor")?
+            .write_nbt(&mut data);
+        let pending = data
+            .get_compound("listener")
+            .and_then(|info| info.get_compound("selector"))
+            .and_then(|selection| selection.get_compound("event"))
+            .ok_or("missing impact")?;
+        assert_eq!(
+            pending.get_uuid("projectile_owner"),
+            Some(shooter.entity_uuid)
+        );
+        world.add_block_entity(Arc::new(SculkSensorBlockEntity::from_nbt(&data, sensor)));
+        tick_receivers(&world, sensor, &[target], 3)?;
+        assert_output(&world, sensor, SculkSensorPhase::Active, 10, 2);
+        if !stay {
+            world.players.store(Arc::default());
+        }
+        tick_receivers(&world, sensor, &[target], 4)?;
+        assert_eq!(shrieking(&world, target), stay);
+        world.players.store(Arc::default());
+        java.client.java().ok_or("missing Java session")?.close();
+        client.close().await;
+        world.level.shutdown().await;
+    }
     Ok(())
 }

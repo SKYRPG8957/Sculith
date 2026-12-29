@@ -15,7 +15,9 @@ use sculith_util::shard_map::TryResult;
 use sculith_world::generation::section_coords::section_to_block;
 
 use super::{World, entity_islands};
-use crate::block::entities::{BlockEntity, sculk_sensor::sensor_listener};
+use crate::block::entities::{
+    BlockEntity, sculk_sensor::sensor_listener, sculk_shrieker::SculkShriekerBlockEntity,
+};
 use crate::entity::{EntityBase, player::Player};
 
 pub struct GameEventContext<'a> {
@@ -100,13 +102,27 @@ fn sensor_chunks(center: BlockPos) -> impl Iterator<Item = Vector2<i32>> {
     (-1..=1).flat_map(move |x| (-1..=1).map(move |z| Vector2::new(chunk.x + x, chunk.y + z)))
 }
 
-fn sensor_in_range(center: &BlockPos, pos: &BlockPos, entity: &dyn BlockEntity) -> bool {
+fn vibration_listener(entity: &dyn BlockEntity, click: bool) -> Option<&dyn GameEventListener> {
+    if click {
+        let shrieker = entity.as_any().downcast_ref::<SculkShriekerBlockEntity>()?;
+        Some(shrieker)
+    } else {
+        sensor_listener(entity)
+    }
+}
+
+fn listener_in_range(
+    center: &BlockPos,
+    pos: &BlockPos,
+    entity: &dyn BlockEntity,
+    click: bool,
+) -> bool {
     if center.0.y.abs_diff(pos.0.y) > 16 {
         return false;
     }
     let distance = center.squared_distance(pos);
     distance <= 16 * 16
-        && sensor_listener(entity).is_some_and(|listener| {
+        && vibration_listener(entity, click).is_some_and(|listener| {
             let radius = listener.listener_radius();
             distance <= radius * radius
         })
@@ -142,7 +158,7 @@ impl World {
             match shard {
                 TryResult::Present(entries) => entries
                     .iter()
-                    .any(|(pos, entity)| sensor_in_range(&center, pos, entity.as_ref())),
+                    .any(|(pos, entity)| listener_in_range(&center, pos, entity.as_ref(), false)),
                 TryResult::Absent => false,
                 TryResult::Locked => true,
             }
@@ -155,23 +171,29 @@ impl World {
         position: Vector3<f64>,
         context: &GameEventContext<'_>,
     ) {
-        if self.live_sensor_count.load(Acquire) == 0 || event.vibration_frequency() == 0 {
+        // A click is a zero-frequency signal for shriekers alone. Never relay it to
+        // another sensor. Ordinary movement keeps the no-sensors fast path.
+        let click = matches!(event, GameEvent::SculkSensorTendrilsClicking);
+        if (!click
+            && (self.live_sensor_count.load(Acquire) == 0 || event.vibration_frequency() == 0))
+            || (click && context.source_entity.is_none())
+        {
             return;
         }
         let center = BlockPos::floored_v(position);
-        let mut sensors = Vec::new();
+        let mut receivers = Vec::new();
         for chunk in sensor_chunks(center) {
             if let Some(entries) = self.block_entities.get(&chunk) {
                 for (pos, entity) in entries.iter() {
-                    if sensor_in_range(&center, pos, entity.as_ref()) {
-                        sensors.push(entity.clone());
+                    if listener_in_range(&center, pos, entity.as_ref(), click) {
+                        receivers.push(entity.clone());
                     }
                 }
             }
         }
         // Calibration and wool occlusion read terrain. Release the block entity shards first.
-        for entity in sensors {
-            if let Some(listener) = sensor_listener(entity.as_ref()) {
+        for entity in receivers {
+            if let Some(listener) = vibration_listener(entity.as_ref(), click) {
                 listener.handle_game_event(self, event, context, position);
             }
         }
