@@ -44367,6 +44367,13 @@ pub static CHESTS_ANCIENT_CITY: LootTable = LootTable {
                     }],
                 },
                 LootEntry {
+                    kind: LootEntryKind::Item("minecraft:chiseled_soulshale"),
+                    weight: 3i32,
+                    quality: 0i32,
+                    condition: LootCondition::None,
+                    functions: &[],
+                },
+                LootEntry {
                     kind: LootEntryKind::Item("minecraft:echo_shard"),
                     weight: 4i32,
                     quality: 0i32,
@@ -48008,6 +48015,19 @@ pub static CHESTS_IGLOO_CHEST: LootTable = LootTable {
             rolls: LootNumberProvider::Constant(1f64),
             bonus_rolls: LootNumberProvider::Constant(0f64),
             condition: LootCondition::None,
+            functions: &[],
+        },
+        LootPool {
+            entries: &[LootEntry {
+                kind: LootEntryKind::Item("minecraft:music_disc_flurry"),
+                weight: 1i32,
+                quality: 0i32,
+                condition: LootCondition::None,
+                functions: &[],
+            }],
+            rolls: LootNumberProvider::Constant(1f64),
+            bonus_rolls: LootNumberProvider::Constant(0f64),
+            condition: LootCondition::RandomChance { chance: 0.3f32 },
             functions: &[],
         },
     ],

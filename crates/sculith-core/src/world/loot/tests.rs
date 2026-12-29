@@ -1,6 +1,49 @@
 use super::*;
 
 #[test]
+fn seeded_igloo_chest_rolls_flurry_after_the_golden_apple() -> Result<(), &'static str> {
+    let table = get_loot_table("minecraft:chests/igloo_chest").ok_or("igloo chest")?;
+    let roll = |seed| {
+        table
+            .generate_container_loot(seed, &LootContextParameters::default())
+            .ok_or("igloo payout")
+    };
+    // The final Java random draws are 0.299069 and 0.300778 respectively.
+    let hit = roll(1450)?;
+    assert!(hit.items.iter().map(|s| (s.item, s.item_count)).eq([
+        (&Item::GOLD_NUGGET, 3),
+        (&Item::ROTTEN_FLESH, 1),
+        (&Item::GOLDEN_APPLE, 1),
+        (&Item::MUSIC_DISC_FLURRY, 1),
+    ]));
+    let miss = roll(851)?;
+    assert!(miss.items.iter().map(|s| (s.item, s.item_count)).eq([
+        (&Item::COAL, 3),
+        (&Item::COAL, 2),
+        (&Item::GOLD_NUGGET, 2),
+        (&Item::GOLDEN_APPLE, 1),
+    ]));
+    Ok(())
+}
+
+#[test]
+fn seeded_ancient_city_chest_picks_each_soulshale_weight() -> Result<(), &'static str> {
+    let table = get_loot_table("minecraft:chests/ancient_city").ok_or("ancient city")?;
+    // The first picks after sampling the roll count are 44, 45 and 46 of 87.
+    for seed in [83, 26, 55] {
+        let payout = table
+            .generate_container_loot(seed, &LootContextParameters::default())
+            .ok_or("city payout")?;
+        let stack = payout.items.first().ok_or("first city item")?;
+        assert_eq!(
+            (stack.item, stack.item_count),
+            (&Item::CHISELED_SOULSHALE, 1)
+        );
+    }
+    Ok(())
+}
+
+#[test]
 fn no_drop_proof_checks_the_actual_mining_tool() {
     let glass = sculith_data::loot_table::get_loot_table("blocks/glass").unwrap();
     let stone = sculith_data::loot_table::get_loot_table("blocks/stone").unwrap();

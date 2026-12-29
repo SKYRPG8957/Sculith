@@ -434,19 +434,23 @@ fn collect_tables(base: &Path, dir: &Path, tables: &mut Vec<(String, DynamicLoot
     }
 }
 
+fn item_entry(name: &str, weight: i32, functions: Vec<DynamicLootFunction>) -> DynamicLootEntry {
+    DynamicLootEntry {
+        kind: DynamicLootEntryKind::Item(format!("minecraft:{name}")),
+        weight,
+        quality: 0,
+        condition: DynamicLootCondition::None,
+        functions,
+    }
+}
+
 fn item_pool(
     name: &str,
     condition: DynamicLootCondition,
     functions: Vec<DynamicLootFunction>,
 ) -> DynamicLootPool {
     DynamicLootPool {
-        entries: vec![DynamicLootEntry {
-            kind: DynamicLootEntryKind::Item(format!("minecraft:{name}")),
-            weight: 1,
-            quality: 0,
-            condition: DynamicLootCondition::None,
-            functions,
-        }],
+        entries: vec![item_entry(name, 1, functions)],
         condition,
         rolls: LootNumberProvider::Constant(1.0),
         bonus_rolls: LootNumberProvider::Constant(0.0),
@@ -459,6 +463,45 @@ fn set_count(count: LootNumberProvider, condition: DynamicLootCondition) -> Dyna
         kind: LootFunctionKind::SetCount { count, add: false },
         condition,
         enchantment: None,
+    }
+}
+
+// Only fill gaps in the original built-ins. A newer base pack supplies its
+// own entries, and runtime datapacks still replace the complete table.
+fn supplement_winter_chest(key: &str, table: &mut DynamicLootTable) {
+    let item = match key {
+        "chests/igloo_chest" => "minecraft:music_disc_flurry",
+        "chests/ancient_city" => "minecraft:chiseled_soulshale",
+        _ => return,
+    };
+    let is_item = |entry: &DynamicLootEntry, name: &str| matches!(&entry.kind, DynamicLootEntryKind::Item(id) if id == name);
+    let [main, bonus] = table.pools.as_mut_slice() else {
+        return;
+    };
+    if main
+        .entries
+        .iter()
+        .chain(&bonus.entries)
+        .any(|entry| is_item(entry, item))
+    {
+        return;
+    }
+    if key == "chests/igloo_chest" {
+        // Java 26.4.1 and BDS 1.26.71.1 both roll the 30% disc pool after
+        // the guaranteed golden apple, independently of the food rolls.
+        if matches!(bonus.entries.as_slice(), [apple] if is_item(apple, "minecraft:golden_apple")) {
+            table.pools.push(item_pool(
+                "music_disc_flurry",
+                DynamicLootCondition::RandomChance { chance: 0.3 },
+                Vec::new(),
+            ));
+        }
+    } else if let Some(index) = main.entries.windows(2).position(|pair| {
+        is_item(&pair[0], "minecraft:iron_leggings") && is_item(&pair[1], "minecraft:echo_shard")
+    }) {
+        // Both editions assign weight 3. Keep Java's order for saved loot seeds.
+        main.entries
+            .insert(index + 1, item_entry("chiseled_soulshale", 3, Vec::new()));
     }
 }
 
@@ -534,6 +577,9 @@ pub fn build() -> TokenStream {
     let base = Path::new("../../assets/datapack/data/minecraft/loot_table");
     let mut tables = Vec::new();
     collect_tables(base, base, &mut tables);
+    for (key, table) in &mut tables {
+        supplement_winter_chest(key, table);
+    }
     tables.sort_by(|a, b| a.0.cmp(&b.0));
     // Prefer the base file when the datapack advances to a newer version.
     let additions: Vec<_> = winter_tables()
@@ -600,6 +646,46 @@ pub fn build() -> TokenStream {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn winter_chests_keep_existing_entries_and_seed_order() -> Result<(), &'static str> {
+        let mut city = parse_loot_table_with_predicates(
+            include_str!(
+                "../../../assets/datapack/data/minecraft/loot_table/chests/ancient_city.json"
+            ),
+            &|_| None,
+        )
+        .ok_or("ancient city")?;
+        supplement_winter_chest("chests/ancient_city", &mut city);
+        let main = city.pools.first_mut().ok_or("city pool")?;
+        assert_eq!(main.entries.iter().map(|e| e.weight).sum::<i32>(), 87);
+        let soulshale = main.entries.get_mut(19).ok_or("soulshale")?;
+        assert!(
+            matches!(&soulshale.kind, DynamicLootEntryKind::Item(name) if name == "minecraft:chiseled_soulshale")
+        );
+        assert_eq!(soulshale.weight, 3);
+        // If upstream already supplies this entry, preserve its own weight.
+        soulshale.weight = 7;
+        supplement_winter_chest("chests/ancient_city", &mut city);
+        assert_eq!(city.pools[0].entries.len(), 28);
+        assert_eq!(city.pools[0].entries[19].weight, 7);
+
+        let mut igloo = parse_loot_table_with_predicates(
+            include_str!(
+                "../../../assets/datapack/data/minecraft/loot_table/chests/igloo_chest.json"
+            ),
+            &|_| None,
+        )
+        .ok_or("igloo")?;
+        supplement_winter_chest("chests/igloo_chest", &mut igloo);
+        supplement_winter_chest("chests/igloo_chest", &mut igloo);
+        assert_eq!(igloo.pools.len(), 3);
+        assert_eq!(
+            igloo.pools[2].condition,
+            DynamicLootCondition::RandomChance { chance: 0.3 }
+        );
+        Ok(())
+    }
 
     #[test]
     fn item_name_is_emitted_as_a_borrowed_translation_key() {
