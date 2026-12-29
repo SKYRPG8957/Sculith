@@ -286,6 +286,31 @@ impl AnvilChunkData {
         record
     }
 
+    /// Metadata probes do not need the full terrain decoder. Bound inflation even
+    /// when the compressed record fits in one sector.
+    pub(crate) fn decode_limited(self, limit: usize) -> io::Result<Bytes> {
+        let input = &self.compressed_data[..];
+        let reader = match self.compression {
+            Some(Compression::GZip) => CompressionRead::GZip(GzDecoder::new(input)),
+            Some(Compression::ZLib) => CompressionRead::ZLib(ZlibDecoder::new(input)),
+            Some(Compression::LZ4) => CompressionRead::LZ4(lz4_java_wrc::Lz4BlockInput::new(input)),
+            Some(Compression::Custom) => return Err(io::ErrorKind::Unsupported.into()),
+            None if input.len() <= limit => return Ok(self.compressed_data),
+            None => return Err(io::ErrorKind::InvalidData.into()),
+        };
+        let mut bytes = Vec::new();
+        reader
+            .take(limit.saturating_add(1) as u64)
+            .read_to_end(&mut bytes)?;
+        if bytes.len() > limit {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "oversized Anvil record",
+            ));
+        }
+        Ok(bytes.into())
+    }
+
     fn decompress(self) -> Result<Bytes, ChunkReadingError> {
         match self.compression {
             Some(compression) => compression
@@ -737,6 +762,67 @@ impl AnvilRegion {
         }
     }
 
+    pub(crate) fn read_chunk_with_external(
+        &self,
+        index: usize,
+        read_external: impl FnOnce(PathBuf) -> io::Result<Vec<u8>>,
+    ) -> Result<Option<AnvilChunkData>, ChunkReadingError> {
+        if self.invalid_slots.contains(&index) {
+            return Err(ChunkReadingError::ParsingError(
+                ChunkParsingError::ErrorDeserializingChunk(format!(
+                    "Invalid location for chunk slot {index} in {}",
+                    self.path.display()
+                )),
+            ));
+        }
+        if let Some(staged) = self.staged.get(&index) {
+            return Ok(Some(staged.clone()));
+        }
+        let location = self.locations[index];
+        let Some(file) = &self.file else {
+            return Ok(None);
+        };
+        if location == 0 {
+            return Ok(None);
+        }
+
+        let start = u64::from(sector_offset(location)) * SECTOR_BYTES as u64;
+        // The last record of a file may stop short of its sector count.
+        let len = (u64::from(sector_count(location)) * SECTOR_BYTES as u64)
+            .min(self.file_len.saturating_sub(start)) as usize;
+        let mut record = vec![0; len];
+        read_exact_at(file, &mut record, start).map_err(ChunkReadingError::IoError)?;
+
+        if let Some(&compression_byte) = record.get(4)
+            && compression_byte & EXTERNAL_STREAM_FLAG != 0
+        {
+            let marker = compression_byte & !EXTERNAL_STREAM_FLAG;
+            let compressed_data =
+                read_external(self.external_path(index)).map_err(ChunkReadingError::IoError)?;
+            // A flush replaces the .mcc before the header that points at the new stub, so after
+            // a crash in between the old stub's marker can name the compression used before
+            let compression_id = match Compression::id_from_payload(&compressed_data) {
+                Some(detected) if detected != marker => {
+                    warn!(
+                        "External chunk {} has compression {detected} but its marker says {marker}",
+                        self.external_path(index).display()
+                    );
+                    detected
+                }
+                _ => marker,
+            };
+            let compression = Compression::from_byte(compression_id).map_err(|()| {
+                ChunkReadingError::Compression(CompressionError::UnknownCompression)
+            })?;
+            return Ok(Some(AnvilChunkData {
+                compression,
+                compressed_data: compressed_data.into(),
+            }));
+        }
+
+        AnvilChunkData::from_bytes(record.into()).map(Some)
+    }
+
     fn external_path(&self, index: usize) -> PathBuf {
         let x = self.region.x * REGION_SIZE as i32 + (index % REGION_SIZE) as i32;
         let z = self.region.y * REGION_SIZE as i32 + (index / REGION_SIZE) as i32;
@@ -877,60 +963,7 @@ impl RegionFile for AnvilRegion {
     }
 
     fn read_chunk(&self, index: usize) -> Result<Option<AnvilChunkData>, ChunkReadingError> {
-        if self.invalid_slots.contains(&index) {
-            return Err(ChunkReadingError::ParsingError(
-                ChunkParsingError::ErrorDeserializingChunk(format!(
-                    "Invalid location for chunk slot {index} in {}",
-                    self.path.display()
-                )),
-            ));
-        }
-        if let Some(staged) = self.staged.get(&index) {
-            return Ok(Some(staged.clone()));
-        }
-        let location = self.locations[index];
-        let Some(file) = &self.file else {
-            return Ok(None);
-        };
-        if location == 0 {
-            return Ok(None);
-        }
-
-        let start = u64::from(sector_offset(location)) * SECTOR_BYTES as u64;
-        // The last record of a file may stop short of its sector count.
-        let len = (u64::from(sector_count(location)) * SECTOR_BYTES as u64)
-            .min(self.file_len.saturating_sub(start)) as usize;
-        let mut record = vec![0; len];
-        read_exact_at(file, &mut record, start).map_err(ChunkReadingError::IoError)?;
-
-        if let Some(&compression_byte) = record.get(4)
-            && compression_byte & EXTERNAL_STREAM_FLAG != 0
-        {
-            let marker = compression_byte & !EXTERNAL_STREAM_FLAG;
-            let compressed_data =
-                std::fs::read(self.external_path(index)).map_err(ChunkReadingError::IoError)?;
-            // A flush replaces the .mcc before the header that points at the new stub, so after
-            // a crash in between the old stub's marker can name the compression used before
-            let compression_id = match Compression::id_from_payload(&compressed_data) {
-                Some(detected) if detected != marker => {
-                    warn!(
-                        "External chunk {} has compression {detected} but its marker says {marker}",
-                        self.external_path(index).display()
-                    );
-                    detected
-                }
-                _ => marker,
-            };
-            let compression = Compression::from_byte(compression_id).map_err(|()| {
-                ChunkReadingError::Compression(CompressionError::UnknownCompression)
-            })?;
-            return Ok(Some(AnvilChunkData {
-                compression,
-                compressed_data: compressed_data.into(),
-            }));
-        }
-
-        AnvilChunkData::from_bytes(record.into()).map(Some)
+        self.read_chunk_with_external(index, std::fs::read)
     }
 
     fn decode_chunk(raw: AnvilChunkData) -> Result<Bytes, ChunkReadingError> {

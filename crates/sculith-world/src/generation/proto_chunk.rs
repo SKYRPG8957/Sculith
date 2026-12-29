@@ -1805,7 +1805,6 @@ impl ProtoChunk {
 
     /// Every `wanted` structure start, from this chunk or up to 8 chunks away, that reaches
     /// into the chunk at `chunk_x`, `chunk_z`.
-    #[expect(clippy::too_many_lines)]
     pub(crate) fn structure_references_in_chunk(
         generator: &super::generator::VanillaGenerator,
         chunk_x: i32,
@@ -1814,6 +1813,31 @@ impl ProtoChunk {
         chunk_height: u16,
         wanted: impl Fn(StructureKeys) -> bool,
     ) -> Vec<(StructureKeys, Arc<Mutex<StructurePiecesCollector>>)> {
+        let mut references = Vec::new();
+        Self::visit_structure_references(
+            generator,
+            chunk_x,
+            chunk_z,
+            chunk_min_y,
+            chunk_height,
+            wanted,
+            |key, _, _, collector| references.push((key, collector)),
+        );
+        references
+    }
+
+    // Retain the actual start chunk for explorer maps. A structure can
+    // cover several chunks and its first piece need not be in the start.
+    #[expect(clippy::too_many_lines)]
+    pub(crate) fn visit_structure_references(
+        generator: &super::generator::VanillaGenerator,
+        chunk_x: i32,
+        chunk_z: i32,
+        chunk_min_y: i32,
+        chunk_height: u16,
+        wanted: impl Fn(StructureKeys) -> bool,
+        mut visit: impl FnMut(StructureKeys, BlockPos, BlockBox, Arc<Mutex<StructurePiecesCollector>>),
+    ) {
         let random_config = &generator.random_config;
         let settings = generator.settings;
         let noise_router = &generator.base_router;
@@ -1833,7 +1857,6 @@ impl ProtoChunk {
         let mut multi_noise_sampler = None;
         let mut height_sampler = None;
 
-        let mut references = Vec::new();
         let mut candidate_chunks = Vec::with_capacity(4);
 
         for (set_index, set) in StructureSet::ALL.iter().enumerate() {
@@ -1948,20 +1971,22 @@ impl ProtoChunk {
                     );
 
                     if let Some(start_data) = start_data {
-                        if wanted(entry.structure)
-                            && start_data
-                                .get_adjusted_bounding_box(&entry.structure)
-                                .intersects_raw_xz(start_x, start_z, end_x, end_z)
-                        {
-                            references.push((entry.structure, start_data.collector));
+                        if wanted(entry.structure) {
+                            let bounds = start_data.get_adjusted_bounding_box(&entry.structure);
+                            if bounds.intersects_raw_xz(start_x, start_z, end_x, end_z) {
+                                let start = BlockPos::new(
+                                    candidate_chunk_x << 4,
+                                    0,
+                                    candidate_chunk_z << 4,
+                                );
+                                visit(entry.structure, start, bounds, start_data.collector);
+                            }
                         }
                         break;
                     }
                 }
             }
         }
-
-        references
     }
 
     /// Adds references to nearby structure starts that intersect this chunk.

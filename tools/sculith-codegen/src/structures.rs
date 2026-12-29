@@ -25,6 +25,9 @@ pub struct WeightedEntryStruct {
 /// Deserialized placement configuration for a structure set.
 #[derive(Deserialize)]
 pub struct StructurePlacementStruct {
+    /// Block offset from the chunk origin used for structure lookups.
+    #[serde(default)]
+    pub locate_offset: [i32; 3],
     /// Optional frequency-reduction method name applied before placement.
     pub frequency_reduction_method: Option<String>,
     /// Optional probability (0–1) that a candidate chunk actually spawns the structure.
@@ -249,11 +252,13 @@ impl ToTokens for StructurePlacementStruct {
             quote!(None)
         };
 
+        let [x, y, z] = self.locate_offset;
         let salt = self.salt;
         let placement_type = &self.r#type;
 
         tokens.extend(quote!(
             StructurePlacement {
+                locate_offset: [#x, #y, #z],
                 frequency_reduction_method: #frequency_reduction,
                 frequency: #frequency,
                 salt: #salt,
@@ -930,6 +935,7 @@ pub fn build() -> TokenStream {
         }
 
         pub struct StructurePlacement {
+            pub locate_offset: [i32; 3],
             pub frequency_reduction_method: Option<FrequencyReductionMethod>,
             pub frequency: Option<f32>,
             pub salt: u32,

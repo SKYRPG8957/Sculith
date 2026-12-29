@@ -29,6 +29,8 @@ use crate::{
 
 use super::{FileIO, LoadedData, RegionFile, region_chunk_index, region_of, run_blocking};
 
+mod explorer;
+
 /// A region nobody touched for this long is closed, once its staged chunks are written.
 const REGION_IDLE_TIMEOUT: Duration = Duration::from_secs(60);
 

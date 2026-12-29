@@ -1,6 +1,6 @@
 use sculith_data::structures::{
-    ConcentricRingsStructurePlacement, RandomSpreadStructurePlacement, Structure, StructureKeys,
-    StructurePlacement, StructurePlacementType, StructureSet, WeightedEntry,
+    RandomSpreadStructurePlacement, Structure, StructureKeys, StructurePlacement,
+    StructurePlacementType, StructureSet, WeightedEntry,
 };
 use sculith_util::math::{floor_div, position::BlockPos};
 
@@ -14,7 +14,7 @@ use crate::generation::{
             GlobalStructureCache, StrongholdLayout, get_structure_chunk_in_region,
             should_generate_structure,
         },
-        structures::{StructureGeneratorContext, create_chunk_random},
+        structures::{StructureGeneratorContext, StructurePosition, create_chunk_random},
     },
 };
 
@@ -26,6 +26,21 @@ use super::{VanillaGenerator, WorldGenerator};
 pub struct FoundStructure {
     pub pos: BlockPos,
     pub distance_sq: f64,
+}
+
+impl FoundStructure {
+    // StructurePlacement.getLocatePos offsets the chunk corner at Y=0.
+    // Keep the candidate chunk itself unchanged for placement and biome checks.
+    fn from_chunk(origin: BlockPos, cx: i32, cz: i32, placement: &StructurePlacement) -> Self {
+        let [x, y, z] = placement.locate_offset;
+        let pos = BlockPos::new((cx << 4).wrapping_add(x), y, (cz << 4).wrapping_add(z));
+        let dx = f64::from(pos.0.x) - f64::from(origin.0.x);
+        let dz = f64::from(pos.0.z) - f64::from(origin.0.z);
+        Self {
+            pos,
+            distance_sq: dx * dx + dz * dz,
+        }
+    }
 }
 
 /// Finds the block position of the nearest structure whose placement is listed
@@ -57,9 +72,9 @@ pub fn find_nearest_structure(
     let mut nearest: Option<FoundStructure> = None;
 
     // ── Pass 1: Concentric-rings (strongholds) ──────────────────────────────
-    for p in placements {
-        if let StructurePlacementType::ConcentricRings(rings) = &p.placement_type {
-            match find_nearest_concentric(origin, rings, global_cache) {
+    for &p in placements {
+        if let StructurePlacementType::ConcentricRings(_) = &p.placement_type {
+            match find_nearest_concentric(origin, p, global_cache) {
                 ConcentricSearch::Pending => return StructureSearch::Pending,
                 ConcentricSearch::Done(Some(found))
                     if nearest
@@ -73,11 +88,11 @@ pub fn find_nearest_structure(
         }
     }
 
-    let random_spread: Vec<(&RandomSpreadStructurePlacement, u32)> = placements
+    let random_spread: Vec<_> = placements
         .iter()
-        .filter_map(|p| {
-            if let StructurePlacementType::RandomSpread(r) = &p.placement_type {
-                Some((r, p.salt))
+        .filter_map(|&p| {
+            if let StructurePlacementType::RandomSpread(spread) = &p.placement_type {
+                Some((p, spread))
             } else {
                 None
             }
@@ -89,7 +104,7 @@ pub fn find_nearest_structure(
         let chunk_origin_z = origin.0.z >> 4;
 
         'radius: for radius in 0..=max_search_radius {
-            for (placement, salt) in &random_spread {
+            for &(placement, spread) in &random_spread {
                 if let Some(found) = find_nearest_random_spread_at_radius(
                     origin,
                     chunk_origin_x,
@@ -97,7 +112,7 @@ pub fn find_nearest_structure(
                     radius,
                     world_seed,
                     placement,
-                    *salt,
+                    spread,
                 ) {
                     if nearest
                         .as_ref()
@@ -150,6 +165,48 @@ pub fn find_nearest_structure_start_in_sets(
     searches: &[(&StructureSet, &[StructureKeys])],
     max_search_radius: i32,
     generator: &WorldGenerator,
+) -> Option<(BlockPos, StructureKeys)> {
+    find_structure_start_matching(origin, searches, max_search_radius, generator, |_, _, _| {
+        Some(true)
+    })
+}
+
+/// Find the structure containing the map source. Search nearby starts
+/// independently of the destination ring, including across placement borders.
+#[must_use]
+pub fn structure_containing(
+    generator: &VanillaGenerator,
+    origin: BlockPos,
+    keys: &[StructureKeys],
+) -> Option<(BlockPos, StructureKeys)> {
+    let (min_y, height) = generator.structure_vertical_bounds();
+    let mut containing = None;
+    ProtoChunk::visit_structure_references(
+        generator,
+        origin.0.x >> 4,
+        origin.0.z >> 4,
+        min_y,
+        height,
+        |key| keys.contains(&key),
+        |key, start, bounds, _| {
+            if containing.is_none() && bounds.contains_pos(&origin.0) {
+                containing = Some((start, key));
+            }
+        },
+    );
+    containing
+}
+
+/// Filters individual starts while retaining other candidates in the same region ring.
+///
+/// Returning `None` aborts the search when a save is busy or a column is unreadable.
+#[must_use]
+pub fn find_structure_start_matching(
+    origin: BlockPos,
+    searches: &[(&StructureSet, &[StructureKeys])],
+    max_search_radius: i32,
+    generator: &WorldGenerator,
+    mut accept: impl FnMut(&BlockPos, StructureKeys, &StructurePosition) -> Option<bool>,
 ) -> Option<(BlockPos, StructureKeys)> {
     let WorldGenerator::Noise(noise_generator) = generator else {
         return None;
@@ -205,19 +262,20 @@ pub fn find_nearest_structure_start_in_sets(
                     }
 
                     let start = start_in_set(noise_generator, structure_set, chunk_x, chunk_z);
-                    let Some(key) = start.filter(|key| target_structures.contains(key)) else {
+                    let Some((key, start)) =
+                        start.filter(|(key, _)| target_structures.contains(key))
+                    else {
                         continue;
                     };
-                    // Vanilla getLocatePos: chunkPos.getMinBlockX(), 0, chunkPos.getMinBlockZ()
-                    let locate_x = chunk_x << 4;
-                    let locate_z = chunk_z << 4;
-                    let position = BlockPos::new(locate_x, 0, locate_z);
-                    let dx = f64::from(position.0.x - origin.0.x);
-                    let dz = f64::from(position.0.z - origin.0.z);
-                    let found = FoundStructure {
-                        pos: position,
-                        distance_sq: dx * dx + dz * dz,
-                    };
+                    let found = FoundStructure::from_chunk(
+                        origin,
+                        chunk_x,
+                        chunk_z,
+                        &structure_set.placement,
+                    );
+                    if !accept(&found.pos, key, &start)? {
+                        continue;
+                    }
                     if nearest
                         .as_ref()
                         .is_none_or(|(current, _)| found.distance_sq < current.distance_sq)
@@ -244,7 +302,7 @@ fn start_in_set(
     set: &StructureSet,
     chunk_x: i32,
     chunk_z: i32,
-) -> Option<StructureKeys> {
+) -> Option<(StructureKeys, StructurePosition)> {
     let seed = generator.random_config.seed;
     let cache = &generator.global_structure_cache;
     let mut height_sampler = None;
@@ -276,7 +334,7 @@ fn start_in_set(
                 mns,
             )
         });
-        start.map(|_| key)
+        start.map(|start| (key, start))
     };
 
     match set.structures {
@@ -289,8 +347,7 @@ fn start_in_set(
 
 fn find_nearest_concentric(
     origin: BlockPos,
-    // Kept for potential future bounds / distance validation.
-    _rings: &ConcentricRingsStructurePlacement,
+    placement: &StructurePlacement,
     global_cache: &GlobalStructureCache,
 ) -> ConcentricSearch {
     // No block, callers run in server tasks and the tick, which shutdown waits on
@@ -300,22 +357,9 @@ fn find_nearest_concentric(
         StrongholdLayout::Failed => return ConcentricSearch::Done(None),
     };
 
-    let ox = origin.0.x as f64;
-    let oz = origin.0.z as f64;
-
     strongholds
         .iter()
-        .map(|(cx, cz)| {
-            // Vanilla getLocatePos: chunkPos.getMinBlockX(), 0, chunkPos.getMinBlockZ()
-            let bx = cx << 4;
-            let bz = cz << 4;
-            let dx = bx as f64 - ox;
-            let dz = bz as f64 - oz;
-            FoundStructure {
-                pos: BlockPos::new(bx, 0, bz),
-                distance_sq: dx * dx + dz * dz,
-            }
-        })
+        .map(|&(cx, cz)| FoundStructure::from_chunk(origin, cx, cz, placement))
         .min_by(|a, b| a.distance_sq.total_cmp(&b.distance_sq))
         .map_or(ConcentricSearch::Done(None), |found| {
             ConcentricSearch::Done(Some(found))
@@ -334,12 +378,10 @@ fn find_nearest_random_spread_at_radius(
     chunk_origin_z: i32,
     radius: i32,
     world_seed: i64,
-    placement: &RandomSpreadStructurePlacement,
-    salt: u32,
+    placement: &StructurePlacement,
+    spread: &RandomSpreadStructurePlacement,
 ) -> Option<FoundStructure> {
-    let spacing = placement.spacing;
-    let ox = origin.0.x as f64;
-    let oz = origin.0.z as f64;
+    let spacing = spread.spacing;
 
     let mut best: Option<FoundStructure> = None;
 
@@ -353,20 +395,13 @@ fn find_nearest_random_spread_at_radius(
             let rz = floor_div(chunk_origin_z, spacing) + rz_off;
 
             let (struct_cx, struct_cz) =
-                get_structure_chunk_in_region(placement, world_seed, rx, rz, salt);
-
-            // Vanilla getLocatePos: chunkPos.getMinBlockX(), 0, chunkPos.getMinBlockZ()
-            let bx = struct_cx << 4;
-            let bz = struct_cz << 4;
-            let dx = bx as f64 - ox;
-            let dz = bz as f64 - oz;
-            let dist_sq = dx * dx + dz * dz;
-
-            if best.as_ref().is_none_or(|b| dist_sq < b.distance_sq) {
-                best = Some(FoundStructure {
-                    pos: BlockPos::new(bx, 0, bz),
-                    distance_sq: dist_sq,
-                });
+                get_structure_chunk_in_region(spread, world_seed, rx, rz, placement.salt);
+            let found = FoundStructure::from_chunk(origin, struct_cx, struct_cz, placement);
+            if best
+                .as_ref()
+                .is_none_or(|b| found.distance_sq < b.distance_sq)
+            {
+                best = Some(found);
             }
         }
     }
@@ -399,6 +434,34 @@ mod tests {
         chunk.step_to_biomes(generator);
         chunk.set_structure_starts(generator);
         Ok(chunk)
+    }
+
+    #[test]
+    fn buried_treasure_lookup_points_at_the_chest_in_negative_chunks() {
+        let world = WorldGenerator::Noise(Box::new(VanillaGenerator::new(
+            Seed(0),
+            Dimension::OVERWORLD,
+        )));
+        // Paper 26.4.1 and assets/tests/structure_starts.json agree on both
+        // chest columns. The lookup Y is independent of the piece height.
+        let set = &StructureSet::BURIED_TREASURES;
+        let key = StructureKeys::BuriedTreasure;
+        for (cx, cz, x, z) in [(-70, 2, -1111, 41), (-95, 85, -1511, 1369)] {
+            let origin = BlockPos::new(cx << 4, 64, cz << 4);
+            let found = find_nearest_structure_start(origin, set, &[key], 0, &world);
+            assert_eq!(found, Some((BlockPos::new(x, 0, z), key)));
+        }
+    }
+
+    #[test]
+    fn placement_lookup_applies_signed_offsets_without_moving_the_candidate() {
+        assert_eq!(StructureSet::SHIPWRECKS.placement.locate_offset, [0; 3]);
+        let mut placement = StructureSet::BURIED_TREASURES.placement;
+        placement.locate_offset = [3, -7, -5];
+        let origin = BlockPos::new(-1, 110, 34);
+        let target =
+            find_nearest_structure(origin, &[&placement], 0, 0, &GlobalStructureCache::new());
+        assert!(matches!(target, StructureSearch::Found(pos) if pos == BlockPos::new(-13, -7, 27)));
     }
 
     #[test]
