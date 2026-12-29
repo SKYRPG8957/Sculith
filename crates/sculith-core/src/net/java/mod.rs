@@ -1741,6 +1741,7 @@ mod tests {
     ) -> Result<Arc<Server>, Box<dyn std::error::Error>> {
         let basic = BasicConfiguration {
             default_level_name: folder.path().join("world").to_string_lossy().into_owned(),
+            packs_directory: folder.path().join("packs"),
             allow_nether: false,
             allow_end: false,
             ..Default::default()
@@ -1809,6 +1810,63 @@ mod tests {
             }
         }
         frames
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn cancelled_java_map_retries_pixels_before_sending_cursor_only()
+    -> Result<(), Box<dyn std::error::Error>> {
+        use sculith_data::{data_component_impl::MapIdImpl, item::Item, item_stack::ItemStack};
+        use sculith_protocol::java::client::play::CMapItemData;
+        use std::sync::atomic::{AtomicBool, Ordering};
+
+        let folder = tempfile::tempdir()?;
+        crate::content::install_for_test(&folder)?;
+        let server = packet_test_server(&folder).await?;
+        let world = server.get_world_from_dimension(&Dimension::OVERWORLD);
+        let (viewer, mut queue) = packet_test_viewer(&server, &world, 1)?;
+        let client = viewer.client.java().ok_or("missing Java viewer")?;
+        client.set_player(viewer.clone());
+        let _ = server
+            .map_manager
+            .create_world_map(0, &world, 4096, 4096, 1);
+        let mut stack = ItemStack::new(1, &Item::BURIED_TREASURE_MAP);
+        stack.set_data_component(MapIdImpl { id: 0 });
+        viewer.inventory().set_selected_slot(0);
+        viewer.inventory().set_slot(0, stack);
+        drop(packet_test_frames(&mut queue));
+
+        let packet_id = CMapItemData::to_id(CURRENT_MC_VERSION);
+        let cancelled = Arc::new(AtomicBool::new(false));
+        let first = cancelled.clone();
+        server.plugin_manager.register(
+            Arc::new(ObservePacket(
+                move |_: &Arc<Server>, event: &mut PacketSentEvent| {
+                    if event.packet_id == packet_id && !first.swap(true, Ordering::Relaxed) {
+                        event.cancelled = true;
+                    }
+                },
+            )),
+            EventPriority::Normal,
+            true,
+        );
+        let mut send = |tick| {
+            viewer.tick_counter.store(tick, Ordering::Relaxed);
+            viewer.tick_maps(&server);
+            packet_test_frames(&mut queue)
+                .into_iter()
+                .filter(|data| data.first().copied().map(i32::from) == Some(packet_id))
+                .map(|data| data.len())
+                .collect::<Vec<_>>()
+        };
+        assert!(send(1).is_empty());
+        assert!(cancelled.load(Ordering::Relaxed));
+        assert!(matches!(send(2).as_slice(), [len] if *len > 128 * 128));
+        assert!(send(3).is_empty());
+        assert!(matches!(send(10).as_slice(), [len] if *len < 128 * 128));
+
+        client.clear_player();
+        server.shutdown().await;
+        Ok(())
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

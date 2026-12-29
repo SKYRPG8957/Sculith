@@ -1,9 +1,11 @@
 use super::Digest;
 use crate::data_component_impl::combat::SwingAnimationImpl;
 use crate::data_component_impl::{DataComponentImpl, get_f32_hash, get_i32_hash, get_str_hash};
+use crate::map_decoration::MapDecorationType;
 use sculith_nbt::compound::NbtCompound;
 use sculith_nbt::tag::NbtTag;
 use std::borrow::Cow;
+use std::collections::BTreeMap;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum IntProvider {
@@ -462,17 +464,94 @@ impl DataComponentImpl for MapIdImpl {
     default_impl!(MapId);
 }
 
-#[derive(Clone, Debug, Hash, PartialEq, Eq)]
-pub struct MapDecorationsImpl;
+#[derive(Clone, Debug, PartialEq)]
+pub struct MapDecorationEntry {
+    pub kind: &'static MapDecorationType,
+    pub x: f64,
+    pub z: f64,
+    pub rotation: f32,
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct MapDecorationsImpl {
+    decorations: BTreeMap<String, MapDecorationEntry>,
+}
+
+// Generated map items share this empty default.
+#[allow(non_upper_case_globals)]
+pub const MapDecorationsImpl: MapDecorationsImpl = MapDecorationsImpl {
+    decorations: BTreeMap::new(),
+};
+
 impl MapDecorationsImpl {
-    pub const fn read_data(_data: &NbtTag) -> Option<Self> {
-        Some(Self)
+    pub const MAX_DECORATIONS: usize = 256;
+    pub const MAX_NAME_BYTES: usize = 256;
+
+    #[must_use]
+    pub fn target(kind: &'static MapDecorationType, x: i32, z: i32) -> Self {
+        let entry = MapDecorationEntry {
+            kind,
+            x: f64::from(x),
+            z: f64::from(z),
+            rotation: 180.0,
+        };
+        Self {
+            decorations: BTreeMap::from([("+".to_owned(), entry)]),
+        }
+    }
+
+    #[must_use]
+    pub const fn decorations(&self) -> &BTreeMap<String, MapDecorationEntry> {
+        &self.decorations
+    }
+
+    #[must_use]
+    pub fn read_data(data: &NbtTag) -> Option<Self> {
+        let tags = &data.extract_compound()?.child_tags;
+        if tags.len() > Self::MAX_DECORATIONS {
+            return None;
+        }
+        let mut decorations = BTreeMap::new();
+        for (key, tag) in tags {
+            if key.len() > Self::MAX_NAME_BYTES {
+                return None;
+            }
+            let entry = tag.extract_compound()?;
+            let name = entry.get_string("type")?;
+            let kind =
+                MapDecorationType::from_name(name.strip_prefix("minecraft:").unwrap_or(name))?;
+            let x = entry.get_double("x")?;
+            let z = entry.get_double("z")?;
+            let rotation = entry.get_float("rotation")?;
+            if !x.is_finite() || !z.is_finite() || !rotation.is_finite() {
+                return None;
+            }
+            decorations.insert(
+                key.to_string(),
+                MapDecorationEntry {
+                    kind,
+                    x,
+                    z,
+                    rotation,
+                },
+            );
+        }
+        Some(Self { decorations })
     }
 }
+
 impl DataComponentImpl for MapDecorationsImpl {
-    // TAG_End would close the surrounding components compound and corrupt the chunk.
     fn write_data(&self) -> NbtTag {
-        NbtTag::Compound(NbtCompound::new())
+        let mut tags = NbtCompound::new();
+        for (key, entry) in &self.decorations {
+            let mut tag = NbtCompound::new();
+            tag.put_string("type", format!("minecraft:{}", entry.kind.name));
+            tag.put_double("x", entry.x);
+            tag.put_double("z", entry.z);
+            tag.put_float("rotation", entry.rotation);
+            tags.put_compound(key, tag);
+        }
+        NbtTag::Compound(tags)
     }
     default_impl!(MapDecorations);
 }
@@ -1308,8 +1387,79 @@ impl DataComponentImpl for RecipesImpl {
 
 #[cfg(test)]
 mod tests {
-    use super::BundleContentsImpl;
+    use super::{
+        BundleContentsImpl, DataComponentImpl, MapDecorationType, MapDecorationsImpl, MapIdImpl,
+        NbtCompound, NbtTag,
+    };
     use crate::{item::Item, item_stack::ItemStack};
+
+    #[test]
+    fn treasure_map_keeps_marker_and_map_id_in_item_nbt() -> Result<(), Box<dyn std::error::Error>>
+    {
+        // Paper 26.4.1 shipwreck chest at (224, 62, 145).
+        let target = MapDecorationsImpl::target(&MapDecorationType::RED_X, 9, -343);
+        let mut stack = ItemStack::new(1, &Item::BURIED_TREASURE_MAP);
+        stack.set_data_component(target.clone());
+        stack.set_data_component(MapIdImpl { id: 0 });
+        let mut saved = NbtCompound::new();
+        stack.write_item_stack(&mut saved);
+        let components = saved
+            .get_compound("components")
+            .ok_or("missing components")?;
+        assert_eq!(components.get_int("minecraft:map_id"), Some(0));
+        let marker = components
+            .get_compound("minecraft:map_decorations")
+            .and_then(|markers| markers.get_compound("+"))
+            .ok_or("missing target")?;
+        assert_eq!(marker.get_string("type"), Some("minecraft:red_x"));
+        assert_eq!(marker.get_double("x"), Some(9.0));
+        assert_eq!(marker.get_double("z"), Some(-343.0));
+        assert_eq!(marker.get_float("rotation"), Some(180.0));
+        let restored = ItemStack::read_item_stack(&saved).ok_or("invalid map")?;
+        assert_eq!(
+            restored.get_data_component::<MapDecorationsImpl>(),
+            Some(&target)
+        );
+        assert_eq!(
+            restored.get_data_component::<MapIdImpl>(),
+            Some(&MapIdImpl { id: 0 })
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn map_decoration_nbt_bounds_keys_counts_and_coordinates()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let target = MapDecorationsImpl::target(&MapDecorationType::RED_X, 9, -343);
+        let NbtTag::Compound(mut tags) = target.write_data() else {
+            return Err("not a compound".into());
+        };
+        let mut entry = tags.get_compound("+").ok_or("marker")?.clone();
+        for i in 1..MapDecorationsImpl::MAX_DECORATIONS {
+            tags.put_compound(&i.to_string(), entry.clone());
+        }
+        let full = NbtTag::Compound(tags.clone());
+        assert_eq!(
+            MapDecorationsImpl::read_data(&full)
+                .ok_or("full map")?
+                .write_data(),
+            full
+        );
+        tags.put_compound("extra", entry.clone());
+        assert!(MapDecorationsImpl::read_data(&NbtTag::Compound(tags)).is_none());
+
+        let mut tags = NbtCompound::new();
+        tags.put_compound(
+            &"a".repeat(MapDecorationsImpl::MAX_NAME_BYTES + 1),
+            entry.clone(),
+        );
+        assert!(MapDecorationsImpl::read_data(&NbtTag::Compound(tags)).is_none());
+        let mut tags = NbtCompound::new();
+        entry.put_double("x", f64::NAN);
+        tags.put_compound("+", entry);
+        assert!(MapDecorationsImpl::read_data(&NbtTag::Compound(tags)).is_none());
+        Ok(())
+    }
 
     #[test]
     fn bundle_toggle_selected_item_and_extract() {

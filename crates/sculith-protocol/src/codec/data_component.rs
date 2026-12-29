@@ -2492,13 +2492,62 @@ impl DataComponentCodec<Self> for DyeImpl {
     }
 }
 
+fn map_decoration_string(seq: &mut impl NetworkReadExt) -> Result<String, ReadingError> {
+    // Modified UTF-8 uses at most twice the UTF-8 length (including NUL).
+    let mut bytes = [0; 2 * MapDecorationsImpl::MAX_NAME_BYTES];
+    let length = usize::from(seq.get_u16_be()?);
+    let data = bytes
+        .get_mut(..length)
+        .ok_or_else(|| ReadingError::TooLarge("Map decoration string".into()))?;
+    seq.read_bytes_to_buf(data)?;
+    sculith_nbt::cesu8::from_java_cesu8(data)
+        .map(Cow::into_owned)
+        .map_err(|_| ReadingError::Message("Invalid map decoration string".into()))
+}
+
 impl DataComponentCodec<Self> for MapDecorationsImpl {
-    fn serialize(&self, _seq: &mut impl NetworkWriteExt) -> Result<(), WritingError> {
-        Ok(())
+    fn serialize(&self, seq: &mut impl NetworkWriteExt) -> Result<(), WritingError> {
+        // Java uses the persistent codec through fromCodecWithRegistries.
+        seq.write_nbt(self.write_data())
     }
 
-    fn deserialize(_seq: &mut impl NetworkReadExt) -> Result<Self, ReadingError> {
-        Ok(Self)
+    fn deserialize(seq: &mut impl NetworkReadExt) -> Result<Self, ReadingError> {
+        use sculith_nbt::{COMPOUND_ID, DOUBLE_ID, END_ID, FLOAT_ID, STRING_ID};
+
+        // Accept only the two compound levels and four scalar fields. Do
+        // not decode arbitrary nested tags before applying the entry limit.
+        let invalid = || ReadingError::Message("Invalid map decorations".into());
+        if seq.get_u8()? != COMPOUND_ID {
+            return Err(invalid());
+        }
+        let mut tags = NbtCompound::new();
+        loop {
+            match seq.get_u8()? {
+                END_ID => break,
+                COMPOUND_ID if tags.child_tags.len() < Self::MAX_DECORATIONS => {}
+                _ => return Err(invalid()),
+            }
+            let key = map_decoration_string(seq)?;
+            if tags.has(&key) {
+                return Err(invalid());
+            }
+            let mut entry = NbtCompound::new();
+            for _ in 0..4 {
+                let tag = seq.get_u8()?;
+                let name = map_decoration_string(seq)?;
+                match (tag, name.as_str()) {
+                    (STRING_ID, "type") => entry.put_string("type", map_decoration_string(seq)?),
+                    (DOUBLE_ID, "x" | "z") => entry.put_double(&name, seq.get_f64_be()?),
+                    (FLOAT_ID, "rotation") => entry.put_float("rotation", seq.get_f32_be()?),
+                    _ => return Err(invalid()),
+                }
+            }
+            if seq.get_u8()? != END_ID {
+                return Err(invalid());
+            }
+            tags.put_compound(&key, entry);
+        }
+        Self::read_data(&NbtTag::Compound(tags)).ok_or_else(invalid)
     }
 }
 
@@ -3855,6 +3904,50 @@ mod tests {
             )
             .is_err()
         );
+    }
+
+    #[test]
+    fn map_decorations_use_unnamed_network_nbt() -> Result<(), Box<dyn std::error::Error>> {
+        use sculith_data::map_decoration::MapDecorationType;
+
+        // Anonymous root, then the Paper treasure marker in a non-sorted field order.
+        let mut wire = b"\x0a\x0a\x00\x01+\x08\x00\x04type\x00\x0fminecraft:red_x".to_vec();
+        wire.extend_from_slice(b"\x05\x00\x08rotation");
+        wire.extend_from_slice(&180.0f32.to_be_bytes());
+        wire.extend_from_slice(b"\x06\x00\x01z");
+        wire.extend_from_slice(&(-343.0f64).to_be_bytes());
+        wire.extend_from_slice(b"\x06\x00\x01x");
+        wire.extend_from_slice(&9.0f64.to_be_bytes());
+        wire.extend_from_slice(&[0, 0, 37]);
+        let target = MapDecorationsImpl::target(&MapDecorationType::RED_X, 9, -343);
+        let mut input = wire.as_slice();
+        let decoded = deserialize(DataComponent::MapDecorations, &mut input)?;
+        assert!(decoded.equal(&target));
+        assert_eq!(input, &[37]);
+
+        for version in [JavaMinecraftVersion::V_26_3, JavaMinecraftVersion::V_26_4] {
+            let mut bytes = Vec::new();
+            serialize_for_version(DataComponent::MapDecorations, &target, &mut bytes, version)?;
+            let mut input = bytes.as_slice();
+            assert_eq!(
+                input.get_nbt_with_version(&version)?,
+                Some(target.write_data())
+            );
+            assert!(input.is_empty());
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn map_decorations_reject_bad_network_tags_and_lengths() {
+        for mut input in [
+            b"\x00".as_slice(),
+            b"\x0a\x0a\xff\xff",
+            b"\x0a\x0a\x00\x01+\x09\x00\x01x\x03\x7f\xff\xff\xff",
+            b"\x0a\x0a\x00\x01+\x08\x00\x04type\xff\xff",
+        ] {
+            assert!(MapDecorationsImpl::deserialize(&mut input).is_err());
+        }
     }
 
     #[test]

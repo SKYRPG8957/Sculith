@@ -5,7 +5,7 @@ use crate::{
     entity::decoration::item_frame::ItemFrameEntity,
     net::{bedrock::BedrockClient, java::JavaClient},
     server::Server,
-    world::map::{MapData, MapDecoration},
+    world::map::{MapData, MapDecoration, decoration_coordinate},
 };
 use sculith_data::{
     data_component_impl::MapIdImpl, dimension::Dimension, item_stack::ItemStack,
@@ -65,10 +65,10 @@ impl Cursor {
         }
         let pos = player.position();
         let size = f64::from(1i32 << map.scale);
-        let x = (pos.x - f64::from(map.center_x)) / size;
-        let z = (pos.z - f64::from(map.center_z)) / size;
+        let x = ((pos.x - f64::from(map.center_x)) / size) as f32;
+        let z = ((pos.z - f64::from(map.center_z)) / size) as f32;
         let max = x.abs().max(z.abs());
-        let kind = if max > 320. {
+        let kind = if max >= 320. {
             &Kind::PLAYER_OFF_LIMITS
         } else if max > 63. {
             &Kind::PLAYER_OFF_MAP
@@ -84,8 +84,8 @@ impl Cursor {
         Some(Self {
             actor: i64::from(entity.entity_id),
             kind,
-            x: (x * 2.).round() as i8,
-            z: (z * 2.).round() as i8,
+            x: decoration_coordinate(x),
+            z: decoration_coordinate(z),
             rotation,
         })
     }
@@ -150,7 +150,7 @@ impl MapImage {
         if let Some(c) = &self.cursor {
             markers.push(MapMarker {
                 actor_id: Some(c.actor),
-                kind: MapMarker::icon(c.kind),
+                kind: c.kind,
                 rotation: c.rotation,
                 x: c.x,
                 z: c.z,
@@ -161,7 +161,7 @@ impl MapImage {
             if let Some(kind) = u32::try_from(d.icon_type).ok().and_then(Kind::from_id) {
                 markers.push(MapMarker {
                     actor_id: None,
-                    kind: MapMarker::icon(kind),
+                    kind,
                     rotation: d.direction,
                     x: d.x,
                     z: d.z,
@@ -224,8 +224,8 @@ impl MapImage {
         let Ok(bytes) = client.serialize_packet(&packet) else {
             return false;
         };
-        client.try_enqueue_packet(bytes);
-        true
+        // A rejected first image must not advance the per-hand revision.
+        client.try_enqueue_packet_data(bytes)
     }
 }
 

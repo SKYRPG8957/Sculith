@@ -20,7 +20,7 @@ pub const fn bedrock_map_uuid(id: i32) -> i64 {
 #[derive(Clone, Debug)]
 pub struct MapMarker {
     pub actor_id: Option<i64>,
-    pub kind: u8,
+    pub kind: &'static MapDecorationType,
     pub rotation: i8,
     pub x: i8,
     pub z: i8,
@@ -113,11 +113,13 @@ impl PacketWrite for CClientBoundMapItemData<'_> {
         true.write(writer)?;
         VarUInt(self.markers.len() as u32).write(writer)?;
         for m in self.markers {
-            m.kind.write(writer)?;
+            MapMarker::icon(m.kind).write(writer)?;
             m.rotation.write(writer)?;
             m.x.write(writer)?;
             m.z.write(writer)?;
             m.label.write(writer)?;
+            // BDS sends CrossWhite at full tint even for buried treasure. The
+            // map variant selects the client artwork, not a second red tint.
             writer.write_all(&[255; 4])?;
         }
         let Some(colors) = self.colors else {
@@ -174,9 +176,43 @@ mod tests {
         Ok(())
     }
     #[test]
+    fn treasure_and_target_crosses_match_the_native_white_tint() -> std::io::Result<()> {
+        let cross = |kind| MapMarker {
+            actor_id: None,
+            kind,
+            rotation: 8,
+            x: -55,
+            z: 105,
+            label: String::new(),
+        };
+        let markers = [
+            cross(&MapDecorationType::RED_X),
+            cross(&MapDecorationType::TARGET_X),
+        ];
+        let packet = CClientBoundMapItemData {
+            map_id: 0,
+            dimension: 0,
+            origin: BlockPos::new(64, 0, -448),
+            locked: false,
+            scale: 1,
+            markers: &markers,
+            colors: None,
+        };
+        let mut bytes = Vec::new();
+        packet.write(&mut bytes)?;
+        assert!(bytes.ends_with(&[
+            1, 0, 1, 2, // no tracked actors, two fixed decorations
+            4, 8, 201, 105, 0, 255, 255, 255, 255, // treasure X
+            4, 8, 201, 105, 0, 255, 255, 255, 255, // white X
+            0, 0, 0, 0, 0, // no image patch
+        ]));
+        Ok(())
+    }
+
+    #[test]
     fn moving_player_marker_is_tracked_without_an_image_patch() -> std::io::Result<()> {
         let marker = MapMarker {
-            kind: 0,
+            kind: &MapDecorationType::PLAYER,
             actor_id: Some(7),
             rotation: -4,
             x: 18,
