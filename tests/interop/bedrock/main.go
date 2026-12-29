@@ -30,7 +30,10 @@ func run() error {
 	survival := checkBlasts || (len(os.Args) == 3 && os.Args[2] == "--survival")
 	watchEnd := len(os.Args) == 3 && os.Args[2] == "--watch-end"
 	travel := len(os.Args) == 3 && os.Args[2] == "--watch-portals"
-	if single || sectionFill || survival || watchEnd || travel {
+	tradeMap := len(os.Args) == 3 && os.Args[2] == "--trade-map"
+	treasureChest := len(os.Args) == 3 && os.Args[2] == "--treasure-chest"
+	treasureMap := treasureChest || (len(os.Args) == 3 && os.Args[2] == "--treasure-map")
+	if single || sectionFill || survival || watchEnd || travel || treasureMap || tradeMap {
 		setting.SetIPFilter(loopbackOnly)
 	}
 	api := webrtc.NewAPI(webrtc.WithSettingEngine(setting))
@@ -67,6 +70,19 @@ func run() error {
 	reconnect := len(os.Args) == 3 && os.Args[2] == "--reconnect"
 	modelMode := len(os.Args) == 3 && (os.Args[2] == "--models-check" || os.Args[2] == "--model-snapshot" || os.Args[2] == "--model-unavailable")
 	d.IdentityData.DisplayName = "ForkProbe"
+	if tradeMap {
+		d.IdentityData.DisplayName = fmt.Sprintf("TradeBed%d", protocol.CurrentProtocol)
+		inventory.frames = newInventoryFrames(128)
+		d.PacketFunc = inventory.capture
+	}
+	if treasureMap {
+		d.IdentityData.DisplayName = fmt.Sprintf("MapBed%d", protocol.CurrentProtocol)
+		d.IdentityData.Identity = "1157187b-5d4a-4752-bd14-1a4404314e4b"
+		if treasureChest {
+			inventory.frames = newInventoryFrames(128)
+			d.PacketFunc = inventory.capture
+		}
+	}
 	if survival {
 		d.IdentityData.DisplayName = "SurvivalBedrock"
 		if checkBlasts {
@@ -197,6 +213,12 @@ func run() error {
 	}
 	if err = c.DoSpawn(); err != nil {
 		return fmt.Errorf("spawn: %w", err)
+	}
+	if tradeMap {
+		return checkTradeMap(c, d.IdentityData.DisplayName, &inventory)
+	}
+	if treasureMap {
+		return checkTreasureMap(c, d.IdentityData.DisplayName, &inventory)
 	}
 	if len(os.Args) == 3 && os.Args[2] == "--no-pack" {
 		if count := len(c.ResourcePacks()); count != 0 {
