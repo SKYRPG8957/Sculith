@@ -84,6 +84,7 @@ use crate::block::fluid::{
     flowing_trait::regional_flow_events_unobserved, lava::FlowingLava, water::FlowingWater,
 };
 use crate::plugin::api::events::block::block_physics::BlockPhysicsEvent;
+use crate::plugin::api::events::world::generic_game::GenericGameEvent;
 use crate::world::chunker::is_within_chebyshev_distance;
 use crate::{
     block::BlockEvent,
@@ -9370,13 +9371,37 @@ impl World {
         position: Vector3<f64>,
         context: &game_event::GameEventContext<'_>,
     ) {
-        let mut event = crate::plugin::api::events::world::generic_game::GenericGameEvent::new(
-            event_key.into(),
-            position,
-        );
+        let mut event = GenericGameEvent::new(event_key.into(), position);
         if let Some(server) = self.server.upgrade() {
             server.plugin_manager.fire_blocking(&server, &mut event);
         }
+        self.post_plugin_game_event(&event, context);
+    }
+
+    /// Keep native events typed unless a plugin needs the editable key and position.
+    pub(crate) fn emit_known_game_event_with_context(
+        &self,
+        kind: sculith_data::game_event::GameEvent,
+        position: Vector3<f64>,
+        context: &game_event::GameEventContext<'_>,
+    ) {
+        let event = self.server.upgrade().and_then(|server| {
+            server.plugin_manager.fire_blocking_lazy(&server, || {
+                GenericGameEvent::new(kind.name().into(), position)
+            })
+        });
+        let Some(event) = event else {
+            self.post_game_event(kind, position, context);
+            return;
+        };
+        self.post_plugin_game_event(&event, context);
+    }
+
+    fn post_plugin_game_event(
+        &self,
+        event: &GenericGameEvent,
+        context: &game_event::GameEventContext<'_>,
+    ) {
         if event.cancelled {
             return;
         }

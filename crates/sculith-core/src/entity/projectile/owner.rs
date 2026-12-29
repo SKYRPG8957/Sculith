@@ -12,6 +12,9 @@ use crate::world::World;
 use crate::world::game_event::GameEventContext;
 use sculith_data::game_event::GameEvent;
 
+#[cfg(test)]
+mod shot_tests;
+
 /// Vanilla `EntityReference`: an entity known by UUID, found in any dimension.
 #[derive(Default)]
 pub struct EntityReference {
@@ -144,8 +147,8 @@ impl ProjectileOwner {
         if !self.has_been_shot.swap(true, Relaxed) {
             let world = projectile.world.load();
             let owner = self.owner.get(&world);
-            world.emit_game_event_with_context(
-                GameEvent::ProjectileShoot.name(),
+            world.emit_known_game_event_with_context(
+                GameEvent::ProjectileShoot,
                 projectile.pos.load(),
                 &GameEventContext {
                     source_entity: owner.as_deref(),
