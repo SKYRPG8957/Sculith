@@ -4,6 +4,8 @@
 
 The base engine includes bows, arrows, shields and zombies. Add pigs or cows with the Sculith Vanilla pack. Both editions share the selection in `server.properties` across all worlds. Players need no extra downloads for these rules.
 
+Both `/summon` and `/execute summon` respect enabled modules, difficulty and plugin cancellation. If the spawn fails, the commands that follow it in the same branch are skipped.
+
 ## Installation
 
 1. Use [Windows x64](https://github.com/SKYRPG8957/Sculith/releases/latest) or a build that reports `Sculith content` with `--check`.
@@ -97,6 +99,8 @@ The catalogue covers 163 entity types and 1,686 item IDs in the current engine, 
 ## 한국어
 
 기본 구동기에는 활, 화살, 방패, 좀비가 포함됩니다. 돼지와 소는 바닐라 팩에서 각각 켤 수 있습니다. 설정은 두 에디션과 모든 월드에 공통으로 적용됩니다. 게임 앱에 리소스팩을 따로 설치할 필요는 없습니다.
+
+`/summon`과 `/execute summon`은 활성 모듈과 난이도, 플러그인의 소환 취소를 확인합니다. 소환이 실패하면 해당 분기의 후속 명령은 실행되지 않습니다.
 
 1. 서버를 멈추고 월드, 플레이어 데이터, 설정, 플러그인과 팩을 함께 백업하세요. 기존 월드는 복사본으로 먼저 시험하세요.
 2. 실행 파일 옆에 `packs` 폴더를 만들고 같은 릴리스의 Assets에서 받은 `sculith-vanilla.scpack`을 넣으세요. 소스에서 빌드했다면 같은 커밋의 [팩 파일](sculith-vanilla.scpack)을 사용하세요. 최종 경로는 `packs/sculith-vanilla.scpack`입니다.

@@ -15,6 +15,7 @@ use crate::command::argument_types::coordinates::vec3::Vec3ArgumentType;
 use crate::command::argument_types::nbt::NbtCompoundArgumentType;
 use crate::command::argument_types::resource::{ENTITY_TYPE_ARGUMENT, ResourceArgument};
 use crate::command::context::command_context::CommandContext;
+use crate::command::errors::command_syntax_error::CommandSyntaxError;
 use crate::command::errors::error_types::CommandErrorType;
 use crate::command::node::dispatcher::CommandDispatcher;
 use crate::command::node::{CommandExecutor, CommandExecutorResult};
@@ -59,6 +60,67 @@ fn create_summoned_entity(
     )
 }
 
+pub(super) fn spawn_from_command(
+    world: &Arc<World>,
+    entity_type: &'static EntityType,
+    pos: Vector3<f64>,
+    nbt: Option<&NbtCompound>,
+) -> Result<Arc<dyn EntityBase>, CommandSyntaxError> {
+    let block_pos = BlockPos::floored_v(pos);
+    if !World::is_valid(block_pos) {
+        return Err(INVALID_POSITION.create_without_context());
+    }
+
+    if !world.allows_entity(entity_type) {
+        return Err(super::inactive_content("entity", entity_type.resource_name));
+    }
+    if !can_spawn_at_difficulty(entity_type, world) {
+        return Err(ERROR_FAILED_PEACEFUL.create_without_context());
+    }
+
+    let supplied_identity = nbt.is_some_and(|nbt| nbt.has("UUID") || nbt.has("Passengers"));
+
+    let entity = create_summoned_entity(entity_type, pos, nbt, world);
+    let entities = self_and_passengers(&entity);
+    if let Some(inactive) = entities
+        .iter()
+        .map(|e| e.get_entity().entity_type)
+        .find(|kind| !world.allows_entity(kind))
+    {
+        return Err(super::inactive_content("entity", inactive.resource_name));
+    }
+
+    // Registration checks generated UUIDs. Validate supplied identities before spawning the group.
+    if supplied_identity
+        && world.entities.load().iter().any(|existing| {
+            entities
+                .iter()
+                .any(|e| e.get_entity().entity_uuid == existing.get_entity().entity_uuid)
+        })
+    {
+        return Err(ERROR_DUPLICATE_UUID.create_without_context());
+    }
+
+    // Vanilla only finalizes the spawn when no NBT argument was given.
+    if nbt.is_none() {
+        finalize_spawn(&entity, world, EntitySpawnReason::Command, None);
+    }
+    for entity in entities {
+        if nbt.is_some() {
+            EntitySpawnReason::Command.record_origin(entity.as_ref());
+        }
+        if !world.spawn_entity(entity) {
+            const FAILED: CommandErrorType<0> = CommandErrorType::new(
+                translation::java::COMMANDS_SUMMON_FAILED,
+                translation::bedrock::COMMANDS_SUMMON_FAILED,
+            );
+            return Err(FAILED.create_without_context());
+        }
+    }
+
+    Ok(entity)
+}
+
 impl CommandExecutor for SummonExecutor {
     fn execute(&self, context: &CommandContext) -> CommandExecutorResult {
         let entity_type = ResourceArgument::get_summonable_entity_type(context, "entity")?;
@@ -68,70 +130,17 @@ impl CommandExecutor for SummonExecutor {
             context.source.position
         };
 
-        let block_pos = BlockPos::floored_v(pos);
-        if !World::is_valid(block_pos) {
-            return Err(INVALID_POSITION.create_without_context());
-        }
-
-        let world = context.source.world();
-        if !world.allows_entity(entity_type) {
-            return Err(super::inactive_content("entity", entity_type.resource_name));
-        }
-        if !can_spawn_at_difficulty(entity_type, world) {
-            return Err(ERROR_FAILED_PEACEFUL.create_without_context());
-        }
-
         let nbt = if self.has_nbt {
             Some(NbtCompoundArgumentType::get(context, "nbt")?)
         } else {
             None
         };
-        let supplied_identity = nbt.is_some_and(|nbt| nbt.has("UUID") || nbt.has("Passengers"));
-
-        let entity = create_summoned_entity(entity_type, pos, nbt, world);
-        let entities = self_and_passengers(&entity);
-        if let Some(inactive) = entities
-            .iter()
-            .map(|e| e.get_entity().entity_type)
-            .find(|kind| !world.allows_entity(kind))
-        {
-            return Err(super::inactive_content("entity", inactive.resource_name));
-        }
-
-        // Registration checks generated UUIDs. Validate supplied identities before spawning the group.
-        if supplied_identity
-            && world.entities.load().iter().any(|existing| {
-                entities
-                    .iter()
-                    .any(|e| e.get_entity().entity_uuid == existing.get_entity().entity_uuid)
-            })
-        {
-            return Err(ERROR_DUPLICATE_UUID.create_without_context());
-        }
-
-        let name = entity.get_display_name();
-        // Vanilla only finalizes the spawn when no NBT argument was given.
-        if !self.has_nbt {
-            finalize_spawn(&entity, world, EntitySpawnReason::Command, None);
-        }
-        for entity in entities {
-            if self.has_nbt {
-                EntitySpawnReason::Command.record_origin(entity.as_ref());
-            }
-            if !world.spawn_entity(entity) {
-                const FAILED: CommandErrorType<0> = CommandErrorType::new(
-                    translation::java::COMMANDS_SUMMON_FAILED,
-                    translation::bedrock::COMMANDS_SUMMON_FAILED,
-                );
-                return Err(FAILED.create_without_context());
-            }
-        }
-
+        let entity = spawn_from_command(context.source.world(), entity_type, pos, nbt)?;
         context.source.send_feedback(
             TextComponent::translate_cross(
                 translation::java::COMMANDS_SUMMON_SUCCESS,
                 translation::bedrock::COMMANDS_SUMMON_SUCCESS,
-                [name],
+                [entity.get_display_name()],
             ),
             true,
         );

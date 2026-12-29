@@ -51,7 +51,6 @@ use crate::command::node::{
     CommandExecutor, CommandExecutorResult, RedirectModifier, RedirectModifierResult, Redirection,
 };
 use crate::entity::EntityBase;
-use crate::entity::r#type::from_type;
 use crate::world::scoreboard::Scoreboard;
 use crate::world::stopwatches::Stopwatches;
 use sculith_data::translation;
@@ -63,7 +62,6 @@ use sculith_util::math::vector2::Vector2;
 use sculith_util::permission::{Permission, PermissionDefault, PermissionRegistry};
 use sculith_util::text::TextComponent;
 use std::sync::{Arc, LazyLock};
-use uuid::Uuid;
 
 const DESCRIPTION: &str = "Execute a command with a modified context.";
 const PERMISSION: &str = "minecraft:command.execute";
@@ -932,16 +930,10 @@ fn execute_summon_modifier(
     context: &CommandContext,
 ) -> crate::command::node::RedirectModifierResult {
     let entity_type = ResourceArgument::get_summonable_entity_type(context, "entity")?;
-    let entity = from_type(
-        entity_type,
-        context.source.position,
-        context.source.world(),
-        Uuid::new_v4(),
-    );
-    context.source.world().spawn_entity(entity.clone());
-    let mut source = context.source.as_ref().clone();
-    source.entity = Some(entity);
-    Ok(vec![Arc::new(source)])
+    let source = context.source.as_ref();
+    let entity =
+        super::summon::spawn_from_command(source.world(), entity_type, source.position, None)?;
+    Ok(vec![Arc::new(source.clone().with_entity(entity))])
 }
 
 fn execute_on_owner_modifier(
@@ -1710,11 +1702,12 @@ mod tests {
     use sculith_protocol::java::client::play::RenderType;
     use sculith_world::world::BlockFlags;
 
-    #[tokio::test]
-    async fn explicit_dimensions_stay_in_the_command_world_family()
-    -> Result<(), Box<dyn std::error::Error>> {
-        let folder = tempfile::tempdir()?;
+    async fn command_server(
+        folder: &tempfile::TempDir,
+    ) -> Result<Arc<Server>, Box<dyn std::error::Error>> {
         let basic = BasicConfiguration {
+            vanilla_modules: "none".into(),
+            packs_directory: folder.path().join("packs"),
             default_level_name: folder.path().join("world").to_string_lossy().into_owned(),
             allow_nether: false,
             allow_end: false,
@@ -1730,6 +1723,82 @@ mod tests {
             Vec::new(),
         )
         .await?;
+        Ok(server)
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn execute_summon_only_continues_after_world_registration()
+    -> Result<(), Box<dyn std::error::Error>> {
+        use crate::plugin::{
+            BoxFuture, EventHandler, EventPriority,
+            api::events::entity::entity_spawn::EntitySpawnEvent,
+        };
+        use sculith_util::Difficulty;
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        struct CancelFirst(AtomicUsize);
+        impl EventHandler<EntitySpawnEvent> for CancelFirst {
+            fn handle_blocking<'a>(
+                &'a self,
+                _: &'a Arc<Server>,
+                event: &'a mut EntitySpawnEvent,
+            ) -> BoxFuture<'a, ()> {
+                Box::pin(async move {
+                    event.cancelled = self.0.fetch_add(1, Ordering::Relaxed) == 0;
+                })
+            }
+        }
+
+        let folder = tempfile::tempdir()?;
+        let server = command_server(&folder).await?;
+        let target = BlockPos::new(8, 80, 8);
+        let source = CommandSender::Console
+            .into_source(&server)
+            .with_position(target.to_f64())
+            .with_silent();
+        let world = source.world();
+        let chunk = target.chunk_position();
+        world.set_force_loaded_chunks([chunk], true);
+        world.level.get_or_fetch_chunk(chunk, |_| ()).await?;
+        let veto = Arc::new(CancelFirst(AtomicUsize::new(0)));
+        server
+            .plugin_manager
+            .register(veto.clone(), EventPriority::Normal, true);
+        let dispatcher = server.command_dispatcher.load_full();
+        let run = |kind: &str| {
+            dispatcher.execute_input(
+                &format!(
+                    "execute summon minecraft:{kind} run setblock 8 80 8 minecraft:stone strict"
+                ),
+                &source,
+            )
+        };
+        world.set_difficulty(Difficulty::Peaceful);
+        assert!(run("pig").is_err());
+        assert!(run("zombie").is_err());
+        assert_eq!(veto.0.load(Ordering::Relaxed), 0);
+        assert!(run("arrow").is_err());
+        assert_eq!(veto.0.load(Ordering::Relaxed), 1);
+        assert_eq!(
+            world.get_block_state_id(&target),
+            Block::AIR.default_state.id
+        );
+
+        assert_eq!(run("arrow").map_err(|e| e.message.get_text())?, 1);
+        assert_eq!(veto.0.load(Ordering::Relaxed), 2);
+        assert_eq!(
+            world.get_block_state_id(&target),
+            Block::STONE.default_state.id
+        );
+        server.shutdown().await;
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn explicit_dimensions_stay_in_the_command_world_family()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let folder = tempfile::tempdir()?;
+        let server = command_server(&folder).await?;
         let main = CommandSender::Console.into_source(&server);
         let named = server.try_create_world("copy".into(), Dimension::OVERWORLD)?;
         let nether = server.try_create_world("copy".into(), Dimension::THE_NETHER)?;
