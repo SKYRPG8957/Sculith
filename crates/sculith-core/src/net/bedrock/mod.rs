@@ -94,6 +94,7 @@ mod play_ingress;
 #[cfg(test)]
 mod plugin_sound_wire;
 pub(crate) mod rejoin_respawn;
+mod shared_spawns;
 #[cfg(test)]
 mod smithing_tests;
 mod spawn_status;
@@ -180,6 +181,7 @@ impl OutgoingPacket {
 /// Actor updates encoded once for a single native Bedrock layout. Packet
 /// boundaries stay intact for the writer's frame limits and byte accounting.
 pub(crate) struct ActorBatch {
+    shared: Option<Arc<shared_spawns::Spawns<Bytes>>>,
     frames: Arc<[Bytes]>,
     byte_len: usize,
     winter_layout: bool,
@@ -811,7 +813,7 @@ impl BedrockClient {
             let mut last_motion_batch: Option<Instant> = None;
             loop {
                 let count = tokio::select! {
-                    count = receiver.recv_many(packets, MAX_BATCH_PACKETS) => count,
+                    count = receiver.recv_writer(packets, &mut writer.spawns) => count,
                     () = client.closing.wait(), if !receiver.is_closed() => {
                         receiver.close();
                         continue;
@@ -827,13 +829,32 @@ impl BedrockClient {
                 let own_id = client.player.load().as_deref()
                     .filter(|_| client.is_current_protocol())
                     .map(|p| p.entity_id() as u64);
-                let can_wait = |packet: &OutgoingPacket| ordinary_pose(packet, own_id);
-                if count < MAX_BATCH_PACKETS && packets.iter().all(can_wait) {
-                    let idle = last_motion_batch.map_or(Duration::MAX, |at| at.elapsed());
-                    gather_outgoing_packets(receiver, packets, remote_pose_wait(idle), own_id).await;
-                    last_motion_batch = Some(Instant::now());
-                }
-                let mut may_refill = own_id.is_some() && packets.len() < MAX_BATCH_PACKETS;
+                let mut may_refill = if let Some(batch) = &writer.spawns {
+                    let result = client.send_spawns(batch, own_id).await;
+                    decrement_pending_bytes(&client.pending_bytes, batch.byte_len);
+                    writer.spawns = None;
+                    if let Err(error) = result {
+                        drop(writer);
+                        warn!("Failed to send Bedrock spawn batch to {}: {error}", client.address);
+                        client.closing.close();
+                        client.finish_close().await;
+                        return;
+                    }
+                    if packets.is_empty() {
+                        continue;
+                    }
+                    // The tail was ready with the spawns. Send it immediately
+                    // without pulling the next shared group into this drain.
+                    false
+                } else {
+                    let can_wait = |packet: &OutgoingPacket| ordinary_pose(packet, own_id);
+                    if count < MAX_BATCH_PACKETS && packets.iter().all(can_wait) {
+                        let idle = last_motion_batch.map_or(Duration::MAX, |at| at.elapsed());
+                        gather_outgoing_packets(receiver, packets, remote_pose_wait(idle), own_id).await;
+                        last_motion_batch = Some(Instant::now());
+                    }
+                    own_id.is_some() && packets.len() < MAX_BATCH_PACKETS
+                };
                 while writer.sent < packets.len() {
                     let next = writer.sent;
                     let (frame_len, queued) = outgoing_frame(&packets[next..]);
@@ -2308,8 +2329,13 @@ impl BedrockClient {
             byte_len = byte_len.checked_add(packet.len())?;
             frames.push(packet);
         }
-        (!frames.is_empty()).then(|| ActorBatch {
-            frames: frames.into(),
+        if frames.is_empty() {
+            return None;
+        }
+        let frames = Arc::from(frames);
+        Some(ActorBatch {
+            shared: shared_spawns::Spawns::prepare(&frames, byte_len),
+            frames,
             byte_len,
             winter_layout,
         })
@@ -2360,10 +2386,11 @@ impl BedrockClient {
             return false;
         };
         let queued_ns = outgoing_timing::enabled(self.id).then(outgoing_timing::unix_ns);
-        if let Err(err) = self
-            .outgoing_packet_queue_send
-            .send_actors(&group.frames, delivery)
-        {
+        if let Err(err) = self.outgoing_packet_queue_send.send_group(
+            &group.frames,
+            group.shared.as_ref(),
+            delivery,
+        ) {
             self.rollback_outgoing(bytes, err);
             return false;
         }

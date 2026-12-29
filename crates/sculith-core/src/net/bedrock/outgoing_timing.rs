@@ -115,20 +115,31 @@ impl BatchTiming {
         viewer_runtime_id: Option<u64>,
         group: &[OutgoingPacket],
     ) -> Option<Self> {
+        Self::sample_frames(
+            connection,
+            viewer_runtime_id,
+            group.iter().map(|packet| packet.data.as_ref()),
+        )
+    }
+
+    pub(super) fn sample_frames<'a>(
+        connection: u64,
+        viewer_runtime_id: Option<u64>,
+        group: impl DoubleEndedIterator<Item = &'a [u8]> + ExactSizeIterator,
+    ) -> Option<Self> {
         let viewer_runtime_id = viewer_runtime_id?;
         if !enabled(connection) {
             return None;
         }
-        let mut actors = group
-            .iter()
-            .filter_map(|packet| sampled_actor(&packet.data));
+        let packet_count = group.len();
+        let mut actors = group.filter_map(sampled_actor);
         let first_runtime_id = actors.next()?;
         reserve_event(&BATCH_EVENTS).then(|| Self {
             connection,
             viewer_runtime_id,
             first_runtime_id,
             last_runtime_id: actors.next_back().unwrap_or(first_runtime_id),
-            packet_count: group.len(),
+            packet_count,
             batch_ns: unix_ns(),
         })
     }

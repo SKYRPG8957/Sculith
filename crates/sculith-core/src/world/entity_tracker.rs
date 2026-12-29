@@ -1197,9 +1197,14 @@ impl TrackedEntity {
         let base = self.entity.get_entity();
         let entity_chunk = base.chunk_pos.load();
         let mut lazy_state: Option<(Vector3<f64>, u32)> = None;
-        let candidates = if snapshots.players.len() >= MIN_INDEXED_PLAYER_VIEWS
-            && let Some(bounds) = snapshots.bounds()
-        {
+        // A few moving viewers can reuse a pairing proved for their entire
+        // roster. Size the spatial index by the actual subset, though.
+        let index_worthwhile = snapshots.players.len() >= MIN_INDEXED_PLAYER_VIEWS;
+        let large_roster = index_worthwhile
+            || snapshots
+                .roster
+                .is_some_and(|roster| roster.len() >= MIN_INDEXED_PLAYER_VIEWS);
+        let candidates = if large_roster && let Some(bounds) = snapshots.bounds() {
             let position = base.pos.load();
             let range = self.get_effective_range();
             lazy_state = Some((position, range));
@@ -1207,6 +1212,7 @@ impl TrackedEntity {
             // conservative search windows. It can reconcile without an index.
             let all_in_range = bounds.includes_all(position, range);
             if !all_in_range
+                && index_worthwhile
                 && let Some(index) = snapshots.index()
                 && let Some(nearby) = index.nearby(position, range)
             {
@@ -4243,6 +4249,78 @@ mod tests {
         tracked.update_players_from_snapshots(&live, false);
         assert!(!tracked.is_seen_by(&java.gameprofile.id));
         assert!(tracked.is_seen_by(&bedrock.gameprofile.id));
+
+        world.players.store(Arc::default());
+        client.close().await;
+        world.level.shutdown().await;
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn small_moved_subset_reuses_only_complete_roster_pairings()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let folder = tempfile::tempdir()?;
+        let (_server, world, [bedrock, java], client) =
+            crate::net::bedrock::mixed_block_session(&folder).await;
+        let chunk = Vector2::new(0, 0);
+        let radius = std::num::NonZeroU8::new(4).ok_or("invalid view radius")?;
+        let position = Vector3::new(10.5, 100.0, 10.5);
+        let mut players = vec![bedrock.clone(), java.clone()];
+        add_dense_viewers(&mut players, &bedrock, &world, position);
+        for player in &players {
+            player
+                .watched_section
+                .store(Cylindrical::new(chunk, radius));
+            mark_viewer_terrain_sent(player, chunk);
+        }
+        let players = Arc::new(players);
+        let snapshots = PlayerViews::capture(&players);
+        let moved = FxHashSet::from_iter([bedrock.entity_id(), java.entity_id()]);
+        let subset = snapshots.moved_subset(&moved).ok_or("missing subset")?;
+        let actor =
+            crate::entity::r#type::from_type(&EntityType::ARROW, position, &world, Uuid::new_v4());
+        let tracked = EntityTracker::new_tracked_entity(&actor);
+        let paired = || {
+            tracked
+                .seen_by
+                .read()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .is_roster_paired(&players)
+        };
+
+        tracked.update_players_from_snapshots(&subset, false);
+        tracked.update_players_from_snapshots(&subset, false);
+        assert_eq!(tracked.viewers().len(), 2);
+        assert!(!paired());
+        assert!(subset.ready_at.get().is_none());
+
+        tracked.update_players_from_snapshots(&snapshots, false);
+        tracked.update_players_from_snapshots(&snapshots, false);
+        assert!(paired());
+        tracked.update_players_from_snapshots(&subset, false);
+        assert!(subset.ready_at.get().is_some_and(Option::is_some));
+        assert!(subset.index.get().is_none());
+        java.initial_spawn_complete.store(false, Ordering::Release);
+        assert!(!subset.all_ready());
+        tracked.update_players_from_snapshots(&subset, false);
+        assert!(!tracked.is_seen_by(&java.gameprofile.id));
+        assert!(tracked.is_seen_by(&bedrock.gameprofile.id));
+        assert_eq!(tracked.viewers().len(), players.len() - 1);
+        assert!(!paired());
+
+        java.initial_spawn_complete.store(true, Ordering::Release);
+        bedrock
+            .get_entity()
+            .set_pos(Vector3::new(4096.0, 100.0, 10.5));
+        let separated = PlayerViews::capture(&players)
+            .moved_subset(&moved)
+            .ok_or("missing separated subset")?;
+        tracked.update_players_from_snapshots(&separated, false);
+        assert!(separated.index.get().is_none());
+        assert!(!tracked.is_seen_by(&bedrock.gameprofile.id));
+        assert!(tracked.is_seen_by(&java.gameprofile.id));
+        assert_eq!(tracked.viewers().len(), players.len() - 1);
+        assert!(!paired());
 
         world.players.store(Arc::default());
         client.close().await;

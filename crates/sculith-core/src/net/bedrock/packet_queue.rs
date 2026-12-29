@@ -9,6 +9,7 @@ use std::{
     task::{Poll, Waker},
 };
 
+use super::shared_spawns::Spawns;
 use bytes::Bytes;
 use tokio::{sync::mpsc::error::SendError, task::coop};
 
@@ -22,7 +23,14 @@ struct MotionBatch {
 // shared until this writer actually needs the next bounded slice.
 enum Entry<T, A> {
     Packet(T),
+    Spawns(Arc<Spawns<A>>),
     Actors { frames: Arc<[A]>, next: usize },
+}
+
+enum Read<'a, A> {
+    Packets,
+    Motion(MotionBatch),
+    Writer(&'a mut Option<Arc<Spawns<A>>>),
 }
 
 struct State<T, A> {
@@ -70,25 +78,28 @@ impl<T: From<A>, A: Clone> Shared<T, A> {
                     break;
                 };
                 visible -= 1;
-                match entry {
+                let (frames, next) = match entry {
                     Entry::Packet(frame) => {
                         out.push(frame);
                         room -= 1;
+                        continue;
                     }
-                    Entry::Actors { frames, next } => {
-                        let count = room.min(frames.len() - next);
-                        let end = next + count;
-                        room -= count;
-                        if end < frames.len() {
-                            state.frames.push_front(Entry::Actors {
-                                frames: Arc::clone(&frames),
-                                next: end,
-                            });
-                        }
-                        actors = Some((frames, next..end));
-                        break;
-                    }
+                    Entry::Actors { frames, next } => (frames, next),
+                    // A preceding packet or a partial drain fixes the frame
+                    // boundary. This viewer keeps the original per-packet path.
+                    Entry::Spawns(batch) => (Arc::clone(&batch.frames), 0),
+                };
+                let count = room.min(frames.len() - next);
+                let end = next + count;
+                room -= count;
+                if end < frames.len() {
+                    state.frames.push_front(Entry::Actors {
+                        frames: Arc::clone(&frames),
+                        next: end,
+                    });
                 }
+                actors = Some((frames, next..end));
+                break;
             }
             if state.frames.is_empty() && state.frames.capacity() > 4 * super::MAX_BATCH_PACKETS {
                 state.frames = VecDeque::new();
@@ -146,14 +157,25 @@ impl<T: From<A>, A: Clone> PacketSender<T, A> {
     }
 
     /// The caller reserves the byte cost of every actor before publishing.
+    #[cfg(test)]
     pub(super) fn send_actors(
         &self,
         frames: &Arc<[A]>,
         delivery: &mut super::ActorDelivery,
     ) -> Result<(), SendError<T>> {
-        let entry = match frames.as_ref() {
-            [] => return Ok(()),
-            [frame] => Entry::Packet(T::from(frame.clone())),
+        self.send_group(frames, None, delivery)
+    }
+
+    pub(super) fn send_group(
+        &self,
+        frames: &Arc<[A]>,
+        spawns: Option<&Arc<Spawns<A>>>,
+        delivery: &mut super::ActorDelivery,
+    ) -> Result<(), SendError<T>> {
+        let entry = match (frames.as_ref(), spawns) {
+            ([], _) => return Ok(()),
+            ([frame], _) => Entry::Packet(T::from(frame.clone())),
+            (_, Some(batch)) => Entry::Spawns(Arc::clone(batch)),
             _ => Entry::Actors {
                 frames: frames.clone(),
                 next: 0,
@@ -174,6 +196,7 @@ impl<T: From<A>, A: Clone> PacketSender<T, A> {
             if state.closed {
                 return Err(SendError(match entry {
                     Entry::Packet(frame) => frame,
+                    Entry::Spawns(batch) => T::from(batch.frames[0].clone()),
                     Entry::Actors { frames, next } => T::from(frames[next].clone()),
                 }));
             }
@@ -222,13 +245,23 @@ impl<T: From<A>, A: Clone> PacketReceiver<T, A> {
             .iter()
             .map(|entry| match entry {
                 Entry::Packet(_) => 1,
+                Entry::Spawns(batch) => batch.frames.len(),
                 Entry::Actors { frames, next } => frames.len() - next,
             })
             .sum()
     }
 
     pub(super) async fn recv_many(&mut self, out: &mut Vec<T>, limit: usize) -> usize {
-        self.receive(out, limit, None).await
+        self.receive(out, limit, Read::Packets).await
+    }
+
+    pub(super) async fn recv_writer(
+        &mut self,
+        out: &mut Vec<T>,
+        spawns: &mut Option<Arc<Spawns<A>>>,
+    ) -> usize {
+        self.receive(out, super::MAX_BATCH_PACKETS, Read::Writer(spawns))
+            .await
     }
 
     pub(super) async fn recv_motion(
@@ -237,7 +270,7 @@ impl<T: From<A>, A: Clone> PacketReceiver<T, A> {
         room: usize,
         own_id: Option<u64>,
     ) -> usize {
-        self.receive(out, room, Some(MotionBatch { room, own_id }))
+        self.receive(out, room, Read::Motion(MotionBatch { room, own_id }))
             .await
     }
 
@@ -247,18 +280,16 @@ impl<T: From<A>, A: Clone> PacketReceiver<T, A> {
         self.0.drain(self.0.lock(), out, room);
     }
 
-    async fn receive(
-        &mut self,
-        out: &mut Vec<T>,
-        limit: usize,
-        motion: Option<MotionBatch>,
-    ) -> usize {
+    async fn receive(&mut self, out: &mut Vec<T>, limit: usize, mut read: Read<'_, A>) -> usize {
         // Register under the same lock the sender uses to append. A cancelled
         // select branch consumes no frames. Another task may poll next.
         coop::cooperative(poll_fn(|cx| {
             let mut state = self.0.lock();
             if state.frames.is_empty() && limit != 0 && !state.closed {
-                state.motion = motion;
+                state.motion = match &read {
+                    Read::Motion(batch) => Some(*batch),
+                    _ => None,
+                };
                 if state
                     .reader
                     .as_ref()
@@ -269,6 +300,28 @@ impl<T: From<A>, A: Clone> PacketReceiver<T, A> {
                     drop(old);
                 }
                 return Poll::Pending;
+            }
+            if let Read::Writer(active) = &mut read
+                && let Some(Entry::Spawns(batch)) = state.frames.front()
+            {
+                let mut count = batch.frames.len();
+                **active = Some(Arc::clone(batch));
+                state.frames.pop_front();
+                // Keep an already visible motion tail in this drain. Leave the
+                // next actor group intact so it can reuse its own encoding.
+                while count < limit
+                    && let Some(Entry::Packet(packet)) = state
+                        .frames
+                        .pop_front_if(|entry| matches!(entry, Entry::Packet(_)))
+                {
+                    out.push(packet);
+                    count += 1;
+                }
+                let reader = state.reader.take();
+                state.motion = None;
+                drop(state);
+                drop(reader);
+                return Poll::Ready(count);
             }
             Poll::Ready(self.0.drain(state, out, limit))
         }))
@@ -324,6 +377,7 @@ pub(super) struct PendingWrites<'a> {
     pub(super) receiver: PacketReceiver<super::OutgoingPacket>,
     pub(super) packets: Vec<super::OutgoingPacket>,
     pub(super) sent: usize,
+    pub(super) spawns: Option<Arc<Spawns<Bytes>>>,
     pending: &'a std::sync::atomic::AtomicUsize,
 }
 
@@ -336,6 +390,7 @@ impl<'a> PendingWrites<'a> {
             receiver,
             packets: Vec::with_capacity(64),
             sent: 0,
+            spawns: None,
             pending,
         }
     }
@@ -344,9 +399,13 @@ impl<'a> PendingWrites<'a> {
 impl Drop for PendingWrites<'_> {
     fn drop(&mut self) {
         let mut abandoned: usize = self.packets[self.sent..].iter().map(|p| p.data.len()).sum();
+        if let Some(batch) = &self.spawns {
+            abandoned += batch.byte_len;
+        }
         for entry in self.receiver.take_unsent() {
             abandoned += match entry {
                 Entry::Packet(packet) => packet.data.len(),
+                Entry::Spawns(batch) => batch.byte_len,
                 Entry::Actors { frames, next } => frames[next..].iter().map(Bytes::len).sum(),
             };
         }

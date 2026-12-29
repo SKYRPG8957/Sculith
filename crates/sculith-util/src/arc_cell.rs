@@ -12,7 +12,7 @@ use std::{
     ops::Deref,
     ptr,
     sync::{
-        Arc,
+        Arc, Weak,
         atomic::{AtomicPtr, Ordering},
     },
     thread,
@@ -135,6 +135,17 @@ impl<T> ArcCell<T> {
     #[must_use]
     pub fn load_full(&self) -> Arc<T> {
         Arc::clone(&self.load())
+    }
+
+    /// Whether the cell still holds this allocation at the instant of the load.
+    /// The weak reference prevents address reuse without keeping the value alive.
+    /// This compares identity only and does not grant access to the value.
+    #[must_use]
+    pub fn is_current(&self, snapshot: &Weak<T>) -> bool {
+        ptr::eq(
+            address(self.state.load(Ordering::Acquire)),
+            snapshot.as_ptr(),
+        )
     }
 
     /// Installs `new` if the value of `current` is still installed and returns the reference the
@@ -269,6 +280,29 @@ impl<T: fmt::Debug> fmt::Debug for ArcGuard<'_, T> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn weak_identity_ignores_reader_counts_and_detects_copy_on_write() {
+        let cell = ArcCell::from_pointee(7);
+        let snapshot = Arc::downgrade(&cell.load());
+        let readers = [cell.load(), cell.load()];
+        assert!(cell.is_current(&snapshot));
+        assert!(!cell.is_current(&Weak::new()));
+        let old = cell.swap(Arc::new(7));
+        assert!(!cell.is_current(&snapshot));
+        drop(readers);
+        cell.store(old);
+        assert!(cell.is_current(&snapshot));
+
+        let mut old = cell.swap(Arc::new(8));
+        assert_eq!(Arc::strong_count(&old), 1);
+        assert!(Arc::get_mut(&mut old).is_none());
+        *Arc::make_mut(&mut old) = 9;
+        cell.store(old);
+        assert!(snapshot.upgrade().is_none());
+        assert!(!cell.is_current(&snapshot));
+        assert_eq!(**cell.load(), 9);
+    }
 
     #[test]
     fn a_full_count_does_not_overflow() {

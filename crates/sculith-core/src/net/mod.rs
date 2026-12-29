@@ -8,6 +8,7 @@ use bytes::Bytes;
 use sculith_util::arc_cell::ArcCell;
 use sculith_world::level::SyncChunk;
 use std::{
+    cell::OnceCell,
     net::SocketAddr,
     num::NonZero,
     sync::{
@@ -49,21 +50,37 @@ pub mod query;
 pub(crate) struct PacketObserverHint<'a> {
     server: &'a Weak<Server>,
     handlers: Arc<ArcCell<HandlerMap>>,
+    first_lookup: OnceCell<(Weak<HandlerMap>, bool)>,
 }
 
 impl<'a> PacketObserverHint<'a> {
     pub(crate) fn capture(server: &'a Weak<Server>) -> Option<Self> {
         let handlers = Arc::clone(&server.upgrade()?.plugin_manager.handlers);
-        Some(Self { server, handlers })
+        Some(Self {
+            server,
+            handlers,
+            first_lookup: OnceCell::new(),
+        })
     }
 
     fn has_packet_observers(&self, server: &Weak<Server>) -> Option<bool> {
-        Weak::ptr_eq(self.server, server).then(|| {
-            self.handlers
-                .load()
-                .get(PacketSentEvent::get_name_static())
-                .is_some_and(|handlers| !handlers.is_empty())
-        })
+        if !Weak::ptr_eq(self.server, server) || server.strong_count() == 0 {
+            return None;
+        }
+        // Each registration or removal replaces the map. A weak reference
+        // identifies the first recipient's map without retaining removed plugins.
+        if let Some((map, observed)) = self.first_lookup.get()
+            && self.handlers.is_current(map)
+        {
+            return Some(*observed);
+        }
+        let map = self.handlers.load();
+        let observed = map
+            .get(PacketSentEvent::get_name_static())
+            .is_some_and(|handlers| !handlers.is_empty());
+        self.first_lookup
+            .get_or_init(|| (Arc::downgrade(&map), observed));
+        Some(observed)
     }
 }
 
@@ -674,6 +691,44 @@ pub enum DisconnectReason {
 #[cfg(test)]
 mod tests {
     use crate::net::is_valid_player_name;
+
+    #[tokio::test]
+    async fn packet_hint_rechecks_replacements_without_retaining_removed_observers()
+    -> Result<(), Box<dyn std::error::Error>> {
+        use super::{Arc, PacketObserverHint, PacketSentEvent, Weak};
+        use crate::plugin::{EventHandler, EventPriority};
+
+        struct Observer;
+        impl EventHandler<PacketSentEvent> for Observer {}
+
+        let folder = tempfile::tempdir()?;
+        let (server, world, _player, client) = super::bedrock::play_input_session(&folder).await;
+        let manager = &server.plugin_manager;
+        let original = manager.handlers.load_full();
+        let hint = PacketObserverHint::capture(&world.server).ok_or("missing server")?;
+        assert_eq!(hint.has_packet_observers(&Weak::new()), None);
+        assert!(hint.first_lookup.get().is_none());
+        assert_eq!(hint.has_packet_observers(&world.server), Some(false));
+        assert!(hint.first_lookup.get().is_some());
+        let observer = Arc::new(Observer);
+        let lifetime = Arc::downgrade(&observer);
+        manager.register(observer, EventPriority::Normal, true);
+        assert_eq!(hint.has_packet_observers(&world.server), Some(true));
+        let active = PacketObserverHint::capture(&world.server).ok_or("missing active server")?;
+        assert_eq!(active.has_packet_observers(&world.server), Some(true));
+        manager.handlers.store(original);
+        assert!(lifetime.upgrade().is_none());
+        assert_eq!(active.has_packet_observers(&world.server), Some(false));
+        assert_eq!(hint.has_packet_observers(&world.server), Some(false));
+
+        world.players.store(Arc::default());
+        client.close().await;
+        server.shutdown().await;
+        drop(server);
+        assert!(world.server.upgrade().is_none());
+        assert_eq!(hint.has_packet_observers(&world.server), None);
+        Ok(())
+    }
 
     /// Test case for a standard, valid English name at max length.
     #[test]
