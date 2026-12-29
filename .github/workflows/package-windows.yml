@@ -107,6 +107,15 @@ jobs:
               }
             }
           }
+      - name: Upgrade a stopped v0.2.5 world and restore its backup
+        shell: pwsh
+        timeout-minutes: 10
+        run: |
+          $previous = 'sculith-windows-x64-f4b158491629.zip'
+          $source = Join-Path $env:RUNNER_TEMP $previous
+          $archive = Join-Path $env:RUNNER_TEMP "sculith-package/sculith-windows-x64-$($env:GITHUB_SHA.Substring(0, 12)).zip"
+          Invoke-WebRequest "https://github.com/SKYRPG8957/Sculith/releases/download/v0.2.5/$previous" -OutFile $source -MaximumRetryCount 3
+          python -B tests/interop/windows_upgrade.py $source $archive $env:GITHUB_SHA
       - name: Check that draft verification preserves both artifacts
         if: ${{ inputs.verify_only }}
         shell: pwsh
