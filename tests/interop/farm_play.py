@@ -27,17 +27,6 @@ LOCAL = {(8 << 8) | (10 << 4) | (y & 15): y for y in COLUMN}
 SECTION = (-60 >> 4) & 0xfffff  # chunk (0, 0)
 
 
-def packed_change(fields):
-    # Section entries are VarLongs. Their low 12 bits hold the local X/Z/Y.
-    value = 0
-    for shift in range(0, 70, 7):
-        byte = fields.take(1)[0]
-        value |= (byte & 127) << shift
-        if byte < 128:
-            return value
-    raise ValueError("oversized section update")
-
-
 class Observer:
     def __init__(self, client, protocol):
         self.client = client
@@ -84,11 +73,14 @@ class Observer:
                 self.column[y] = fields.vi()
         elif packet == cb["section_blocks_update"]:
             if struct.unpack(">Q", fields.take(8))[0] == SECTION:
-                for _ in range(fields.vi()):
-                    update = packed_change(fields)
-                    y = LOCAL.get(update & 4095)
+                count = fields.vi()
+                assert count <= 4096, ("section count", count)
+                for _ in range(count):
+                    local, state = fields.section_change()
+                    y = LOCAL.get(local)
                     if y is not None:
-                        self.column[y] = update >> 12
+                        self.column[y] = state
+                assert not fields.rest(), "trailing farm section data"
 
     def until(self, ready):
         deadline = time.monotonic() + 10

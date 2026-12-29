@@ -18,6 +18,27 @@ class JavaFrameTests(unittest.TestCase):
         client.socket = Mock()
         return client
 
+    def test_section_entries_keep_state_and_local_position_separate_from_lengths(self):
+        # Two adjacent jukeboxes from 26.3 and 26.4/26.4.1 section packets.
+        for payload, state in (("0280d1ee1081d1ee10", 8634), ("0280f1d51181f1d511", 9047)):
+            with self.subTest(state=state):
+                data = bytes.fromhex(payload)
+                fields = shared_resources.Fields(data)
+                entries = [fields.section_change() for _ in range(fields.vi())]
+                self.assertEqual(entries, [(0x880, state), (0x881, state)])
+                self.assertEqual(fields.rest(), b"")
+                with self.assertRaises(AssertionError):
+                    shared_resources.Fields(data[1:]).vi()
+
+    def test_section_entry_bounds(self):
+        fields = shared_resources.Fields(bytes.fromhex("00ffffff7f"))
+        self.assertEqual(fields.section_change(), (0, 0))
+        self.assertEqual(fields.section_change(), (4095, 65535))
+        with self.assertRaises(AssertionError):
+            shared_resources.Fields(b"\x80").section_change()
+        with self.assertRaises(ValueError):
+            shared_resources.Fields(b"\x80" * 4 + b"\x01").section_change()
+
     def test_fragmented_frames_preserve_packet_boundaries_and_rewind(self):
         for threshold in (None, 64, 0):
             with self.subTest(compression=threshold):

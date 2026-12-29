@@ -310,11 +310,8 @@ def check_section(client, fields, state):
     assert count == 4096, ("fill count", client.name, count)
     seen = bytearray(count)
     for _ in range(count):
-        # The stone and air VarLongs fit in two bytes, with the same encoding
-        # as a VarInt. The low 12 bits are local X/Z/Y in arbitrary order.
-        value = fields.vi()
-        local = value & 0xfff
-        assert value >> 12 == expected, ("fill state", client.name, local, value >> 12, expected)
+        local, actual = fields.section_change()
+        assert actual == expected, ("fill state", client.name, local, actual, expected)
         assert not seen[local], ("duplicate fill index", client.name, local)
         seen[local] = 1
     assert all(seen) and not fields.rest(), ("incomplete or trailing fill data", client.name)
@@ -375,11 +372,13 @@ def check_jukebox(process, clients, position):
             if packet == cb["block_update"] and fields.take(8) == pos:
                 states.append(fields.vi())
             elif packet == cb["section_blocks_update"] and fields.take(8) == section:
-                # These states plus a 12-bit offset fit in a VarInt.
-                for _ in range(fields.vi()):
-                    entry = fields.vi()
-                    if entry & 0xfff == local:
-                        states.append(entry >> 12)
+                count = fields.vi()
+                assert count <= 4096, ("section count", client.name, count)
+                for _ in range(count):
+                    offset, state = fields.section_change()
+                    if offset == local:
+                        states.append(state)
+                assert not fields.rest(), ("trailing section data", client.name)
             if states:
                 assert states == [expected], ("jukebox", client.name, states, expected)
                 return

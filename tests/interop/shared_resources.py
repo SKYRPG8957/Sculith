@@ -102,6 +102,17 @@ class Fields:
                 return value
         raise AssertionError("oversized VarInt")
 
+    def section_change(self):
+        # A section VarLong packs a u16 state above the local X/Z/Y bits.
+        # It can exceed the packet length limit even for a single change.
+        value = 0
+        for shift in range(0, 28, 7):
+            byte = self.take(1)[0]
+            value |= (byte & 127) << shift
+            if byte < 128:
+                return value & 0xfff, value >> 12
+        raise ValueError("oversized section update")
+
     def text(self):
         return self.take(self.vi()).decode()
 
