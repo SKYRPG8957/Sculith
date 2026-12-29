@@ -105,6 +105,13 @@ The Bedrock importer does not reconstruct Java structure starts from blocks.
 Use the [offline snapshot tool](world-snapshot.md) to create, verify, and restore
 a save without overwriting the original world.
 
+Keep player files together with the worlds and `.sculith-maps.dat`. When a
+player saves with a trading screen open, `SculithMerchantInputs` holds the
+two payment slots. On login Sculith returns the unused items to the inventory
+or cursor. If both are full, open a trading screen to retrieve any remainder.
+Before downgrading, collect those items, close trading screens and save again.
+Older builds do not read this field.
+
 When an End ritual is in progress, the fight record stores a `ritual_id`
 that also identifies the crystals it controls. Earlier builds may reject
 this field. To roll back, restore the End terrain, entity regions and

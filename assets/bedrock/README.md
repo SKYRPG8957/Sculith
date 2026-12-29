@@ -33,6 +33,7 @@ This directory contains a number of different data files used to help support co
 - `biomes.json`
     - downloaded from [GeyserMC/mappings](https://github.com/GeyserMC/mappings/blob/ba81ded46ea9920a206847e51e0a939fb3dbbdda/biomes.json)
     - Maps Java Edition biome identifiers to their corresponding Bedrock Edition biome ID. Used in code generation to translate Java biomes to Bedrock counterparts.
+    - Sculith also maps `minecraft:ice_caves` to 196, verified in Bedrock Dedicated Server 1.26.71.1 at (-2940, 5, 1953) in seed 0. Protocol 2225 receives the frozen ocean palette entry while the world retains the original biome.
 - `biome_definitions.nbt`
     - downloaded from [Kaooot/bedrock-network-data](https://github.com/Kaooot/bedrock-network-data/blob/427acba7044a75fb9ee884ec347704927968098f/release/1.26.60/biome_definitions.nbt)
     - Contains the gzip-compressed vanilla biome registry extracted from Bedrock Dedicated Server 1.26.60 (unchanged through 1.26.63).
@@ -69,3 +70,11 @@ treasure variant. [Geyser's map item table](https://github.com/GeyserMC/Geyser/b
 provides a second reference for dedicated item types. Sculith uses the translation
 key on a camp map to distinguish the eight biomes. It leaves an unspecified
 destination generic.
+
+### Creative group separators
+
+Bedrock 1.26.71.1 sends empty item stacks for the 36 unnamed groups in its
+creative catalogue. The source JSON uses `minecraft:air` for these placeholders.
+Code generation maps them to an empty icon. Leave the registered air item ID
+unchanged. Compare stacks by looking up each server's runtime IDs in its own
+item registry. Sculith also lists chiseled soulshale in the creative inventory.

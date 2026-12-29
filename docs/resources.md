@@ -418,12 +418,20 @@ pending form and its existing expiry. Later shared forms can open immediately.
 Rebuild native plugins against the server revision you deploy. The [native
 loader](../crates/sculith-core/src/plugin/loader/native.rs) compares the plugin
 version with [`PLUGIN_API_VERSION`](../crates/sculith-core/src/plugin/mod.rs).
-Native ABI 78 changes storage for overlapping player effects and the lifetime of
-terrain used by portal transfers. Rebuild plugins from ABI 77 or earlier with the
-same Rust toolchain and revision as the server. Stop the server before replacing
-the binaries. The Wasm interface is unchanged.
+The server uses native ABI 85. Rebuild Rust plugins built for ABI 84 or earlier
+with the same revision and Rust toolchain as the new server. Stop the server
+before replacing the binaries. The Wasm interface is unchanged.
 
-ABI 77 changed world, entity and block entity layouts. Native code using
+Explorer maps change map storage and loot modifiers. `MobEntity` now records
+whether to exclude a monster from natural spawn counts. A
+`MerchantScreenHandler::on_trade` callback takes the offer index and
+`&mut TradeRewards`. Use `TradeRewards::defer` for rewards that access the player
+or inventory. They run after the purchase is delivered and the screen lock is
+released.
+
+ABI 78 changed storage for overlapping player effects and the lifetime of
+terrain used by portal transfers. ABI 77 changed world, entity and block entity
+layouts. Native code using
 `LivingEntity::fall_distance` now reads and writes an `f64` in blocks. ABI 76
 changed recipe results, map storage, cartography and protocol version types.
 
