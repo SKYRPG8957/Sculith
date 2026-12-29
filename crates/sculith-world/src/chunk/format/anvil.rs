@@ -1046,7 +1046,7 @@ mod tests {
     -> std::io::Result<()> {
         let dir = TempDir::new()?;
         let path = dir.path().join("r.0.0.mca");
-        let mut image = vec![0_u8; SECTOR_BYTES * 4];
+        let mut image = vec![0u8; SECTOR_BYTES * 4];
         image[..12].copy_from_slice(&[0, 0, 2, 1, 0, 0, 2, 1, 0, 0, 3, 1]);
         for start in [2 * SECTOR_BYTES, 3 * SECTOR_BYTES] {
             image[start..start + 5].copy_from_slice(&[0, 0, 0, 1, 3]);

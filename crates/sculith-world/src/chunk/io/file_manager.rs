@@ -894,7 +894,7 @@ mod tests {
         assert!(manager.probe_chunk(&folder, pos).await.is_err());
         std::fs::remove_dir(&region)?;
         let journal = folder.entities_folder.join("r.0.0.mca.sculith-journal");
-        std::fs::write(&journal, [0_u8])?;
+        std::fs::write(&journal, [0u8])?;
         assert!(manager.probe_chunk(&folder, pos).await.is_err());
         std::fs::remove_file(&journal)?;
         assert!(!manager.probe_chunk(&folder, pos).await?);

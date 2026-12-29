@@ -2762,7 +2762,7 @@ mod tests {
         drop(level);
         assert_eq!(fs::read(&path)?, damaged);
 
-        let partial = [0_u8; 128];
+        let partial = [0u8; 128];
         fs::write(&path, partial)?;
         let level = open();
         assert!(level.get_existing_entity_chunk(pos).await.is_err());

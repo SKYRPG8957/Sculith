@@ -935,7 +935,7 @@ mod relighting {
         let record = &mut image[offset..];
         let size = u32::from_be_bytes(record[..4].try_into()?) as usize;
         let payload = record[5..4 + size].to_vec();
-        record[..4].copy_from_slice(&1_u32.to_be_bytes());
+        record[..4].copy_from_slice(&1u32.to_be_bytes());
         record[4] |= 0x80;
         record[5..4 + size].fill(0);
         fs::write(&region, &image)?;
@@ -954,7 +954,7 @@ mod relighting {
                 .contains_key(&CHUNK)
         );
         level
-            .save_regions([CHUNK].into_iter().collect())
+            .save_regions(std::iter::once(CHUNK).collect())
             .await
             .map_err(Error::other)?;
         let saved = fs::read(&region)?;
