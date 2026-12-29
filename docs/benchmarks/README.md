@@ -16,21 +16,22 @@ Each run used 75 Bedrock and 25 Java protocol clients with up to 2,048 arrows. A
 | [`2af0ab0c3`](https://github.com/SKYRPG8957/Sculith/actions/runs/52425061115/job/162170390671) | 12/27 | 1/9 | 17/36 | 36/36 | 2/27 |
 | [`f50fd5970`](https://github.com/SKYRPG8957/Sculith/actions/runs/52442293612/job/162228049373) | 13/27 | 4/9 | 20/36 | 36/36 | 9/27 |
 | [`3444517b4`](https://github.com/SKYRPG8957/Sculith/actions/runs/52455725004/job/162272342043) | 9/27 | 1/9 | 15/36 | 36/36 | 6/27 |
+| [`6ecf331c4`](https://github.com/SKYRPG8957/Sculith/actions/runs/52469698216/job/162318109595) | 10/27 | 1/9 | 17/36 | 36/36 | 2/27 |
 
-In `3444517b4`, the arrow spawn tick exceeded 50 ms in 8 trials. The longest movement gap overlapped that tick in 19 of 27 trials. The largest gap for the full pack (163.21 ms) overlapped the spawn tick. Runners can differ between builds. All checks include the spawn tick and packet delivery. TPS uses unrounded values. Both tables below cover this build.
+In `6ecf331c4`, the arrow spawn tick exceeded 50 ms in 18 trials. The longest movement gap overlapped that tick in 27 of 27 trials. The largest gap for the full pack (382.59 ms) overlapped the spawn tick. Runners can differ between builds. All checks include the spawn tick and packet delivery. TPS uses unrounded values. Both tables below cover this build.
 
 | Profile | Both tick targets | All checks | Lowest TPS | Worst P95 ms | Peak spawn tick ms | CPU cores | Peak RSS MiB |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| Base | 2/9 | 1/9 | 19.996309 | 16.54 | 64.57 | 0.540 | 293.7 |
-| Full vanilla pack | 5/9 | 4/9 | 19.999469 | 18.83 | 62.90 | 0.573 | 311.1 |
-| Base + Wasm RPG | 2/9 | 1/9 | 19.999280 | 21.63 | 66.77 | 0.556 | 380.1 |
+| Base | 2/9 | 0/9 | 19.998531 | 33.20 | 70.94 | 0.915 | 295.6 |
+| Full vanilla pack | 5/9 | 2/9 | 19.998200 | 44.33 | 88.15 | 0.870 | 316.6 |
+| Base + Wasm RPG | 3/9 | 0/9 | 19.999126 | 46.59 | 89.91 | 0.962 | 389.2 |
 
 CPU is the median of mean logical cores used by the server per trial. RSS measures resident memory of the server process. The next table shows medians of three movement runs with 100 Bedrock clients on the same build. Client FPS remains unmeasured.
 
 | Server | Both tick targets | Tick P95 ms | Movement latency P95 ms | Receipt gap P95 ms | CPU cores | Peak RSS MiB |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| Sculith | 3/3 | 9.85 | 20.33 | 59.08 | 0.471 | 225.6 |
-| Dragonfly | 1/3 | 1.49 | 47.36 | 54.06 | 0.693 | 277.2 |
+| Sculith | 3/3 | 15.60 | 23.90 | 61.71 | 0.794 | 224.1 |
+| Dragonfly | 2/3 | 3.12 | 53.56 | 59.54 | 1.134 | 326.5 |
 
 ### Earlier protocol combinations
 
