@@ -8,7 +8,9 @@ use crate::{
         io::{Dirtiable, FileIO, LoadedData, file_manager::LevelFileIO},
         palette::has_random_ticking_fluid,
     },
-    data::checkpoint::{CheckpointFence, EntityChunkImage, RegionWriteAccess, write_entities},
+    data::checkpoint::{
+        CheckpointFence, EntityChunkImage, RegionWaiters, RegionWriteAccess, write_entities,
+    },
     generation::get_world_gen_with_all_settings,
     tick::{OrderedTick, ScheduledTick, TickPriority, order},
     world::WorldPortalExt,
@@ -203,6 +205,7 @@ pub struct Level {
 
     pub chunk_saver: Arc<ChunkSaver>,
     checkpoint_fence: Arc<CheckpointFence>,
+    region_waiters: RegionWaiters,
     entity_saver: Arc<EntitySaver>,
 
     pub world_gen: ArcCell<WorldGenerator>,
@@ -503,6 +506,7 @@ impl Level {
             light_engine: DynamicLightEngine::new(dim_min_y, dim_min_y + dim_height),
             chunk_saver,
             checkpoint_fence,
+            region_waiters: RegionWaiters::default(),
             entity_saver,
             schedule_tick_counts: AtomicU64::new(0),
             loaded_chunks: Arc::default(),
@@ -689,7 +693,9 @@ impl Level {
     }
 
     pub(crate) async fn region_write_access(&self) -> Option<RegionWriteAccess<'_>> {
-        self.checkpoint_fence.region_write(&self.cancel_token).await
+        self.checkpoint_fence
+            .region_write(&self.cancel_token, &self.region_waiters)
+            .await
     }
 
     async fn checkpoint_access(&self) -> Option<tokio::sync::OwnedRwLockReadGuard<()>> {
@@ -731,6 +737,7 @@ impl Level {
 
         async move {
             queued?;
+            let _waiting = self.region_waiters.register();
             select! {
                 biased;
                 received = receive => received.map_err(|_| "Region writer stopped".to_string())?,
@@ -1181,6 +1188,8 @@ impl Level {
             drop(recv);
             return Ok(res);
         }
+        // A pending write of this column can be ahead of its read.
+        let _waiting = self.region_waiters.register();
         let chunk = select! {
             () = self.cancel_token.cancelled() => {
                 return Err(std::io::ErrorKind::Interrupted.into());
@@ -2355,6 +2364,32 @@ mod tests {
         assert!(!chunk.fluid_ticks.has_ticks());
         level.shutdown().await;
         Ok(())
+    }
+
+    #[tokio::test]
+    async fn a_save_awaited_inside_a_sprint_reaches_the_region_writer() -> std::io::Result<()> {
+        let folder = TempDir::new()?;
+        let level = Level::from_root_folder(
+            &LevelConfig::default(),
+            folder.path().to_path_buf(),
+            0,
+            Dimension::OVERWORLD,
+        );
+        let turn = level
+            .checkpoint_fence
+            .sprint_tick(&level.cancel_token)
+            .await;
+        assert!(turn.is_some());
+        let receipt = timeout(
+            Duration::from_secs(10),
+            level.save_regions(FxHashSet::default()),
+        )
+        .await;
+        drop(turn);
+        level.shutdown().await;
+        receipt
+            .map_err(std::io::Error::other)?
+            .map_err(std::io::Error::other)
     }
 
     #[tokio::test]

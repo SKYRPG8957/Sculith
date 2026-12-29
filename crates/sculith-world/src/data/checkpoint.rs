@@ -6,7 +6,7 @@ use std::{
     path::{Component, Path, PathBuf},
     sync::{
         Arc,
-        atomic::{AtomicBool, Ordering},
+        atomic::{AtomicBool, AtomicUsize, Ordering},
     },
 };
 
@@ -123,16 +123,48 @@ fn keep_saved_actor(
     true
 }
 
-// Bound scheduling delays in both directions. A long tick (e.g. a plugin awaiting a
-// save) must let the writer through. The checkpoint lock still applies in every case.
-const SPRINT_IO_WAIT: std::time::Duration = std::time::Duration::from_millis(100);
+// Only an operation awaiting this level's scheduler can need the writer
+// inside a sprint tick. A slow tick alone is not evidence of such a wait.
+#[derive(Default)]
+pub(crate) struct RegionWaiters {
+    count: AtomicUsize,
+    changed: Notify,
+}
 
-pub(crate) type RegionWriteAccess<'a> = (OwnedRwLockReadGuard<()>, Option<RwLockReadGuard<'a, ()>>);
+pub(crate) struct RegionWait<'a>(&'a AtomicUsize);
+
+impl Drop for RegionWait<'_> {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::Release);
+    }
+}
+
+impl RegionWaiters {
+    pub(crate) fn register(&self) -> RegionWait<'_> {
+        if self.count.fetch_add(1, Ordering::AcqRel) == 0 {
+            self.changed.notify_waiters();
+        }
+        RegionWait(&self.count)
+    }
+
+    async fn requested(&self) {
+        loop {
+            let changed = self.changed.notified();
+            if self.count.load(Ordering::Acquire) != 0 {
+                return;
+            }
+            changed.await;
+        }
+    }
+}
+
+pub(crate) type RegionWriteAccess<'a> = (OwnedRwLockReadGuard<()>, RwLockReadGuard<'a, ()>);
 
 /// Keeps ordinary writes behind a checkpoint, including retries after a failed write.
 #[derive(Default)]
 pub struct CheckpointFence {
     region_writes: RwLock<()>,
+    nested_writes: RwLock<()>,
     access: Arc<RwLock<()>>,
     terrain_reads: Arc<RwLock<()>>,
     pending: AtomicBool,
@@ -148,11 +180,14 @@ impl CheckpointFence {
         &self,
         stopping: &CancellationToken,
     ) -> Option<RwLockWriteGuard<'_, ()>> {
-        if let Ok(turn) = self.region_writes.try_write() {
-            return Some(turn);
-        }
         tokio::select! {
-            turn = tokio::time::timeout(SPRINT_IO_WAIT, self.region_writes.write()) => turn.ok(),
+            turn = async {
+                let turn = self.region_writes.write().await;
+                // Drain a nested save whose caller stopped waiting before it
+                // completed. New nested saves must still run during this tick.
+                drop(self.nested_writes.write().await);
+                turn
+            } => Some(turn),
             () = self.pending() => None,
             () = stopping.cancelled() => None,
         }
@@ -161,12 +196,15 @@ impl CheckpointFence {
     pub(crate) async fn region_write(
         &self,
         cancelling: &CancellationToken,
+        waiters: &RegionWaiters,
     ) -> Option<RegionWriteAccess<'_>> {
-        let turn = match self.region_writes.try_read() {
-            Ok(turn) => Some(turn),
-            Err(_) => tokio::time::timeout(SPRINT_IO_WAIT, self.region_writes.read())
-                .await
-                .ok(),
+        // A plugin can await a save queued behind an ordinary write. Let
+        // the entire FIFO drain, still under the normal checkpoint lock.
+        let turn = tokio::select! {
+            biased;
+            turn = self.region_writes.read() => turn,
+            () = waiters.requested() => self.nested_writes.read().await,
+            () = cancelling.cancelled() => self.nested_writes.read().await,
         };
         Some((self.read(cancelling).await?, turn))
     }
@@ -606,7 +644,8 @@ mod tests {
 
         let fence = CheckpointFence::default();
         let token = CancellationToken::new();
-        let writing = fence.region_write(&token).await;
+        let waiters = RegionWaiters::default();
+        let writing = fence.region_write(&token, &waiters).await;
         assert!(writing.is_some());
         assert!(fence.try_write().is_none());
 
@@ -616,7 +655,7 @@ mod tests {
         let turn = sprint.await;
         assert!(turn.is_some());
 
-        let mut waiting = std::pin::pin!(fence.region_write(&token));
+        let mut waiting = std::pin::pin!(fence.region_write(&token, &waiters));
         assert!(waiting.as_mut().now_or_never().is_none());
         assert!(fence.try_read().is_some());
         let transfer = fence.try_write();
@@ -632,14 +671,62 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn long_sprint_ticks_cannot_stop_region_persistence() {
+    async fn slow_region_write_cannot_consume_a_hopper_transfer_tick() {
+        use futures::FutureExt;
+
         let fence = CheckpointFence::default();
         let token = CancellationToken::new();
-        let turn = fence.sprint_tick(&token).await;
+        let waiters = RegionWaiters::default();
+        let writing = fence.region_write(&token, &waiters).await;
+        let mut sprint = std::pin::pin!(fence.sprint_tick(&token));
+        assert!(sprint.as_mut().now_or_never().is_none());
+        // The old 100 ms timeout started a tick while try_write still failed.
+        tokio::time::sleep(std::time::Duration::from_millis(150)).await;
+        assert!(sprint.as_mut().now_or_never().is_none());
+        drop(writing);
+        let turn = sprint.await;
         assert!(turn.is_some());
-        let writing = fence.region_write(&token).await;
-        assert!(matches!(writing, Some((_, None))));
+        assert!(fence.try_write().is_some());
+    }
+
+    #[tokio::test]
+    async fn nested_save_drains_queued_writes_without_bypassing_the_checkpoint() {
+        use futures::FutureExt;
+
+        let fence = CheckpointFence::default();
+        let token = CancellationToken::new();
+        let waiters = RegionWaiters::default();
+        let turn = fence.sprint_tick(&token).await;
+        let mut queued = std::pin::pin!(fence.region_write(&token, &waiters));
+        assert!(queued.as_mut().now_or_never().is_none());
+        tokio::time::sleep(std::time::Duration::from_millis(150)).await;
+        assert!(queued.as_mut().now_or_never().is_none());
+        let first = waiters.register();
+        let second = waiters.register();
+        drop(first);
+        let writing = queued.as_mut().now_or_never().flatten();
+        assert!(writing.is_some());
         assert!(fence.try_write().is_none());
+        drop(writing);
+        let transfer = fence.try_write();
+        assert!(transfer.is_some());
+        let mut nested = std::pin::pin!(fence.region_write(&token, &waiters));
+        assert!(nested.as_mut().now_or_never().is_none());
+        drop(transfer);
+        let writing = nested.as_mut().now_or_never().flatten();
+        assert!(writing.is_some());
+        drop(second);
+        assert!(
+            fence
+                .region_write(&token, &waiters)
+                .now_or_never()
+                .is_none()
+        );
+        drop(turn);
+        let mut next = std::pin::pin!(fence.sprint_tick(&token));
+        assert!(next.as_mut().now_or_never().is_none());
+        drop(writing);
+        assert!(next.await.is_some());
     }
 
     #[test]
