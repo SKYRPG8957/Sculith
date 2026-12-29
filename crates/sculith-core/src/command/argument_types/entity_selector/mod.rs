@@ -503,7 +503,14 @@ impl EntitySelectorPredicate {
     #[allow(clippy::too_many_lines)]
     pub fn test(&self, entity: &dyn EntityBase) -> bool {
         match self {
-            Self::IsAlive => entity.get_entity().is_alive(),
+            // A dying mob can stay in the world while its animation runs, or longer
+            // if the chunk stops ticking. Only @e and @n require living targets.
+            Self::IsAlive => {
+                entity.get_entity().is_alive()
+                    && entity
+                        .get_living_entity()
+                        .is_none_or(|living| !living.is_dead_or_dying())
+            }
             Self::GameMode(mode, invert) => entity
                 .get_player()
                 .is_some_and(|p| (p.gamemode.load() == *mode) ^ invert),
@@ -609,6 +616,74 @@ mod tests {
     use sculith_util::math::bounds::{Bounds, IntBounds};
     use sculith_util::text::{TextComponent, color::NamedColor};
     use std::collections::HashMap;
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn death_filters_entity_selectors_before_removal()
+    -> Result<(), Box<dyn std::error::Error>> {
+        use super::parser::EntitySelectorParser;
+        use crate::{
+            command::{CommandSender, string_reader::StringReader},
+            entity::{EntityBase, r#type::from_type},
+        };
+        use sculith_data::entity::EntityType;
+        use std::sync::{Arc, atomic::Ordering::Relaxed};
+        use uuid::Uuid;
+
+        let root = tempfile::tempdir()?;
+        crate::content::install_for_test(&root)?;
+        let (server, world, [_bedrock, java], client) =
+            crate::net::bedrock::mixed_content_session(&root, "all").await;
+        let pos = java.get_entity().pos.load();
+        let source = CommandSender::Console
+            .into_source(&server)
+            .with_position(pos)
+            .with_entity(java.clone());
+        let count = |input: &str| {
+            let mut reader = StringReader::new(input);
+            EntitySelectorParser::new(&mut reader, true)
+                .parse_and_consume()
+                .and_then(|selector| selector.find_entities(&source))
+                .map(|matches| matches.len())
+                .map_err(|error| format!("{input}: {error:?}"))
+        };
+        let pillager = from_type(&EntityType::PILLAGER, pos, &world, Uuid::new_v4());
+        world.spawn_entity_non_save(pillager.clone());
+        let query = "@e[type=minecraft:pillager,distance=..128]";
+        assert_eq!(count(query)?, 1);
+        pillager.kill(pillager.as_ref());
+        assert!(!pillager.get_entity().is_removed());
+        assert_eq!(count(query)?, 0);
+        assert_eq!(count("@n[type=pillager]")?, 0);
+
+        // The other player is alive three blocks away. Only the source is dying.
+        java.living_entity.set_health(0.0);
+        assert_eq!(count("@e[type=player,distance=..1]")?, 0);
+        assert_eq!(count("@e[type=player]")?, 1);
+        for input in [
+            "@s",
+            "@a[distance=..1]",
+            "@p[distance=..1]",
+            "@r[distance=..1]",
+        ] {
+            assert_eq!(count(input)?, 1, "{input}");
+        }
+        java.living_entity.dead.store(true, Relaxed);
+        java.living_entity.set_health(20.0);
+        assert_eq!(count("@n[type=player,distance=..1]")?, 0);
+        java.living_entity.dead.store(false, Relaxed);
+        assert_eq!(count("@n[type=player,distance=..1]")?, 1);
+
+        let display = from_type(&EntityType::TEXT_DISPLAY, pos, &world, Uuid::new_v4());
+        assert!(super::EntitySelectorPredicate::IsAlive.test(display.as_ref()));
+        display.get_entity().removed.store(true, Relaxed);
+        assert!(!super::EntitySelectorPredicate::IsAlive.test(display.as_ref()));
+        world.remove_entity(pillager.as_ref());
+        world.players.store(Arc::default());
+        java.client.java().ok_or("missing Java session")?.close();
+        client.close().await;
+        world.level.shutdown().await;
+        Ok(())
+    }
 
     #[test]
     fn score_selector_distinguishes_explicit_zero_from_a_missing_entry() {

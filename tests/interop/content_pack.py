@@ -304,6 +304,22 @@ def verify_gameplay(server, folder):
             command(process, f"kill {cart}")
             print("PASS powered activator rail dismounts a rider and ticks continue")
 
+        def death_selectors():
+            # Compare on the kill tick, before the death animation removes the mob.
+            command(process, 'summon marker 7 100 7 {Tags:["kept_marker"]}')
+            for kind in ("pig", "pillager"):
+                command(process, f'summon {kind} 8 100 8 {{NoAI:1b,Tags:["dying"]}}')
+                selectors = [f"@{letter}[type={kind},tag=dying]" for letter in ("e", "n")]
+                for target in selectors:
+                    check(f"execute if entity {target}", "Test passed. Count: 1")
+                check(f"kill {selectors[0]}", "Killed")
+                for target in selectors:
+                    check(f"execute if entity {target}", "Test failed")
+                check("execute if entity @e[tag=kept_marker]", "Test passed. Count: 1")
+            command(process, "kill @e[tag=kept_marker]")
+            sprint(21)
+            print("PASS dying mobs leave @e and @n before removal while markers stay selectable")
+
         def floor_explosions():
             # A fresh iron golem survives all three hits without armour or a
             # player login grace period. Space the arenas beyond blast range.
@@ -394,7 +410,8 @@ def verify_gameplay(server, folder):
             sprint(1000)
 
         errors = []
-        for scenario in (hopper, sensor, daylight, powered_rails, activator_rail, floor_explosions, herd, playlist):
+        for scenario in (hopper, sensor, daylight, powered_rails, activator_rail,
+                         death_selectors, floor_explosions, herd, playlist):
             try:
                 scenario()
             except AssertionError as error:
