@@ -288,7 +288,10 @@ async fn crystal_beam(protocol: u32) -> Result<()> {
         let Some(MetadataValue::Int64(flags)) = data.0.get(&entity_data_key::FLAGS) else {
             return Err("missing crystal flags".into());
         };
-        assert_eq!(*flags & (1i64 << entity_data_flag::SHOW_BOTTOM) != 0, bottom);
+        assert_eq!(
+            *flags & (1i64 << entity_data_flag::SHOW_BOTTOM) != 0,
+            bottom
+        );
         assert_ne!(*flags & (1i64 << entity_data_flag::FIRE_IMMUNE), 0);
         Ok(())
     };

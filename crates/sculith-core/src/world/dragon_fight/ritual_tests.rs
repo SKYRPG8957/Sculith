@@ -148,7 +148,9 @@ async fn initial_pillar_beam_starts_at_zero_and_protected_crystal_resets_on_abor
     world.level.mark_chunks_as_newly_watched(&[chunk]);
     world.queue_entity_chunk_changes([chunk]);
     world.apply_entity_chunk_changes();
-    let restored = world.get_entity_by_uuid(id).ok_or("pillar missing after load")?;
+    let restored = world
+        .get_entity_by_uuid(id)
+        .ok_or("pillar missing after load")?;
     let crystal = restored
         .cast_any()
         .downcast_ref::<EndCrystalEntity>()
@@ -245,7 +247,10 @@ async fn rebuilding_a_cold_pillar_waits_for_its_protected_crystal() -> TestResul
         .collect();
     assert_eq!(found, [id]);
     assert!(world.level.is_chunk_watched(&chunk));
-    fight.lock().map_err(|_| "fight")?.abort_respawn_sequence(&world);
+    fight
+        .lock()
+        .map_err(|_| "fight")?
+        .abort_respawn_sequence(&world);
     assert!(!world.level.is_chunk_watched(&chunk));
     world.level.shutdown().await;
     Ok(())
@@ -255,7 +260,8 @@ async fn rebuilding_a_cold_pillar_waits_for_its_protected_crystal() -> TestResul
 async fn old_ritual_save_restores_only_finished_pillars_and_keeps_its_cursor() -> TestResult {
     let directory = tempfile::tempdir()?;
     let stage = DragonRespawnStage::SummoningPillars;
-    let tops = DragonFight::get_spikes().map(|s| BlockPos::new(s.center_x, s.height + 1, s.center_z));
+    let tops =
+        DragonFight::get_spikes().map(|s| BlockPos::new(s.center_x, s.height + 1, s.center_z));
     let (altar, ids) = {
         let world = arena(&directory);
         let fight = world.dragon_fight.as_ref().ok_or("End fight")?;
@@ -292,8 +298,13 @@ async fn old_ritual_save_restores_only_finished_pillars_and_keeps_its_cursor() -
         (ids[0], true, Some(BlockPos::new(0, 128, 0))),
         (ids[1], false, None),
     ] {
-        let entity = world.get_entity_by_uuid(actor).ok_or("missing saved crystal")?;
-        let crystal = entity.cast_any().downcast_ref::<EndCrystalEntity>().ok_or("wrong type")?;
+        let entity = world
+            .get_entity_by_uuid(actor)
+            .ok_or("missing saved crystal")?;
+        let crystal = entity
+            .cast_any()
+            .downcast_ref::<EndCrystalEntity>()
+            .ok_or("wrong type")?;
         assert_eq!(crystal.is_invulnerable(), protected);
         assert_eq!(crystal.beam_target(), target);
     }
@@ -303,7 +314,10 @@ async fn old_ritual_save_restores_only_finished_pillars_and_keeps_its_cursor() -
     assert_eq!(fight.lock().map_err(|_| "fight")?.ritual_id, Some(id));
     load_ritual_columns(&resumed, fight).await?;
     let saved = resumed.get_entity_by_uuid(ids[0]).ok_or("missing pillar")?;
-    let crystal = saved.cast_any().downcast_ref::<EndCrystalEntity>().ok_or("wrong type")?;
+    let crystal = saved
+        .cast_any()
+        .downcast_ref::<EndCrystalEntity>()
+        .ok_or("wrong type")?;
     assert!(crystal.is_invulnerable());
     assert_eq!(crystal.beam_target(), Some(BlockPos::new(0, 128, 0)));
     resumed.level.shutdown().await;
@@ -319,7 +333,11 @@ async fn a_cold_pillar_releases_only_ritual_protection_when_the_fight_ends() -> 
     let world = arena(&directory);
     let fight = world.dragon_fight.as_ref().ok_or("End fight")?;
     let crystals = begin(&world, fight);
-    let ritual = fight.lock().map_err(|_| "fight")?.ritual_id.ok_or("ritual")?;
+    let ritual = fight
+        .lock()
+        .map_err(|_| "fight")?
+        .ritual_id
+        .ok_or("ritual")?;
     let target = BlockPos::new(-12, 128, 33);
     let pos = Vector3::new(4.5, 69.0, 4.5);
     let base = Entity::new(world.clone(), pos, &EntityType::END_CRYSTAL);
@@ -329,7 +347,10 @@ async fn a_cold_pillar_releases_only_ritual_protection_when_the_fight_ends() -> 
     let mut pillar = NbtCompound::new();
     crystal.write_nbt(&mut pillar);
     assert_eq!(pillar.get_bool("Invulnerable"), Some(true));
-    assert_eq!(pillar.get_int_array("beam_target"), Some([-12, 128, 33].as_slice()));
+    assert_eq!(
+        pillar.get_int_array("beam_target"),
+        Some([-12, 128, 33].as_slice())
+    );
     crystal.set_show_bottom(false);
     crystal.set_beam_target(Some(target));
     let mut custom = NbtCompound::new();
@@ -340,14 +361,20 @@ async fn a_cold_pillar_releases_only_ritual_protection_when_the_fight_ends() -> 
         .abort_respawn_sequence(&world);
     {
         let mut state = fight.lock().map_err(|_| "fight")?;
-        let ids = crystals.iter().map(|c| c.get_entity().entity_uuid).collect();
+        let ids = crystals
+            .iter()
+            .map(|c| c.get_entity().entity_uuid)
+            .collect();
         state.respawn_dragon(&world, ids);
         assert!(state.is_respawning());
         assert_ne!(state.ritual_id, Some(ritual));
     }
     for (record, protected, bottom) in [(&pillar, false, true), (&custom, true, false)] {
         let restored = load_entity_from_nbt(record, pos, &world).ok_or("crystal")?;
-        let actor = restored.cast_any().downcast_ref::<EndCrystalEntity>().ok_or("wrong type")?;
+        let actor = restored
+            .cast_any()
+            .downcast_ref::<EndCrystalEntity>()
+            .ok_or("wrong type")?;
         assert_eq!(actor.beam_target(), protected.then_some(target));
         assert_eq!(actor.is_invulnerable(), protected);
         assert_eq!(actor.show_bottom(), bottom);
@@ -539,8 +566,13 @@ async fn unloaded_ritual_crystals_pause_until_the_entity_chunk_returns() -> Test
     check_paused();
     world.apply_entity_chunk_changes();
     load_ritual_columns(&world, fight).await?;
-    let loaded = world.get_entity_by_uuid(north).ok_or("missing north crystal")?;
-    let crystal = loaded.cast_any().downcast_ref::<EndCrystalEntity>().ok_or("wrong type")?;
+    let loaded = world
+        .get_entity_by_uuid(north)
+        .ok_or("missing north crystal")?;
+    let crystal = loaded
+        .cast_any()
+        .downcast_ref::<EndCrystalEntity>()
+        .ok_or("wrong type")?;
     assert_eq!(crystal.beam_target(), Some(BlockPos::new(0, 128, 0)));
     let respawning = {
         let mut state = fight

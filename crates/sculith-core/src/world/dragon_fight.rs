@@ -939,11 +939,9 @@ impl DragonFight {
             return false;
         };
         chunks::pedestal_columns(center).all(|pos| {
-            world
-                .level
-                .try_with_watched_entity_chunk(pos, |chunk| {
-                    chunk.live.load(std::sync::atomic::Ordering::Relaxed)
-                }) == Some(true)
+            world.level.try_with_watched_entity_chunk(pos, |chunk| {
+                chunk.live.load(std::sync::atomic::Ordering::Relaxed)
+            }) == Some(true)
         }) && Self::ritual_crystals(world, &self.respawn_crystals).is_none()
     }
 
@@ -968,7 +966,8 @@ impl DragonFight {
         crystals: &[Arc<dyn EntityBase>; 4],
     ) {
         let spikes = Self::arena_spikes(world);
-        let top = |spike: &EndSpike| BlockPos::new(spike.center_x, spike.height + 1, spike.center_z);
+        let top =
+            |spike: &EndSpike| BlockPos::new(spike.center_x, spike.height + 1, spike.center_z);
         let (completed, target) = match stage {
             DragonRespawnStage::Start => return,
             DragonRespawnStage::PreparingToSummonPillars => (0, origin),
@@ -993,9 +992,10 @@ impl DragonFight {
         for actor in world.entities.load().iter() {
             if let Some(crystal) = actor.cast_any().downcast_ref::<EndCrystalEntity>()
                 && !actor.get_entity().is_removed()
-                && spikes.iter().take(completed).any(|spike| {
-                    actor.get_entity().block_pos.load() == top(spike)
-                })
+                && spikes
+                    .iter()
+                    .take(completed)
+                    .any(|spike| actor.get_entity().block_pos.load() == top(spike))
             {
                 crystal.set_show_bottom(true);
                 crystal.set_invulnerable(true);

@@ -604,8 +604,8 @@ fn fill_monster_cap(world: &Arc<World>, player: &Player) -> TestResult {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn full_pack_fortress_uses_the_last_local_slot_across_overlapping_spawn_areas()
--> TestResult {
+async fn full_pack_fortress_uses_the_last_local_slot_across_overlapping_spawn_areas() -> TestResult
+{
     let directory = tempfile::tempdir()?;
     crate::content::install_for_test(&directory)?;
     let server = open(&directory).await?;

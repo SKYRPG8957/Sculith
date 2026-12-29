@@ -695,7 +695,8 @@ async fn perched_dragon_scans_roars_then_breathes_on_the_ground_until_driven_off
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn plugins_can_redirect_or_cancel_wing_push_without_cancelling_contact_damage() -> TestResult {
+async fn plugins_can_redirect_or_cancel_wing_push_without_cancelling_contact_damage() -> TestResult
+{
     use crate::plugin::{
         BoxFuture, EventHandler, EventPriority,
         api::events::entity::entity_knockback_by_entity::EntityKnockbackByEntityEvent,
@@ -750,11 +751,9 @@ async fn plugins_can_redirect_or_cancel_wing_push_without_cancelling_contact_dam
         target: body.entity_id,
         seen: AtomicUsize::new(0),
     });
-    server.plugin_manager.register::<EntityKnockbackByEntityEvent, _>(
-        observer.clone(),
-        EventPriority::Normal,
-        true,
-    );
+    server
+        .plugin_manager
+        .register::<EntityKnockbackByEntityEvent, _>(observer.clone(), EventPriority::Normal, true);
     dragon.attack_with_parts(true);
     assert_eq!(body.velocity.load(), Vector3::new(0.0, 0.5, 0.0));
     assert_eq!(player.living_entity.health.load(), 20.0);
@@ -770,7 +769,10 @@ async fn plugins_can_redirect_or_cancel_wing_push_without_cancelling_contact_dam
     body.store_velocity(Vector3::default());
     dragon.attack_with_parts(false);
     assert_eq!(observer.seen.load(Relaxed), 4);
-    assert_eq!(dragon.get_entity().pos.load(), Vector3::new(14.5, 97.0, 8.5));
+    assert_eq!(
+        dragon.get_entity().pos.load(),
+        Vector3::new(14.5, 97.0, 8.5)
+    );
     assert_eq!(body.velocity.load(), Vector3::default());
     assert_eq!(player.living_entity.health.load(), 15.0);
     world.players.store(Arc::default());

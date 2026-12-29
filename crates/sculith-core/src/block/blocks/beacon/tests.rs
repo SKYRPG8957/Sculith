@@ -252,9 +252,11 @@ async fn locked_and_cancelled_beacons_only_count_successful_opens() -> Result<()
         assert_eq!(count(player), 1);
         player.close_handled_screen();
     }
-    server
-        .plugin_manager
-        .register::<InventoryOpenEvent, _>(Arc::new(DenyOpen), EventPriority::Normal, true);
+    server.plugin_manager.register::<InventoryOpenEvent, _>(
+        Arc::new(DenyOpen),
+        EventPriority::Normal,
+        true,
+    );
     for player in [&bedrock, &java] {
         open(player, &server)?;
         assert!(player.open_container_pos.load().is_none());

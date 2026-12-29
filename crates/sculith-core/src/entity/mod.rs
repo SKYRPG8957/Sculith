@@ -7524,7 +7524,9 @@ mod velocity_sync_tests {
         let chunk = ChunkData::empty_sync(0, 0);
         let feet = BlockPos::new(5, 64, 5);
         let y = usize::try_from(feet.0.y - chunk.section.min_y)?;
-        chunk.section.set_relative_biome(1, y / 4, 1, Biome::PLAINS.id);
+        chunk
+            .section
+            .set_relative_biome(1, y / 4, 1, Biome::PLAINS.id);
         *chunk.light_engine.lock().map_err(|_| "chunk light")? = ChunkLight {
             sky_light: vec![LightContainer::new_empty(15); 24].into_boxed_slice(),
             block_light: vec![LightContainer::new_empty(0); 24].into_boxed_slice(),

@@ -721,10 +721,7 @@ impl EnderDragonEntity {
                 .expand(4.0, 2.0, 4.0)
                 .shift(Vector3::new(0.0, -2.0, 0.0))
         });
-        let bounds = jaws[0]
-            .minmax(&jaws[1])
-            .minmax(&wings[0])
-            .minmax(&wings[1]);
+        let bounds = jaws[0].minmax(&jaws[1]).minmax(&wings[0]).minmax(&wings[1]);
         let attacker: &dyn EntityBase = self;
         for target in world.get_all_at_box(&bounds) {
             if !in_place() {
@@ -784,7 +781,9 @@ impl EnderDragonEntity {
             {
                 hurt(5.0);
             }
-            if jaws.iter().any(|part| part.intersects(&entity.bounding_box.load()))
+            if jaws
+                .iter()
+                .any(|part| part.intersects(&entity.bounding_box.load()))
                 && in_place()
                 && eligible()
             {
