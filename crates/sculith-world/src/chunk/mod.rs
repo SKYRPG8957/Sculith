@@ -238,6 +238,17 @@ impl SectionPalettes<BlockPalette> {
     }
 }
 
+/// Last completed step within the shared Minecraft terrain status. Adjacent
+/// features can already have written ore into a carved, unfinished column.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+#[repr(u8)]
+pub(crate) enum TerrainStep {
+    #[default]
+    Noise = 0,
+    Surface = 1,
+    Carvers = 2,
+}
+
 /// Represents pure block data for a chunk.
 /// Subchunks are vertical portions of a chunk. They are 16 blocks tall.
 /// There are currently 24 subchunks per chunk.
@@ -252,6 +263,7 @@ pub struct ChunkSections {
     pub biome_sections: SectionPalettes<BiomePalette>,
     structure_spawns: std::sync::OnceLock<Box<[structure_spawns::SpawnVolume]>>,
     pub(crate) saved_structures: Option<std::sync::Arc<SavedStructures>>,
+    pub(crate) terrain_step: TerrainStep,
     pub min_y: i32,
 }
 
@@ -552,6 +564,7 @@ impl ChunkSections {
             biome_sections: SectionPalettes::new(biome_sections),
             structure_spawns: std::sync::OnceLock::new(),
             saved_structures: None,
+            terrain_step: TerrainStep::default(),
             min_y,
         }
     }
@@ -579,6 +592,7 @@ impl ChunkSections {
             biome_sections: SectionPalettes::new(biome_sections),
             structure_spawns: std::sync::OnceLock::new(),
             saved_structures: None,
+            terrain_step: TerrainStep::default(),
             min_y,
         }
     }

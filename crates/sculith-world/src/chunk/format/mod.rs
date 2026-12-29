@@ -25,7 +25,7 @@ use sculith_util::math::position::BlockPos;
 use sculith_util::math::vector2::Vector2;
 
 use super::{
-    ChunkData, ChunkHeightmaps, ChunkLight, ChunkParsingError, ChunkSections,
+    ChunkData, ChunkHeightmaps, ChunkLight, ChunkParsingError, ChunkSections, TerrainStep,
     deferred_fluid::DATA_KEY as DEFERRED_FLUID_DATA_KEY,
     palette::{BiomePalette, BlockPalette},
 };
@@ -36,12 +36,14 @@ pub mod pump;
 
 // Java 26.4 saves the lowercase key. Older worlds and prior Sculith
 // releases wrote the legacy capitalized spelling.
-pub(super) fn stored_chunk_status(root: &NbtCompound) -> ChunkStatus {
-    let status_str = root
-        .get_string("status")
+fn status_name(root: &NbtCompound) -> &str {
+    root.get_string("status")
         .or_else(|| root.get_string("Status"))
-        .unwrap_or("minecraft:empty");
-    match status_str {
+        .unwrap_or("minecraft:empty")
+}
+
+pub(super) fn stored_chunk_status(root: &NbtCompound) -> ChunkStatus {
+    match status_name(root) {
         "minecraft:structure_starts" => ChunkStatus::StructureStarts,
         "minecraft:structure_references" => ChunkStatus::StructureReferences,
         "minecraft:biomes" => ChunkStatus::Biomes,
@@ -63,6 +65,39 @@ pub(super) fn region_or_journal_exists(path: &std::path::Path) -> std::io::Resul
 
 const CUSTOM_DATA_TAG: &str = "SculithCustomData";
 const PUMP_STRUCTURES: u8 = 1 << 5;
+// Pump v1 kept the two high bits clear. Keep status 4 and the offsets of all
+// following fields so existing readers can still decode these columns.
+const PUMP_TERRAIN_SHIFT: u32 = 6;
+const TERRAIN_STEP_TAG: &str = "SculithTerrainStep";
+
+impl TerrainStep {
+    fn decode(value: i32) -> Result<Self, ChunkParsingError> {
+        match value {
+            0 => Ok(Self::Noise),
+            1 => Ok(Self::Surface),
+            2 => Ok(Self::Carvers),
+            _ => Err(ChunkParsingError::ErrorDeserializingChunk(format!(
+                "Unsupported terrain step {value}"
+            ))),
+        }
+    }
+
+    fn from_anvil(root: &NbtCompound) -> Result<Self, ChunkParsingError> {
+        match status_name(root) {
+            "minecraft:surface" => Ok(Self::Surface),
+            "minecraft:carvers" => Ok(Self::Carvers),
+            "minecraft:terrain" if root.has(TERRAIN_STEP_TAG) => {
+                let value = root.get_int(TERRAIN_STEP_TAG).ok_or_else(|| {
+                    ChunkParsingError::ErrorDeserializingChunk("Invalid terrain step".into())
+                })?;
+                Self::decode(value)
+            }
+            // Older Sculith saves cannot tell whether surface work finished.
+            // Skipping it on a noise-only column would leave raw stone exposed.
+            _ => Ok(Self::Noise),
+        }
+    }
+}
 
 // Pump columns may carry two independent length-prefixed compounds. Bound
 // each decoder to its own field so a bad length cannot consume the next one.
@@ -495,6 +530,9 @@ impl ChunkData {
         let light_correct = root_tag.get_bool("isLightOn").unwrap_or(false);
 
         let status = stored_chunk_status(&root_tag);
+        if status == ChunkStatus::Terrain {
+            section.terrain_step = TerrainStep::from_anvil(&root_tag)?;
+        }
 
         if let Some(tag) = root_tag.child_tags.remove("structures") {
             // The optional structures field cannot invalidate the rest of a
@@ -606,6 +644,9 @@ impl ChunkData {
         };
         root_compound.put_string("status", status_str.to_owned());
         root_compound.put_string("Status", status_str.to_owned());
+        if self.status == ChunkStatus::Terrain {
+            root_compound.put_int(TERRAIN_STEP_TAG, i32::from(self.section.terrain_step as u8));
+        }
 
         let mut heightmaps_compound = NbtCompound::new();
         if let Some(ref arr) = heightmap_lock.world_surface {
@@ -817,7 +858,10 @@ impl ChunkData {
             ChunkStatus::StructureStarts => 1,
             ChunkStatus::StructureReferences => 2,
             ChunkStatus::Biomes => 3,
-            ChunkStatus::Terrain => 4,
+            ChunkStatus::Terrain => {
+                flags |= (self.section.terrain_step as u8) << PUMP_TERRAIN_SHIFT;
+                4
+            }
             ChunkStatus::Features => 5,
             ChunkStatus::InitializeLight => 6,
             ChunkStatus::Light => 7,
@@ -1164,6 +1208,9 @@ impl ChunkData {
         } else {
             NbtCompound::default()
         };
+        if status == ChunkStatus::Terrain {
+            section.terrain_step = TerrainStep::decode(i32::from(flags >> PUMP_TERRAIN_SHIFT))?;
+        }
         if flags & PUMP_STRUCTURES != 0 {
             let data = read_pump_compound(&mut buf)?;
             section.saved_structures = Some(super::SavedStructures::from_tag(data));
@@ -1827,6 +1874,119 @@ mod tests {
             NbtTag::List(sections.into_iter().map(NbtTag::Compound).collect()),
         );
         sculith_nbt::Nbt::new(String::new(), root)
+    }
+
+    #[test]
+    fn terrain_progress_survives_each_storage_format() -> Result<(), Box<dyn std::error::Error>> {
+        use crate::{
+            chunk_system::chunk_state::{Chunk, StagedChunkEnum as Stage},
+            generation::{get_world_gen, proto_chunk::ProtoChunk},
+        };
+        use sculith_config::lighting::LightingEngineConfig;
+        use sculith_data::dimension::Dimension;
+        use sculith_util::{math::vector3::Vector3, world_seed::Seed};
+
+        let world = get_world_gen(
+            Seed(0),
+            Dimension::OVERWORLD,
+            false,
+            Vec::new(),
+            String::new(),
+        );
+        let pos = Vector2::new(274, -57);
+        let cell = Vector3::new(4399, -35, -898);
+        for stage in [
+            Stage::Noise,
+            Stage::Surface,
+            Stage::Carvers,
+            Stage::Features,
+        ] {
+            let mut proto = ProtoChunk::new(pos.x, pos.y, &world);
+            proto.stage = stage;
+            // A neighbor's ore vein can reach a carved column before its own features run.
+            proto.set_block_state(cell.x, cell.y, cell.z, Block::TUFF.default_state);
+            let mut staged = Chunk::Proto(Box::new(proto));
+            staged.upgrade_to_level_chunk(&Dimension::OVERWORLD, &LightingEngineConfig::Default);
+            let Chunk::Level(chunk) = staged else {
+                return Err("expected a snapshot for storage".into());
+            };
+            for (format, saved) in [
+                ("Anvil", chunk.internal_to_bytes()),
+                ("Pump", chunk.internal_to_pump_bytes()),
+            ] {
+                let restored = ChunkData::internal_from_bytes(&saved, pos)?;
+                let resumed = ProtoChunk::from_chunk_data(&restored, &world);
+                assert_eq!(resumed.stage, stage, "{format}");
+                assert_eq!(
+                    resumed.get_block_state(&cell),
+                    Block::TUFF.default_state.id,
+                    "{format}"
+                );
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn terrain_progress_reads_legacy_steps_and_unspecified_terrain()
+    -> Result<(), Box<dyn std::error::Error>> {
+        use crate::{
+            chunk_system::chunk_state::StagedChunkEnum as Stage,
+            generation::{get_world_gen, proto_chunk::ProtoChunk},
+        };
+        use sculith_data::dimension::Dimension;
+        use sculith_util::world_seed::Seed;
+
+        let world = get_world_gen(
+            Seed(0),
+            Dimension::OVERWORLD,
+            false,
+            Vec::new(),
+            String::new(),
+        );
+        for (name, expected) in [
+            ("terrain", Stage::Noise),
+            ("noise", Stage::Noise),
+            ("surface", Stage::Surface),
+            ("carvers", Stage::Carvers),
+        ] {
+            for field in ["status", "Status"] {
+                let mut saved = test_chunk(vec![test_section(-1, "minecraft:stone", true)]);
+                saved
+                    .root_tag
+                    .put_string(field, format!("minecraft:{name}"));
+                let data = ChunkData::internal_from_bytes(&saved.write(), Vector2::new(0, 0))?;
+                let resumed = ProtoChunk::from_chunk_data(&data, &world);
+                assert_eq!(resumed.stage, expected, "{field}={name}");
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn terrain_progress_rejects_unknown_steps() -> Result<(), Box<dyn std::error::Error>> {
+        let pos = Vector2::new(0, 0);
+        let mut saved = test_chunk(vec![test_section(-1, "minecraft:stone", true)]);
+        saved
+            .root_tag
+            .put_string("Status", "minecraft:terrain".to_owned());
+        let chunk = ChunkData::internal_from_bytes(&saved.clone().write(), pos)?;
+        let mut pump = chunk.internal_to_pump_bytes().to_vec();
+        // Magic, version, four i32 fields and the status precede the flags.
+        let flag_index = pump::PUMP_CHUNK_MAGIC.len() + 1 + 4 * size_of::<i32>() + 1;
+        let flags = pump.get_mut(flag_index).ok_or("missing Pump flags")?;
+        assert_eq!(*flags >> PUMP_TERRAIN_SHIFT, 0);
+        *flags |= 3 << PUMP_TERRAIN_SHIFT;
+        assert!(ChunkData::internal_from_bytes(&pump, pos).is_err());
+        for tag in [
+            NbtTag::Int(3),
+            NbtTag::Int(-1),
+            NbtTag::String("unknown".into()),
+        ] {
+            saved.root_tag.put(TERRAIN_STEP_TAG, tag);
+            assert!(ChunkData::internal_from_bytes(&saved.clone().write(), pos).is_err());
+        }
+        Ok(())
     }
 
     #[test]

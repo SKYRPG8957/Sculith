@@ -418,7 +418,7 @@ pending form and its existing expiry. Later shared forms can open immediately.
 Rebuild native plugins against the server revision you deploy. The [native
 loader](../crates/sculith-core/src/plugin/loader/native.rs) compares the plugin
 version with [`PLUGIN_API_VERSION`](../crates/sculith-core/src/plugin/mod.rs).
-The server uses native ABI 86. Rebuild Rust plugins built for ABI 85 or earlier
+The server uses native ABI 87. Rebuild Rust plugins built for ABI 86 or earlier
 with the same revision and Rust toolchain as the new server. Stop the server
 before replacing the binaries. The Wasm interface is unchanged.
 

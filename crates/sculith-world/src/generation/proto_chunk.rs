@@ -431,7 +431,7 @@ impl ProtoChunk {
             }
         }
 
-        let saved_stage = StagedChunkEnum::from(chunk_data.status);
+        let saved_stage = chunk_data.saved_stage();
         proto_chunk.stage = saved_stage;
         // Only completed features own the saved bounds. Earlier stages still
         // place structures from the generator's reconstructed references.

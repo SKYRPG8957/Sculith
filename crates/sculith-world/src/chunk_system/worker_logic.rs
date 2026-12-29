@@ -111,7 +111,7 @@ fn process_loaded_chunk(
 ) -> ChunkCompletion {
     let position = ChunkPos::new(chunk.x, chunk.z);
     let full = chunk.status == ChunkStatus::Full;
-    if StagedChunkEnum::from(chunk.status) >= StagedChunkEnum::Features
+    if chunk.saved_stage() >= StagedChunkEnum::Features
         && let Some(saved) = &chunk.section.saved_structures
     {
         saved.resolve(position, starts);
@@ -176,8 +176,7 @@ async fn read_stored_column(
     starts: &mut Arc<SavedStarts>,
 ) -> ChunkCompletion {
     let position = ChunkPos::new(chunk.x, chunk.z);
-    if chunk.section.saved_structures.is_some()
-        && StagedChunkEnum::from(chunk.status) >= StagedChunkEnum::Features
+    if chunk.section.saved_structures.is_some() && chunk.saved_stage() >= StagedChunkEnum::Features
     {
         read_saved_starts(&chunk, level, Arc::make_mut(starts)).await;
     }

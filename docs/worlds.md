@@ -78,6 +78,20 @@ configured slots when a player joins or changes worlds.
 A copied Java world with only `data/minecraft/scoreboard.dat` starts with an
 empty Sculith scoreboard.
 
+## Resuming partially generated chunks
+
+A vein can cross into a neighboring chunk before that chunk finishes generation.
+Sculith records the last terrain step so restarting the server or leaving the
+area does not run surface generation over those blocks again. Anvil and Linear
+store `SculithTerrainStep` alongside `minecraft:terrain`. Pump uses two flag bits
+in the existing header. Fully generated chunks need no conversion.
+
+Legacy `minecraft:surface` and `minecraft:carvers` saves resume after the named
+step. For an older `minecraft:terrain` save without a step, Sculith resumes
+after noise generation as earlier versions did. Updating cannot restore blocks
+already overwritten in a finished chunk. Keep a backup before changing versions,
+including before a downgrade to a server that cannot read the step.
+
 ## Structure spawns in copied Java worlds
 
 Keep every region file for the dimension. A fortress piece in one chunk can

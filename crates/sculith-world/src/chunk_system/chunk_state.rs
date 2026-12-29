@@ -1,5 +1,5 @@
 use crate::chunk::{
-    ChunkData, ChunkHeightmapType, ChunkHeightmaps, ChunkLight, ChunkSections,
+    ChunkData, ChunkHeightmapType, ChunkHeightmaps, ChunkLight, ChunkSections, TerrainStep,
     palette::{BiomePalette, BlockPalette},
 };
 use crate::generation::biome_coords;
@@ -60,6 +60,19 @@ impl From<u8> for StagedChunkEnum {
             10 => Self::Spawn,
             11 => Self::Full,
             _ => panic!(),
+        }
+    }
+}
+
+impl ChunkData {
+    pub(crate) fn saved_stage(&self) -> StagedChunkEnum {
+        if self.status != ChunkStatus::Terrain {
+            return self.status.into();
+        }
+        match self.section.terrain_step {
+            TerrainStep::Noise => StagedChunkEnum::Noise,
+            TerrainStep::Surface => StagedChunkEnum::Surface,
+            TerrainStep::Carvers => StagedChunkEnum::Carvers,
         }
     }
 }
@@ -307,6 +320,11 @@ impl Chunk {
         let mut sections = Self::build_level_sections(&proto_chunk, dimension);
         let heightmaps = Self::build_level_heightmaps(&proto_chunk, dimension.min_y);
         sections.saved_structures = proto_chunk.saved_structures;
+        sections.terrain_step = match proto_chunk.stage {
+            StagedChunkEnum::Surface => TerrainStep::Surface,
+            StagedChunkEnum::Carvers => TerrainStep::Carvers,
+            _ => TerrainStep::Noise,
+        };
 
         // Move the light data instead of cloning it
         // By taking ownership of proto_chunk, we can move the light data directly
