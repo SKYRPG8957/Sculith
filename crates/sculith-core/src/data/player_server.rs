@@ -1,10 +1,11 @@
 use crate::{
     entity::{NBTStorage, player::Player},
     server::Server,
+    world::map::MapSnapshot,
 };
 use rustc_hash::FxHashSet;
 use sculith_inventory::screen_handler::ScreenHandler;
-use sculith_nbt::compound::NbtCompound;
+use sculith_nbt::{compound::NbtCompound, tag::NbtTag};
 use sculith_util::atomic_cell::AtomicCell;
 use sculith_world::data::{
     checkpoint::CheckpointFence,
@@ -145,7 +146,13 @@ impl ServerPlayerData {
         if snapshots.is_empty() {
             return;
         }
-        let write = self.write_batch(&server.runtime, order, access, snapshots);
+        let write = self.write_batch(
+            &server.runtime,
+            order,
+            access,
+            snapshots,
+            server.pending_maps(),
+        );
         server.spawn_task(async move {
             match Self::finish_write(write).await {
                 Ok(()) => debug!("Periodic player data save completed"),
@@ -174,7 +181,14 @@ impl ServerPlayerData {
                 snapshots.push(Self::capture_backup(player)?);
             }
         }
-        Self::finish_write(self.write_batch(&server.runtime, order, access, snapshots)).await
+        Self::finish_write(self.write_batch(
+            &server.runtime,
+            order,
+            access,
+            snapshots,
+            server.pending_maps(),
+        ))
+        .await
     }
 
     /// Loads player data and applies it to a player.
@@ -226,18 +240,22 @@ impl ServerPlayerData {
         &self,
         player: &Player,
     ) -> Result<(), PlayerDataError> {
-        self.write_snapshot(|| Self::capture_backup(player)).await
+        let server = player.world().server.upgrade();
+        self.write_snapshot(server.as_deref(), || Self::capture_backup(player))
+            .await
     }
 
     pub(crate) async fn save_player_snapshot(
         &self,
+        server: &Server,
         capture: impl FnOnce() -> (Uuid, NbtCompound),
     ) -> Result<(), PlayerDataError> {
-        self.write_snapshot(|| Ok(capture())).await
+        self.write_snapshot(Some(server), || Ok(capture())).await
     }
 
     async fn write_snapshot(
         &self,
+        server: Option<&Server>,
         capture: impl FnOnce() -> Result<(Uuid, NbtCompound), PlayerDataError>,
     ) -> Result<(), PlayerDataError> {
         if !self.storage.is_save_enabled() {
@@ -251,7 +269,14 @@ impl ServerPlayerData {
             .await
             .ok_or_else(unresolved_checkpoint)?;
         let snapshots = vec![capture()?];
-        Self::finish_write(self.write_batch(&Handle::current(), order, access, snapshots)).await
+        Self::finish_write(self.write_batch(
+            &Handle::current(),
+            order,
+            access,
+            snapshots,
+            server.and_then(Server::pending_maps),
+        ))
+        .await
     }
 
     pub(crate) fn capture_online(server: &Server) -> Vec<(Uuid, NbtCompound)> {
@@ -261,16 +286,17 @@ impl ServerPlayerData {
     }
 
     // Direct backups may run outside the simulation boundary. Exclude a transfer
-    // or refund, and reject the batch if a new beacon opened mid-capture.
+    // or refund, and reject the batch if a private payment menu changed mid-capture.
     pub(crate) fn capture_backup(player: &Player) -> Result<(Uuid, NbtCompound), PlayerDataError> {
         let busy = || {
             std::io::Error::new(
                 std::io::ErrorKind::WouldBlock,
-                "Beacon payment changed during player backup",
+                "Private payment changed during player backup",
             )
         };
-        let (opened, active) = player.beacon_snapshot_state();
-        let current = active
+        let (opened, beacon) = player.beacon_snapshot_state();
+        let (generation, merchant) = player.merchant_snapshot_state();
+        let current = (beacon || merchant)
             .then(|| player.current_screen_handler.try_lock().map_err(|_| busy()))
             .transpose()?;
         let menu = current
@@ -280,7 +306,9 @@ impl ServerPlayerData {
         let snapshot = Self::capture(player);
         drop(menu);
         drop(current);
-        if player.beacon_snapshot_state().0 != opened {
+        if player.beacon_snapshot_state().0 != opened
+            || player.merchant_snapshot_state().0 != generation
+        {
             return Err(busy().into());
         }
         Ok(snapshot)
@@ -288,6 +316,7 @@ impl ServerPlayerData {
 
     pub(crate) fn restore(player: &mut Player, nbt: &mut NbtCompound) {
         player.take_saved_beacon_payment(nbt);
+        player.take_saved_merchant_inputs(nbt);
         player.read_nbt(nbt);
     }
 
@@ -295,6 +324,7 @@ impl ServerPlayerData {
         let mut nbt = NbtCompound::new();
         player.write_nbt(&mut nbt);
         player.save_beacon_payment(&mut nbt);
+        player.save_merchant_inputs(&mut nbt);
         if player.save_id != player.gameprofile.id {
             nbt.put_uuid("UUID", player.save_id);
         }
@@ -307,11 +337,23 @@ impl ServerPlayerData {
         order: OwnedMutexGuard<()>,
         access: OwnedRwLockReadGuard<()>,
         snapshots: Vec<(Uuid, NbtCompound)>,
+        maps: Option<MapSnapshot>,
     ) -> JoinHandle<Result<(), PlayerDataError>> {
         let storage = self.storage.clone();
         runtime.spawn_blocking(move || {
             let _order = order;
             let _access = access;
+            if let Some(maps) = maps {
+                let durable = maps.durable_ids();
+                // Preserve the whole batch if any player needs this barrier.
+                // A failed, unrelated map must not block a separate logout.
+                if snapshots
+                    .iter()
+                    .any(|(_, nbt)| needs_map_save(nbt, &durable, 0))
+                {
+                    maps.write_pending()?;
+                }
+            }
             storage.save_batch(snapshots)
         })
     }
@@ -321,6 +363,28 @@ impl ServerPlayerData {
     ) -> Result<(), PlayerDataError> {
         write.await.map_err(std::io::Error::other)?
     }
+}
+
+// Scan the serialized snapshot on the writer. This includes the cursor,
+// ender chest, bundles and nested containers without consulting live slots.
+fn needs_map_save(nbt: &NbtCompound, durable: &FxHashSet<i32>, depth: usize) -> bool {
+    fn nested(tag: &NbtTag, durable: &FxHashSet<i32>, depth: usize) -> bool {
+        // Conservatively require a map save for excessively deep plugin data.
+        if depth >= 64 {
+            return true;
+        }
+        match tag {
+            NbtTag::Compound(value) => needs_map_save(value, durable, depth),
+            NbtTag::List(items) => items.iter().any(|item| nested(item, durable, depth + 1)),
+            _ => false,
+        }
+    }
+    nbt.child_tags.iter().any(|(key, tag)| {
+        if matches!(key.as_ref(), "minecraft:map_id" | "map_id") {
+            return tag.extract_int().is_none_or(|id| !durable.contains(&id));
+        }
+        nested(tag, durable, depth + 1)
+    })
 }
 
 fn unresolved_checkpoint() -> PlayerDataError {

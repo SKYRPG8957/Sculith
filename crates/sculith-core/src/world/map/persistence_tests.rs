@@ -288,3 +288,189 @@ fn a_busy_or_externally_replaced_map_file_keeps_its_previous_bytes() -> Result {
     assert_eq!(fs::read(path)?, b"foreign data");
     Ok(())
 }
+
+#[test]
+fn late_map_payment_and_delayed_autosave_cannot_lose_a_checkpoint() -> Result {
+    use std::sync::atomic::AtomicI32;
+
+    let dir = tempfile::tempdir()?;
+    let root = dir.path();
+    let manager = MapManager::new();
+    let next = AtomicI32::new(0);
+    let lower = manager.provisional_id(&next).ok_or("missing low ID")?;
+    let higher = manager.reserve_id(&next).ok_or("missing high ID")?;
+    assert_eq!((lower, higher), (0, 1));
+    assert!(manager.pending_snapshot(root, 2).is_none());
+    let _ = manager.create_map(higher, Dimension::OVERWORLD, 1024, 0, 1);
+    let stale = manager.snapshot(root, 2);
+    manager
+        .pending_snapshot(root, 2)
+        .ok_or("map missing from checkpoint")?
+        .write_pending()?;
+    assert!(manager.pending_snapshot(root, 2).is_none());
+
+    // The already saved ID watermark does not change on the second payment.
+    let mut original = super::MapData::new(Dimension::OVERWORLD, 64, 0, 1);
+    original.set_color(7, 0, 122);
+    original.decorations.push(marker());
+    assert!(manager.publish_explorer(lower, original));
+    let retry = manager
+        .pending_snapshot(root, 2)
+        .ok_or("late payment not tracked")?;
+    manager
+        .pending_snapshot(root, 2)
+        .ok_or("missing payment")?
+        .write_pending()?;
+    let bytes = fs::read(root.join(FILE))?;
+    stale.write(true)?;
+    retry.write_pending()?;
+    assert_eq!(bytes, fs::read(root.join(FILE))?);
+
+    let (restored, next) = MapManager::read(root)?;
+    assert!(restored.pending_snapshot(root, next).is_none());
+    assert_eq!(next, 2);
+    assert!(restored.get_map(higher).is_some());
+    let map = restored.get_map(lower).ok_or("lost explorer map")?;
+    with_map(&map, |data| {
+        assert_eq!(data.colors[7], 122);
+        assert_eq!(data.decorations.len(), 1);
+        assert_eq!(data.decorations[0].display_name.as_deref(), Some("보물"));
+        Ok(())
+    })?;
+    Ok(())
+}
+
+#[test]
+fn failed_map_checkpoint_is_retried_before_the_next_inventory_write() -> Result {
+    let dir = tempfile::tempdir()?;
+    let root = dir.path();
+    let manager = MapManager::new();
+    let _ = manager.create_map(0, Dimension::OVERWORLD, 0, 0, 1);
+    manager.snapshot(root, 1).write(false)?;
+    let before = fs::read(root.join(FILE))?;
+    let map = manager.create_map(1, Dimension::OVERWORLD, 0, 0, 0);
+    map.try_lock().map_err(|_| "busy map")?.scale = 5;
+    let pending = || {
+        manager
+            .pending_snapshot(root, 2)
+            .ok_or("catalog acknowledged too soon")
+    };
+    assert!(pending()?.write_pending().is_err());
+    assert_eq!(fs::read(root.join(FILE))?, before);
+    map.try_lock().map_err(|_| "busy map")?.scale = 1;
+    pending()?.write_pending()?;
+    let (recovered, next) = MapManager::read(root)?;
+    assert_eq!(next, 2);
+    assert!(recovered.get_map(1).is_some());
+    assert!(manager.pending_snapshot(root, 2).is_none());
+
+    // Updating an existing image still uses the normal periodic metadata save.
+    map.try_lock().map_err(|_| "busy map")?.set_color(0, 0, 40);
+    assert!(manager.pending_snapshot(root, 2).is_none());
+    manager.snapshot(root, 2).write(false)?;
+    let (updated, _) = MapManager::read(root)?;
+    let saved = updated.get_map(1).ok_or("lost map")?;
+    assert_eq!(saved.try_lock().map_err(|_| "busy map")?.colors[0], 40);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_logout_cannot_commit_a_reference_to_an_unwritable_new_map() -> Result {
+    use sculith_nbt::compound::NbtCompound;
+    let dir = tempfile::tempdir()?;
+    let server = start(dir.path()).await?;
+    let player = uuid::Uuid::new_v4();
+    let storage = &server.player_data_storage;
+    let capture = |id| {
+        let mut data = NbtCompound::new();
+        data.put_int("map_id", id);
+        (player, data)
+    };
+    storage
+        .save_player_snapshot(&server, || capture(-1))
+        .await?;
+    let map = server
+        .map_manager
+        .create_map(0, Dimension::OVERWORLD, 0, 0, 1);
+    map.try_lock().map_err(|_| "busy map")?.scale = 5;
+    assert!(
+        storage
+            .save_player_snapshot(&server, || capture(0))
+            .await
+            .is_err()
+    );
+    let saved = || -> Result<i32> {
+        Ok(storage
+            .load_data(&player)?
+            .ok_or("missing player")?
+            .get_int("map_id")
+            .ok_or("missing ID")?)
+    };
+    assert_eq!(saved()?, -1);
+    map.try_lock().map_err(|_| "busy map")?.scale = 1;
+    storage.save_player_snapshot(&server, || capture(0)).await?;
+    let (maps, next) = MapManager::read(dir.path())?;
+    assert_eq!(next, 1);
+    assert!(maps.get_map(saved()?).is_some());
+    server.shutdown().await;
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_failed_map_does_not_block_unrelated_logout_saves() -> Result {
+    use sculith_nbt::{NbtCompound, tag::NbtTag};
+    let dir = tempfile::tempdir()?;
+    let server = start(dir.path()).await?;
+    let storage = &server.player_data_storage;
+    let visitor = uuid::Uuid::new_v4();
+    let buyer = uuid::Uuid::new_v4();
+    let capture = |id| {
+        let mut stack = ItemStack::new(1, &Item::BURIED_TREASURE_MAP);
+        stack.set_data_component(MapIdImpl { id });
+        let mut item = NbtCompound::new();
+        stack.write_item_stack(&mut item);
+        let mut data = NbtCompound::new();
+        data.put_list("EnderItems", vec![NbtTag::Compound(item)]);
+        data
+    };
+    // A higher, already saved ID does not cover gaps in the map catalogue.
+    let _ = server
+        .map_manager
+        .create_map(47, Dimension::OVERWORLD, 0, 0, 1);
+    storage
+        .save_player_snapshot(&server, || (buyer, capture(47)))
+        .await?;
+    let pending = server
+        .map_manager
+        .create_map(3, Dimension::OVERWORLD, 0, 0, 1);
+    pending.try_lock().map_err(|_| "busy map")?.scale = 5;
+    assert!(
+        storage
+            .save_player_snapshot(&server, || (buyer, capture(3)))
+            .await
+            .is_err()
+    );
+    let mut data = NbtCompound::new();
+    data.put_int("XpLevel", 31);
+    storage
+        .save_player_snapshot(&server, || (visitor, data.clone()))
+        .await?;
+    assert_eq!(storage.load_data(&visitor)?, Some(data));
+    assert_eq!(storage.load_data(&buyer)?, Some(capture(47)));
+    storage
+        .save_player_snapshot(&server, || (visitor, capture(47)))
+        .await?;
+    assert_eq!(storage.load_data(&visitor)?, Some(capture(47)));
+    let (saved, _) = MapManager::read(dir.path())?;
+    assert!(saved.get_map(47).is_some());
+    assert!(saved.get_map(3).is_none());
+    pending.try_lock().map_err(|_| "busy map")?.scale = 1;
+    storage
+        .save_player_snapshot(&server, || (buyer, capture(3)))
+        .await?;
+    assert_eq!(storage.load_data(&buyer)?, Some(capture(3)));
+    let (saved, _) = MapManager::read(dir.path())?;
+    assert!(saved.get_map(3).is_some());
+    server.shutdown().await;
+    Ok(())
+}

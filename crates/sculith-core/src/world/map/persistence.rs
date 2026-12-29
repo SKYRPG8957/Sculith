@@ -3,13 +3,17 @@
 //! Validate the complete member (including the CRC) before publishing any IDs.
 use super::{MAX_MAPS, MapData, MapDecoration, MapManager};
 use flate2::{Compression, bufread::GzDecoder, write::GzEncoder};
+use rustc_hash::FxHashSet;
 use sculith_data::{dimension::Dimension, map_decoration::MapDecorationType};
 use serde::{Deserialize, Serialize};
 use std::{
     fs::{self, File},
     io::{self, BufRead, BufReader, BufWriter, Read, Write},
     path::{Path, PathBuf},
-    sync::{Arc, Mutex, PoisonError},
+    sync::{
+        Arc, Mutex, PoisonError,
+        atomic::{AtomicUsize, Ordering},
+    },
     time::SystemTime,
 };
 use tempfile::NamedTempFile;
@@ -23,8 +27,17 @@ fn invalid(reason: &'static str) -> io::Error {
     io::Error::new(io::ErrorKind::InvalidData, reason)
 }
 
+#[derive(Default)]
+pub(super) struct MapStorage {
+    stamp: Mutex<Option<FileStamp>>,
+    durable_revision: AtomicUsize,
+    // IDs can be reserved in one order and paid out in another. A high-water
+    // mark alone cannot prove that a particular inventory reference is safe.
+    durable_ids: Mutex<Arc<FxHashSet<i32>>>,
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
-pub(super) struct FileStamp {
+struct FileStamp {
     size: u64,
     modified: SystemTime,
 }
@@ -156,6 +169,7 @@ impl MapManager {
             return Err(invalid("invalid map count or next ID"));
         }
         let maps = Self::new();
+        let mut ids = FxHashSet::default();
         let mut metadata = MAX_METADATA;
         for _ in 0..count {
             let length = usize::from(u16::from_le_bytes(bytes(&mut input)?));
@@ -170,17 +184,36 @@ impl MapManager {
             if maps.maps.insert(id, Arc::new(Mutex::new(map))).is_some() {
                 return Err(invalid("duplicate map ID"));
             }
+            ids.insert(id);
             next = next.max(id + 1);
         }
         if input.read(&mut [0])? != 0 || !input.into_inner().fill_buf()?.is_empty() {
             return Err(invalid("unexpected trailing map data"));
         }
-        *maps.saved.lock().unwrap_or_else(PoisonError::into_inner) = Some(saved);
+        *maps
+            .saved
+            .stamp
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner) = Some(saved);
+        *maps
+            .saved
+            .durable_ids
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner) = Arc::new(ids);
         Ok((maps, next))
     }
 
+    pub(crate) fn pending_snapshot(&self, root: &Path, next: i32) -> Option<MapSnapshot> {
+        let durable = self.saved.durable_revision.load(Ordering::Acquire);
+        (self.catalog_revision.load(Ordering::Acquire) > durable).then(|| self.snapshot(root, next))
+    }
+
     pub(crate) fn snapshot(&self, root: &Path, next: i32) -> MapSnapshot {
+        // All insertions hold this lock. Pair the revision with a complete set of
+        // handles even if a higher ID was paid out before a lower reservation.
+        let _catalog = self.reserved.lock().unwrap_or_else(PoisonError::into_inner);
         MapSnapshot {
+            revision: self.catalog_revision.load(Ordering::Acquire),
             path: root.join(FILE),
             saved: self.saved.clone(),
             next,
@@ -193,14 +226,49 @@ impl MapManager {
 
 pub struct MapSnapshot {
     path: PathBuf,
-    saved: Arc<Mutex<Option<FileStamp>>>,
+    saved: Arc<MapStorage>,
+    revision: usize,
     next: i32,
     entries: Vec<(i32, Arc<Mutex<MapData>>)>,
 }
 
 impl MapSnapshot {
     pub(crate) fn write(self, wait: bool) -> io::Result<()> {
-        let expected = *self.saved.lock().unwrap_or_else(PoisonError::into_inner);
+        self.persist(wait, false)
+    }
+
+    pub(crate) fn durable_ids(&self) -> Arc<FxHashSet<i32>> {
+        self.saved
+            .durable_ids
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+    }
+
+    pub(crate) fn write_pending(self) -> io::Result<()> {
+        self.persist(true, true)
+    }
+
+    fn persist(self, wait: bool, only_new: bool) -> io::Result<()> {
+        // Player/transfer writers and world metadata have different fences. Serialize
+        // the rename here, outside both capture paths. A delayed backup must never
+        // replace a newer catalog with one lacking already-committed map IDs.
+        let mut file = if wait {
+            self.saved
+                .stamp
+                .lock()
+                .map_err(|_| invalid("poisoned map writer"))?
+        } else {
+            self.saved
+                .stamp
+                .try_lock()
+                .map_err(|_| io::Error::from(io::ErrorKind::WouldBlock))?
+        };
+        let durable = self.saved.durable_revision.load(Ordering::Acquire);
+        if self.revision < durable || (only_new && self.revision == durable) {
+            return Ok(());
+        }
+        let expected = *file;
         if stamp(&self.path)? != expected {
             return Err(invalid("map file changed since it was opened"));
         }
@@ -220,9 +288,20 @@ impl MapSnapshot {
             ));
         }
         drop(temp.persist(&self.path).map_err(|err| err.error)?);
-        *self.saved.lock().unwrap_or_else(PoisonError::into_inner) = stamp(&self.path)?;
+        *file = stamp(&self.path)?;
         #[cfg(unix)]
         File::open(root)?.sync_all()?;
+        if self.revision > durable {
+            let ids = Arc::new(self.entries.iter().map(|(id, _)| *id).collect());
+            *self
+                .saved
+                .durable_ids
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner) = ids;
+            self.saved
+                .durable_revision
+                .store(self.revision, Ordering::Release);
+        }
         Ok(())
     }
 

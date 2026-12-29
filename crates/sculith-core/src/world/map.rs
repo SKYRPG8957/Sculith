@@ -7,7 +7,7 @@ use std::{
     path::PathBuf,
     sync::{
         Arc, Mutex, PoisonError,
-        atomic::{AtomicI32, Ordering},
+        atomic::{AtomicI32, AtomicUsize, Ordering},
     },
 };
 
@@ -34,7 +34,9 @@ pub struct MapManager {
     // Count IDs returned to concurrent callers even before they publish their pixels.
     reserved: Mutex<FxHashMap<i32, Reservation>>,
     explorer_targets: Mutex<FxHashMap<(uuid::Uuid, String), usize>>,
-    saved: Arc<Mutex<Option<persistence::FileStamp>>>,
+    // Reservations do not publish IDs. Only a newly visible map needs a durability barrier.
+    catalog_revision: AtomicUsize,
+    saved: Arc<persistence::MapStorage>,
 }
 
 impl Default for MapManager {
@@ -50,6 +52,7 @@ impl MapManager {
             maps: ShardMap::new(),
             reserved: Mutex::default(),
             explorer_targets: Mutex::default(),
+            catalog_revision: AtomicUsize::default(),
             saved: Arc::default(),
         }
     }
@@ -146,7 +149,13 @@ impl MapManager {
             tracing::warn!(id, "Map could not be registered");
             return data;
         }
-        self.maps.entry(id).or_insert(data).clone()
+        self.maps
+            .entry(id)
+            .or_insert_with(|| {
+                self.catalog_revision.fetch_add(1, Ordering::Release);
+                data
+            })
+            .clone()
     }
 
     fn publish_explorer(&self, id: i32, map: MapData) -> bool {
@@ -159,6 +168,7 @@ impl MapManager {
         let Entry::Vacant(slot) = self.maps.entry(id) else {
             return false;
         };
+        self.catalog_revision.fetch_add(1, Ordering::Release);
         drop(slot.insert(Arc::new(Mutex::new(map))));
         true
     }

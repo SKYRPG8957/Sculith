@@ -170,6 +170,11 @@ impl Server {
         write_snapshots(self.world_info_writer.as_ref(), self.world_info_snapshots())
     }
 
+    pub(crate) fn pending_maps(&self) -> Option<MapSnapshot> {
+        self.map_manager
+            .pending_snapshot(&self.storage_root, self.map_id.load(Relaxed))
+    }
+
     fn map_snapshot(&self) -> MapSnapshot {
         self.map_manager
             .snapshot(&self.storage_root, self.map_id.load(Relaxed))

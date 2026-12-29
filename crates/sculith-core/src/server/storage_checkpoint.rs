@@ -148,7 +148,14 @@ pub(super) async fn persist(
     let publication_root = server.storage_root.clone();
     let format = RegionFormat::from_config(config);
     let data = checkpoint.clone();
+    let maps = server.pending_maps();
     blocking(move || {
+        // Replay can materialize the inventory as soon as the journal exists.
+        // Persist its new map references first, including on the retry path.
+        if let Some(maps) = maps {
+            maps.write_pending()
+                .map_err(|err| format!("Map checkpoint failed: {err}"))?;
+        }
         data.publish(&publication_root, format)
             .map_err(|err| err.to_string())
     })

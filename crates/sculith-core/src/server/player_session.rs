@@ -162,7 +162,7 @@ impl Server {
         if let Some(snapshot) = snapshot
             && let Err(error) = self
                 .player_data_storage
-                .save_player_snapshot(|| snapshot)
+                .save_player_snapshot(self, || snapshot)
                 .await
         {
             tracing::error!("Failed to save player data on disconnect: {error}");
