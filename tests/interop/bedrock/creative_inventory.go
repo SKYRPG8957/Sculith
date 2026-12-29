@@ -40,6 +40,10 @@ func (r *creativeRegistry) observe(header packet.Header, payload []byte, _, _ ne
 	for i := uint32(0); i < groups; i++ {
 		var group protocol.CreativeGroup
 		group.Marshal(reader)
+		if (group.Name == "") != (group.Icon.NetworkID == 0) {
+			r.err = fmt.Errorf("creative group %d (%q) has unexpected icon %d", i, group.Name, group.Icon.NetworkID)
+			return
+		}
 	}
 	reader.Varuint32(&items)
 	if items > 16384 {

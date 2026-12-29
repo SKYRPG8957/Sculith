@@ -100,7 +100,7 @@ pub const CREATIVE_GROUPS: &[CreativeGroup; 124usize] = &[
     CreativeGroup {
         category: 1i32,
         name: "",
-        icon_item_id: -158i16,
+        icon_item_id: 0i16,
         icon_item_aux_value: 0,
         icon_block_state: 0i32,
         icon_nbt_b64: "",
@@ -124,7 +124,7 @@ pub const CREATIVE_GROUPS: &[CreativeGroup; 124usize] = &[
     CreativeGroup {
         category: 1i32,
         name: "",
-        icon_item_id: -158i16,
+        icon_item_id: 0i16,
         icon_item_aux_value: 0,
         icon_block_state: 0i32,
         icon_nbt_b64: "",
@@ -140,7 +140,7 @@ pub const CREATIVE_GROUPS: &[CreativeGroup; 124usize] = &[
     CreativeGroup {
         category: 1i32,
         name: "",
-        icon_item_id: -158i16,
+        icon_item_id: 0i16,
         icon_item_aux_value: 0,
         icon_block_state: 0i32,
         icon_nbt_b64: "",
@@ -156,7 +156,7 @@ pub const CREATIVE_GROUPS: &[CreativeGroup; 124usize] = &[
     CreativeGroup {
         category: 1i32,
         name: "",
-        icon_item_id: -158i16,
+        icon_item_id: 0i16,
         icon_item_aux_value: 0,
         icon_block_state: 0i32,
         icon_nbt_b64: "",
@@ -212,7 +212,7 @@ pub const CREATIVE_GROUPS: &[CreativeGroup; 124usize] = &[
     CreativeGroup {
         category: 1i32,
         name: "",
-        icon_item_id: -158i16,
+        icon_item_id: 0i16,
         icon_item_aux_value: 0,
         icon_block_state: 0i32,
         icon_nbt_b64: "",
@@ -220,7 +220,7 @@ pub const CREATIVE_GROUPS: &[CreativeGroup; 124usize] = &[
     CreativeGroup {
         category: 2i32,
         name: "",
-        icon_item_id: -158i16,
+        icon_item_id: 0i16,
         icon_item_aux_value: 0,
         icon_block_state: 0i32,
         icon_nbt_b64: "",
@@ -244,7 +244,7 @@ pub const CREATIVE_GROUPS: &[CreativeGroup; 124usize] = &[
     CreativeGroup {
         category: 2i32,
         name: "",
-        icon_item_id: -158i16,
+        icon_item_id: 0i16,
         icon_item_aux_value: 0,
         icon_block_state: 0i32,
         icon_nbt_b64: "",
@@ -284,7 +284,7 @@ pub const CREATIVE_GROUPS: &[CreativeGroup; 124usize] = &[
     CreativeGroup {
         category: 2i32,
         name: "",
-        icon_item_id: -158i16,
+        icon_item_id: 0i16,
         icon_item_aux_value: 0,
         icon_block_state: 0i32,
         icon_nbt_b64: "",
@@ -308,7 +308,7 @@ pub const CREATIVE_GROUPS: &[CreativeGroup; 124usize] = &[
     CreativeGroup {
         category: 2i32,
         name: "",
-        icon_item_id: -158i16,
+        icon_item_id: 0i16,
         icon_item_aux_value: 0,
         icon_block_state: 0i32,
         icon_nbt_b64: "",
@@ -348,7 +348,7 @@ pub const CREATIVE_GROUPS: &[CreativeGroup; 124usize] = &[
     CreativeGroup {
         category: 2i32,
         name: "",
-        icon_item_id: -158i16,
+        icon_item_id: 0i16,
         icon_item_aux_value: 0,
         icon_block_state: 0i32,
         icon_nbt_b64: "",
@@ -372,7 +372,7 @@ pub const CREATIVE_GROUPS: &[CreativeGroup; 124usize] = &[
     CreativeGroup {
         category: 2i32,
         name: "",
-        icon_item_id: -158i16,
+        icon_item_id: 0i16,
         icon_item_aux_value: 0,
         icon_block_state: 0i32,
         icon_nbt_b64: "",
@@ -388,7 +388,7 @@ pub const CREATIVE_GROUPS: &[CreativeGroup; 124usize] = &[
     CreativeGroup {
         category: 2i32,
         name: "",
-        icon_item_id: -158i16,
+        icon_item_id: 0i16,
         icon_item_aux_value: 0,
         icon_block_state: 0i32,
         icon_nbt_b64: "",
@@ -404,7 +404,7 @@ pub const CREATIVE_GROUPS: &[CreativeGroup; 124usize] = &[
     CreativeGroup {
         category: 2i32,
         name: "",
-        icon_item_id: -158i16,
+        icon_item_id: 0i16,
         icon_item_aux_value: 0,
         icon_block_state: 0i32,
         icon_nbt_b64: "",
@@ -428,7 +428,7 @@ pub const CREATIVE_GROUPS: &[CreativeGroup; 124usize] = &[
     CreativeGroup {
         category: 2i32,
         name: "",
-        icon_item_id: -158i16,
+        icon_item_id: 0i16,
         icon_item_aux_value: 0,
         icon_block_state: 0i32,
         icon_nbt_b64: "",
@@ -516,7 +516,7 @@ pub const CREATIVE_GROUPS: &[CreativeGroup; 124usize] = &[
     CreativeGroup {
         category: 3i32,
         name: "",
-        icon_item_id: -158i16,
+        icon_item_id: 0i16,
         icon_item_aux_value: 0,
         icon_block_state: 0i32,
         icon_nbt_b64: "",
@@ -532,7 +532,7 @@ pub const CREATIVE_GROUPS: &[CreativeGroup; 124usize] = &[
     CreativeGroup {
         category: 3i32,
         name: "",
-        icon_item_id: -158i16,
+        icon_item_id: 0i16,
         icon_item_aux_value: 0,
         icon_block_state: 0i32,
         icon_nbt_b64: "",
@@ -556,7 +556,7 @@ pub const CREATIVE_GROUPS: &[CreativeGroup; 124usize] = &[
     CreativeGroup {
         category: 3i32,
         name: "",
-        icon_item_id: -158i16,
+        icon_item_id: 0i16,
         icon_item_aux_value: 0,
         icon_block_state: 0i32,
         icon_nbt_b64: "",
@@ -572,7 +572,7 @@ pub const CREATIVE_GROUPS: &[CreativeGroup; 124usize] = &[
     CreativeGroup {
         category: 3i32,
         name: "",
-        icon_item_id: -158i16,
+        icon_item_id: 0i16,
         icon_item_aux_value: 0,
         icon_block_state: 0i32,
         icon_nbt_b64: "",
@@ -604,7 +604,7 @@ pub const CREATIVE_GROUPS: &[CreativeGroup; 124usize] = &[
     CreativeGroup {
         category: 3i32,
         name: "",
-        icon_item_id: -158i16,
+        icon_item_id: 0i16,
         icon_item_aux_value: 0,
         icon_block_state: 0i32,
         icon_nbt_b64: "",
@@ -620,7 +620,7 @@ pub const CREATIVE_GROUPS: &[CreativeGroup; 124usize] = &[
     CreativeGroup {
         category: 3i32,
         name: "",
-        icon_item_id: -158i16,
+        icon_item_id: 0i16,
         icon_item_aux_value: 0,
         icon_block_state: 0i32,
         icon_nbt_b64: "",
@@ -660,7 +660,7 @@ pub const CREATIVE_GROUPS: &[CreativeGroup; 124usize] = &[
     CreativeGroup {
         category: 3i32,
         name: "",
-        icon_item_id: -158i16,
+        icon_item_id: 0i16,
         icon_item_aux_value: 0,
         icon_block_state: 0i32,
         icon_nbt_b64: "",
@@ -668,7 +668,7 @@ pub const CREATIVE_GROUPS: &[CreativeGroup; 124usize] = &[
     CreativeGroup {
         category: 4i32,
         name: "",
-        icon_item_id: -158i16,
+        icon_item_id: 0i16,
         icon_item_aux_value: 0,
         icon_block_state: 0i32,
         icon_nbt_b64: "",
@@ -692,7 +692,7 @@ pub const CREATIVE_GROUPS: &[CreativeGroup; 124usize] = &[
     CreativeGroup {
         category: 4i32,
         name: "",
-        icon_item_id: -158i16,
+        icon_item_id: 0i16,
         icon_item_aux_value: 0,
         icon_block_state: 0i32,
         icon_nbt_b64: "",
@@ -716,7 +716,7 @@ pub const CREATIVE_GROUPS: &[CreativeGroup; 124usize] = &[
     CreativeGroup {
         category: 4i32,
         name: "",
-        icon_item_id: -158i16,
+        icon_item_id: 0i16,
         icon_item_aux_value: 0,
         icon_block_state: 0i32,
         icon_nbt_b64: "",
@@ -732,7 +732,7 @@ pub const CREATIVE_GROUPS: &[CreativeGroup; 124usize] = &[
     CreativeGroup {
         category: 4i32,
         name: "",
-        icon_item_id: -158i16,
+        icon_item_id: 0i16,
         icon_item_aux_value: 0,
         icon_block_state: 0i32,
         icon_nbt_b64: "",
@@ -748,7 +748,7 @@ pub const CREATIVE_GROUPS: &[CreativeGroup; 124usize] = &[
     CreativeGroup {
         category: 4i32,
         name: "",
-        icon_item_id: -158i16,
+        icon_item_id: 0i16,
         icon_item_aux_value: 0,
         icon_block_state: 0i32,
         icon_nbt_b64: "",
@@ -764,7 +764,7 @@ pub const CREATIVE_GROUPS: &[CreativeGroup; 124usize] = &[
     CreativeGroup {
         category: 4i32,
         name: "",
-        icon_item_id: -158i16,
+        icon_item_id: 0i16,
         icon_item_aux_value: 0,
         icon_block_state: 0i32,
         icon_nbt_b64: "",
@@ -780,7 +780,7 @@ pub const CREATIVE_GROUPS: &[CreativeGroup; 124usize] = &[
     CreativeGroup {
         category: 4i32,
         name: "",
-        icon_item_id: -158i16,
+        icon_item_id: 0i16,
         icon_item_aux_value: 0,
         icon_block_state: 0i32,
         icon_nbt_b64: "",
@@ -796,7 +796,7 @@ pub const CREATIVE_GROUPS: &[CreativeGroup; 124usize] = &[
     CreativeGroup {
         category: 4i32,
         name: "",
-        icon_item_id: -158i16,
+        icon_item_id: 0i16,
         icon_item_aux_value: 0,
         icon_block_state: 0i32,
         icon_nbt_b64: "",
@@ -812,7 +812,7 @@ pub const CREATIVE_GROUPS: &[CreativeGroup; 124usize] = &[
     CreativeGroup {
         category: 4i32,
         name: "",
-        icon_item_id: -158i16,
+        icon_item_id: 0i16,
         icon_item_aux_value: 0,
         icon_block_state: 0i32,
         icon_nbt_b64: "",
@@ -836,7 +836,7 @@ pub const CREATIVE_GROUPS: &[CreativeGroup; 124usize] = &[
     CreativeGroup {
         category: 4i32,
         name: "",
-        icon_item_id: -158i16,
+        icon_item_id: 0i16,
         icon_item_aux_value: 0,
         icon_block_state: 0i32,
         icon_nbt_b64: "",
@@ -860,7 +860,7 @@ pub const CREATIVE_GROUPS: &[CreativeGroup; 124usize] = &[
     CreativeGroup {
         category: 4i32,
         name: "",
-        icon_item_id: -158i16,
+        icon_item_id: 0i16,
         icon_item_aux_value: 0,
         icon_block_state: 0i32,
         icon_nbt_b64: "",
@@ -908,7 +908,7 @@ pub const CREATIVE_GROUPS: &[CreativeGroup; 124usize] = &[
     CreativeGroup {
         category: 4i32,
         name: "",
-        icon_item_id: -158i16,
+        icon_item_id: 0i16,
         icon_item_aux_value: 0,
         icon_block_state: 0i32,
         icon_nbt_b64: "",
@@ -924,7 +924,7 @@ pub const CREATIVE_GROUPS: &[CreativeGroup; 124usize] = &[
     CreativeGroup {
         category: 4i32,
         name: "",
-        icon_item_id: -158i16,
+        icon_item_id: 0i16,
         icon_item_aux_value: 0,
         icon_block_state: 0i32,
         icon_nbt_b64: "",
@@ -940,7 +940,7 @@ pub const CREATIVE_GROUPS: &[CreativeGroup; 124usize] = &[
     CreativeGroup {
         category: 4i32,
         name: "",
-        icon_item_id: -158i16,
+        icon_item_id: 0i16,
         icon_item_aux_value: 0,
         icon_block_state: 0i32,
         icon_nbt_b64: "",
@@ -1004,7 +1004,7 @@ pub const CREATIVE_GROUPS: &[CreativeGroup; 124usize] = &[
     CreativeGroup {
         category: 4i32,
         name: "",
-        icon_item_id: -158i16,
+        icon_item_id: 0i16,
         icon_item_aux_value: 0,
         icon_block_state: 0i32,
         icon_nbt_b64: "",

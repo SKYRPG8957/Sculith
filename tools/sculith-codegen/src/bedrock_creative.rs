@@ -126,10 +126,16 @@ pub fn build() -> TokenStream {
                 _ => 6,
             };
             let name = group.name;
-            let icon_item_id = bedrock_items_map
-                .get(&group.icon.id)
-                .copied()
-                .unwrap_or_default();
+            // The export uses air as a placeholder for the empty stack
+            // separating ungrouped entries. Air has its own nonzero item ID.
+            let icon_item_id = if group.icon.id == "minecraft:air" {
+                0
+            } else {
+                bedrock_items_map
+                    .get(&group.icon.id)
+                    .copied()
+                    .unwrap_or_default()
+            };
             let icon_block_state = group.icon.block_state;
             let icon_nbt_b64 = group.icon.nbt_b64;
             quote! {
@@ -190,7 +196,9 @@ pub fn build() -> TokenStream {
 
                 if let Some(sculith_nbt::tag::NbtTag::Compound(icon)) = g.get("icon") {
                     if let Some(icon_name) = icon.get_string("name") {
-                        if let Some(&id) = bedrock_items_map.get(icon_name) {
+                        if icon_name != "minecraft:air"
+                            && let Some(&id) = bedrock_items_map.get(icon_name)
+                        {
                             icon_item_id = id;
                             icon_item_aux_value = icon.get_short("meta").unwrap_or(0) as u32;
                         }
