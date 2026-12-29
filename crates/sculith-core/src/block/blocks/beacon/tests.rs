@@ -203,6 +203,71 @@ async fn viewers_share_effects_but_pay_from_separate_beacon_slots() -> Result<()
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn locked_and_cancelled_beacons_only_count_successful_opens() -> Result<()> {
+    use crate::{
+        block::entities::beacon::BeaconBlockEntity,
+        plugin::{
+            BoxFuture, EventHandler,
+            api::events::{EventPriority, inventory::inventory_open::InventoryOpenEvent},
+        },
+    };
+    use sculith_data::{data_component_impl::LockImpl, statistic::CustomStatistic};
+    use sculith_nbt::tag::NbtTag;
+
+    struct DenyOpen;
+
+    impl EventHandler<InventoryOpenEvent> for DenyOpen {
+        fn handle_blocking<'a>(
+            &'a self,
+            _: &'a Arc<Server>,
+            event: &'a mut InventoryOpenEvent,
+        ) -> BoxFuture<'a, ()> {
+            Box::pin(async move {
+                event.cancelled = true;
+            })
+        }
+    }
+
+    let root = tempfile::tempdir()?;
+    crate::content::install_for_test(&root)?;
+    let (server, world, [bedrock, java], client) = mixed_content_session(&root, "all").await;
+    build(&world, 1);
+    let block = world.get_block_entity(&POS).ok_or("missing beacon")?;
+    let beacon = block
+        .as_any()
+        .downcast_ref::<BeaconBlockEntity>()
+        .ok_or("wrong block")?;
+    let count = |p: &Player| p.get_custom_stat(CustomStatistic::InteractWithBeacon);
+    let lock = LockImpl::read_data(&NbtTag::String("Key".into())).ok_or("invalid lock")?;
+    *beacon.metadata.lock.try_lock().map_err(|_| "busy lock")? = Some(lock);
+    for player in [&bedrock, &java] {
+        open(player, &server)?;
+        assert!(player.open_container_pos.load().is_none());
+        assert_eq!(count(player), 0);
+    }
+    *beacon.metadata.lock.try_lock().map_err(|_| "busy lock")? = None;
+    for player in [&bedrock, &java] {
+        open(player, &server)?;
+        assert_eq!(player.open_container_pos.load(), Some(POS));
+        assert_eq!(count(player), 1);
+        player.close_handled_screen();
+    }
+    server
+        .plugin_manager
+        .register::<InventoryOpenEvent, _>(Arc::new(DenyOpen), EventPriority::Normal, true);
+    for player in [&bedrock, &java] {
+        open(player, &server)?;
+        assert!(player.open_container_pos.load().is_none());
+        assert_eq!(count(player), 1);
+    }
+    world.players.store(Arc::default());
+    java.client.java().ok_or("missing Java client")?.close();
+    client.close().await;
+    world.level.shutdown().await;
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_rejected_or_stale_selection_keeps_the_payment_until_close() -> Result<()> {
     let root = tempfile::tempdir()?;
     crate::content::install_for_test(&root)?;

@@ -229,6 +229,7 @@ pub struct LocalMobCapCalculator {
     player_mob_counts: ShardMap<i32, MobCounts>,
     players_near_chunk: ShardMap<(Vector2<i32>, bool), Arc<[i32]>>,
     active_players: Option<Arc<SpawnRoster>>,
+    per_player_monsters: bool,
 }
 
 impl Default for LocalMobCapCalculator {
@@ -237,6 +238,7 @@ impl Default for LocalMobCapCalculator {
             player_mob_counts: ShardMap::new(),
             players_near_chunk: ShardMap::new(),
             active_players: None,
+            per_player_monsters: false,
         }
     }
 }
@@ -264,6 +266,7 @@ impl LocalMobCapCalculator {
             player_mob_counts: ShardMap::new(),
             players_near_chunk: ShardMap::new(),
             active_players: Some(Arc::new(SpawnRoster::new(active))),
+            per_player_monsters: server.is_some_and(|server| server.content.full_vanilla),
         }
     }
 
@@ -665,6 +668,19 @@ impl SpawnState {
     #[inline]
     pub fn can_spawn_for_category_global(&self, category: &'static MobCategory) -> bool {
         let count = if category == &MobCategory::MONSTER {
+            let caps = &self.local_mob_cap_calculator;
+            // Overlapping eight-chunk footprints can contain independent
+            // simulation areas. In the full pack, only a player who owns a
+            // destination can exhaust its monster budget.
+            if caps.per_player_monsters {
+                return self.spawnable_chunk_count > 0
+                    && caps.active_players.as_ref().is_some_and(|roster| {
+                        roster
+                            .players
+                            .iter()
+                            .any(|p| caps.has_room(p.entity_id, category))
+                    });
+            }
             self.ticking_monsters.load(Relaxed)
         } else {
             self.mob_category_counts.0[category.id].load(Relaxed)
@@ -692,7 +708,9 @@ impl SpawnState {
         // after the origin passed its checks. Recheck every actual destination.
         let caps = &self.local_mob_cap_calculator;
         if entity_type.category == &MobCategory::MONSTER
-            && (!self.can_spawn_for_category_global(entity_type.category)
+            && (self.spawnable_chunk_count <= 0
+                || (!caps.per_player_monsters
+                    && !self.can_spawn_for_category_global(entity_type.category))
                 || !caps.accepts_monster(world, pos.chunk_position()))
         {
             return false;

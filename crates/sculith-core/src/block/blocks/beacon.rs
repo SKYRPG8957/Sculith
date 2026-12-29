@@ -52,14 +52,17 @@ impl BlockBehaviour for BeaconBlock {
             player: args.player,
         })
         .map_or(BlockActionResult::Fail, |factory| {
-            args.player.increment_stat(
-                sculith_data::statistic::StatisticCategory::Custom,
-                sculith_data::statistic::CustomStatistic::InteractWithBeacon as i32,
-                1,
-            );
-
-            args.player
-                .open_handled_screen(factory.as_ref(), Some(*args.position));
+            if args
+                .player
+                .open_handled_screen(factory.as_ref(), Some(*args.position))
+                .is_some()
+            {
+                args.player.increment_stat(
+                    sculith_data::statistic::StatisticCategory::Custom,
+                    sculith_data::statistic::CustomStatistic::InteractWithBeacon as i32,
+                    1,
+                );
+            }
 
             BlockActionResult::Success
         })

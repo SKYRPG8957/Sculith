@@ -825,7 +825,9 @@ impl NetherPortal {
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
 
-        let mut best: Option<(PortalSearchResult, f64, i32)> = None;
+        let target = target_pos.0.to_f64();
+        let mut closest = (f64::INFINITY, i32::MAX);
+        let mut best = None;
 
         for pos in portal_positions {
             if pos.0.y < min_y || pos.0.y > max_y {
@@ -836,6 +838,12 @@ impl NetherPortal {
                 continue;
             }
 
+            // Both tie breakers refer to the portal block, even when the
+            // bottom of a taller frame sits below the other exit.
+            let key = (target.squared_distance_to_vec(&pos.0.to_f64()), pos.0.y);
+            if key >= closest {
+                continue;
+            }
             let (block, state) = world.get_block_and_state(&pos);
             if block != &Block::NETHER_PORTAL {
                 continue;
@@ -846,34 +854,17 @@ impl NetherPortal {
             if let Some(portal) = Self::get_on_axis(world, &pos, axis)
                 && portal.was_already_valid()
             {
-                // Use POI position for distance calculation (matches vanilla behavior)
-                let dist = f64::from(target_pos.0.squared_distance_to(pos.0.x, pos.0.y, pos.0.z));
-                let y = portal.lower_conor.0.y;
-
-                let is_better = match &best {
-                    None => true,
-                    Some((_, best_dist, best_y)) => {
-                        dist < *best_dist
-                            || ((dist - *best_dist).abs() < f64::EPSILON && y < *best_y)
-                    }
-                };
-
-                if is_better {
-                    best = Some((
-                        PortalSearchResult {
-                            lower_corner: portal.lower_conor,
-                            axis: portal.axis,
-                            width: portal.width,
-                            height: portal.height,
-                        },
-                        dist,
-                        y,
-                    ));
-                }
+                closest = key;
+                best = Some(PortalSearchResult {
+                    lower_corner: portal.lower_conor,
+                    axis: portal.axis,
+                    width: portal.width,
+                    height: portal.height,
+                });
             }
         }
 
-        Ok((best.map(|(result, _, _)| result), columns))
+        Ok((best, columns))
     }
 
     pub(super) fn creation_chunks(target: BlockPos) -> impl Iterator<Item = Vector2<i32>> {
@@ -1192,6 +1183,44 @@ mod tests {
         assert!(columns.contains(&Vector2::new(-2, 0)));
         assert!(columns.contains(&Vector2::new(0, 2)));
         assert_eq!(columns, NetherPortal::search_columns(&[edge]));
+    }
+
+    #[tokio::test]
+    async fn equally_distant_exits_compare_portal_cells_before_frame_floors()
+    -> Result<(), Box<dyn std::error::Error>> {
+        use crate::world::portal::roundtrip::preload;
+        use std::time::Duration;
+
+        let folder = tempfile::tempdir()?;
+        let world = crate::entity::ai::test_support::world(&folder);
+        let tall = BlockPos::new(5, 74, 8);
+        let short = BlockPos::new(-5, 75, 8);
+        for (corner, height) in [(tall, 7), (short, 3)] {
+            preload(&world, corner);
+            let portal = NetherPortal {
+                axis: HorizontalAxis::X,
+                found_portal_blocks: 0,
+                negative_direction: BlockDirection::East,
+                lower_conor: corner,
+                width: 2,
+                height,
+            };
+            for (pos, state) in portal.frame() {
+                world.set_block_state(&pos, state, BlockFlags::empty());
+            }
+            portal.create(&world);
+        }
+
+        // At y=80 both closest cells are five blocks away. The short
+        // frame reaches y=77 at x=-4, the tall one reaches y=80 at x=5.
+        for (y, expected) in [(80, short), (81, tall), (79, short)] {
+            let target = BlockPos::new(0, y, 8);
+            let search = NetherPortal::search_for_portal(&world, target);
+            let found = tokio::time::timeout(Duration::from_secs(2), search).await?;
+            assert_eq!(found.map(|p| p.lower_corner), Some(expected));
+        }
+        world.level.shutdown().await;
+        Ok(())
     }
 
     #[tokio::test]

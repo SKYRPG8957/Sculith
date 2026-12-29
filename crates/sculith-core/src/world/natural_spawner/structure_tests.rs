@@ -604,6 +604,91 @@ fn fill_monster_cap(world: &Arc<World>, player: &Player) -> TestResult {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn full_pack_fortress_uses_the_last_local_slot_across_overlapping_spawn_areas()
+-> TestResult {
+    let directory = tempfile::tempdir()?;
+    crate::content::install_for_test(&directory)?;
+    let server = open(&directory).await?;
+    let world = server.get_world_from_dimension(&Dimension::THE_NETHER);
+    let west = survival_player(&server, &world, FORTRESS)?;
+    let east = survival_player(&server, &world, Vector2::new(FORTRESS.x + 8, FORTRESS.y))?;
+    world
+        .players
+        .store(Arc::new(vec![east.clone(), west.clone()]));
+
+    // Leave one local slot on either side. All existing monsters stay
+    // outside the other player's 128-block radius for the entire pass.
+    let monsters = &MobCategory::MONSTER;
+    let existing = monsters.max - 1;
+    let position = |player: &Player, sign: f64, i: i32| {
+        let dx = f64::from(i % 12) + 1.5;
+        let dz = f64::from(i / 12) - 3.0;
+        player.position() + Vector3::new(sign * dx, 0.0, dz)
+    };
+    for (player, sign) in [(&west, -1.0), (&east, 1.0)] {
+        for i in 0..existing {
+            let pos = position(player, sign, i);
+            world.add_entity_silent(from_type(&EntityType::ZOMBIE, pos, &world, Uuid::new_v4()));
+        }
+    }
+    world.update_active_chunks();
+    let state = world.spawn_state.load_full();
+    let local = |player: &Player| {
+        state
+            .local_mob_cap_calculator
+            .player_mob_counts
+            .get(&player.entity_id())
+            .map_or(0, |counts| counts.0[monsters.id].load(Relaxed))
+    };
+    assert_eq!(local(&west), existing);
+    assert_eq!(local(&east), existing);
+    assert_eq!(state.ticking_monsters.load(Relaxed), 2 * existing);
+    let area_cap = monsters.max * state.spawnable_chunk_count / MAGIC_NUMBER;
+    assert!(area_cap < 2 * existing);
+    assert_eq!(spawn_list_for_tick(&world, &state, false, true), [monsters]);
+    let chunk = lit_column(&world, FORTRESS)?;
+    let bridge = spawn_site(&world, &chunk, &EntityType::WITHER_SKELETON)?;
+    spawn_cluster(
+        monsters,
+        &world,
+        bridge,
+        FORTRESS,
+        &state,
+        false,
+        state.local_mob_cap_calculator.area(FORTRESS),
+        &mut FixedRoll(0x40),
+    );
+    let actors = world.entities.load_full();
+    let blaze = actors
+        .iter()
+        .map(|a| a.get_entity())
+        .find(|a| a.entity_type == &EntityType::BLAZE)
+        .ok_or("missing fortress blaze with a free local slot")?;
+    assert_eq!(blaze.block_pos.load(), bridge);
+    assert_eq!(local(&west), monsters.max);
+    assert_eq!(local(&east), existing);
+    assert!(state.can_spawn_for_category_global(monsters));
+    assert!(!state.can_spawn(&EntityType::BLAZE, &bridge, &world));
+    let last = position(&east, 1.0, existing);
+    world.add_entity_silent(from_type(&EntityType::ZOMBIE, last, &world, Uuid::new_v4()));
+    assert!(!state.can_spawn_for_category_global(monsters));
+    assert_eq!(monster_count(&world), 2 * monsters.max);
+
+    world
+        .players
+        .store(Arc::new(vec![west.clone(), east.clone()]));
+    world.tick(&server);
+    assert_eq!(blaze.tick_count.load(Relaxed), 1);
+    assert!(!blaze.is_removed());
+    world.players.store(Arc::default());
+    for player in [west, east] {
+        player.client.java().ok_or("missing Java client")?.close();
+    }
+    server.shutdown().await;
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn peaceful_tick_releases_the_monster_cap_for_fortress_spawns() -> TestResult {
     use sculith_util::Difficulty;
 
