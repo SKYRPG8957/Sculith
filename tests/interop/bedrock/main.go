@@ -26,7 +26,9 @@ func run() error {
 	single := len(os.Args) == 3 && os.Args[2] == "--single-channel"
 	beacon := len(os.Args) == 4 && os.Args[2] == "--section-fill" && os.Args[3] == "--beacon"
 	sectionFill := beacon || (len(os.Args) == 3 && os.Args[2] == "--section-fill")
-	if single || sectionFill {
+	survival := len(os.Args) == 3 && os.Args[2] == "--survival"
+	watchEnd := len(os.Args) == 3 && os.Args[2] == "--watch-end"
+	if single || sectionFill || survival || watchEnd {
 		setting.SetIPFilter(loopbackOnly)
 	}
 	api := webrtc.NewAPI(webrtc.WithSettingEngine(setting))
@@ -63,6 +65,9 @@ func run() error {
 	reconnect := len(os.Args) == 3 && os.Args[2] == "--reconnect"
 	modelMode := len(os.Args) == 3 && (os.Args[2] == "--models-check" || os.Args[2] == "--model-snapshot" || os.Args[2] == "--model-unavailable")
 	d.IdentityData.DisplayName = "ForkProbe"
+	if survival {
+		d.IdentityData.DisplayName = "SurvivalBedrock"
+	}
 	var section sectionProbe
 	if sectionFill {
 		section.configure(&d, beacon)
@@ -81,7 +86,7 @@ func run() error {
 		d.IdentityData.DisplayName = "OpVerifier"
 		d.IdentityData.Identity = "150869ea-419a-4689-81e3-3dbceedaac2a"
 	}
-	if reconnect {
+	if reconnect || watchEnd {
 		d.IdentityData.DisplayName = "HandoffBedrock"
 		d.IdentityData.Identity = "ef537841-7e70-4cdc-873c-7ec4d56a6de4"
 	}
@@ -195,14 +200,17 @@ func run() error {
 		fmt.Printf("PASS Bedrock %d spawned without a pack\n", protocol.CurrentProtocol)
 		return nil
 	}
+	if survival {
+		return survivalProbe(c)
+	}
 	if sectionFill {
 		return section.check(c)
 	}
 	if operatorCheck {
 		return observeOperator(c, os.Args[2])
 	}
-	if reconnect {
-		return observeReconnect(c)
+	if reconnect || watchEnd {
+		return observeReconnect(c, watchEnd)
 	}
 	g := c.GameData()
 	if inventory.frames != nil {

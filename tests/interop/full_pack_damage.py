@@ -5,12 +5,18 @@ import json
 from pathlib import Path
 import struct
 import tempfile
-import time
 
 from full_pack_encounters import NAME, Observer, PROTOCOL, VERSIONS, asset
 from java_native import setup
 from prepare_flat import command, running
 from shared_resources import Fields, free_port
+
+
+BLASTS = (
+    ("creeper", 3, "{ignited:1b,Fuse:1s}", 16.750),
+    ("end_crystal", 2, "{}", 65.167),
+    ("tnt", 2, "{fuse:1s}", 37.742),
+)
 
 
 class Survivor(Observer):
@@ -29,13 +35,6 @@ class Survivor(Observer):
                 effect.vi()  # One player and no other living actors in this fixture.
                 self.effects.append((effect.vi(), effect.vi(), effect.vi()))
         return packet, fields
-
-    def wait_for(self, condition, detail):
-        deadline = time.monotonic() + 8
-        while not condition():
-            if time.monotonic() >= deadline:
-                raise TimeoutError((detail, self.position, self.health, self.effects))
-            self.pump(0.03)
 
     def hp(self):
         result = self.query(f"data get entity {NAME} Health 1000", r"after scale factor of 1000\.00 is (\d+)")
@@ -102,23 +101,23 @@ def drinks(viewer):
     command(viewer.process, f"effect clear {NAME}")
 
 
+def detonate(viewer, kind, nbt):
+    command(viewer.process, f"summon minecraft:{kind} 8.5 196 8.5 {nbt}")
+    if kind == "end_crystal":
+        command(viewer.process, "damage @e[type=minecraft:end_crystal,limit=1] 1")
+    viewer.sprint(1)
+
+
 def blasts(viewer, rounds):
     viewer.fill("overworld", (2, 195, 6), (13, 195, 10), "obsidian")
     command(viewer.process, f"attribute {NAME} minecraft:max_health base set 100")
     viewer.query("tick freeze", "The game is frozen")
     for trial in range(1, rounds + 1):
-        for kind, distance, nbt, expected in (
-            ("creeper", 3, "{ignited:1b,Fuse:1s}", 16.750),
-            ("end_crystal", 2, "{}", 65.167),
-            ("tnt", 2, "{fuse:1s}", 37.742),
-        ):
+        for kind, distance, nbt, expected in BLASTS:
             viewer.recover((8.5 + distance, 196.0, 8.5))
             viewer.sprint(24)
             assert viewer.hp() == 100
-            command(viewer.process, f"summon minecraft:{kind} 8.5 196 8.5 {nbt}")
-            if kind == "end_crystal":
-                command(viewer.process, "damage @e[type=minecraft:end_crystal,limit=1] 1")
-            viewer.sprint(1)
+            detonate(viewer, kind, nbt)
             lost = round(100 - viewer.hp(), 3)
             print(f"BLAST_RESULT trial={trial} source={kind} distance={distance} damage={lost}")
             assert lost == expected, (kind, lost, expected)

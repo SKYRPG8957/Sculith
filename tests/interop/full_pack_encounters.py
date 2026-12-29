@@ -103,6 +103,13 @@ class Observer(JavaViewer):
             if self.readable(min(0.05, remaining)):
                 self.event()
 
+    def wait_for(self, condition, detail):
+        deadline = time.monotonic() + 8
+        while not condition():
+            if time.monotonic() >= deadline:
+                raise TimeoutError((detail, self.position))
+            self.pump(0.03)
+
     def query(self, line, pattern, timeout=20):
         deadline = time.monotonic() + timeout
         with self.log.open("rb") as log:
@@ -276,12 +283,14 @@ def portals(viewer, indices, approach=0.0):
     assert max(offsets) < 1.0, ("portal returned outside entrance", offsets)
 
 
-def dragon(viewer):
+def dragon(viewer, join_observer=None):
     viewer.freeze()
     viewer.teleport("the_end", 6.5, 69, 0.5)
     viewer.ready("the_end", 6, 69, 0)
     viewer.fill("the_end", (5, 68, -1), (7, 68, 1), "obsidian")
     viewer.teleport("the_end", 6.5, 69, 0.5)
+    if join_observer is not None:
+        join_observer()
     start = viewer.age()
     elapsed = 0
     for count in [100] + [400] * 50:
@@ -309,17 +318,124 @@ def dragon(viewer):
     raise AssertionError(("incomplete End encounter", record))
 
 
+def structures(viewer):
+    # Paper 26.4.1, seed 0. Read the decorated, running world rather than
+    # the template palette. The two halves of the door start in another chunk.
+    samples = {
+        "desert_pyramid": (0, -3008, (
+            (9, 58, -2999, "tnt"),
+            (8, 73, -2996, "cut_sandstone"),
+        )),
+        "jungle_pyramid": (128, 1104, (
+            (133, 79, 1110, "cobblestone_stairs[facing=south,shape=straight]"),
+            (130, 67, 1110, "tripwire[attached=true,east=true,west=true]"),
+            (137, 67, 1113, "redstone_wire[north=side,south=up,east=none,west=none]"),
+            (138, 69, 1109, "redstone_wire[north=side,south=side,east=side,west=side]"),
+        )),
+        "swamp_hut": (-1824, 304, (
+            (-1818, 71, 306, "oak_fence[north=true,south=true,east=false,west=false]"),
+            (-1817, 70, 305, "oak_fence[west=true,east=false]"),
+        )),
+        "shipwreck": (-608, -560, (
+            (-619, 46, -545, "birch_stairs[shape=straight,half=top,facing=east,waterlogged=true]"),
+            (-617, 45, -546, "birch_fence[west=false,east=true,north=false,south=true,waterlogged=true]"),
+            (-603, 40, -544, "oak_door[half=lower,facing=north]"),
+            (-603, 41, -544, "oak_door[half=upper,facing=north]"),
+        )),
+    }
+    command(viewer.process, f"gamemode creative {NAME}")
+    for name, (x, z, blocks) in samples.items():
+        location = viewer.query(
+            f"execute in minecraft:overworld positioned 0 70 0 run locate structure minecraft:{name}",
+            rf"minecraft:{name} is at \[(-?\d+), ~, (-?\d+)\]", 90)
+        assert (int(location[1]), int(location[2])) == (x, z), (name, location[0])
+        viewer.teleport("overworld", x + 0.5, 140, z + 0.5)
+        viewer.ready("overworld", x, 140, z)
+        for bx, by, bz, state in blocks:
+            line = f"execute in minecraft:overworld if block {bx} {by} {bz} minecraft:{state}"
+            assert viewer.query(line, "Test passed|Test failed")[0] == "Test passed", (name, line)
+        print(f"STRUCTURE_RESULT name={name} x={x} z={z} checks={len(blocks)}", flush=True)
+
+
+def footsteps(viewer):
+    command(viewer.process, f"gamemode survival {NAME}")
+    viewer.teleport("overworld", 13.5, 160, 5.5)
+    viewer.ready("overworld", 14, 160, 5)
+    viewer.fill("overworld", (11, 159, 3), (19, 159, 13), "stone")
+    sensor = "17 160 8"
+
+    def frequency():
+        return int(viewer.query(f"data get block {sensor}", r"last_vibration_frequency: (\d+)")[1])
+
+    # Walk parallel to the chunk edge. Replace the receiver each time so
+    # an earlier vibration or a cooldown cannot satisfy the next assertion.
+    for surface, wall in (("stone", "air"), ("stone", "white_wool"),
+                          ("white_wool", "air"), ("stone", "air")):
+        viewer.fill("overworld", (16, 160, 4), (16, 162, 12), wall)
+        viewer.fill("overworld", (13, 159, 4), (14, 159, 12), surface)
+        viewer.teleport("overworld", 14.5, 160, 5.5)
+        viewer.pump(0.25)
+        viewer.query(f"setblock {sensor} minecraft:sculk_sensor", "Changed the block")
+        viewer.pump(0.4)
+        assert frequency() == 0
+        corrections = viewer.corrections
+        for step in range(1, 16):
+            pos = struct.pack(">dddB", 14.5, 160, 5.5 + step * 0.2, 1)
+            move = viewer.frame(viewer.sb["move_player_pos"], pos)
+            viewer.socket.sendall(move + viewer.frame(viewer.sb["client_tick_end"]))
+            viewer.pump(0.05)
+        viewer.pump(0.2)
+        viewer.query(f"data get entity {NAME} Pos[2] 10", r"after scale factor of 10\.00 is 85\b")
+        observed = frequency()
+        print(f"STEP_RESULT surface={surface} wall={wall} frequency={observed}", flush=True)
+        assert viewer.corrections == corrections
+        assert observed == int(surface == "stone" and wall == "air")
+        viewer.query(f"setblock {sensor} minecraft:air", "Changed the block")
+
+
+def cramming(viewer):
+    viewer.teleport("overworld", 9.5, 179, 5.5)
+    viewer.ready("overworld", 8, 179, 8)
+    viewer.fill("overworld", (0, 178, 0), (15, 178, 15), "stone")
+    viewer.teleport("overworld", 9.5, 179, 5.5)
+    viewer.query("tick freeze", "The game is frozen")
+    rule = "minecraft:max_entity_cramming"
+    viewer.query(f"gamerule {rule}", r"max_entity_cramming is currently set to 24\b")
+    for i, (size, limit) in enumerate(((24, 24), (25, 24), (25, 0))):
+        if limit == 0:
+            viewer.query(f"gamerule {rule} 0", r"max_entity_cramming is now set to 0\b")
+        x = 2 + i * 5
+        viewer.fill("overworld", (x - 1, 179, 7), (x + 1, 181, 9), "stone")
+        viewer.fill("overworld", (x, 179, 8), (x, 181, 8), "air")
+        tag = f"pen{i}"
+        selector = f"@e[type=minecraft:cow,tag={tag}]"
+        for _ in range(size):
+            command(viewer.process, f'summon minecraft:cow {x}.5 179 8.5 '
+                    f'{{PersistenceRequired:1b,Tags:["{tag}"]}}')
+        assert viewer.count("overworld", (x, 179, 8), selector) == size
+        start = viewer.age()
+        viewer.sprint(80)
+        assert viewer.age() - start == 80
+        remaining = viewer.count("overworld", (x, 179, 8), selector)
+        print(f"CRAMMING_RESULT limit={limit} initial={size} alive={remaining}", flush=True)
+        # Damage rolls are independent. Multiple cows may die on one tick.
+        if 0 < limit < size:
+            assert 0 < remaining <= limit
+        else:
+            assert remaining == size
+
+
 def run(server, case, distance, rounds, pairs):
     with tempfile.TemporaryDirectory(prefix="encounter-") as tmp:
         root = Path(tmp)
         log = root / "server.log"
         port = free_port()
         setup(root, port, {
-            ("", "allow_nether"): json.dumps(case != "dragon"),
+            ("", "allow_nether"): json.dumps(case in ("natural", "portals", "shared", "edge")),
             ("", "allow_end"): json.dumps(case == "dragon"),
             ("networking.java", "view_distance"): str(max(distance, 9) if case == "dragon" else distance),
             ("networking.java", "simulation_distance"): str(distance),
-            ("world", "generator"): '"flat"' if case in ("portals", "shared", "edge") else '"normal"',
+            ("world", "generator"): '"normal"' if case in ("natural", "dragon", "structures") else '"flat"',
             ("world", "spawn_mobs"): json.dumps(case == "natural"),
             ("logging", "color"): "false",
         })
@@ -329,6 +445,11 @@ def run(server, case, distance, rounds, pairs):
         with running(server, root, log) as process, closing(Observer(port, process, log)) as viewer:
             if case == "natural":
                 natural(viewer, rounds)
+            elif case == "structures":
+                structures(viewer)
+            elif case == "interactions":
+                footsteps(viewer)
+                cramming(viewer)
             elif case == "shared":
                 shared_exits(viewer)
             elif case == "portals":
@@ -345,7 +466,7 @@ def run(server, case, distance, rounds, pairs):
 def main():
     cli = argparse.ArgumentParser(description=__doc__)
     cli.add_argument("server", type=Path)
-    defaults = {"natural": 6, "portals": 4, "shared": 4, "edge": 4, "dragon": 9}
+    defaults = {"natural": 6, "structures": 4, "interactions": 4, "portals": 4, "shared": 4, "edge": 4, "dragon": 9}
     cli.add_argument("--case", choices=list(defaults))
     cli.add_argument("--simulation", type=int, choices=range(2, 17))
     cli.add_argument("--rounds", type=int, default=3)

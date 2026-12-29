@@ -11,7 +11,25 @@ import (
 	"github.com/sandertv/gophertunnel/minecraft/protocol/packet"
 )
 
-func observeReconnect(c *minecraft.Conn) error {
+// The observer stands still while the Java player draws the dragon's attacks.
+// Keep the normal idle timer in force during the long, accelerated encounter.
+func watchEndConnection(c *minecraft.Conn, leaving <-chan struct{}) {
+	tick := time.NewTicker(time.Second)
+	defer tick.Stop()
+	for {
+		select {
+		case <-leaving:
+			return
+		case now := <-tick.C:
+			if err := c.WritePacket(&packet.NetworkStackLatency{Timestamp: now.UnixNano()}); err != nil || c.Flush() != nil {
+				_ = c.Close()
+				return
+			}
+		}
+	}
+}
+
+func observeReconnect(c *minecraft.Conn, watchEnd bool) error {
 	data := c.GameData()
 	var emeraldID int32
 	for _, item := range data.Items {
@@ -32,6 +50,9 @@ func observeReconnect(c *minecraft.Conn) error {
 		close(leaving)
 		_ = c.Close()
 	}()
+	if watchEnd {
+		go watchEndConnection(c, leaving)
+	}
 
 	reportStack := func(stack protocol.ItemStack) {
 		fmt.Printf("RECONNECT_BEDROCK_SLOT emerald=%t count=%d\n", stack.NetworkID == emeraldID, stack.Count)
@@ -51,7 +72,21 @@ func observeReconnect(c *minecraft.Conn) error {
 		}
 		var reply packet.Packet
 		switch p := incoming.(type) {
+		case *packet.AddActor:
+			if watchEnd {
+				switch p.EntityType {
+				case "minecraft:ender_dragon", "minecraft:ender_crystal", "minecraft:dragon_fireball", "minecraft:area_effect_cloud":
+					fmt.Printf("END_ACTOR %s %d\n", p.EntityType, p.EntityRuntimeID)
+				}
+			}
+		case *packet.PlaySound:
+			if watchEnd && (p.SoundName == "mob.enderdragon.growl" || p.SoundName == "mob.ghast.fireball") {
+				fmt.Println("END_SOUND", p.SoundName)
+			}
 		case *packet.ChangeDimension:
+			if watchEnd {
+				fmt.Println("END_DIMENSION", p.Dimension)
+			}
 			reply = &packet.PlayerAction{EntityRuntimeID: data.EntityRuntimeID, ActionType: protocol.PlayerActionDimensionChangeDone}
 		case *packet.MovePlayer:
 			if p.EntityRuntimeID != data.EntityRuntimeID || p.Mode != packet.MoveModeTeleport {

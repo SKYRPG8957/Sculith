@@ -259,7 +259,7 @@ def verify_gameplay(server, folder):
                 check(f"execute positioned {x}.5 90.0625 {z}.5 if entity "
                       "@e[type=minecraft:minecart,distance=..0.7] run time query daytime", "The time is ")
 
-            for x, z, dx, dz in tracks:
+            for index, (x, z, dx, dz) in enumerate(tracks):
                 command(process, f"setblock {x-dx} 90 {z-dz} minecraft:stone")
                 for i in range(5):
                     u, v = x + dx * i, z + dz * i
@@ -268,12 +268,19 @@ def verify_gameplay(server, folder):
                 shape = "east_west" if dx else "north_south"
                 check(f"execute if block {x} 90 {z} minecraft:powered_rail[shape={shape},powered=true] "
                       "run time query daytime", "The time is ")
-                command(process, f"summon minecraft:minecart {x}.5 90.0625 {z}.5")
+                command(process, f'summon minecraft:minecart {x}.5 90.0625 {z}.5 {{Tags:["cart{index}"]}}')
                 cart_at(x, z)
             sprint(10)
-            for x, z, dx, dz in tracks:
+            for index, (x, z, dx, dz) in enumerate(tracks):
                 cart_at(x + 2 * dx, z + 2 * dz)
-                print(f"RAIL_RESULT ticks=10 dx={dx} dz={dz} target=2 tolerance=0.7")
+                cart = f"@e[type=minecraft:minecart,tag=cart{index},limit=1]"
+                axis, origin, sign = (0, x, dx) if dx else (2, z, dz)
+                scaled = number(f"data get entity {cart} Pos[{axis}] 100000",
+                                "after scale factor of 100000.00 is ")
+                travel = sign * (scaled / 100000 - origin - 0.5)
+                # Paper 26.4.1, a stationary cart starting against a stop.
+                assert abs(travel - 2.09141442) < 0.00002, (index, travel)
+                print(f"RAIL_RESULT ticks=10 dx={dx} dz={dz} travel={travel:.5f}")
             print("PASS powered rails launch four minecarts away from the end stops")
 
         def floor_explosions():
