@@ -8,6 +8,7 @@ pub mod nether_portal;
 // Storage & containers
 pub mod barrel;
 pub mod chests;
+pub(crate) mod container_loot;
 pub mod ender_chest;
 pub mod hopper;
 pub mod shulker_box;

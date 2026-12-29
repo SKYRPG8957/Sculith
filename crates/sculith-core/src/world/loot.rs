@@ -13,7 +13,9 @@ pub use sculith_util::loot_table::{
     LootEntry, LootEntryKind, LootFunction, LootFunctionKind, LootNumberProvider, LootPool,
     LootTable,
 };
-use sculith_util::random::{RandomImpl, xoroshiro128::Xoroshiro};
+use sculith_util::random::{
+    RandomGenerator, RandomImpl, legacy_rand::LegacyRand, xoroshiro128::Xoroshiro,
+};
 
 mod generation;
 mod predicates;
@@ -285,7 +287,7 @@ fn check_dynamic_condition(
     has_silk_touch: bool,
     has_shears: bool,
     params: &LootContextParameters,
-    rng: &mut Xoroshiro,
+    rng: &mut impl RandomImpl,
 ) -> bool {
     match cond {
         DynamicLootCondition::None => true,
@@ -382,7 +384,7 @@ fn check_condition(
     has_silk_touch: bool,
     has_shears: bool,
     params: &LootContextParameters,
-    rng: &mut Xoroshiro,
+    rng: &mut impl RandomImpl,
 ) -> bool {
     match cond {
         LootCondition::None => true,
@@ -478,7 +480,7 @@ fn apply_bonus_formula(
     base_count: i32,
     bonus: LootBonusFormula,
     fortune_level: i32,
-    rng: &mut Xoroshiro,
+    rng: &mut impl RandomImpl,
 ) -> i32 {
     match bonus {
         LootBonusFormula::OreDrops => {
@@ -558,6 +560,21 @@ impl From<std::sync::Arc<DynamicLootTable>> for LootTableHandle {
 }
 
 impl LootTableHandle {
+    fn table(&self) -> generation::Table<'_> {
+        match self {
+            Self::Static(table) => generation::Table::Static(table),
+            Self::Dynamic(table) => generation::Table::Dynamic(table),
+        }
+    }
+
+    pub(crate) fn generate_container_loot(
+        &self,
+        seed: i64,
+        params: &LootContextParameters<'_>,
+    ) -> ContainerLoot {
+        ContainerLoot::roll(self.table(), seed, params)
+    }
+
     #[must_use]
     pub fn generate_loot(&self, seed: i64) -> Vec<ItemStack> {
         self.generate_loot_with_context(seed, &LootContextParameters::default())
@@ -664,51 +681,53 @@ pub fn generate_loot_from_handle(
     seed: i64,
     params: &LootContextParameters,
 ) -> Vec<ItemStack> {
-    match handle {
-        LootTableHandle::Static(table) => generate_loot_with_context(table, seed, params),
-        LootTableHandle::Dynamic(table) => generate_dynamic_loot_with_context(table, seed, params),
-    }
+    generation::generate(handle.table(), seed, params)
 }
 
-fn place_items_in_chest(
-    inventory: &std::sync::Arc<dyn sculith_inventory::Inventory>,
-    items_to_place: Vec<ItemStack>,
-    seed: i64,
-) {
-    if items_to_place.is_empty() {
-        return;
-    }
-    let available_slots = (0..inventory.size())
-        .filter(|&slot| inventory.get_stack(slot).is_empty())
-        .collect();
-    distribute_chest_loot(available_slots, items_to_place, seed, |slot, item| {
-        inventory.set_stack(slot, item);
-    });
+// A container rolls before the actor acquires its write lock. Keep the stream
+// with the payout so the live empty slots can be shuffled after that lock.
+pub(crate) struct ContainerLoot {
+    items: Vec<ItemStack>,
+    rng: RandomGenerator,
 }
 
-/// Chest actors can keep their slot write guard through both selection and
-/// assignment without changing seeded placement for other inventories.
-pub(crate) fn distribute_chest_loot(
-    mut available_slots: Vec<usize>,
-    mut items_to_place: Vec<ItemStack>,
-    seed: i64,
-    mut place: impl FnMut(usize, ItemStack),
-) {
-    let mut rng = Xoroshiro::from_seed(seed as u64);
-
-    for i in (1..available_slots.len()).rev() {
-        let j = rng.next_bounded_i32((i + 1) as i32) as usize;
-        available_slots.swap(i, j);
-    }
-
-    shuffle_and_split_items(&mut items_to_place, available_slots.len(), &mut rng);
-
-    for item in items_to_place {
-        let Some(slot) = available_slots.pop() else {
-            tracing::warn!("Tried to over-fill a container");
-            return;
+impl ContainerLoot {
+    fn roll(table: generation::Table<'_>, seed: i64, params: &LootContextParameters<'_>) -> Self {
+        // Zero denotes an absent seed. As for brushable blocks, use fresh
+        // randomness when the table has no stored world sequence.
+        let mut rng = if seed == 0 {
+            RandomGenerator::Xoroshiro(Xoroshiro::from_seed(rand::random()))
+        } else {
+            RandomGenerator::Legacy(LegacyRand::from_seed(seed as u64))
         };
-        place(slot, item);
+        let items = generation::generate_with_rng(table, &mut rng, params);
+        Self { items, rng }
+    }
+
+    fn fill(mut self, inventory: &std::sync::Arc<dyn sculith_inventory::Inventory>) {
+        if self.items.is_empty() {
+            return;
+        }
+        let available = (0..inventory.size())
+            .filter(|&slot| inventory.get_stack(slot).is_empty())
+            .collect();
+        self.distribute(available, |slot, item| inventory.set_stack(slot, item));
+    }
+
+    pub(crate) fn distribute(
+        &mut self,
+        mut available: Vec<usize>,
+        mut place: impl FnMut(usize, ItemStack),
+    ) {
+        shuffle(&mut available, &mut self.rng);
+        shuffle_and_split_items(&mut self.items, available.len(), &mut self.rng);
+        for item in self.items.drain(..) {
+            let Some(slot) = available.pop() else {
+                tracing::warn!("Tried to over-fill a container");
+                return;
+            };
+            place(slot, item);
+        }
     }
 }
 
@@ -718,8 +737,7 @@ pub fn fill_chest_inventory_handle(
     seed: i64,
     params: &LootContextParameters<'_>,
 ) {
-    let items_to_place = generate_loot_from_handle(handle, seed, params);
-    place_items_in_chest(inventory, items_to_place, seed);
+    handle.generate_container_loot(seed, params).fill(inventory);
 }
 
 pub fn fill_chest_inventory(
@@ -727,56 +745,54 @@ pub fn fill_chest_inventory(
     table: &LootTable,
     seed: i64,
 ) {
-    let items_to_place = generate_loot(table, seed);
-    place_items_in_chest(inventory, items_to_place, seed);
+    ContainerLoot::roll(
+        generation::Table::Static(table),
+        seed,
+        &LootContextParameters::default(),
+    )
+    .fill(inventory);
+}
+
+// Mth.nextInt returns the sole possible value without consuming a draw.
+fn between(rng: &mut impl RandomImpl, min: i32, max: i32) -> i32 {
+    if max <= min {
+        return min;
+    }
+    min + rng.next_bounded_i32(max - min + 1)
+}
+
+fn shuffle<T>(values: &mut [T], rng: &mut impl RandomImpl) {
+    for i in (1..values.len()).rev() {
+        let j = rng.next_bounded_i32((i + 1) as i32) as usize;
+        values.swap(i, j);
+    }
 }
 
 fn shuffle_and_split_items(
     result: &mut Vec<ItemStack>,
     available_slots: usize,
-    rng: &mut Xoroshiro,
+    rng: &mut impl RandomImpl,
 ) {
-    let mut splittable: Vec<ItemStack> = Vec::new();
-    let mut i = 0;
-    while i < result.len() {
-        if result[i].is_empty() {
-            result.swap_remove(i);
-        } else if result[i].item_count > 1 {
-            splittable.push(result.swap_remove(i));
-        } else {
-            i += 1;
-        }
-    }
-
+    // Later rolls index the remaining stacks, so both removals must preserve order.
+    result.retain(|stack| !stack.is_empty());
+    let mut splittable: Vec<_> = result
+        .extract_if(.., |stack| stack.item_count > 1)
+        .collect();
     while available_slots > result.len() + splittable.len() && !splittable.is_empty() {
-        let idx = rng.next_bounded_i32(splittable.len() as i32) as usize;
-        let mut stack = splittable.swap_remove(idx);
-
-        let count = stack.item_count as i32;
-        let split_off = 1 + rng.next_bounded_i32(count / 2);
-        stack.item_count = (count - split_off) as u8;
-        let mut copy = stack.clone();
-        copy.item_count = split_off as u8;
-
-        if stack.item_count > 1 && rng.next_bool() {
-            splittable.push(stack);
-        } else {
-            result.push(stack);
-        }
-        if copy.item_count > 1 && rng.next_bool() {
-            splittable.push(copy);
-        } else {
-            result.push(copy);
+        let idx = between(rng, 0, splittable.len() as i32 - 1) as usize;
+        let mut stack = splittable.remove(idx);
+        let amount = between(rng, 1, i32::from(stack.item_count) / 2);
+        let copy = stack.split(amount as u8);
+        for part in [stack, copy] {
+            if part.item_count > 1 && rng.next_bool() {
+                splittable.push(part);
+            } else {
+                result.push(part);
+            }
         }
     }
-
     result.extend(splittable);
-
-    let n = result.len();
-    for i in (1..n).rev() {
-        let j = rng.next_bounded_i32((i + 1) as i32) as usize;
-        result.swap(i, j);
-    }
+    shuffle(result, rng);
 }
 
 pub(crate) fn add_stew_effect(

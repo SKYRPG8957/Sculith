@@ -1,14 +1,13 @@
 use crate::block::entities::BlockEntity;
 use rand::{RngExt, rng};
-use sculith_data::item_stack::ItemStack;
+use sculith_data::{data_component_impl::ContainerLootImpl, item_stack::ItemStack};
 use sculith_inventory::{Clearable, Inventory, sync_write_items_to_nbt};
 use sculith_nbt::compound::NbtCompound;
 use sculith_util::math::position::BlockPos;
 use std::any::Any;
 use std::array::from_fn;
-use std::sync::Arc;
-use std::sync::RwLock;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
+use std::sync::{Arc, Mutex, RwLock};
 
 pub struct DispenserBlockEntity {
     pub position: BlockPos,
@@ -16,11 +15,37 @@ pub struct DispenserBlockEntity {
     pub dirty: AtomicBool,
     pub comparator_dirty: AtomicBool,
     pub metadata: super::ContainerMetadata,
+    pub(crate) loot_table: Mutex<Option<String>>,
+    pub(crate) loot_table_seed: AtomicI64,
+    pub(crate) opening_loot: AtomicBool,
 }
 
 impl BlockEntity for DispenserBlockEntity {
     fn write_nbt(&self, nbt: &mut NbtCompound) {
-        self.write_inventory_nbt(nbt, true);
+        // A save during the loot hook must preserve either the original roll
+        // or the completed inventory. Never serialize both.
+        let pending = self
+            .loot_table
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if let Some(key) = pending.as_ref() {
+            nbt.put_string("LootTable", key.clone());
+            let seed = self.loot_table_seed.load(Ordering::Relaxed);
+            if seed != 0 {
+                nbt.put_long("LootTableSeed", seed);
+            }
+        } else {
+            let items = self
+                .items
+                .read()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            if items.iter().all(ItemStack::is_empty) {
+                nbt.put_list("Items", Vec::new());
+            } else {
+                sync_write_items_to_nbt(items.as_slice(), nbt);
+            }
+        }
+        drop(pending);
         self.metadata.write_nbt(nbt);
     }
 
@@ -29,26 +54,42 @@ impl BlockEntity for DispenserBlockEntity {
         Self: Sized,
     {
         let mut dispenser = Self {
-            position,
-            items: RwLock::new(from_fn(|_| ItemStack::EMPTY.clone())),
-            dirty: AtomicBool::new(false),
-            comparator_dirty: AtomicBool::new(false),
             metadata: super::ContainerMetadata::from_nbt(nbt),
+            ..Self::new(position)
         };
-
-        sculith_inventory::sync_read_items_from_nbt(
-            nbt,
-            dispenser
-                .items
-                .get_mut()
-                .unwrap_or_else(std::sync::PoisonError::into_inner),
-        );
-
+        if let Some(key) = nbt.get_string("LootTable") {
+            dispenser.loot_table = Mutex::new(Some(key.to_owned()));
+            dispenser.loot_table_seed = AtomicI64::new(nbt.get_long("LootTableSeed").unwrap_or(0));
+        } else {
+            sculith_inventory::sync_read_items_from_nbt(
+                nbt,
+                dispenser
+                    .items
+                    .get_mut()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner),
+            );
+        }
         dispenser
+    }
+
+    fn has_loot_table(&self) -> bool {
+        self.loot_table
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .is_some()
     }
 
     fn apply_item_components(&self, stack: &ItemStack) {
         self.metadata.apply_item_components(stack);
+        if let Some(loot) = stack.get_data_component::<ContainerLootImpl>() {
+            let mut pending = self
+                .loot_table
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            self.loot_table_seed.store(loot.seed, Ordering::Relaxed);
+            *pending = Some(loot.loot_table.clone());
+            return;
+        }
         let mut items = self
             .items
             .write()
@@ -62,6 +103,18 @@ impl BlockEntity for DispenserBlockEntity {
 
     fn collect_pick_item_components(&self, stack: &mut ItemStack) {
         self.metadata.collect_item_components(stack);
+        let pending = self
+            .loot_table
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if let Some(key) = pending.as_ref() {
+            stack.set_data_component(ContainerLootImpl {
+                loot_table: key.clone(),
+                seed: self.loot_table_seed.load(Ordering::Relaxed),
+            });
+            return;
+        }
+        drop(pending);
         let items = self
             .items
             .read()
@@ -141,6 +194,9 @@ impl DispenserBlockEntity {
             dirty: AtomicBool::new(false),
             comparator_dirty: AtomicBool::new(false),
             metadata: super::ContainerMetadata::default(),
+            loot_table: Mutex::new(None),
+            loot_table_seed: AtomicI64::new(0),
+            opening_loot: AtomicBool::new(false),
         }
     }
 
@@ -149,18 +205,19 @@ impl DispenserBlockEntity {
             .items
             .read()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        let mut non_empty = Vec::new();
-        for (i, stack) in items.iter().enumerate() {
-            if !stack.is_empty() {
-                non_empty.push((i, stack.clone()));
+        let mut occupied = [0; Self::INVENTORY_SIZE];
+        let mut count = 0;
+        for (index, item) in items.iter().enumerate() {
+            if !item.is_empty() {
+                occupied[count] = index;
+                count += 1;
             }
         }
-        if non_empty.is_empty() {
-            None
-        } else {
-            let selected = rng().random_range(0..non_empty.len());
-            Some(non_empty[selected].clone())
+        if count == 0 {
+            return None;
         }
+        let slot = occupied[rng().random_range(0..count)];
+        Some((slot, items[slot].clone()))
     }
 }
 

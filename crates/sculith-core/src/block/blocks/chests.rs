@@ -40,7 +40,7 @@ use crate::entity::player::Player;
 use crate::world::World;
 use sculith_data::BlockState;
 
-mod loot;
+use super::container_loot as loot;
 
 struct ChestScreenFactory {
     inventory: Arc<dyn Inventory>,
@@ -247,7 +247,7 @@ fn paired_chest_position(
     Some(position.offset(direction.to_offset()))
 }
 
-fn chest_actor_matches(block: &Block, entity: &dyn BlockEntity) -> bool {
+pub(super) fn chest_actor_matches(block: &Block, entity: &dyn BlockEntity) -> bool {
     let expected = if block.id == Block::TRAPPED_CHEST.id {
         TrappedChestBlockEntity::ID
     } else {
@@ -760,7 +760,7 @@ fn get_chest_properties_if_can_connect(
     None
 }
 
-fn is_chest_blocked(world: &World, block_pos: &BlockPos) -> bool {
+pub(super) fn is_chest_blocked(world: &World, block_pos: &BlockPos) -> bool {
     has_block_on_top(world, block_pos) || is_cat_sitting_on_chest(world, block_pos)
 }
 fn has_block_on_top(world: &World, block_pos: &BlockPos) -> bool {

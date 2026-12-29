@@ -322,6 +322,9 @@ impl HopperBlockEntity {
         } else {
             let entity = world.get_block_entity(pos)?;
             entity.set_world(Arc::downgrade(world));
+            if block.id == Block::DISPENSER.id {
+                crate::block::blocks::container_loot::unpack_dispenser(world, &entity, None)?;
+            }
             let loot = entity.take_loot_table();
             let inventory = entity.get_inventory()?;
             if let Some((loot_key, seed)) = loot

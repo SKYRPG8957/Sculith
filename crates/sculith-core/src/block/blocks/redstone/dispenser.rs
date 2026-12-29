@@ -1,3 +1,4 @@
+use crate::block::blocks::container_loot::unpack_dispenser;
 use crate::entity::projectile::owner::ProjectileOwner;
 use rand::{Rng, RngExt, rng};
 use std::sync::Arc;
@@ -280,6 +281,7 @@ impl BlockBehaviour for DispenserBlock {
         args: GetScreenHandlerFactoryArgs<'_>,
     ) -> Option<Box<dyn ScreenHandlerFactory>> {
         let block_entity = args.world.get_block_entity(args.position)?;
+        unpack_dispenser(args.world, &block_entity, Some(args.player))?;
         let inventory = block_entity.get_inventory()?;
         Some(Box::new(DispenserScreenFactory(inventory)))
     }
@@ -330,6 +332,9 @@ impl BlockBehaviour for DispenserBlock {
                 return;
             };
 
+            if unpack_dispenser(args.world, &block_entity, None).is_none() {
+                return;
+            }
             if let Some((slot_index, mut item)) = dispenser.get_random_slot() {
                 let props = DispenserLikeProperties::from_state_id(state.id);
                 let ctx = DispenseContext {
@@ -354,7 +359,11 @@ impl BlockBehaviour for DispenserBlock {
     }
 
     fn get_comparator_output(&self, args: GetComparatorOutputArgs<'_>) -> Option<u8> {
-        crate::block::container_comparator_output(&args)
+        let actor = args.world.get_block_entity(args.position)?;
+        unpack_dispenser(args.world, &actor, None)?;
+        Some(crate::block::calculate_comparator_output(
+            actor.get_inventory()?.as_ref(),
+        ))
     }
 }
 

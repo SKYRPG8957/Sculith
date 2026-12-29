@@ -1,21 +1,26 @@
-use super::{
-    BlockEntity, BlockStateId, ChestBlockEntity, EntityBase, GameMode, Player,
-    TrappedChestBlockEntity, World, chest_actor_matches, is_chest, is_chest_blocked,
-};
+//! Deferred loot for individual dispensers and single or paired chests.
+use super::chests::{chest_actor_matches, is_chest, is_chest_blocked};
 use crate::{
+    block::entities::{
+        BlockEntity, chest::ChestBlockEntity, dispenser::DispenserBlockEntity,
+        trapped_chest::TrappedChestBlockEntity,
+    },
     entity::player::advancement::trigger::AdvancementTrigger,
+    entity::{EntityBase, player::Player},
     plugin::api::events::world::LootGenerateEvent,
-    world::loot::{LootContextParameters, distribute_chest_loot},
+    world::World,
+    world::loot::{ContainerLoot, LootContextParameters},
 };
-use sculith_data::{attributes::Attributes, item_stack::ItemStack};
+use sculith_data::{Block, BlockStateId, attributes::Attributes, item_stack::ItemStack};
 use sculith_inventory::Inventory;
+use sculith_util::GameMode;
 use std::sync::{
     Arc, Mutex, RwLock,
     atomic::{AtomicBool, Ordering},
 };
 
 // Keep the deferred key visible to saves and to the plugin inspecting this
-// chest. A nested open (including one through the other half) cannot reroll it.
+// container. A nested open (including one through the other half) cannot reroll it.
 struct Opening<'a> {
     actor: &'a Arc<dyn BlockEntity>,
     state: BlockStateId,
@@ -23,34 +28,41 @@ struct Opening<'a> {
     pending: &'a Mutex<Option<String>>,
     original: Option<String>,
     seed: i64,
-    slots: &'a RwLock<[ItemStack; ChestBlockEntity::INVENTORY_SIZE]>,
+    slots: &'a RwLock<[ItemStack]>,
     inventory: Arc<dyn Inventory>,
 }
 
 impl<'a> Opening<'a> {
     fn reserve(world: &World, actor: &'a Arc<dyn BlockEntity>) -> Option<Self> {
         let state = world.get_block_state_id_if_loaded(&actor.get_position())?;
-        if !is_chest(state.to_block()) || !chest_actor_matches(state.to_block(), actor.as_ref()) {
-            return None;
-        }
         let inventory = actor.clone().get_inventory()?;
-        let (busy, pending, seed, slots) =
-            if let Some(chest) = actor.as_any().downcast_ref::<ChestBlockEntity>() {
-                (
-                    &chest.opening_loot,
-                    &chest.loot_table,
-                    chest.loot_table_seed,
-                    &chest.items,
-                )
-            } else {
-                let chest = actor.as_any().downcast_ref::<TrappedChestBlockEntity>()?;
-                (
-                    &chest.opening_loot,
-                    &chest.loot_table,
-                    chest.loot_table_seed,
-                    &chest.items,
-                )
-            };
+        let block = state.to_block();
+        let (busy, pending, seed, slots) = if block.id == Block::DISPENSER.id {
+            let trap = actor.as_any().downcast_ref::<DispenserBlockEntity>()?;
+            (
+                &trap.opening_loot,
+                &trap.loot_table,
+                trap.loot_table_seed.load(Ordering::Relaxed),
+                &trap.items as &RwLock<[ItemStack]>,
+            )
+        } else if !is_chest(block) || !chest_actor_matches(block, actor.as_ref()) {
+            return None;
+        } else if let Some(chest) = actor.as_any().downcast_ref::<ChestBlockEntity>() {
+            (
+                &chest.opening_loot,
+                &chest.loot_table,
+                chest.loot_table_seed,
+                &chest.items as &RwLock<[ItemStack]>,
+            )
+        } else {
+            let chest = actor.as_any().downcast_ref::<TrappedChestBlockEntity>()?;
+            (
+                &chest.opening_loot,
+                &chest.loot_table,
+                chest.loot_table_seed,
+                &chest.items as &RwLock<[ItemStack]>,
+            )
+        };
         busy.compare_exchange(false, true, Ordering::Acquire, Ordering::Relaxed)
             .ok()?;
         let original = pending
@@ -78,7 +90,7 @@ impl<'a> Opening<'a> {
             && (ignore_obstruction || !is_chest_blocked(world, &pos))
     }
 
-    fn fill(&self, items: Vec<ItemStack>) {
+    fn fill(&self, loot: &mut ContainerLoot) {
         let mut slots = self
             .slots
             .write()
@@ -88,7 +100,7 @@ impl<'a> Opening<'a> {
             .enumerate()
             .filter_map(|(index, stack)| stack.is_empty().then_some(index))
             .collect();
-        distribute_chest_loot(available, items, self.seed, |slot, item| slots[slot] = item);
+        loot.distribute(available, |slot, item| slots[slot] = item);
         self.inventory.mark_dirty();
     }
 }
@@ -99,8 +111,16 @@ impl Drop for Opening<'_> {
     }
 }
 
+pub fn unpack_dispenser(
+    world: &World,
+    actor: &Arc<dyn BlockEntity>,
+    player: Option<&Arc<Player>>,
+) -> Option<()> {
+    unpack(world, actor, None, player, true)
+}
+
 pub(super) fn unpack(
-    world: &Arc<World>,
+    world: &World,
     first: &Arc<dyn BlockEntity>,
     second: Option<&Arc<dyn BlockEntity>>,
     player: Option<&Arc<Player>>,
@@ -115,7 +135,7 @@ pub(super) fn unpack(
         .collect::<Option<Vec<_>>>()?;
     let current = || {
         player.is_none_or(|p| {
-            p.gamemode.load() != GameMode::Spectator && Arc::ptr_eq(world, &p.world())
+            p.gamemode.load() != GameMode::Spectator && std::ptr::eq(world, p.world().as_ref())
         }) && halves
             .iter()
             .all(|half| half.current(world, ignore_obstruction))
@@ -155,7 +175,7 @@ pub(super) fn unpack(
         };
         payouts.push(Some((
             key,
-            table.generate_loot_with_context(half.seed, &params),
+            table.generate_container_loot(half.seed, &params),
         )));
     }
     if !current() {
@@ -181,8 +201,8 @@ pub(super) fn unpack(
             return None;
         }
         for ((half, key), payout) in halves.iter().zip(&mut keys).zip(&mut payouts) {
-            if let Some((_, items)) = payout {
-                half.fill(std::mem::take(items));
+            if let Some((_, loot)) = payout {
+                half.fill(loot);
                 **key = None;
             }
         }

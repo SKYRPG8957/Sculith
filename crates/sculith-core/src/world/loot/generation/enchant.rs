@@ -1,4 +1,4 @@
-use super::{Item, ItemStack, RandomImpl, Stack, Taggable, Xoroshiro};
+use super::{Item, ItemStack, RandomImpl, Stack, Taggable};
 use sculith_data::{
     Enchantment,
     data_component_impl::{
@@ -125,7 +125,7 @@ pub(super) fn set(stack: &mut Stack, values: impl Iterator<Item = Choice>, addit
 
 pub(super) fn randomly(
     stack: &mut Stack,
-    rng: &mut Xoroshiro,
+    rng: &mut impl RandomImpl,
     options: &LootEnchantOptions,
     only_compatible: bool,
 ) {
@@ -147,7 +147,7 @@ pub(super) fn randomly(
     });
 }
 
-fn weighted(choices: &[Choice], rng: &mut Xoroshiro) -> Option<Choice> {
+fn weighted(choices: &[Choice], rng: &mut impl RandomImpl) -> Option<Choice> {
     let total: i32 = choices
         .iter()
         .map(|(enchantment, _)| enchantment.weight)
@@ -164,7 +164,7 @@ fn weighted(choices: &[Choice], rng: &mut Xoroshiro) -> Option<Choice> {
 
 pub(super) fn with_levels(
     stack: &mut Stack,
-    rng: &mut Xoroshiro,
+    rng: &mut impl RandomImpl,
     options: &LootEnchantOptions,
     levels: i32,
 ) {

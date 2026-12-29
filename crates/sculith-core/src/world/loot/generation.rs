@@ -7,7 +7,7 @@ use super::{
     DynamicLootCondition, DynamicLootEntry, DynamicLootEntryKind, DynamicLootFunction,
     DynamicLootPool, DynamicLootTable, Item, ItemStack, LootCondition, LootContextParameters,
     LootEntry, LootEntryKind, LootFunction, LootFunctionKind, LootNumberProvider, LootPool,
-    LootTable, LootTableHandle, RandomImpl, Taggable, Xoroshiro, add_stew_effect,
+    LootTable, LootTableHandle, RandomGenerator, RandomImpl, Taggable, Xoroshiro, add_stew_effect,
     apply_bonus_formula, check_condition, check_dynamic_condition, get_loot_table, smelt,
 };
 use sculith_data::data_component::DataComponent;
@@ -235,6 +235,15 @@ pub(super) fn generate(
     seed: i64,
     params: &LootContextParameters<'_>,
 ) -> Vec<ItemStack> {
+    let mut rng = RandomGenerator::Xoroshiro(Xoroshiro::from_seed(seed as u64));
+    generate_with_rng(table, &mut rng, params)
+}
+
+pub(super) fn generate_with_rng(
+    table: Table<'_>,
+    rng: &mut RandomGenerator,
+    params: &LootContextParameters<'_>,
+) -> Vec<ItemStack> {
     let has_silk_touch = params
         .tool
         .as_ref()
@@ -245,7 +254,7 @@ pub(super) fn generate(
         .is_some_and(|tool| tool.item == &Item::SHEARS);
     let mut generator = Generator {
         params,
-        rng: Xoroshiro::from_seed(seed as u64),
+        rng,
         visited: HashSet::new(),
         has_silk_touch,
         has_shears,
@@ -279,7 +288,7 @@ pub(super) fn generate(
 
 struct Generator<'a, 'b> {
     params: &'a LootContextParameters<'b>,
-    rng: Xoroshiro,
+    rng: &'a mut RandomGenerator,
     visited: HashSet<*const ()>,
     has_silk_touch: bool,
     has_shears: bool,
@@ -302,27 +311,23 @@ impl Generator<'_, '_> {
                 self.has_silk_touch,
                 self.has_shears,
                 self.params,
-                &mut self.rng,
+                self.rng,
             ),
             Condition::Dynamic(condition) => check_dynamic_condition(
                 condition,
                 self.has_silk_touch,
                 self.has_shears,
                 self.params,
-                &mut self.rng,
+                self.rng,
             ),
         }
-    }
-    fn between(&mut self, min: i32, max: i32) -> i32 {
-        if max <= min {
-            return min;
-        }
-        min + self.rng.next_bounded_i32(max - min + 1)
     }
     fn number_int(&mut self, provider: LootNumberProvider) -> i32 {
         match provider {
             LootNumberProvider::Constant(value) => value as i32,
-            LootNumberProvider::Uniform { min, max } => self.between(min as i32, max as i32),
+            LootNumberProvider::Uniform { min, max } => {
+                super::between(self.rng, min as i32, max as i32)
+            }
             LootNumberProvider::Binomial { n, probability } => {
                 (0..n).filter(|_| self.rng.next_f32() < probability).count() as i32
             }
@@ -591,13 +596,13 @@ impl Generator<'_, '_> {
                 match kind {
                     LootFunctionKind::EnchantWithLevels { levels, options } => {
                         let level = self.number_int(*levels);
-                        enchant::with_levels(&mut stack, &mut self.rng, options, level);
+                        enchant::with_levels(&mut stack, self.rng, options, level);
                     }
                     LootFunctionKind::EnchantRandomly {
                         options,
                         only_compatible,
                     } => {
-                        enchant::randomly(&mut stack, &mut self.rng, options, *only_compatible);
+                        enchant::randomly(&mut stack, self.rng, options, *only_compatible);
                     }
                     LootFunctionKind::SetEnchantments { levels, add } => {
                         let values = levels.iter().filter_map(|(name, level)| {
@@ -626,7 +631,7 @@ impl Generator<'_, '_> {
                             *formula,
                             enchantment
                                 .map_or(0, |name| super::tool_enchantment_level(self.params, name)),
-                            &mut self.rng,
+                            self.rng,
                         );
                     }
                     LootFunctionKind::EnchantedCountIncrease { count, limit } => {
