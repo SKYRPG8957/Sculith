@@ -74,6 +74,10 @@ of the same material within two blocks of the selected height. Missing or
 mixed patches keep their smaller known surfaces. The display limits
 (12, 20 or 32 tiles per client) and the survey format are unchanged.
 
+When several tiles are at similar distances, the server favors different
+directions for the three tile sizes in each quadrant. It never fills gaps
+with unsurveyed terrain.
+
 The published chunk circle always takes precedence. To keep the horizon
 steady while walking across a chunk corner, the server ranks tiles from
 a point on an eight-block grid. The point stays in place until the player
