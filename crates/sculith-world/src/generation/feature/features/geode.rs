@@ -1,9 +1,9 @@
 use std::collections::{HashMap, HashSet};
 
-use sculith_data::{Block, BlockDirection, BlockId, BlockState, BlockStateId};
+use sculith_data::{Block, BlockDirection, BlockId, BlockState, BlockStateId, tag::Taggable};
 use sculith_util::{
     math::{int_provider::IntProvider, position::BlockPos},
-    random::RandomGenerator,
+    random::{RandomGenerator, legacy_rand::LegacyRand},
 };
 
 use crate::generation::feature::features::spring_feature::BlockWrapper;
@@ -17,12 +17,14 @@ use std::cmp::Ordering;
 struct NormalNoise(crate::generation::noise::perlin::DoublePerlinNoiseSampler);
 
 impl NormalNoise {
-    fn create(rand: &mut RandomGenerator, first_octave: i32, amplitudes: &[f64]) -> Self {
+    fn create(world_seed: u64) -> Self {
+        // Octave splitters draw from a separate world-seeded legacy source.
+        // The decoration stream must continue directly with the crack roll.
         Self(
             crate::generation::noise::perlin::DoublePerlinNoiseSampler::new(
-                rand,
-                first_octave,
-                amplitudes,
+                &mut LegacyRand::from_seed(world_seed),
+                -4,
+                &[1.0],
                 false,
             ),
         )
@@ -67,6 +69,28 @@ pub struct GeodeFeature {
 }
 
 impl GeodeFeature {
+    fn resolve_blocks(blocks: &BlockWrapper) -> HashSet<BlockId> {
+        let names = match blocks {
+            BlockWrapper::Single(name) => std::slice::from_ref(name),
+            BlockWrapper::Multi(names) => names.as_slice(),
+        };
+        let mut ids = HashSet::new();
+        for name in names {
+            if name.starts_with('#') {
+                if let Some(entries) = Block::get_tag_values(name) {
+                    ids.extend(
+                        entries
+                            .iter()
+                            .filter_map(|key| Block::from_name(key).map(|b| b.id)),
+                    );
+                }
+            } else if let Some(block) = Block::from_name(name) {
+                ids.insert(block.id);
+            }
+        }
+        ids
+    }
+
     fn safe_set_block<T: GenerationCache>(
         chunk: &mut T,
         pos: BlockPos,
@@ -102,40 +126,9 @@ impl GeodeFeature {
     ) -> bool {
         let origin = pos;
         let num_points = self.distribution_points.get(random);
-        let noise = NormalNoise::create(random, -4, &[1.0]);
-
-        // Precompute sets of raw block ids for fast lookups
-        let mut invalid_raw_ids: HashSet<BlockId> = HashSet::new();
-        match &self.invalid_blocks {
-            BlockWrapper::Single(s) => {
-                if let Some(b) = Block::from_name(s.as_str()) {
-                    invalid_raw_ids.insert(b.id);
-                }
-            }
-            BlockWrapper::Multi(v) => {
-                for s in v {
-                    if let Some(b) = Block::from_name(s.as_str()) {
-                        invalid_raw_ids.insert(b.id);
-                    }
-                }
-            }
-        }
-
-        let mut cannot_replace_raw_ids: HashSet<BlockId> = HashSet::new();
-        match &self.cannot_replace {
-            BlockWrapper::Single(s) => {
-                if let Some(b) = Block::from_name(s.as_str()) {
-                    cannot_replace_raw_ids.insert(b.id);
-                }
-            }
-            BlockWrapper::Multi(v) => {
-                for s in v {
-                    if let Some(b) = Block::from_name(s.as_str()) {
-                        cannot_replace_raw_ids.insert(b.id);
-                    }
-                }
-            }
-        }
+        let noise = NormalNoise::create(block_registry.generation_seed());
+        let invalid_raw_ids = Self::resolve_blocks(&self.invalid_blocks);
+        let cannot_replace_raw_ids = Self::resolve_blocks(&self.cannot_replace);
 
         let mut points: Vec<(BlockPos, i32)> = Vec::with_capacity(num_points as usize);
         let mut crack_points: Vec<BlockPos> = Vec::new();
@@ -153,7 +146,7 @@ impl GeodeFeature {
                     0.0
                 })
             .sqrt();
-        let should_generate_crack = random.next_f32() < self.generate_crack_chance as f32;
+        let should_generate_crack = f64::from(random.next_f32()) < self.generate_crack_chance;
         let mut num_invalid_points = 0;
 
         // Sample distribution points; bail out early if too many fall into invalid blocks
@@ -267,7 +260,8 @@ impl GeodeFeature {
                             .get(random, point_inside, chunk, block_registry);
                     Self::safe_set_block(chunk, point_inside, state, &can_replace_pred);
                 } else if dist_sum_shell >= innermost_block_layer {
-                    let use_alternate = random.next_f32() < self.use_alternate_layer0_chance as f32;
+                    let use_alternate =
+                        f64::from(random.next_f32()) < self.use_alternate_layer0_chance;
                     if use_alternate {
                         let state = self.alternate_inner_layer_provider.get(
                             random,
@@ -286,7 +280,7 @@ impl GeodeFeature {
                         Self::safe_set_block(chunk, point_inside, state, &can_replace_pred);
                     }
                     if (!self.placements_require_layer0_alternate || use_alternate)
-                        && random.next_f32() < self.use_potential_placements_chance as f32
+                        && f64::from(random.next_f32()) < self.use_potential_placements_chance
                     {
                         potential_crystal_placements.push(point_inside);
                     }
@@ -319,7 +313,7 @@ impl GeodeFeature {
 
                     // Only place if the target block is replaceable (air/water)
                     let is_air = place_state.is_air();
-                    let is_water = place_raw.to_block_id() == BlockId::WATER;
+                    let is_water = place_raw == Block::WATER.default_state.id;
 
                     if is_air || is_water {
                         let mut final_codec = base_codec.clone();
@@ -361,5 +355,107 @@ impl GeodeFeature {
         }
 
         true
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::generation::{
+        feature::placed_features::PLACED_FEATURES,
+        get_world_gen,
+        proto_chunk::{GenerationCache, ProtoChunk},
+        proto_chunk_test::stage_parity::{TestBlockRegistry, TestGridCache},
+    };
+    use sculith_data::{
+        Block, BlockId, biome::Biome, dimension::Dimension, placed_feature::PlacedFeature,
+    };
+    use sculith_util::{
+        math::position::BlockPos, random::worldgen_random::DecorationRandom, world_seed::Seed,
+    };
+
+    fn grid(cx: i32, cz: i32, fill: &Block) -> TestGridCache {
+        let generator = get_world_gen(
+            Seed(0),
+            Dimension::OVERWORLD,
+            false,
+            Vec::new(),
+            String::new(),
+        );
+        let mut grid = TestGridCache {
+            center_pos: (cx, cz),
+            chunks: std::collections::HashMap::new(),
+        };
+        for x in cx - 1..=cx + 1 {
+            for z in cz - 1..=cz + 1 {
+                let mut chunk = ProtoChunk::new(x, z, &generator);
+                let blocks = 16 * 16 * usize::from(chunk.height());
+                chunk.flat_block_map.resize(blocks, fill.default_state.id);
+                chunk.flat_biome_map.fill(Biome::ICE_CAVES.id);
+                grid.chunks.insert((x, z), chunk);
+            }
+        }
+        grid
+    }
+
+    fn attempt(grid: &mut TestGridCache) -> Result<bool, &'static str> {
+        let key = PlacedFeature::AmethystGeode;
+        let feature = PLACED_FEATURES.get(&key).ok_or("missing amethyst geode")?;
+        let (cx, cz) = grid.center_pos;
+        let origin = BlockPos::new(cx * 16, -64, cz * 16);
+        let mut random = DecorationRandom::new(0, origin.0.x, origin.0.z);
+        Ok(feature.generate(
+            grid,
+            &TestBlockRegistry,
+            -64,
+            384,
+            key,
+            random.for_feature(2, 2),
+            origin,
+        ))
+    }
+
+    #[test]
+    fn seed_zero_geode_matches_the_cross_column_shell_and_buds() -> Result<(), &'static str> {
+        // Paper 26.4.1, seed 0. These cells include the shell across the
+        // negative-Z chunk edge and the interior buds in draw order.
+        let mut grid = grid(275, -54, &Block::DEEPSLATE);
+        let protected = BlockPos::new(4412, -37, -856);
+        grid.set_block_state(&protected.0, Block::CHEST.default_state);
+        assert!(attempt(&mut grid)?);
+        for (x, y, z, expected) in [
+            (4409, -36, -868, BlockId::SMOOTH_BASALT),
+            (4409, -36, -866, BlockId::CALCITE),
+            (4411, -36, -864, BlockId::AMETHYST_BLOCK),
+            (4412, -36, -863, BlockId::BUDDING_AMETHYST),
+            (4412, -37, -861, BlockId::AIR),
+            (4414, -35, -861, BlockId::SMALL_AMETHYST_BUD),
+            (4410, -31, -854, BlockId::LARGE_AMETHYST_BUD),
+            (4414, -33, -851, BlockId::AMETHYST_CLUSTER),
+        ] {
+            assert_eq!(
+                grid.get_block_state(&BlockPos::new(x, y, z).0)
+                    .to_block_id(),
+                expected,
+                "at {x} {y} {z}"
+            );
+        }
+        assert_eq!(
+            grid.get_block_state(&protected.0).to_block_id(),
+            BlockId::CHEST
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn invalid_distribution_points_cancel_the_geode_before_writing() -> Result<(), &'static str> {
+        let mut grid = grid(280, -53, &Block::PACKED_ICE);
+        assert!(!attempt(&mut grid)?);
+        assert!(grid.chunks.values().all(|chunk| {
+            chunk
+                .flat_block_map
+                .iter()
+                .all(|state| state.to_block_id() == BlockId::PACKED_ICE)
+        }));
+        Ok(())
     }
 }

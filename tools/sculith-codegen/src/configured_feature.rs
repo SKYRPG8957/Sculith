@@ -670,9 +670,19 @@ pub fn value_to_configured_feature(v: &Value) -> TokenStream {
             let placements_require_layer0_alternate = config["placements_require_layer0_alternate"]
                 .as_bool()
                 .unwrap_or(true);
-            let outer_wall_distance = value_to_int_provider(&config["outer_wall_distance"]);
-            let distribution_points = value_to_int_provider(&config["distribution_points"]);
-            let point_offset = value_to_int_provider(&config["point_offset"]);
+            // Omitted geode providers use uniform codec defaults. The data pack
+            // can still specify a constant or any supported integer provider.
+            let provider = |name: &str, min: i32, max: i32| match config.get(name) {
+                Some(value) => value_to_int_provider(value),
+                None => quote! {
+                    IntProvider::Object(NormalIntProvider::Uniform(UniformIntProvider {
+                        min_inclusive: #min, max_inclusive: #max,
+                    }))
+                },
+            };
+            let outer_wall_distance = provider("outer_wall_distance", 4, 5);
+            let distribution_points = provider("distribution_points", 3, 4);
+            let point_offset = provider("point_offset", 1, 2);
             let min_gen_offset = config["min_gen_offset"].as_i64().unwrap_or(-16) as i32;
             let max_gen_offset = config["max_gen_offset"].as_i64().unwrap_or(16) as i32;
             let noise_multiplier = config["noise_multiplier"].as_f64().unwrap_or(0.05);
