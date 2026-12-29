@@ -566,6 +566,48 @@ def cramming(viewer):
             assert remaining == size
 
 
+def livestock(viewer, rounds):
+    # The attribute alone does not include the goal's speed or movement input.
+    # Measure the steady part of an eight-block approach before the animal stops.
+    viewer.teleport("overworld", 4.5, 160, 8.5)
+    viewer.ready("overworld", 7, 160, 8)
+    viewer.fill("overworld", (1, 159, 4), (15, 159, 12), "stone")
+    viewer.teleport("overworld", 4.5, 160, 8.5)
+    viewer.freeze()
+
+    def position(who):
+        return tuple(int(viewer.query(f"data get entity {who} Pos[{axis}] 100000",
+                                      r"after scale factor of 100000(?:\.0+)? is (-?\d+)")[1]) / 100000
+                     for axis in (0, 2))
+
+    assert position(NAME) == (4.5, 8.5)
+    # Paper 26.4.1-93. Use actual world time: a frozen sprint can advance
+    # one additional game tick on Paper. AI may begin a tick later by entity ID.
+    failures = []
+    for kind, food, expected in (("cow", "wheat", .13766), ("sheep", "wheat", .14099), ("pig", "carrot", .19824)):
+        viewer.query(f"item replace entity {NAME} weapon.mainhand with minecraft:{food} 1", "Replaced")
+        who = f"@e[type=minecraft:{kind},tag=walker,limit=1]"
+        for run in range(rounds):
+            command(viewer.process, f'summon minecraft:{kind} 12.5 160 8.5 {{Tags:["walker"],PersistenceRequired:1b}}')
+            assert position(who) == (12.5, 8.5)
+            viewer.sprint(12)
+            first = position(who)
+            start = viewer.age()
+            viewer.sprint(8)
+            last = position(who)
+            elapsed = viewer.age() - start
+            assert elapsed == 8
+            speed = (first[0] - last[0]) / elapsed
+            print(f"HERD_RESULT kind={kind} run={run + 1} ticks={elapsed} from={first} to={last} "
+                  f"speed={speed:.6f} reference={expected:.5f}", flush=True)
+            if (abs(speed - expected) > .0005 or max(abs(z - 8.5) for z in (first[1], last[1])) > .01
+                    or not 4.5 < last[0] < first[0] < 12.5):
+                failures.append((kind, run + 1, speed, first, last))
+            command(viewer.process, f"kill {who}")
+            viewer.sprint(24)
+    assert not failures, failures
+
+
 def run(server, case, distance, rounds, pairs):
     with tempfile.TemporaryDirectory(prefix="encounter-") as tmp:
         root = Path(tmp)
@@ -591,6 +633,8 @@ def run(server, case, distance, rounds, pairs):
                 saved = save_breath(viewer)
             elif case == "structures":
                 remaining = structures(viewer)
+            elif case == "livestock":
+                livestock(viewer, rounds)
             elif case == "interactions":
                 footsteps(viewer)
                 cramming(viewer)
@@ -626,7 +670,7 @@ def main():
     cli = argparse.ArgumentParser(description=__doc__)
     cli.add_argument("server", type=Path)
     defaults = {"natural": 6, "structures": 4, "interactions": 4, "portals": 4, "shared": 4, "edge": 4,
-                "dragon": 9, "breath": 4}
+                "dragon": 9, "breath": 4, "livestock": 4}
     cli.add_argument("--case", choices=list(defaults))
     cli.add_argument("--simulation", type=int, choices=range(2, 17))
     cli.add_argument("--rounds", type=int, default=3)
