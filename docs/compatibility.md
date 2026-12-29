@@ -34,6 +34,12 @@ The full pack adds 21 crafting patterns and 31 stonecutter choices. Bedrock clie
 
 Sculith selects the Bedrock item registry and creative catalogue by protocol. A 1.26.63 client sees the earlier block definitions for icicles and ice crystals. The newer double slabs and freezing potion variants stay out of its creative list. Scaffolding uses version-specific block states in chunks, updates and inventory icons. Switching clients preserves the server's item IDs.
 
+With the full pack, Bedrock 2259 gets all 28 new items in the creative inventory.
+Bedrock Dedicated Server 1.26.71.1 registers chiseled soulshale and suggests it
+for `/give` and `/setblock`, but omits it from its creative list. Sculith includes
+it in the stone brick group. On 2225 an existing stack appears as chiseled
+deepslate and keeps its original server identity.
+
 Freezing uses the same server-side effect for both editions. Brew ice balls
 with awkward potions for 45 seconds of Freezing or add redstone to extend
 it to 90 seconds. Bedrock protocol 2259 and Java protocols 778 and 779 receive the native effect.

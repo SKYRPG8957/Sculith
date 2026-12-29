@@ -124,7 +124,7 @@ func (r *creativeRegistry) checkCatalogue(c *minecraft.Conn) error {
 		return fmt.Errorf("protocol %d creative list has %d entries, expected %d", protocol.CurrentProtocol, len(r.items), wantCreative)
 	}
 	seen := make(map[uint32]bool, len(r.items))
-	foundScaffold, foundIce := false, false
+	foundScaffold, foundIce, foundSoulshale := false, false, false
 	for _, entry := range r.items {
 		id, stack := entry.CreativeItemNetworkID, entry.Item
 		name := byID[stack.NetworkID]
@@ -133,6 +133,12 @@ func (r *creativeRegistry) checkCatalogue(c *minecraft.Conn) error {
 		}
 		seen[id] = true
 		switch name {
+		case "minecraft:chiseled_soulshale":
+			if foundSoulshale || legacy || entry.GroupIndex != 12 || stack.MetadataValue != 0 ||
+				stack.Count != 1 || uint32(stack.BlockRuntimeID) != 2477663883 {
+				return fmt.Errorf("invalid chiseled soulshale creative entry %d, group %d, count %d, data %d, hash %d", id, entry.GroupIndex, stack.Count, stack.MetadataValue, uint32(stack.BlockRuntimeID))
+			}
+			foundSoulshale = true
 		case "minecraft:scaffolding":
 			want := uint32(418442961)
 			if legacy {
@@ -146,7 +152,7 @@ func (r *creativeRegistry) checkCatalogue(c *minecraft.Conn) error {
 			foundIce = true
 		}
 	}
-	if !foundScaffold || foundIce == legacy {
+	if !foundScaffold || foundIce == legacy || foundSoulshale == legacy {
 		return fmt.Errorf("unexpected creative entries for protocol %d", protocol.CurrentProtocol)
 	}
 	return nil
@@ -167,7 +173,7 @@ func checkCreativeInventory(c *minecraft.Conn, registry *creativeRegistry, creat
 	if err != nil {
 		return err
 	}
-	diamondRuntime, diamond := entry.Item.NetworkID, entry.CreativeItemNetworkID
+	diamond := entry.CreativeItemNetworkID
 	write := func(pk packet.Packet) error {
 		if err := c.WritePacket(pk); err != nil {
 			return err
@@ -175,16 +181,29 @@ func checkCreativeInventory(c *minecraft.Conn, registry *creativeRegistry, creat
 		return c.Flush()
 	}
 	var snapshot []protocol.ItemInstance
-	filled := 0
-	for n, test := range []struct {
+	expected := make(map[int]protocol.ItemStack)
+	type requestCase struct {
 		id                  uint32
 		crafts, count, slot byte
 		allowed             bool
-	}{
+	}
+	tests := []requestCase{
 		{diamond, 0, 64, 0, true}, {diamond, 1, 64, 1, true}, {diamond, 255, 64, 2, true},
 		{diamond, 255, 255, 3, false}, {diamond, 1, 1, 1, false}, {diamond, 1, 64, 255, false},
 		{0, 1, 64, 3, false}, {^uint32(0), 1, 64, 3, false},
-	} {
+	}
+	// Match the actual creative ID sent by the server, independent of catalogue ordering.
+	items := map[uint32]protocol.ItemStack{diamond: entry.Item}
+	if protocol.CurrentProtocol == 2259 {
+		shale, err := registry.item(c, "minecraft:chiseled_soulshale")
+		if err != nil {
+			return err
+		}
+		id := shale.CreativeItemNetworkID
+		tests = append(tests, requestCase{id, 1, 64, 3, true})
+		items[id] = shale.Item
+	}
+	for n, test := range tests {
 		requestID := -int32(n + 1)
 		take := &protocol.TakeStackRequestAction{}
 		take.Count = test.count
@@ -232,7 +251,7 @@ func checkCreativeInventory(c *minecraft.Conn, registry *creativeRegistry, creat
 			return fmt.Errorf("missing creative inventory response")
 		}
 		if allowed {
-			filled++
+			expected[int(test.slot)] = items[test.id]
 		}
 		// The stack response is followed by the authoritative inventory and cursor.
 		// A separate pick-block action could change the contents being checked.
@@ -255,9 +274,10 @@ func checkCreativeInventory(c *minecraft.Conn, registry *creativeRegistry, creat
 			case *packet.InventoryContent:
 				if v.WindowID == 0 && len(v.Content) == 36 {
 					for slot, item := range v.Content {
-						if slot < filled {
-							if item.Stack.NetworkID != diamondRuntime || item.Stack.Count != 64 {
-								return fmt.Errorf("creative=%t crafts=%d: slot %d count=%d item=%d", creative, test.crafts, slot, item.Stack.Count, item.Stack.NetworkID)
+						if want, ok := expected[slot]; ok {
+							if item.Stack.NetworkID != want.NetworkID || item.Stack.Count != 64 ||
+								item.Stack.BlockRuntimeID != want.BlockRuntimeID || item.Stack.MetadataValue != want.MetadataValue {
+								return fmt.Errorf("creative=%t crafts=%d: slot %d count=%d item=%d data=%d hash=%d", creative, test.crafts, slot, item.Stack.Count, item.Stack.NetworkID, item.Stack.MetadataValue, uint32(item.Stack.BlockRuntimeID))
 							}
 						} else if item.Stack.Count != 0 {
 							return fmt.Errorf("rejected creative request changed slot %d", slot)
@@ -270,7 +290,7 @@ func checkCreativeInventory(c *minecraft.Conn, registry *creativeRegistry, creat
 		if !synced || !cursor {
 			return fmt.Errorf("creative request %d: inventory=%t cursor=%t", requestID, synced, cursor)
 		}
-		fmt.Printf("CREATIVE mode=%d id=%d crafts=%d allowed=%t stacks=%d\n", wantMode, test.id, test.crafts, allowed, filled)
+		fmt.Printf("CREATIVE mode=%d id=%d crafts=%d allowed=%t stacks=%d\n", wantMode, test.id, test.crafts, allowed, len(expected))
 	}
 	fmt.Println("PASS: creative mode permission, catalogue IDs and single-stack counts; rejected request keeps inventory")
 	return nil

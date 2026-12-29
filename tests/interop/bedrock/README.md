@@ -93,6 +93,9 @@ harness also exercises the same operations over the stock Java protocol.
 They check creative creation permissions, catalogue IDs 0 and UINT32_MAX,
 repetition bytes 0/1/255, excessive transfers, full stacks, invalid destinations,
 and every inventory slot after rejection.
+On 2259 the probe requests a full stack of chiseled soulshale using its received
+creative ID. It checks the block state in the hotbar and verifies that survival
+mode rejects the same request. On 2225 it checks that the native entry is absent.
 Invalid creative IDs are also sent after a slot swap in the same request; the
 swap must not take effect. No plugin is needed for these checks.
 
