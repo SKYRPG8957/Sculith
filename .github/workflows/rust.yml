@@ -44,6 +44,7 @@ jobs:
       - run: cargo clippy --locked -p sculith-packs -p sculith-codegen -p sculith-protocol -p sculith-config -p sculith-inventory -p sculith-world -p sculith-core -p sculith-wasm-host -p sculith -p sculith-interop-connections -p sculith-command --features sculith/plugin-v0_2 --all-targets -- -D warnings
       - run: cargo test --locked -p sculith-packs -p sculith-protocol -p sculith-config -p sculith-util -p sculith-data -p sculith-inventory -p sculith-world -p sculith-gametest -p sculith-core -p sculith-command --lib
       - run: cargo test --locked -p sculith-protocol --test bedrock_controls --test java_26_4
+      - run: cargo test --locked -p sculith-codegen
       - run: cargo test --locked -p sculith-packs --test delivery --test entity_lod
       - run: cargo test --locked -p sculith --bin sculith
       - run: cargo test --locked -p sculith-wasm-host-common -p sculith-wasm-host-v0_1 -p sculith-wasm-host-v0_2 -p sculith-plugin-runtime --lib
@@ -219,6 +220,9 @@ jobs:
           world="$RUNNER_TEMP/flat/world"
           failure=0
           python3 tests/interop/content_pack.py "$server" || failure=1
+          python3 tests/interop/full_pack_damage.py "$server" --rounds 1 || failure=1
+          python3 tests/interop/full_pack_encounters.py "$server" --case edge || failure=1
+          python3 tests/interop/full_pack_encounters.py "$server" --case shared || failure=1
           python3 tests/interop/native_world.py "$server" "$native" || failure=1
           python3 tests/interop/player_links.py "$server" || failure=1
           python3 tests/interop/plugin_policy.py "$server" "$wasm" || failure=1
