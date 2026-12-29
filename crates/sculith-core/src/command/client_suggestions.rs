@@ -836,6 +836,7 @@ fn append_attached_bedrock_argument(
         });
         return;
     }
+    let client_parser = argument.client_side_parser();
     let catalog = if matches!(
         argument.override_suggestion_providers(),
         Some(SuggestionProviders::AvailableSounds)
@@ -846,15 +847,9 @@ fn append_attached_bedrock_argument(
     } else if argument.as_any().is::<TeamColorArgumentType>() {
         Some(registry::named_colors())
     } else {
-        None
+        registry::custom_choices(&client_parser, argument.as_any())
     };
-    append_bedrock_argument(
-        params,
-        &arg.meta.name,
-        &argument.client_side_parser(),
-        catalog,
-        ctx,
-    );
+    append_bedrock_argument(params, &arg.meta.name, &client_parser, catalog, ctx);
 }
 
 fn supports_current_bedrock_catalog(source: &CommandSource) -> bool {
@@ -1104,11 +1099,15 @@ mod tests {
                     .ok_or_else(|| io::Error::other("missing item registry"))?;
                 assert_eq!(names, all_items.iter().map(String::as_str).collect());
                 assert!(names.contains("diamond_sword") && names.contains("minecraft:bricks"));
-                assert!(
-                    names
-                        .iter()
-                        .all(|name| Item::from_registry_key(name).is_some())
-                );
+                assert!(names.iter().all(|name| {
+                    Item::from_registry_key(name).is_some()
+                        || crate::command::bedrock_aliases::resolve(
+                            sculith_data::tag::RegistryKey::Item,
+                            name,
+                        )
+                        .and_then(Item::from_registry_key)
+                        .is_some()
+                }));
             } else {
                 assert_eq!(item.options, 0);
             }
@@ -1383,6 +1382,14 @@ mod tests {
     fn assert_registry_suggestions(stock: &CAvailableCommands) -> io::Result<()> {
         for (name, enum_name, short, qualified) in [
             ("setblock", "Block", "oak_log", "minecraft:oak_log"),
+            ("setblock", "Block", "web", "minecraft:web"),
+            ("give", "Item", "empty_map", "minecraft:empty_map"),
+            (
+                "summon",
+                "EntityType",
+                "ender_crystal",
+                "minecraft:ender_crystal",
+            ),
             ("fill", "BlockPredicate", "#logs", "#minecraft:logs"),
             ("clear", "ItemPredicate", "diamond", "minecraft:diamond"),
             ("summon", "EntityType", "cow", "minecraft:cow"),
@@ -1965,6 +1972,7 @@ mod tests {
         client
             .protocol_version
             .store(previous_protocol, std::sync::atomic::Ordering::Relaxed);
+        assert_registry_suggestions(&legacy)?;
         assert_tag_suggestions(&legacy, false)?;
         assert_advancement_criteria(&legacy, false)?;
         assert_ticking_area_names(&legacy, false)?;

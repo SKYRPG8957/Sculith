@@ -93,10 +93,16 @@ static ERROR_NOT_SUMMONABLE_ENTITY: CommandErrorType<1> = CommandErrorType::new(
     translation::java::ENTITY_NOT_SUMMONABLE,
 );
 
+// Give the stock resolver its own non-zero-sized static. Cloned arguments keep
+// this address, while custom resolvers can still use the same registry key.
+static ENTITY_TYPE_LOOKUP: fn(Identifier) -> Option<&'static (dyn Any + Send + Sync)> = |id| {
+    if id.namespace() != "minecraft" {
+        return None;
+    }
+    EntityType::from_name(id.path()).map(|value| value as &'static (dyn Any + Send + Sync))
+};
 pub static ENTITY_TYPE_ARGUMENT: ResourceArgument =
-    ResourceArgument(ENTITY_TYPE_REGISTRY, &|id: Identifier| {
-        EntityType::from_name(id.path()).map(|value| value as &'static (dyn Any + Send + Sync))
-    });
+    ResourceArgument(ENTITY_TYPE_REGISTRY, &ENTITY_TYPE_LOOKUP);
 
 pub static ENCHANTMENT_ARGUMENT: ResourceArgument =
     ResourceArgument(ENCHANTMENT_REGISTRY, &|id: Identifier| {
@@ -182,14 +188,33 @@ impl<S: crate::source::CommandSource> ArgumentType<S> for ResourceArgument {
     type Item = &'static (dyn Any + Send + Sync);
 
     fn parse(&self, reader: &mut StringReader) -> Result<Self::Item, CommandSyntaxError> {
+        ArgumentType::parse_with_source(self, reader, &crate::source::DummySource::default())
+    }
+
+    fn parse_with_source(
+        &self,
+        reader: &mut StringReader,
+        source: &S,
+    ) -> Result<Self::Item, CommandSyntaxError> {
         let identifier = Identifier::from_reader(reader)?;
-        self.1(identifier.clone()).ok_or_else(|| {
-            ERROR_UNKNOWN_RESOURCE.create(
-                reader,
-                TextComponent::text(identifier.path().to_string()),
-                TextComponent::text(self.0.to_string()),
-            )
-        })
+        self.1(identifier.clone())
+            .or_else(|| {
+                if !self.is_stock_entity_type() || identifier.namespace() != "minecraft" {
+                    return None;
+                }
+                let alias = source.registry_alias(
+                    sculith_data::tag::RegistryKey::EntityType,
+                    identifier.path(),
+                )?;
+                self.1(Identifier::vanilla(alias).ok()?)
+            })
+            .ok_or_else(|| {
+                ERROR_UNKNOWN_RESOURCE.create(
+                    reader,
+                    TextComponent::text(identifier.path().to_string()),
+                    TextComponent::text(self.0.to_string()),
+                )
+            })
     }
 
     fn list_suggestions(
@@ -240,6 +265,11 @@ impl<S: crate::source::CommandSource> ArgumentType<S> for ResourceArgument {
 }
 
 impl ResourceArgument {
+    #[must_use]
+    pub fn is_stock_entity_type(&self) -> bool {
+        self.0 == ENTITY_TYPE_REGISTRY && std::ptr::addr_eq(self.1, &raw const ENTITY_TYPE_LOOKUP)
+    }
+
     pub fn get_resource<T: 'static, S: crate::source::CommandSource>(
         context: &CommandContext<S>,
         name: &str,
@@ -347,5 +377,45 @@ impl ResourceArgument {
             Err(ERROR_NOT_SUMMONABLE_ENTITY
                 .create_without_context(TextComponent::text(val.resource_name)))
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::source::DummySource;
+
+    #[test]
+    fn stock_entities_do_not_claim_custom_namespaces() {
+        let source = DummySource::default();
+        for name in ["cow", "minecraft:cow"] {
+            let mut reader = StringReader::new(name);
+            assert_eq!(
+                ENTITY_TYPE_ARGUMENT
+                    .parse_with_source(&mut reader, &source)
+                    .ok()
+                    .and_then(|value| value.downcast_ref::<EntityType>())
+                    .map(|entity| entity.resource_name),
+                Some("cow")
+            );
+            assert!(!reader.can_read_char());
+        }
+        let mut reader = StringReader::new("plugin:cow");
+        assert!(
+            ENTITY_TYPE_ARGUMENT
+                .parse_with_source(&mut reader, &source)
+                .is_err()
+        );
+        let custom = ResourceArgument(ENTITY_TYPE_REGISTRY, &|id| {
+            (id.namespace() == "plugin" && id.path() == "cow").then_some(&EntityType::PIG)
+        });
+        assert_eq!(
+            custom
+                .parse_with_source(&mut StringReader::new("plugin:cow"), &source)
+                .ok()
+                .and_then(|value| value.downcast_ref::<EntityType>())
+                .map(|entity| entity.resource_name),
+            Some("pig")
+        );
     }
 }

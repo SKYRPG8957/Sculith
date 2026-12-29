@@ -84,6 +84,15 @@ pub trait CommandSource: Clone + Send + Sync + 'static {
         true
     }
 
+    /// A source-specific spelling for a missing vanilla registry identifier.
+    fn registry_alias(
+        &self,
+        _registry: sculith_data::tag::RegistryKey,
+        _identifier: &str,
+    ) -> Option<&'static str> {
+        None
+    }
+
     /// Projects a parsed redirect for completion without executing the command or its modifier.
     /// Returns `None` when the redirect has no available target for suggestions.
     fn suggestion_redirect_source(

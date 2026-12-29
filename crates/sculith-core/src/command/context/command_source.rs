@@ -552,6 +552,21 @@ impl sculith_command::source::CommandSource for CommandSource {
         self.has_permission(permission)
     }
 
+    fn registry_alias(
+        &self,
+        registry: sculith_data::tag::RegistryKey,
+        identifier: &str,
+    ) -> Option<&'static str> {
+        // The sender owns the syntax even after execute as changes the entity.
+        // Saved command blocks are shared between editions and store no editor platform.
+        match &self.output {
+            CommandSender::Player(player) if player.client.bedrock().is_some() => {}
+            CommandSender::CommandBlock(..) => {}
+            _ => return None,
+        }
+        crate::command::bedrock_aliases::resolve(registry, identifier)
+    }
+
     fn suggestion_redirect_source(
         self: &Arc<Self>,
         context: &CommandContextBuilder<'_, Self>,

@@ -190,13 +190,23 @@ pub(crate) fn parse_block_input(
     reader: &mut StringReader,
     allow_nbt: bool,
 ) -> Result<BlockInput, CommandSyntaxError> {
+    parse_block_input_from(reader, allow_nbt, &crate::source::DummySource::default())
+}
+
+fn parse_block_input_from(
+    reader: &mut StringReader,
+    allow_nbt: bool,
+    source: &impl crate::source::CommandSource,
+) -> Result<BlockInput, CommandSyntaxError> {
     let initial_cursor = reader.cursor();
-    parse_block_input_inner(reader, allow_nbt).inspect_err(|_| reader.set_cursor(initial_cursor))
+    parse_block_input_inner(reader, allow_nbt, source)
+        .inspect_err(|_| reader.set_cursor(initial_cursor))
 }
 
 fn parse_block_input_inner(
     reader: &mut StringReader,
     allow_nbt: bool,
+    source: &impl crate::source::CommandSource,
 ) -> Result<BlockInput, CommandSyntaxError> {
     if reader.peek() == Some('#') {
         return Err(ERROR_NO_TAGS_ALLOWED.create(reader));
@@ -205,7 +215,11 @@ fn parse_block_input_inner(
     let id_start = reader.cursor();
     let id = Identifier::from_reader(reader)?;
     let id_str = id.to_string();
-    let Some(block) = Block::from_name(&id_str) else {
+    let Some(block) = Block::from_name(&id_str).or_else(|| {
+        source
+            .registry_alias(sculith_data::tag::RegistryKey::Block, &id_str)
+            .and_then(Block::from_name)
+    }) else {
         reader.set_cursor(id_start);
         return Err(INVALID_BLOCK_ERROR_TYPE.create(reader, TextComponent::text(id_str)));
     };
@@ -234,6 +248,14 @@ impl<S: crate::source::CommandSource> ArgumentType<S> for BlockArgumentType {
 
     fn parse(&self, reader: &mut StringReader) -> Result<Self::Item, CommandSyntaxError> {
         parse_block_input(reader, true)
+    }
+
+    fn parse_with_source(
+        &self,
+        reader: &mut StringReader,
+        source: &S,
+    ) -> Result<Self::Item, CommandSyntaxError> {
+        parse_block_input_from(reader, true, source)
     }
 
     fn client_side_parser(&'_ self) -> JavaClientArgumentType {

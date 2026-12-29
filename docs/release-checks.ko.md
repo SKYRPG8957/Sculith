@@ -59,7 +59,7 @@ Bedrock 2225와 2259에서 먼저 들어온 플레이어와 나중에 들어온 
 | 100명 공유 월드 | `MIXED_INPUT`에서 빌드와 원본 월드 해시 확인. `MIXED_RESULT`에는 매 회차의 TPS와 최악의 연속 100틱 P95가 남는다. |
 | OP와 첫 접속 폼 | `OP_INTRO_PASS`에서 첫 접속 폼의 페이지 이동과 OP 부여 직후·재접속·재시작 후 게임 모드 변경을 확인한다. 권한을 회수한 뒤 다시 접속하고 서버를 한 번 더 재시작한다. 두 번 모두 `StartGame`과 `UpdateAbilities`가 일반 회원을 가리키고 `/gamemode creative`가 거부돼야 한다. |
 | 명령 목록 | `OP_CATALOG_PASS`에서 OP 세션 3회와 일반 권한 4회의 명령 이름과 구문별 인자 수를 권한별로 대조한다. 패킷의 열거형·별칭·하위 명령 참조 범위도 확인한다. |
-| 명령 자동완성 | OP 부여 직후와 재접속·재시작 후에 각각 `OP_CHOICES`를 확인한다. 전체 팩에서는 `/give` 28종, `/setblock` 25종, `/summon`과 `/execute summon` 2종, `/fillbiome` 1종의 새 이름을 일반 표기와 `minecraft:` 표기로 검사한다. 각 인자가 참조하는 목록을 검사한다. `OP_CHAIN_PASS`는 Bedrock에서 보낸 `/execute as @s at @s run gamemode creative @s`가 적용됐음을 나타낸다. 실제 앱 표시는 별도로 확인한다. |
+| 명령 자동완성 | OP 부여 직후와 재접속·재시작 후에 각각 `OP_CHOICES`를 확인한다. 전체 팩에서는 `/give` 28종, `/setblock` 25종, `/summon`과 `/execute summon` 2종, `/fillbiome` 1종의 새 이름을 일반 표기와 `minecraft:` 표기로 검사한다. 같은 목록에 `web`과 `cobweb`, `standing_sign`과 `oak_sign`, `ender_crystal`과 `end_crystal` 같은 양쪽 이름이 모두 남아 있어야 한다. `OP_CHAIN_PASS`는 Bedrock에서 보낸 `/execute as @s at @s run gamemode creative @s`가 적용됐음을 나타낸다. 실제 앱 표시는 별도로 확인한다. |
 | 신규 블록·장비 | `WINTER_VIEW_PASS` 4건을 확인한다. Bedrock 2225와 2259에서 소환 전후 접속한 플레이어가 같은 몹과 양손 장비, 드롭 6개, 신규 블록 25개의 블록 상태를 받는지 확인한다. 렌더링은 게임 앱에서 따로 검사한다. |
 | 즉시 재접속 | 퇴장 알림 직후 재시도 없이 로그인하고 `RECONNECT_FIRST_TRY`에서 에메랄드 2개를 확인한다. 저장을 의도적으로 지연한 경우에는 `RECONNECT_DENIED`와 다른 플레이어의 정상 입장을 확인한다. |
 | 월드와 플러그인 | 기본 월드와 같은 차원의 별도 월드 저장, 복원, 플레이어 재접속, Rust 플러그인 해제, Wasm 폼과 패킷 처리 확인 |

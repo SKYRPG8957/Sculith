@@ -105,6 +105,14 @@ impl<S: crate::source::CommandSource> ArgumentType<S> for ItemStackArgumentType 
     type Item = ItemStack;
 
     fn parse(&self, reader: &mut StringReader) -> Result<Self::Item, CommandSyntaxError> {
+        ArgumentType::parse_with_source(self, reader, &crate::source::DummySource::default())
+    }
+
+    fn parse_with_source(
+        &self,
+        reader: &mut StringReader,
+        source: &S,
+    ) -> Result<Self::Item, CommandSyntaxError> {
         let start = reader.cursor();
         while let Some(c) = reader.peek() {
             if c.is_alphanumeric() || c == '_' || c == ':' || c == '/' || c == '.' || c == '-' {
@@ -114,14 +122,20 @@ impl<S: crate::source::CommandSource> ArgumentType<S> for ItemStackArgumentType 
             }
         }
         let raw_id = &reader.string()[start..reader.cursor()];
-        let item = Item::from_registry_key(raw_id).ok_or_else(|| {
-            let full_name = if raw_id.contains(':') {
-                raw_id.to_string()
-            } else {
-                format!("minecraft:{raw_id}")
-            };
-            ERROR_UNKNOWN_ITEM.create(reader, TextComponent::text(full_name))
-        })?;
+        let item = Item::from_registry_key(raw_id)
+            .or_else(|| {
+                source
+                    .registry_alias(sculith_data::tag::RegistryKey::Item, raw_id)
+                    .and_then(Item::from_registry_key)
+            })
+            .ok_or_else(|| {
+                let full_name = if raw_id.contains(':') {
+                    raw_id.to_string()
+                } else {
+                    format!("minecraft:{raw_id}")
+                };
+                ERROR_UNKNOWN_ITEM.create(reader, TextComponent::text(full_name))
+            })?;
 
         let mut stack = ItemStack::new(1, item);
 

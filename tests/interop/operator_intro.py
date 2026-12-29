@@ -23,7 +23,13 @@ def expected_choices(full_pack):
     blocks = [name for name, data in palette.items() if "legacy_block" in data]
     if len(items) != 28 or len(blocks) != 25:
         raise ValueError("unexpected winter registry fixture")
-    return {"items": items, "blocks": blocks, "entities": ["ice_ball", "frostbite"], "biomes": ["ice_caves"]}
+    # Confirm that adding Bedrock spellings never removes the shared IDs.
+    return {
+        "items": [*items, "cobweb", "web", "empty_map", "map", "snow_layer", "snow"],
+        "blocks": [*blocks, "cobweb", "web", "standing_sign", "oak_sign", "nether_brick", "nether_bricks"],
+        "entities": ["ice_ball", "frostbite", "ender_crystal", "end_crystal", "tropicalfish", "tropical_fish"],
+        "biomes": ["ice_caves"],
+    }
 
 
 def session(server, probe, root, port, server_log, phase, choices):

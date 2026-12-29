@@ -28,6 +28,7 @@ pub use sculith_command::*;
 
 pub mod argument_builder;
 pub mod argument_types;
+mod bedrock_aliases;
 pub mod client_suggestions;
 pub mod commands;
 pub mod context;
