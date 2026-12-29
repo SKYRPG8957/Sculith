@@ -64,10 +64,10 @@ pub fn generate_single_chunk_with_radius(
         }
 
         if stage == StagedChunkEnum::Features {
-            for area in shipwreck_footprints(cache.get_center_chunk()) {
+            for area in structure_height_footprints(cache.get_center_chunk()) {
                 for x in (area.min.x >> 4)..=(area.max.x >> 4) {
                     for z in (area.min.z >> 4)..=(area.max.z >> 4) {
-                        prepare_shipwreck_terrain(&mut cache, generator, x, z);
+                        prepare_structure_terrain(&mut cache, generator, x, z);
                     }
                 }
             }
@@ -99,24 +99,34 @@ pub fn generate_single_chunk_with_radius(
 }
 
 // The scheduler prepares all neighboring terrain before Features. Single-chunk
-// generation normally prepares only the center. A rotated wreck can sample two
-// other chunks, and the first slice fixes the height for the entire structure.
-fn shipwreck_footprints(chunk: &ProtoChunk) -> Vec<BlockBox> {
-    use crate::generation::structure::structures::shipwreck::ShipwreckPiece;
-    use sculith_data::structures::StructureKeys::{Shipwreck, ShipwreckBeached};
+// generation normally prepares only the center. The first slice of a wreck or
+// desert pyramid fixes the shared height using columns in adjacent chunks.
+fn structure_height_footprints(chunk: &ProtoChunk) -> Vec<BlockBox> {
+    use crate::generation::structure::structures::{
+        desert_pyramid::DesertPyramidPiece, shipwreck::ShipwreckPiece,
+    };
+    use sculith_data::structures::StructureKeys::{DesertPyramid, Shipwreck, ShipwreckBeached};
 
     let mut footprints = Vec::new();
     for (key, collector) in &chunk.structure_references {
-        if !matches!(key, Shipwreck | ShipwreckBeached) {
+        if !matches!(key, DesertPyramid | Shipwreck | ShipwreckBeached) {
             continue;
         }
         let start = collector
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         for piece in &start.pieces {
-            if let Some(wreck) = piece.as_any().downcast_ref::<ShipwreckPiece>()
-                && let Some(area) = wreck.height_footprint()
-            {
+            let area = match key {
+                DesertPyramid => piece
+                    .as_any()
+                    .downcast_ref::<DesertPyramidPiece>()
+                    .and_then(DesertPyramidPiece::height_footprint),
+                _ => piece
+                    .as_any()
+                    .downcast_ref::<ShipwreckPiece>()
+                    .and_then(ShipwreckPiece::height_footprint),
+            };
+            if let Some(area) = area {
                 footprints.push(area);
             }
         }
@@ -124,7 +134,7 @@ fn shipwreck_footprints(chunk: &ProtoChunk) -> Vec<BlockBox> {
     footprints
 }
 
-fn prepare_shipwreck_terrain(cache: &mut Cache, generator: &WorldGenerator, x: i32, z: i32) {
+fn prepare_structure_terrain(cache: &mut Cache, generator: &WorldGenerator, x: i32, z: i32) {
     use super::generation_cache::SurfaceBiomeNeighborhood;
 
     let WorldGenerator::Noise(noise) = generator else {
@@ -310,6 +320,118 @@ mod tests {
         }
         let expected = create_chunk_random(0, -95, -64).next_i32();
         assert_eq!(random.next_i32(), expected);
+        Ok(())
+    }
+
+    #[test]
+    fn desert_pyramid_burial_uses_the_lowest_column_across_four_chunks() -> Result<(), &'static str>
+    {
+        use crate::chunk_system::Cache;
+        use crate::generation::structure::structures::{
+            StructureGenerator, StructureGeneratorContext, create_chunk_random,
+            desert_pyramid::DesertPyramidGenerator,
+        };
+        use sculith_util::random::RandomImpl;
+
+        let world = get_world_gen(
+            Seed(0),
+            Dimension::OVERWORLD,
+            false,
+            Vec::new(),
+            String::new(),
+        );
+        let start = DesertPyramidGenerator
+            .get_structure_position(StructureGeneratorContext {
+                seed: 0,
+                chunk_x: 0,
+                chunk_z: 0,
+                random: create_chunk_random(0, 0, 0),
+                sea_level: 63,
+                min_y: -64,
+                height: 384,
+                height_sampler: None,
+                structure_key: None,
+            })
+            .ok_or("missing desert pyramid")?;
+        let mut pieces = start
+            .collector
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut cache = Cache::new(-1, -1, 3);
+        for x in -1..=1 {
+            for z in -1..=1 {
+                let mut chunk = crate::ProtoChunk::new(x, z, &world);
+                // Only the southeast corner of the 21x21 footprint is low.
+                let floor = if (x, z) == (1, 1) { 70 } else { 81 };
+                chunk.flat_motion_blocking_no_leaves_height_map.fill(floor);
+                cache.chunks.push(Chunk::Proto(Box::new(chunk)));
+            }
+        }
+        let expected = 71 - create_chunk_random(0, 0, 0).next_bounded_i32(3);
+        pieces.generate_in_chunk(
+            &mut cache,
+            &BlockRegistry,
+            &mut create_chunk_random(0, 0, 0),
+            0,
+        );
+        assert_eq!(pieces.pieces[0].bounding_box().min.y, expected);
+        Ok(())
+    }
+
+    #[test]
+    fn jungle_temple_traps_follow_average_ground_and_both_wires_connect() -> Result<(), &'static str>
+    {
+        use sculith_data::{Block, block_properties::TripwireLikeProperties};
+        use sculith_util::{HeightMap, math::vector3::Vector3};
+
+        let world = get_world_gen(
+            Seed(0),
+            Dimension::OVERWORLD,
+            false,
+            Vec::new(),
+            String::new(),
+        );
+        let terrain = generate_single_chunk_with_radius(
+            &world,
+            &BlockRegistry,
+            8,
+            69,
+            StagedChunkEnum::Carvers,
+            1,
+        );
+        let Chunk::Proto(terrain) = terrain else {
+            return Err("missing temple terrain");
+        };
+        let mut sum = 0;
+        for x in 128..140 {
+            for z in 1104..1119 {
+                sum += terrain.get_top_y(&HeightMap::MotionBlockingNoLeaves, x, z);
+            }
+        }
+        let y = sum / (12 * 15) - 3;
+        let decorated =
+            generate_single_chunk(&world, &BlockRegistry, 8, 69, StagedChunkEnum::Features);
+        let Chunk::Proto(chunk) = decorated else {
+            return Err("missing jungle temple");
+        };
+        for (x, z, east_west) in [
+            (130, 1110, true),
+            (131, 1110, true),
+            (135, 1114, false),
+            (135, 1115, false),
+            (135, 1116, false),
+        ] {
+            let state = chunk.get_block_state(&Vector3::new(x, y, z));
+            assert_eq!(
+                state.to_block_id(),
+                Block::TRIPWIRE.id,
+                "wire at {x}, {y}, {z}"
+            );
+            let wire = TripwireLikeProperties::from_state_id(state);
+            assert!(wire.attached);
+            assert_eq!((wire.east, wire.west), (east_west, east_west));
+            assert_eq!((wire.north, wire.south), (!east_west, !east_west));
+        }
         Ok(())
     }
 

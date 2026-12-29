@@ -135,12 +135,11 @@ pub fn find_nearest_structure_start(
     max_search_radius: i32,
     generator: &WorldGenerator,
 ) -> Option<(BlockPos, StructureKeys)> {
-    search_structure_starts(
+    find_nearest_structure_start_in_sets(
         origin,
         &[(structure_set, target_structures)],
         max_search_radius,
         generator,
-        false,
     )
 }
 
@@ -151,16 +150,6 @@ pub fn find_nearest_structure_start_in_sets(
     searches: &[(&StructureSet, &[StructureKeys])],
     max_search_radius: i32,
     generator: &WorldGenerator,
-) -> Option<(BlockPos, StructureKeys)> {
-    search_structure_starts(origin, searches, max_search_radius, generator, true)
-}
-
-fn search_structure_starts(
-    origin: BlockPos,
-    searches: &[(&StructureSet, &[StructureKeys])],
-    max_search_radius: i32,
-    generator: &WorldGenerator,
-    first_in_each_placement: bool,
 ) -> Option<(BlockPos, StructureKeys)> {
     let WorldGenerator::Noise(noise_generator) = generator else {
         return None;
@@ -191,10 +180,13 @@ fn search_structure_starts(
             let region_origin_x = floor_div(chunk_origin_x, placement.spacing);
             let region_origin_z = floor_div(chunk_origin_z, placement.spacing);
             for region_x_offset in -radius..=radius {
-                for region_z_offset in -radius..=radius {
-                    if region_x_offset.abs() != radius && region_z_offset.abs() != radius {
-                        continue;
-                    }
+                // Interior columns only touch the north and south edges of this ring.
+                let stride = if region_x_offset.abs() == radius {
+                    1
+                } else {
+                    2 * radius as usize
+                };
+                for region_z_offset in (-radius..=radius).step_by(stride) {
                     let (chunk_x, chunk_z) = get_structure_chunk_in_region(
                         placement,
                         world_seed,
@@ -232,9 +224,9 @@ fn search_structure_starts(
                     {
                         nearest = Some((found, key));
                     }
-                    if first_in_each_placement {
-                        continue 'placement;
-                    }
+                    // Java compares the first valid hit of each placement in this ring.
+                    // A later, geometrically closer hit in the same placement is skipped.
+                    continue 'placement;
                 }
             }
         }
@@ -407,6 +399,29 @@ mod tests {
         chunk.step_to_biomes(generator);
         chunk.set_structure_starts(generator);
         Ok(chunk)
+    }
+
+    #[test]
+    fn shipwreck_lookup_uses_the_first_valid_start_in_a_placement_ring() {
+        let world = WorldGenerator::Noise(Box::new(VanillaGenerator::new(
+            Seed(0),
+            Dimension::OVERWORLD,
+        )));
+        let locate = |x, z, radius| {
+            find_nearest_structure_start(
+                BlockPos::new(x, 70, z),
+                &StructureSet::SHIPWRECKS,
+                &[StructureKeys::Shipwreck],
+                radius,
+                &world,
+            )
+            .map(|(pos, _)| (pos.0.x, pos.0.z))
+        };
+
+        // Both wrecks are present in Java 26.4.1, two regions from the origin.
+        assert_eq!(locate(0, 0, 1), None);
+        assert_eq!(locate(0, 0, 2), Some((-608, -560)));
+        assert_eq!(locate(-336, -528, 0), Some((-336, -528)));
     }
 
     #[test]

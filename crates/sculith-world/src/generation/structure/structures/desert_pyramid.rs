@@ -17,6 +17,7 @@ use crate::{
     ProtoChunk,
     generation::{
         positions::chunk_pos::{start_block_x, start_block_z},
+        proto_chunk::GenerationCache,
         structure::{
             piece::StructurePieceType,
             structures::{
@@ -78,18 +79,25 @@ impl DesertPyramidPiece {
         BlockState::from_id(props.to_state_id(&Block::SANDSTONE_STAIRS))
     }
 
-    fn adjust_height(&mut self, chunk: &ProtoChunk, random: &mut RandomGenerator) -> bool {
-        if self.height_adjusted {
-            return true;
-        }
+    pub(crate) fn height_footprint(&self) -> Option<BlockBox> {
+        (!self.height_adjusted).then_some(self.piece.bounding_box)
+    }
 
-        let ground_offset = -(random.next_bounded_i32(3));
-        let bb = self.piece.bounding_box;
+    fn adjust_height(
+        &mut self,
+        region: &dyn GenerationCache,
+        random: &mut RandomGenerator,
+    ) -> bool {
+        // Every slice consumes the burial draw. Only the first sets the shared height.
+        let ground_offset = -random.next_bounded_i32(3);
+        let Some(bb) = self.height_footprint() else {
+            return true;
+        };
         let mut lowest = i32::MAX;
 
         for z in bb.min.z..=bb.max.z {
             for x in bb.min.x..=bb.max.x {
-                let y = chunk.get_top_y(&HeightMap::MotionBlockingNoLeaves, x, z);
+                let y = region.get_top_y(&HeightMap::MotionBlockingNoLeaves, x, z);
                 lowest = lowest.min(y);
             }
         }
@@ -531,10 +539,21 @@ impl StructurePieceBase for DesertPyramidPiece {
         &mut self.piece
     }
 
-    #[expect(clippy::too_many_lines)]
     fn place(
         &mut self,
         chunk: &mut ProtoChunk,
+        block_registry: &dyn crate::world::WorldPortalExt,
+        random: &mut RandomGenerator,
+        seed: i64,
+        chunk_box: &BlockBox,
+    ) {
+        self.place_in_region(chunk, block_registry, random, seed, chunk_box);
+    }
+
+    #[expect(clippy::too_many_lines)]
+    fn place_in_region(
+        &mut self,
+        region: &mut dyn GenerationCache,
         _block_registry: &dyn crate::world::WorldPortalExt,
         random: &mut RandomGenerator,
         seed: i64,
@@ -542,9 +561,10 @@ impl StructurePieceBase for DesertPyramidPiece {
     ) {
         use sculith_util::random::xoroshiro128::Xoroshiro;
 
-        if !self.adjust_height(chunk, random) {
+        if !self.adjust_height(region, random) {
             return;
         }
+        let chunk = region.get_center_chunk_mut();
 
         let origin = self.piece.bounding_box.min;
         let mut level_random = RandomGenerator::Xoroshiro(Xoroshiro::from_seed(seed as u64));

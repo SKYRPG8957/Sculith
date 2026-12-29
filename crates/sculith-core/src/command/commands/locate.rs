@@ -13,7 +13,7 @@ use sculith_util::text::hover::HoverEvent;
 use sculith_util::text::{TextComponent, color::NamedColor};
 use sculith_world::generation::generator::biome_finder::find_closest_biome_3d;
 use sculith_world::generation::generator::structure_finder::{
-    StructureSearch, find_nearest_structure, find_nearest_structure_start,
+    StructureSearch, find_nearest_structure, find_nearest_structure_start_in_sets,
 };
 
 use crate::command::argument_builder::{ArgumentBuilder, argument, command, literal};
@@ -234,52 +234,46 @@ impl CommandExecutor for LocateStructureExecutor {
 
         let origin = BlockPos::floored_v(context.source.position);
 
-        let mut found: Option<(BlockPos, StructureKeys)> = None;
-        for (set_index, keys) in scans {
-            let set = &StructureSet::ALL[set_index];
-            let nearest = match &set.placement.placement_type {
-                // Strongholds come out of the pre-computed ring cache, which
-                // already holds positions they really occupy. A concentric-ring
-                // set holds exactly one structure, so the hit is unambiguous.
+        // Search all random-spread placements together. A tag stops at the
+        // first ring containing a hit in any one of its placements.
+        let mut spread = Vec::new();
+        let mut found = None;
+        for (set_index, keys) in &scans {
+            let set = &StructureSet::ALL[*set_index];
+            match &set.placement.placement_type {
+                StructurePlacementType::RandomSpread(_) => spread.push((set, keys.as_slice())),
                 StructurePlacementType::ConcentricRings(_) => {
-                    let search = world_gen.global_structure_cache().map(|global_cache| {
-                        find_nearest_structure(
-                            origin,
-                            &[&set.placement],
-                            STRUCTURE_SEARCH_RADIUS,
-                            seed as i64,
-                            global_cache,
-                        )
-                    });
-                    match search {
-                        Some(StructureSearch::Found(pos)) => Some((pos, keys[0])),
-                        Some(StructureSearch::Pending) => {
+                    let Some(global_cache) = world_gen.global_structure_cache() else {
+                        continue;
+                    };
+                    match find_nearest_structure(
+                        origin,
+                        &[&set.placement],
+                        STRUCTURE_SEARCH_RADIUS,
+                        seed as i64,
+                        global_cache,
+                    ) {
+                        StructureSearch::Found(pos) => found = Some((pos, keys[0])),
+                        StructureSearch::Pending => {
                             return Err(STRUCTURE_PENDING_ERROR_TYPE.create_without_context());
                         }
-                        Some(StructureSearch::NotFound) | None => None,
+                        StructureSearch::NotFound => {}
                     }
                 }
-                // Everything else is spread over a grid whose candidate chunks
-                // are only *possible* sites: the biome at a candidate can still
-                // reject every structure in the set. Resolving the start makes
-                // sure the reported position actually holds one, and says which.
-                StructurePlacementType::RandomSpread(_) => find_nearest_structure_start(
-                    origin,
-                    set,
-                    &keys,
-                    STRUCTURE_SEARCH_RADIUS,
-                    &world_gen,
-                ),
-            };
-
-            if let Some((pos, key)) = nearest
-                && found.as_ref().is_none_or(|(best, _)| {
-                    horizontal_distance_exact(&origin, &pos)
-                        < horizontal_distance_exact(&origin, best)
-                })
-            {
-                found = Some((pos, key));
             }
+        }
+        if !spread.is_empty()
+            && let Some((pos, key)) = find_nearest_structure_start_in_sets(
+                origin,
+                &spread,
+                STRUCTURE_SEARCH_RADIUS,
+                &world_gen,
+            )
+            && found.as_ref().is_none_or(|(best, _)| {
+                horizontal_distance_exact(&origin, &pos) < horizontal_distance_exact(&origin, best)
+            })
+        {
+            found = Some((pos, key));
         }
 
         let Some((target, key)) = found else {
