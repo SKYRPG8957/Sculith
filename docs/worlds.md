@@ -90,6 +90,12 @@ Sculith retains this data across a lighting rebuild and saves to Anvil or
 Pump. Older servers may drop the extra Pump field when saving a chunk.
 Back up the world before updating and restore the backup if you roll back.
 
+With the full vanilla pack, hostile spawns use per-player limits. In overlapping
+areas, each player covering the destination needs a free slot. A full area
+does not consume slots in an unrelated area. The base server and individually
+selected modules also check a world-wide monster limit. The rules for other
+mob categories stay the same.
+
 A chunk with no saved structure tag still uses the current generator.
 Keep the seed, dimension and generation settings with such worlds.
 The Bedrock importer does not reconstruct Java structure starts from blocks.
@@ -98,6 +104,12 @@ The Bedrock importer does not reconstruct Java structure starts from blocks.
 
 Use the [offline snapshot tool](world-snapshot.md) to create, verify, and restore
 a save without overwriting the original world.
+
+When an End ritual is in progress, the fight record stores a `ritual_id`
+that also identifies the crystals it controls. Earlier builds may reject
+this field. To roll back, restore the End terrain, entity regions and
+`.sculith-dragon-fight.json` together from the same pre-upgrade backup.
+Mixing records from separate runs can leave a crystal linked to a past ritual.
 
 ## Recovering an unreadable region
 

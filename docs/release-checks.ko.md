@@ -4,7 +4,7 @@
 `--build-revision` 결과와 SHA-256을 기록한다. 서버나 플러그인을 바꾸면
 새 회차로 분리한다. 운영 월드는 중지한 상태에서 복사해 사용한다.
 
-이 후보의 네이티브 Rust 플러그인 ABI 버전은 80이다. 서버와 같은 커밋과 Rust 버전으로
+이 후보의 네이티브 Rust 플러그인 ABI 버전은 81이다. 서버와 같은 커밋과 Rust 버전으로
 다시 빌드한다. Wasm은 기존 0.1과 0.2 구성 요소로 각각 호환성을 확인한다.
 
 ## 서버와 테스트 클라이언트
@@ -108,12 +108,36 @@ Bedrock 2225와 2259에서 먼저 들어온 플레이어와 나중에 들어온 
 | 호퍼·센서 | `python3 tests/interop/content_pack.py <서버 경로>`로 임시 월드를 만든다. 저장을 켜고 월드를 멈춘 뒤 `/tick sprint`로 진행한다. `HOPPER_RESULT`에서 월드 시간 차이가 80·81·88·89틱일 때 상자 수량은 10·11·11·12개이고 호퍼와의 합은 매번 32개여야 한다. 철 다락문 진동, 양털 차단, 맑은 날 정오와 자정의 출력 15·0도 확인한다. |
 | 대량 블록 변경 | `FILL_RESULT`에서 16×16×16 영역에 돌을 채우고 비우는 작업을 3회씩 비교한다. `console_ms`는 틱이 멈춘 임시 월드에서 명령 전송부터 성공 응답 확인까지 걸린 시간이다. 5ms 간격으로 로그를 확인하므로 틱 처리 시간과 구분한다. |
 | 물약과 규칙 | 전체 팩에서 연장 독·재생의 기본 지속 시간은 90초다. 빈 배고픔 칸을 남긴 상태에서 포화 효과의 1회 적용과 5틱 적용을 각각 확인한다. 새 기본 월드의 개체 밀집 제한 24와 기존에 저장한 0을 재시작 후 구별한다. |
-| 지형과 이동 | 사원과 난파선은 같은 시드의 새 청크에서 지표 높이, 위치와 목재를 기록한다. `content_pack.py`의 `RAIL_RESULT` 네 줄을 확인한다. 동서남북에서 벽에 붙여 세운 수레가 전동 레일을 타고 10틱 뒤에 각 벽의 반대 방향으로 2칸 지점에서 0.7칸 이내에 있어야 한다. 벽을 향해 속도를 내던 수레도 충돌한 다음 틱부터 반대 방향으로 움직여야 한다. 새 소와 양의 기본 이동 속성은 각각 0.20과 0.23이다. |
+| 지형과 이동 | 사원과 난파선은 같은 시드의 새 청크에서 지표 높이, 위치와 목재를 기록한다. `content_pack.py`의 `RAIL_RESULT` 네 줄을 확인한다. 동서남북에서 벽에 붙여 세운 수레가 전동 레일을 타고 10틱 뒤에 각 벽의 반대 방향으로 2칸 지점에서 0.7칸 이내에 있어야 한다. 벽을 향해 속도를 내던 수레도 충돌한 다음 틱부터 반대 방향으로 움직여야 한다. 새 소·양·돼지의 기본 이동 속성은 각각 0.20·0.23·0.25다. |
 
-회귀 검사는 저장된 운영 월드에 접속하지 않고 임시 월드에서 실행한다.
+회귀 검사는 임시 월드에서 실행한다. `content_pack.py`의 `BLAST_RESULT`는 보통 난이도에서
+흑요석 바닥에 선 체력 100의 철 골렘을 사용한다. 크리퍼 3칸, 엔드 수정과 TNT 2칸의
+피해 기준은 각각 16.750·65.167·37.742이고 허용 오차는 0.001이다. 같은 폭발의 반대쪽
+3칸 거리에 높이 3의 흑요석 벽으로 가린 대상은 피해 1을 받아야 한다. 플레이어 피해는
+별도로 측정한다. `SPEED_RESULT`에서는 소의 속성만 0.375로 바꾸고 세 동물의 값을
+재시작 후 다시 읽는다. 실제 이동 거리에는 AI와 지면도 영향을 준다.
 
 ```sh
 cargo test --locked -p sculith-core --lib -- \
+  dragon_contact_uses_the_jaws_and_wings_and_pauses_on_hurt \
+  plugins_can_redirect_or_cancel_wing_push_without_cancelling_contact_damage \
+  dragon_wings_hit_before_the_neck_when_a_target_overlaps_both \
+  initial_pillar_beam_starts_at_zero_and_protected_crystal_resets_on_abort \
+  unloaded_ritual_crystals_pause_until_the_entity_chunk_returns \
+  a_cold_pillar_releases_only_ritual_protection_when_the_fight_ends \
+  crystal_beams_retarget_and_clear_for_both_bedrock_protocols \
+  rebuilding_a_cold_pillar_waits_for_its_protected_crystal \
+  old_ritual_save_restores_only_finished_pillars_and_keeps_its_cursor \
+  end_progress_keeps_four_crystals_and_does_not_restock_gateways \
+  end_crystals_restore_fire_without_overwriting_plugin_edits \
+  crystals_leave_overworld_obsidian_unlit \
+  full_pack_fortress_uses_the_last_local_slot_across_overlapping_spawn_areas \
+  equally_distant_exits_compare_portal_cells_before_frame_floors \
+  locked_and_cancelled_beacons_only_count_successful_opens \
+  stationary_entities_recheck_contacts_and_rain_at_both_heights \
+  mixed_depth_current_has_the_same_direction_across_chunk_boundaries \
+  update_fluid_interaction_returns_water_before_lava_without_deadlock \
+  block_collisions_and_is_space_empty_handle_chunk_borders_and_unloaded_chunks \
   first_end_arrival_builds_both_halves_of_the_platform \
   wind_charges_and_snowballs_reach_the_perched_head_in_flight \
   explosions_hit_each_dragon_part_without_stacking_on_the_body \
@@ -281,14 +305,18 @@ Bedrock 앱에서 포효가 한 번 들리고 입 앞에서 숨결 입자가 나
 화염구가 있던 청크를 비웠다가 다시 불러오면 비행 방향과 발사자가 유지돼야 한다.
 사망 연출 160틱에 저장하면 같은 드래곤이 남은 40틱을 마친 뒤 출구를 열고 알을 하나만 남겨야 한다.
 이미 죽은 드래곤의 타이머가 없는 옛 저장 파일은 경험치 중복 지급을 피하도록 마지막 지급분만 준다.
-엔드 전투 파일에는 드래곤을 다시 찾기 위한 청크 좌표가 추가된다. 이전 빌드로 되돌릴 때는
-업데이트 전에 백업한 월드와 `.sculith-dragon-fight.json`을 함께 복원한다.
+엔드 전투 파일에는 드래곤의 청크 좌표와 부활 의식을 구분하는 `ritual_id`가 들어간다.
+부활 도중 지형보다 늦게 불러온 수정의 보호가 의식 종료 후 풀리는지 확인한다.
+이전 빌드로 되돌릴 때는 업데이트 전 같은 시점에 백업한 엔드 지형, 엔티티 파일과
+`.sculith-dragon-fight.json`을 함께 복원한다.
 
 구조물 검사는 시드 0의 지형과 조명을 생성하고 플레이어 위치와 스폰 난수를 고정한다.
 같은 칸의 중복 스폰, 플러그인의 스폰 취소, 월드를 다시 연 후의 스폰을 검사한다.
 표본 검사에서는 생존 플레이어 한 명을 두고 원래 가중치로 위치와 몹을 뽑는다.
 요새의 블레이즈와 위더 스켈레톤, 전초기지의 약탈자, 바다 신전의 가디언을 확인한다.
 시뮬레이션 거리 밖에 있던 적대적 몹은 다시 범위로 들어온 시점부터 한도에 포함된다.
+전체 팩에서 두 플레이어의 스폰 영역이 겹칠 때 각자 69마리에서 마지막 한 자리를 검사한다.
+둘 중 한 명의 한도가 차면 공통 구역에 추가로 생성하지 않는다.
 자연 상태에서 시간당 몇 마리가 나타나는지는 별도로 측정한다.
 
 네더에서 지형을 만들기 전에 `/locate structure minecraft:fortress`를 실행한 경우와 실행하지 않은 경우를 비교한다.
