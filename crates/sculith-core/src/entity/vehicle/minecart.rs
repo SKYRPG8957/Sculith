@@ -581,15 +581,9 @@ impl EntityBase for MinecartEntity {
 
     fn get_container_inventory(&self) -> Option<Arc<dyn Inventory>> {
         let container = self.container()?;
-        if container.has_loot_table() {
-            let world = self.vehicle.entity.world.load();
-            container.unpack_loot(&crate::world::loot::LootContextParameters {
-                world: Some(&world),
-                position: Some(self.vehicle.entity.pos.load()),
-                ..Default::default()
-            });
-        }
-        Some(container.clone() as Arc<dyn Inventory>)
+        container
+            .ready_for_transfer(&self.vehicle.entity)
+            .then(|| container.clone() as Arc<dyn Inventory>)
     }
 
     fn is_pushable(&self) -> bool {
@@ -814,34 +808,12 @@ impl EntityBase for MinecartEntity {
             }
         }
 
-        let damaged = self.vehicle.damage_with_context(amount, source);
-
-        if will_break && !creative && self.vehicle.entity.is_removed() {
-            let world = self.vehicle.entity.world.load();
-            if world.level_info.load().game_rules.entity_drops {
-                let position = self.vehicle.entity.block_pos.load();
-                if let Some(container) = self.container()
-                    && container.claim_drops()
-                {
-                    container.unpack_loot(&crate::world::loot::LootContextParameters {
-                        world: Some(&world),
-                        position: Some(self.vehicle.entity.pos.load()),
-                        ..Default::default()
-                    });
-                    let inventory: Arc<dyn Inventory> = container.clone();
-                    world.scatter_inventory(&position, &inventory);
-                }
-                let mut stack = ItemStack::new(1, self.drop_item());
-                if let Some(custom_name) = self.vehicle.entity.custom_name.load().as_ref() {
-                    stack.set_data_component(sculith_data::data_component_impl::CustomNameImpl {
-                        name: custom_name.clone(),
-                    });
-                }
-                world.drop_stack(&position, stack);
-            }
-        }
-
-        damaged
+        self.vehicle.damage_with_drops(
+            amount,
+            source,
+            self.container().map(Arc::as_ref),
+            Some(self.drop_item()),
+        )
     }
 
     fn interact(&self, player: &Arc<Player>, item_stack: &mut ItemStack) -> bool {

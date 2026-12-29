@@ -7,7 +7,7 @@ use rand::RngExt;
 use rand::seq::IndexedRandom;
 use sculith_data::effect::StatusEffect;
 use sculith_data::entity::EntityType;
-use sculith_data::item::{Item, JavaToBedrockItemMapping};
+use sculith_data::item::Item;
 use sculith_data::item_stack::ItemStack;
 use sculith_data::sound::Sound;
 use sculith_data::statistic::{CustomStatistic, StatisticCategory};
@@ -22,8 +22,6 @@ use sculith_inventory::screen_handler::{
 };
 use sculith_nbt::compound::NbtCompound;
 use sculith_protocol::codec::item_stack_seralizer::ItemStackSerializer;
-use sculith_protocol::codec::var_int::VarInt;
-use sculith_protocol::java::client::play::CMerchantOffers;
 use sculith_util::math::position::BlockPos;
 use sculith_util::math::vector3::Vector3;
 use sculith_util::text::TextComponent;
@@ -348,126 +346,8 @@ impl WanderingTraderEntity {
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner)
                 .clone();
-            self.send_trade_offers(player, sync_id, &offers);
+            super::merchant::Merchant::Wandering.send(self, player, sync_id, &offers);
         }
-    }
-
-    fn bedrock_trade_item(stack: &ItemStack, count: u8) -> NbtCompound {
-        let mut item = NbtCompound::new();
-        if stack.is_empty() {
-            return item;
-        }
-        let Some(mapping) = JavaToBedrockItemMapping::from_java_item_id(stack.item.id) else {
-            return item;
-        };
-        item.put_byte("Count", count as i8);
-        item.put_short("Damage", mapping.bedrock_data as i16);
-        item.put_string("Name", mapping.bedrock_item.registry_key.to_owned());
-        item
-    }
-
-    fn bedrock_trade_data(
-        offers: &[sculith_protocol::java::client::play::MerchantOffer],
-    ) -> NbtCompound {
-        use sculith_nbt::tag::NbtTag;
-
-        let mut recipes = Vec::with_capacity(offers.len());
-        for (index, offer) in offers.iter().enumerate() {
-            let base_cost = &offer.base_cost_a.0;
-            let demand_bonus = (i32::from(base_cost.item_count).saturating_mul(offer.demand) as f32
-                * offer.price_multiplier)
-                .floor()
-                .max(0.0) as i32;
-            let adjusted_count = i32::from(base_cost.item_count)
-                .saturating_add(demand_bonus)
-                .saturating_add(offer.special_price)
-                .clamp(1, i32::from(base_cost.get_max_stack_size()))
-                as u8;
-
-            let mut recipe = NbtCompound::new();
-            recipe.put_int("netId", index as i32 + 1);
-            recipe.put_int(
-                "maxUses",
-                if offer.is_out_of_stock() {
-                    0
-                } else {
-                    offer.max_uses
-                },
-            );
-            recipe.put_int("traderExp", offer.xp);
-            recipe.put_float("priceMultiplierA", offer.price_multiplier);
-            recipe.put_float("priceMultiplierB", 0.0);
-            recipe.put_compound(
-                "sell",
-                Self::bedrock_trade_item(&offer.output.0, offer.output.0.item_count),
-            );
-            recipe.put_int("buyCountA", i32::from(base_cost.item_count));
-            recipe.put_int(
-                "buyCountB",
-                offer
-                    .cost_b
-                    .as_ref()
-                    .map_or(0, |cost| i32::from(cost.0.item_count)),
-            );
-            recipe.put_int("demand", offer.demand);
-            recipe.put_int("tier", 0);
-            recipe.put_compound("buyA", Self::bedrock_trade_item(base_cost, adjusted_count));
-            recipe.put_compound(
-                "buyB",
-                offer.cost_b.as_ref().map_or_else(NbtCompound::new, |cost| {
-                    Self::bedrock_trade_item(&cost.0, cost.0.item_count)
-                }),
-            );
-            recipe.put_int("uses", offer.uses);
-            recipe.put_byte("rewardExp", i8::from(offer.reward_exp));
-            recipes.push(NbtTag::Compound(recipe));
-        }
-
-        let mut data = NbtCompound::new();
-        data.put_list("Recipes", recipes);
-        data.put_list(
-            "TierExpRequirements",
-            std::iter::once(0)
-                .enumerate()
-                .map(|(tier, xp)| {
-                    let mut requirement = NbtCompound::new();
-                    requirement.put_int(&tier.to_string(), xp);
-                    NbtTag::Compound(requirement)
-                })
-                .collect(),
-        );
-        data
-    }
-
-    fn send_trade_offers(
-        &self,
-        player: &Player,
-        sync_id: u8,
-        offers: &[sculith_protocol::java::client::play::MerchantOffer],
-    ) {
-        use sculith_protocol::{bedrock::client::CUpdateTrade, codec::var_long::VarLong};
-
-        let java = CMerchantOffers::new(
-            VarInt(i32::from(sync_id)),
-            offers.to_owned(),
-            VarInt(1),
-            VarInt(0),
-            false,
-            false,
-        );
-        let bedrock = CUpdateTrade {
-            container_id: sync_id,
-            r#type: 15,
-            size: VarInt(0),
-            trader_tier: VarInt(0),
-            entity_unique_id: VarLong(i64::from(self.get_entity().entity_id)),
-            last_trading_player: VarLong(i64::from(player.entity_id())),
-            display_name: ScreenHandlerFactory::get_display_name(self).to_pretty_console(),
-            use_new_trade_screen: true,
-            using_economy_trade: true,
-            data: Self::bedrock_trade_data(offers),
-        };
-        player.client.try_enqueue_packet_editioned(&java, &bedrock);
     }
 
     fn can_continue_trading(

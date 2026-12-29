@@ -42949,7 +42949,33 @@ pub static CHESTS_ABANDONED_CAMP_COMMON_CHEST: LootTable = LootTable {
                         offset: [0i32, 0i32, 0i32],
                         predicate: &LOOT_PREDICATE_520,
                     }),
-                    functions: &[],
+                    functions: &[
+                        LootFunction {
+                            kind: LootFunctionKind::SetItemName(std::borrow::Cow::Borrowed(
+                                "filled_map.bamboo_camp_map",
+                            )),
+                            enchantment: None,
+                            condition: LootCondition::None,
+                        },
+                        LootFunction {
+                            kind: LootFunctionKind::ExplorationMap {
+                                destination: LootRegistryOptions::Tag(std::borrow::Cow::Borrowed(
+                                    "minecraft:on_abandoned_camp_bamboo_jungle",
+                                )),
+                                decoration: std::borrow::Cow::Borrowed("minecraft:abandoned_camp"),
+                                zoom: 2i8,
+                                search_radius: 50i32,
+                                skip_existing_chunks: true,
+                            },
+                            enchantment: None,
+                            condition: LootCondition::None,
+                        },
+                        LootFunction {
+                            kind: LootFunctionKind::DiscardIfNoMapId,
+                            enchantment: None,
+                            condition: LootCondition::None,
+                        },
+                    ],
                 },
                 LootEntry {
                     kind: LootEntryKind::Item("minecraft:abandoned_camp_map"),
@@ -42959,7 +42985,33 @@ pub static CHESTS_ABANDONED_CAMP_COMMON_CHEST: LootTable = LootTable {
                         offset: [0i32, 0i32, 0i32],
                         predicate: &LOOT_PREDICATE_521,
                     }),
-                    functions: &[],
+                    functions: &[
+                        LootFunction {
+                            kind: LootFunctionKind::SetItemName(std::borrow::Cow::Borrowed(
+                                "filled_map.cherry_grove_camp_map",
+                            )),
+                            enchantment: None,
+                            condition: LootCondition::None,
+                        },
+                        LootFunction {
+                            kind: LootFunctionKind::ExplorationMap {
+                                destination: LootRegistryOptions::Tag(std::borrow::Cow::Borrowed(
+                                    "minecraft:on_abandoned_camp_cherry_grove",
+                                )),
+                                decoration: std::borrow::Cow::Borrowed("minecraft:abandoned_camp"),
+                                zoom: 2i8,
+                                search_radius: 50i32,
+                                skip_existing_chunks: true,
+                            },
+                            enchantment: None,
+                            condition: LootCondition::None,
+                        },
+                        LootFunction {
+                            kind: LootFunctionKind::DiscardIfNoMapId,
+                            enchantment: None,
+                            condition: LootCondition::None,
+                        },
+                    ],
                 },
                 LootEntry {
                     kind: LootEntryKind::Item("minecraft:abandoned_camp_map"),
@@ -42969,7 +43021,33 @@ pub static CHESTS_ABANDONED_CAMP_COMMON_CHEST: LootTable = LootTable {
                         offset: [0i32, 0i32, 0i32],
                         predicate: &LOOT_PREDICATE_522,
                     }),
-                    functions: &[],
+                    functions: &[
+                        LootFunction {
+                            kind: LootFunctionKind::SetItemName(std::borrow::Cow::Borrowed(
+                                "filled_map.birch_forest_camp_map",
+                            )),
+                            enchantment: None,
+                            condition: LootCondition::None,
+                        },
+                        LootFunction {
+                            kind: LootFunctionKind::ExplorationMap {
+                                destination: LootRegistryOptions::Tag(std::borrow::Cow::Borrowed(
+                                    "minecraft:on_abandoned_camp_birch_forest",
+                                )),
+                                decoration: std::borrow::Cow::Borrowed("minecraft:abandoned_camp"),
+                                zoom: 2i8,
+                                search_radius: 50i32,
+                                skip_existing_chunks: true,
+                            },
+                            enchantment: None,
+                            condition: LootCondition::None,
+                        },
+                        LootFunction {
+                            kind: LootFunctionKind::DiscardIfNoMapId,
+                            enchantment: None,
+                            condition: LootCondition::None,
+                        },
+                    ],
                 },
                 LootEntry {
                     kind: LootEntryKind::Item("minecraft:abandoned_camp_map"),
@@ -42979,7 +43057,33 @@ pub static CHESTS_ABANDONED_CAMP_COMMON_CHEST: LootTable = LootTable {
                         offset: [0i32, 0i32, 0i32],
                         predicate: &LOOT_PREDICATE_523,
                     }),
-                    functions: &[],
+                    functions: &[
+                        LootFunction {
+                            kind: LootFunctionKind::SetItemName(std::borrow::Cow::Borrowed(
+                                "filled_map.dappled_forest_camp_map",
+                            )),
+                            enchantment: None,
+                            condition: LootCondition::None,
+                        },
+                        LootFunction {
+                            kind: LootFunctionKind::ExplorationMap {
+                                destination: LootRegistryOptions::Tag(std::borrow::Cow::Borrowed(
+                                    "minecraft:on_abandoned_camp_dappled_forest",
+                                )),
+                                decoration: std::borrow::Cow::Borrowed("minecraft:abandoned_camp"),
+                                zoom: 2i8,
+                                search_radius: 50i32,
+                                skip_existing_chunks: true,
+                            },
+                            enchantment: None,
+                            condition: LootCondition::None,
+                        },
+                        LootFunction {
+                            kind: LootFunctionKind::DiscardIfNoMapId,
+                            enchantment: None,
+                            condition: LootCondition::None,
+                        },
+                    ],
                 },
                 LootEntry {
                     kind: LootEntryKind::Item("minecraft:abandoned_camp_map"),
@@ -42989,7 +43093,33 @@ pub static CHESTS_ABANDONED_CAMP_COMMON_CHEST: LootTable = LootTable {
                         offset: [0i32, 0i32, 0i32],
                         predicate: &LOOT_PREDICATE_524,
                     }),
-                    functions: &[],
+                    functions: &[
+                        LootFunction {
+                            kind: LootFunctionKind::SetItemName(std::borrow::Cow::Borrowed(
+                                "filled_map.flower_forest_camp_map",
+                            )),
+                            enchantment: None,
+                            condition: LootCondition::None,
+                        },
+                        LootFunction {
+                            kind: LootFunctionKind::ExplorationMap {
+                                destination: LootRegistryOptions::Tag(std::borrow::Cow::Borrowed(
+                                    "minecraft:on_abandoned_camp_flower_forest",
+                                )),
+                                decoration: std::borrow::Cow::Borrowed("minecraft:abandoned_camp"),
+                                zoom: 2i8,
+                                search_radius: 50i32,
+                                skip_existing_chunks: true,
+                            },
+                            enchantment: None,
+                            condition: LootCondition::None,
+                        },
+                        LootFunction {
+                            kind: LootFunctionKind::DiscardIfNoMapId,
+                            enchantment: None,
+                            condition: LootCondition::None,
+                        },
+                    ],
                 },
                 LootEntry {
                     kind: LootEntryKind::Item("minecraft:abandoned_camp_map"),
@@ -42999,7 +43129,33 @@ pub static CHESTS_ABANDONED_CAMP_COMMON_CHEST: LootTable = LootTable {
                         offset: [0i32, 0i32, 0i32],
                         predicate: &LOOT_PREDICATE_525,
                     }),
-                    functions: &[],
+                    functions: &[
+                        LootFunction {
+                            kind: LootFunctionKind::SetItemName(std::borrow::Cow::Borrowed(
+                                "filled_map.pale_garden_camp_map",
+                            )),
+                            enchantment: None,
+                            condition: LootCondition::None,
+                        },
+                        LootFunction {
+                            kind: LootFunctionKind::ExplorationMap {
+                                destination: LootRegistryOptions::Tag(std::borrow::Cow::Borrowed(
+                                    "minecraft:on_abandoned_camp_pale_garden",
+                                )),
+                                decoration: std::borrow::Cow::Borrowed("minecraft:abandoned_camp"),
+                                zoom: 2i8,
+                                search_radius: 50i32,
+                                skip_existing_chunks: true,
+                            },
+                            enchantment: None,
+                            condition: LootCondition::None,
+                        },
+                        LootFunction {
+                            kind: LootFunctionKind::DiscardIfNoMapId,
+                            enchantment: None,
+                            condition: LootCondition::None,
+                        },
+                    ],
                 },
                 LootEntry {
                     kind: LootEntryKind::Item("minecraft:abandoned_camp_map"),
@@ -43009,7 +43165,33 @@ pub static CHESTS_ABANDONED_CAMP_COMMON_CHEST: LootTable = LootTable {
                         offset: [0i32, 0i32, 0i32],
                         predicate: &LOOT_PREDICATE_526,
                     }),
-                    functions: &[],
+                    functions: &[
+                        LootFunction {
+                            kind: LootFunctionKind::SetItemName(std::borrow::Cow::Borrowed(
+                                "filled_map.swamp_camp_map",
+                            )),
+                            enchantment: None,
+                            condition: LootCondition::None,
+                        },
+                        LootFunction {
+                            kind: LootFunctionKind::ExplorationMap {
+                                destination: LootRegistryOptions::Tag(std::borrow::Cow::Borrowed(
+                                    "minecraft:on_abandoned_camp_swamp",
+                                )),
+                                decoration: std::borrow::Cow::Borrowed("minecraft:abandoned_camp"),
+                                zoom: 2i8,
+                                search_radius: 50i32,
+                                skip_existing_chunks: true,
+                            },
+                            enchantment: None,
+                            condition: LootCondition::None,
+                        },
+                        LootFunction {
+                            kind: LootFunctionKind::DiscardIfNoMapId,
+                            enchantment: None,
+                            condition: LootCondition::None,
+                        },
+                    ],
                 },
                 LootEntry {
                     kind: LootEntryKind::Item("minecraft:abandoned_camp_map"),
@@ -43019,7 +43201,33 @@ pub static CHESTS_ABANDONED_CAMP_COMMON_CHEST: LootTable = LootTable {
                         offset: [0i32, 0i32, 0i32],
                         predicate: &LOOT_PREDICATE_527,
                     }),
-                    functions: &[],
+                    functions: &[
+                        LootFunction {
+                            kind: LootFunctionKind::SetItemName(std::borrow::Cow::Borrowed(
+                                "filled_map.windswept_forest_camp_map",
+                            )),
+                            enchantment: None,
+                            condition: LootCondition::None,
+                        },
+                        LootFunction {
+                            kind: LootFunctionKind::ExplorationMap {
+                                destination: LootRegistryOptions::Tag(std::borrow::Cow::Borrowed(
+                                    "minecraft:on_abandoned_camp_windswept_forest",
+                                )),
+                                decoration: std::borrow::Cow::Borrowed("minecraft:abandoned_camp"),
+                                zoom: 2i8,
+                                search_radius: 50i32,
+                                skip_existing_chunks: true,
+                            },
+                            enchantment: None,
+                            condition: LootCondition::None,
+                        },
+                        LootFunction {
+                            kind: LootFunctionKind::DiscardIfNoMapId,
+                            enchantment: None,
+                            condition: LootCondition::None,
+                        },
+                    ],
                 },
             ],
             rolls: LootNumberProvider::Constant(1f64),
@@ -43293,49 +43501,182 @@ pub static CHESTS_ABANDONED_CAMP_SECRET_CHEST: LootTable = LootTable {
                     weight: 1i32,
                     quality: 0i32,
                     condition: LootCondition::None,
-                    functions: &[],
+                    functions: &[
+                        LootFunction {
+                            kind: LootFunctionKind::ExplorationMap {
+                                destination: LootRegistryOptions::Tag(std::borrow::Cow::Borrowed(
+                                    "minecraft:on_ancient_city_maps",
+                                )),
+                                decoration: std::borrow::Cow::Borrowed("minecraft:ancient_city"),
+                                zoom: 2i8,
+                                search_radius: 50i32,
+                                skip_existing_chunks: true,
+                            },
+                            enchantment: None,
+                            condition: LootCondition::None,
+                        },
+                        LootFunction {
+                            kind: LootFunctionKind::DiscardIfNoMapId,
+                            enchantment: None,
+                            condition: LootCondition::None,
+                        },
+                    ],
                 },
                 LootEntry {
                     kind: LootEntryKind::Item("minecraft:buried_trial_chambers_map"),
                     weight: 1i32,
                     quality: 0i32,
                     condition: LootCondition::None,
-                    functions: &[],
+                    functions: &[
+                        LootFunction {
+                            kind: LootFunctionKind::ExplorationMap {
+                                destination: LootRegistryOptions::Tag(std::borrow::Cow::Borrowed(
+                                    "minecraft:on_buried_trial_chambers_maps",
+                                )),
+                                decoration: std::borrow::Cow::Borrowed("minecraft:trial_chambers"),
+                                zoom: 2i8,
+                                search_radius: 50i32,
+                                skip_existing_chunks: true,
+                            },
+                            enchantment: None,
+                            condition: LootCondition::None,
+                        },
+                        LootFunction {
+                            kind: LootFunctionKind::DiscardIfNoMapId,
+                            enchantment: None,
+                            condition: LootCondition::None,
+                        },
+                    ],
                 },
                 LootEntry {
                     kind: LootEntryKind::Item("minecraft:buried_mineshaft_map"),
                     weight: 1i32,
                     quality: 0i32,
                     condition: LootCondition::None,
-                    functions: &[],
+                    functions: &[
+                        LootFunction {
+                            kind: LootFunctionKind::ExplorationMap {
+                                destination: LootRegistryOptions::Tag(std::borrow::Cow::Borrowed(
+                                    "minecraft:on_mineshaft_maps",
+                                )),
+                                decoration: std::borrow::Cow::Borrowed("minecraft:mineshaft"),
+                                zoom: 2i8,
+                                search_radius: 50i32,
+                                skip_existing_chunks: true,
+                            },
+                            enchantment: None,
+                            condition: LootCondition::None,
+                        },
+                        LootFunction {
+                            kind: LootFunctionKind::DiscardIfNoMapId,
+                            enchantment: None,
+                            condition: LootCondition::None,
+                        },
+                    ],
                 },
                 LootEntry {
                     kind: LootEntryKind::Item("minecraft:desert_pyramid_map"),
                     weight: 1i32,
                     quality: 0i32,
                     condition: LootCondition::None,
-                    functions: &[],
+                    functions: &[
+                        LootFunction {
+                            kind: LootFunctionKind::ExplorationMap {
+                                destination: LootRegistryOptions::Tag(std::borrow::Cow::Borrowed(
+                                    "minecraft:on_desert_pyramid_maps",
+                                )),
+                                decoration: std::borrow::Cow::Borrowed("minecraft:desert_pyramid"),
+                                zoom: 2i8,
+                                search_radius: 50i32,
+                                skip_existing_chunks: true,
+                            },
+                            enchantment: None,
+                            condition: LootCondition::None,
+                        },
+                        LootFunction {
+                            kind: LootFunctionKind::DiscardIfNoMapId,
+                            enchantment: None,
+                            condition: LootCondition::None,
+                        },
+                    ],
                 },
                 LootEntry {
                     kind: LootEntryKind::Item("minecraft:jungle_pyramid_map"),
                     weight: 1i32,
                     quality: 0i32,
                     condition: LootCondition::None,
-                    functions: &[],
+                    functions: &[
+                        LootFunction {
+                            kind: LootFunctionKind::ExplorationMap {
+                                destination: LootRegistryOptions::Tag(std::borrow::Cow::Borrowed(
+                                    "minecraft:on_jungle_pyramid_maps",
+                                )),
+                                decoration: std::borrow::Cow::Borrowed("minecraft:jungle_temple"),
+                                zoom: 2i8,
+                                search_radius: 50i32,
+                                skip_existing_chunks: true,
+                            },
+                            enchantment: None,
+                            condition: LootCondition::None,
+                        },
+                        LootFunction {
+                            kind: LootFunctionKind::DiscardIfNoMapId,
+                            enchantment: None,
+                            condition: LootCondition::None,
+                        },
+                    ],
                 },
                 LootEntry {
                     kind: LootEntryKind::Item("minecraft:warm_ocean_ruins_map"),
                     weight: 1i32,
                     quality: 0i32,
                     condition: LootCondition::None,
-                    functions: &[],
+                    functions: &[
+                        LootFunction {
+                            kind: LootFunctionKind::ExplorationMap {
+                                destination: LootRegistryOptions::Tag(std::borrow::Cow::Borrowed(
+                                    "minecraft:on_ocean_ruin_warm_maps",
+                                )),
+                                decoration: std::borrow::Cow::Borrowed("minecraft:ocean_ruin_warm"),
+                                zoom: 2i8,
+                                search_radius: 50i32,
+                                skip_existing_chunks: true,
+                            },
+                            enchantment: None,
+                            condition: LootCondition::None,
+                        },
+                        LootFunction {
+                            kind: LootFunctionKind::DiscardIfNoMapId,
+                            enchantment: None,
+                            condition: LootCondition::None,
+                        },
+                    ],
                 },
                 LootEntry {
                     kind: LootEntryKind::Item("minecraft:woodland_mansion_map"),
                     weight: 1i32,
                     quality: 0i32,
                     condition: LootCondition::None,
-                    functions: &[],
+                    functions: &[
+                        LootFunction {
+                            kind: LootFunctionKind::ExplorationMap {
+                                destination: LootRegistryOptions::Tag(std::borrow::Cow::Borrowed(
+                                    "minecraft:on_woodland_mansion_maps",
+                                )),
+                                decoration: std::borrow::Cow::Borrowed("minecraft:mansion"),
+                                zoom: 2i8,
+                                search_radius: 50i32,
+                                skip_existing_chunks: true,
+                            },
+                            enchantment: None,
+                            condition: LootCondition::None,
+                        },
+                        LootFunction {
+                            kind: LootFunctionKind::DiscardIfNoMapId,
+                            enchantment: None,
+                            condition: LootCondition::None,
+                        },
+                    ],
                 },
             ],
             rolls: LootNumberProvider::Constant(1f64),
@@ -48761,7 +49102,26 @@ pub static CHESTS_SHIPWRECK_MAP: LootTable = LootTable {
                 weight: 1i32,
                 quality: 0i32,
                 condition: LootCondition::None,
-                functions: &[],
+                functions: &[
+                    LootFunction {
+                        kind: LootFunctionKind::ExplorationMap {
+                            destination: LootRegistryOptions::Tag(std::borrow::Cow::Borrowed(
+                                "minecraft:on_treasure_maps",
+                            )),
+                            decoration: std::borrow::Cow::Borrowed("minecraft:red_x"),
+                            zoom: 1i8,
+                            search_radius: 50i32,
+                            skip_existing_chunks: false,
+                        },
+                        enchantment: None,
+                        condition: LootCondition::None,
+                    },
+                    LootFunction {
+                        kind: LootFunctionKind::DiscardIfNoMapId,
+                        enchantment: None,
+                        condition: LootCondition::None,
+                    },
+                ],
             }],
             rolls: LootNumberProvider::Constant(1f64),
             bonus_rolls: LootNumberProvider::Constant(0f64),
@@ -52762,7 +53122,26 @@ pub static CHESTS_UNDERWATER_RUIN_BIG: LootTable = LootTable {
                     weight: 10i32,
                     quality: 0i32,
                     condition: LootCondition::None,
-                    functions: &[],
+                    functions: &[
+                        LootFunction {
+                            kind: LootFunctionKind::ExplorationMap {
+                                destination: LootRegistryOptions::Tag(std::borrow::Cow::Borrowed(
+                                    "minecraft:on_treasure_maps",
+                                )),
+                                decoration: std::borrow::Cow::Borrowed("minecraft:red_x"),
+                                zoom: 1i8,
+                                search_radius: 50i32,
+                                skip_existing_chunks: false,
+                            },
+                            enchantment: None,
+                            condition: LootCondition::None,
+                        },
+                        LootFunction {
+                            kind: LootFunctionKind::DiscardIfNoMapId,
+                            enchantment: None,
+                            condition: LootCondition::None,
+                        },
+                    ],
                 },
             ],
             rolls: LootNumberProvider::Constant(1f64),
@@ -52956,7 +53335,26 @@ pub static CHESTS_UNDERWATER_RUIN_SMALL: LootTable = LootTable {
                     weight: 5i32,
                     quality: 0i32,
                     condition: LootCondition::None,
-                    functions: &[],
+                    functions: &[
+                        LootFunction {
+                            kind: LootFunctionKind::ExplorationMap {
+                                destination: LootRegistryOptions::Tag(std::borrow::Cow::Borrowed(
+                                    "minecraft:on_treasure_maps",
+                                )),
+                                decoration: std::borrow::Cow::Borrowed("minecraft:red_x"),
+                                zoom: 1i8,
+                                search_radius: 50i32,
+                                skip_existing_chunks: false,
+                            },
+                            enchantment: None,
+                            condition: LootCondition::None,
+                        },
+                        LootFunction {
+                            kind: LootFunctionKind::DiscardIfNoMapId,
+                            enchantment: None,
+                            condition: LootCondition::None,
+                        },
+                    ],
                 },
             ],
             rolls: LootNumberProvider::Constant(1f64),

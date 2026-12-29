@@ -36,46 +36,41 @@ macro_rules! impl_block_entity_for_chest {
                     metadata: $crate::block::entities::ContainerMetadata::from_nbt(nbt),
                 };
 
-                // Only read saved items when there is no pending loot table.
-                let has_loot_table = chest
-                    .loot_table
-                    .lock()
-                    .unwrap_or_else(std::sync::PoisonError::into_inner)
-                    .is_some();
-                if !has_loot_table {
-                    sculith_inventory::sync_read_items_from_nbt(
-                        nbt,
-                        chest
-                            .items
-                            .get_mut()
-                            .unwrap_or_else(std::sync::PoisonError::into_inner),
-                    );
-                }
+                sculith_inventory::sync_read_items_from_nbt(
+                    nbt,
+                    chest
+                        .items
+                        .get_mut()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner),
+                );
 
                 chest
             }
 
             fn write_nbt(&self, nbt: &mut sculith_nbt::compound::NbtCompound) {
-                use sculith_inventory::Inventory;
-
-                let loot_table_key = {
-                    let guard = self
-                        .loot_table
-                        .lock()
-                        .unwrap_or_else(std::sync::PoisonError::into_inner);
-                    guard.clone()
-                };
-
-                if let Some(key) = loot_table_key {
-                    // Persist deferred loot: write the key and seed; skip items.
-                    nbt.put_string("LootTable", key);
+                // Snapshot the key and any occupied slots under the payout lock.
+                // Pre-existing items (e.g. plugin deposits) survive a deferred roll.
+                let pending = self
+                    .loot_table
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
+                if let Some(key) = pending.as_ref() {
+                    nbt.put_string("LootTable", key.clone());
                     if self.loot_table_seed != 0 {
                         nbt.put_long("LootTableSeed", self.loot_table_seed);
                     }
-                } else {
-                    // Loot has already been generated, so persist the actual items.
-                    self.write_inventory_nbt(nbt, true);
                 }
+                let items = self
+                    .items
+                    .read()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
+                if pending.is_none() && items.iter().all(ItemStack::is_empty) {
+                    nbt.put_list("Items", Vec::new());
+                } else {
+                    sculith_inventory::sync_write_items_to_nbt(items.as_slice(), nbt);
+                }
+                drop(items);
+                drop(pending);
                 self.metadata.write_nbt(nbt);
             }
 

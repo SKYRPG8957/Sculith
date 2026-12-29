@@ -19,7 +19,9 @@ mod bucket_tests;
 mod components;
 
 pub use bucket::bedrock_axolotl_variant;
-pub use components::{goat_horn_from_aux, potion_contents_from_bedrock, stack_response_name};
+pub use components::{
+    goat_horn_from_aux, item_compound, potion_contents_from_bedrock, stack_response_name,
+};
 
 // Empty NBT, followed by two empty block filter lists.
 const EMPTY_USER_DATA_LEN: usize = size_of::<i16>() + 2 * size_of::<i32>();

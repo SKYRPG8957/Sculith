@@ -1105,13 +1105,8 @@ impl World {
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner),
         );
-        if was_open {
-            if let Err(err) = self.save_ticking_areas().await {
-                error!(%err, world = %self.level.level_folder.root_folder.display(), "Failed to save ticking areas on world shutdown");
-            }
-            if let Err(err) = self.save_dimension_state(writer).await {
-                error!(%err, dimension = self.dimension.minecraft_name, "Failed to save dimension state on world shutdown");
-            }
+        if was_open && let Err(err) = self.save_final_dimension_state(writer).await {
+            error!(%err, world = %self.level.level_folder.root_folder.display(), "Failed to save dimension state on world shutdown");
         }
     }
 
@@ -5833,8 +5828,7 @@ impl World {
             admission: &self.player_admission,
             committed: false,
         };
-        self.save_ticking_areas().await?;
-        let _writer = self.save_dimension_state(writer).await?;
+        self.save_final_dimension_state(writer).await?;
         rollback.committed = true;
         Ok(())
     }
@@ -7206,6 +7200,30 @@ impl World {
         )
     }
 
+    fn block_break_access(
+        &self,
+        position: &BlockPos,
+        cause: Option<&Arc<Player>>,
+        from_projectile: bool,
+    ) -> Option<BuildAccess> {
+        let Some(player) = cause else {
+            return Some(if from_projectile {
+                BuildAccess::Player
+            } else {
+                BuildAccess::Unrestricted
+            });
+        };
+        if self.is_in_spawn_protection(player, position) {
+            player.send_system_message(&TextComponent::translate_cross(
+                sculith_data::translation::java::BUILD_SPAWN_PROTECTION,
+                sculith_data::translation::java::BUILD_SPAWN_PROTECTION,
+                [TextComponent::text(player.gameprofile.name.clone())],
+            ));
+            return None;
+        }
+        self.player_build_access(player, *position)
+    }
+
     fn break_block_as(
         self: &Arc<Self>,
         position: &BlockPos,
@@ -7215,22 +7233,9 @@ impl World {
         projectile: Option<&dyn EntityBase>,
         can_commit: impl FnOnce(bool) -> bool,
     ) -> Option<BlockStateId> {
-        if let Some(player) = cause
-            && self.is_in_spawn_protection(player, position)
-        {
-            player.send_system_message(&TextComponent::translate_cross(
-                sculith_data::translation::java::BUILD_SPAWN_PROTECTION,
-                sculith_data::translation::java::BUILD_SPAWN_PROTECTION,
-                [TextComponent::text(player.gameprofile.name.clone())],
-            ));
-            return None;
-        }
+        use crate::block::blocks::container_loot::{PendingRemoval, pending_removal};
 
-        let access = match cause {
-            Some(player) => self.player_build_access(player, *position)?,
-            None if projectile.is_some() => BuildAccess::Player,
-            None => BuildAccess::Unrestricted,
-        };
+        let access = self.block_break_access(position, cause, projectile.is_some())?;
         let (broken_block, broken_block_state) = self.get_block_and_state(position);
         if broken_block_state.is_air()
             || expected.is_some_and(|state| state != broken_block_state.id)
@@ -7279,6 +7284,12 @@ impl World {
             (params, items, block_entity)
         });
 
+        let actor = pending_removal(self, position, broken_block, flags);
+        let pending = match &actor {
+            Some(actor) => Some(PendingRemoval::prepare(self, actor, miner)?),
+            None => None,
+        };
+        let ran_hooks = ran_hooks || pending.is_some();
         // Paired commits already refresh access for both cells. For a single
         // cell a listener may have revoked spawn or marker bypass permission.
         let access = if ran_hooks
@@ -7298,7 +7309,15 @@ impl World {
         if !can_commit(ran_hooks) {
             return None;
         }
+        let flags = match &pending {
+            Some(loot) if !loot.current(self) => return None,
+            Some(_) => flags | BlockFlags::SKIP_BLOCK_ENTITY_REPLACED_CALLBACK,
+            None => flags,
+        };
         let broken_state_id = self.commit_block_removal(clicked, partner, cause, flags)?;
+        if let Some(loot) = pending {
+            loot.scatter(self, position);
+        }
         if let Some((params, items, block_entity)) = drops {
             crate::block::publish_block_drops(
                 self,
@@ -9483,6 +9502,18 @@ impl World {
             server.plugin_manager.fire(&server, &mut save_event).await;
         }
         Ok(())
+    }
+
+    // A shutdown or explicit unload may be the only save since the last
+    // chest was opened. Flush world-owned data under the same ordered writer.
+    async fn save_final_dimension_state(&self, writer: OwnedMutexGuard<()>) -> Result<(), String> {
+        let ticking = self.save_ticking_areas().await;
+        let (writer, custom) = self
+            .custom_data_file
+            .save(&self.custom_data, writer)
+            .await?;
+        let state = self.save_dimension_state(writer).await.map(drop);
+        ticking.and(custom).and(state)
     }
 
     async fn save_dimension_state(

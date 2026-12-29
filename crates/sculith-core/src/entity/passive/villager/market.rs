@@ -27,6 +27,8 @@ use sculith_util::math::{position::BlockPos, vector3::Vector3};
 use sculith_world::world::BlockFlags;
 use std::sync::{Arc, PoisonError, atomic::Ordering::Relaxed};
 
+mod cartographer;
+
 type Result<T = ()> = std::result::Result<T, Box<dyn std::error::Error>>;
 const POS: Vector3<f64> = Vector3::new(10.5, 100.0, 10.5);
 const JOB: BlockPos = BlockPos::new(10, 99, 10);
@@ -44,20 +46,24 @@ fn trader(world: &Arc<World>, level: i32, xp: i32, max_uses: i32) -> Arc<Village
         .offers
         .lock()
         .unwrap_or_else(PoisonError::into_inner)
-        .push(MerchantOffer {
-            base_cost_a: ItemStack::new(12, &Item::EMERALD).into(),
-            cost_b: None,
-            output: ItemStack::new(1, &Item::ARROW).into(),
-            reward_exp: false,
-            uses: 0,
-            max_uses,
-            xp: 10,
-            special_price: 0,
-            price_multiplier: 0.05,
-            demand: 0,
-        });
+        .push(arrow_offer(max_uses));
     assert!(world.spawn_entity(trader.clone()));
     trader
+}
+
+fn arrow_offer(max_uses: i32) -> MerchantOffer {
+    MerchantOffer {
+        base_cost_a: ItemStack::new(12, &Item::EMERALD).into(),
+        cost_b: None,
+        output: ItemStack::new(1, &Item::ARROW).into(),
+        reward_exp: false,
+        uses: 0,
+        max_uses,
+        xp: 10,
+        special_price: 0,
+        price_multiplier: 0.05,
+        demand: 0,
+    }
 }
 
 fn screen<T>(player: &Player, f: impl FnOnce(&mut MerchantScreenHandler) -> T) -> Result<T> {

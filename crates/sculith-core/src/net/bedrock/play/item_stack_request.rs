@@ -7,6 +7,7 @@ use sculith_inventory::{
     anvil::anvil_screen_handler::AnvilScreenHandler, beacon_screen_handler::BeaconScreenHandler,
     cartography_table_screen_handler::CartographyTableScreenHandler,
     grindstone_screen_handler::GrindstoneScreenHandler, loom_screen_handler::LoomScreenHandler,
+    merchant::merchant_screen_handler::MerchantScreenHandler,
     smithing_table_screen_handler::SmithingTableScreenHandler,
     stonecutter_screen_handler::StonecutterScreenHandler,
 };
@@ -284,6 +285,52 @@ impl BedrockClient {
                             }
                             let count = count.min(source_stack.item_count);
                             if count > 0 {
+                                let merchant_result = screen_handler.window_type()
+                                    == Some(sculith_data::screen::WindowType::Merchant)
+                                    && matches!(
+                                        source.container_name.container_name,
+                                        ContainerName::CreatedOutput
+                                            | ContainerName::TradeResultPreview
+                                            | ContainerName::Trade2ResultPreview
+                                    );
+                                if merchant_result {
+                                    let Some(handler) = screen_handler
+                                        .as_any_mut()
+                                        .downcast_mut::<MerchantScreenHandler>()
+                                    else {
+                                        result = 1;
+                                        break;
+                                    };
+                                    let Some(dest_stack) = merchant_destination(
+                                        handler,
+                                        &destination,
+                                        &source_stack,
+                                        count,
+                                    ) else {
+                                        result = 1;
+                                        break;
+                                    };
+                                    if !handler.complete_bedrock_trade(player.as_ref()) {
+                                        result = 1;
+                                        break;
+                                    }
+
+                                    update_slot_stack(
+                                        player,
+                                        handler,
+                                        &destination,
+                                        dest_stack.clone(),
+                                    );
+                                    record_merchant_updates(handler, &mut updates, Some(&source));
+                                    record_update(
+                                        &mut updates,
+                                        destination.container_name.clone(),
+                                        destination.slot_id,
+                                        &dest_stack,
+                                    );
+                                    continue;
+                                }
+
                                 let mut dest_stack = get_slot_stack(
                                     &*screen_handler,
                                     &destination,
@@ -313,69 +360,6 @@ impl BedrockClient {
                                         result = 1;
                                         break;
                                     }
-                                }
-
-                                let merchant_result = screen_handler.window_type()
-                                    == Some(sculith_data::screen::WindowType::Merchant)
-                                    && matches!(
-                                        source.container_name.container_name,
-                                        ContainerName::CreatedOutput
-                                            | ContainerName::TradeResultPreview
-                                            | ContainerName::Trade2ResultPreview
-                                    );
-                                if merchant_result {
-                                    if count != source_stack.item_count {
-                                        result = 1;
-                                        break;
-                                    }
-                                    let Some(handler) = screen_handler
-                                    .as_any_mut()
-                                    .downcast_mut::<sculith_inventory::merchant::merchant_screen_handler::MerchantScreenHandler>()
-                                else {
-                                    result = 1;
-                                    break;
-                                };
-                                    if !handler.complete_bedrock_trade(player.as_ref()) {
-                                        result = 1;
-                                        break;
-                                    }
-
-                                    update_slot_stack(
-                                        player,
-                                        handler,
-                                        &destination,
-                                        dest_stack.clone(),
-                                    );
-                                    for (container_name, slot_id, screen_slot) in [
-                                        (ContainerName::Trade2Ingredient1, 4, 0),
-                                        (ContainerName::Trade2Ingredient2, 5, 1),
-                                        (ContainerName::Trade2ResultPreview, 50, 2),
-                                    ] {
-                                        let stack = handler.get_behaviour().slots[screen_slot]
-                                            .get_cloned_stack();
-                                        record_update(
-                                            &mut updates,
-                                            FullContainerName {
-                                                container_name,
-                                                dynamic_id: None,
-                                            },
-                                            slot_id,
-                                            &stack,
-                                        );
-                                    }
-                                    record_update(
-                                        &mut updates,
-                                        source.container_name.clone(),
-                                        source.slot_id,
-                                        ItemStack::EMPTY,
-                                    );
-                                    record_update(
-                                        &mut updates,
-                                        destination.container_name.clone(),
-                                        destination.slot_id,
-                                        &dest_stack,
-                                    );
-                                    continue;
                                 }
 
                                 let remaining_count = source_stack.item_count - count;
@@ -599,35 +583,19 @@ impl BedrockClient {
                                 == Some(sculith_data::screen::WindowType::Merchant)
                             {
                                 let Some(handler) = screen_handler
-                                .as_any_mut()
-                                .downcast_mut::<sculith_inventory::merchant::merchant_screen_handler::MerchantScreenHandler>()
-                            else {
-                                result = 1;
-                                break;
-                            };
+                                    .as_any_mut()
+                                    .downcast_mut::<MerchantScreenHandler>()
+                                else {
+                                    result = 1;
+                                    break;
+                                };
                                 let trade = recipe_id.0.saturating_sub(1) as usize;
                                 if trade >= handler.offers.len() {
                                     result = 1;
                                     break;
                                 }
                                 handler.set_selected_offer(trade);
-                                for (container_name, slot_id, screen_slot) in [
-                                    (ContainerName::Trade2Ingredient1, 4, 0),
-                                    (ContainerName::Trade2Ingredient2, 5, 1),
-                                    (ContainerName::Trade2ResultPreview, 50, 2),
-                                ] {
-                                    let stack = handler.get_behaviour().slots[screen_slot]
-                                        .get_cloned_stack();
-                                    record_update(
-                                        &mut updates,
-                                        FullContainerName {
-                                            container_name,
-                                            dynamic_id: None,
-                                        },
-                                        slot_id,
-                                        &stack,
-                                    );
-                                }
+                                record_merchant_updates(handler, &mut updates, None);
                                 continue;
                             }
 
@@ -1531,6 +1499,69 @@ fn get_output_screen_slot(
     }
 }
 
+// A trade consumes both payment stacks at once. Plan delivery of the entire
+// result before committing payment, stock, reputation or experience.
+fn merchant_destination(
+    handler: &MerchantScreenHandler,
+    destination: &ItemStackRequestSlotInfo,
+    result: &ItemStack,
+    count: u8,
+) -> Option<ItemStack> {
+    if count == 0 || count != result.item_count {
+        return None;
+    }
+    let container = destination.container_name.container_name;
+    let limit = if container == ContainerName::Cursor {
+        result.get_max_stack_size()
+    } else {
+        let index = map_bedrock_container_slot(handler, container, destination.slot_id)?;
+        let slot = handler.get_behaviour().slots.get(index)?;
+        if !slot.can_insert(result) {
+            return None;
+        }
+        slot.get_max_item_count_for_stack(result)
+    };
+    let mut existing = get_slot_stack(handler, destination, None);
+    if existing.is_empty() {
+        return (count <= limit).then(|| result.copy_with_count(count));
+    }
+    if !existing.are_items_and_components_equal(result) {
+        return None;
+    }
+    let total = existing.item_count.checked_add(count)?;
+    if total > limit {
+        return None;
+    }
+    existing.set_count(total);
+    Some(existing)
+}
+
+fn record_merchant_updates(
+    handler: &MerchantScreenHandler,
+    updates: &mut Vec<SlotUpdate>,
+    source: Option<&ItemStackRequestSlotInfo>,
+) {
+    record_specialized_container_input_updates(handler, updates);
+    // The previous result was taken, but the remaining payment may already
+    // have produced a new preview. Both the UI and its source alias see it.
+    let result = handler.inventory.get_stack(2);
+    let preview = FullContainerName {
+        container_name: ContainerName::Trade2ResultPreview,
+        dynamic_id: None,
+    };
+    if let Some(source) = source
+        && (source.container_name != preview || source.slot_id != 50)
+    {
+        record_update(
+            updates,
+            source.container_name.clone(),
+            source.slot_id,
+            &result,
+        );
+    }
+    record_update(updates, preview, 50, &result);
+}
+
 fn record_preview_update(
     updates: &mut Vec<SlotUpdate>,
     container_name: ContainerName,
@@ -1859,6 +1890,103 @@ mod tests {
             map_bedrock_container_slot(&handler, ContainerName::CraftingInput, 40),
             Some(9)
         );
+    }
+
+    fn merchant_menu() -> MerchantScreenHandler {
+        let inventory = Arc::new(PlayerInventory::new(
+            Arc::new(Mutex::new(EntityEquipment::new())),
+            Arc::new(build_equipment_slots()),
+        ));
+        MerchantScreenHandler::new(1, &inventory, Arc::new(SimpleInventory::new(3)), vec![])
+    }
+
+    #[test]
+    fn merchant_delivery_requires_room_for_the_whole_result() -> std::io::Result<()> {
+        use sculith_data::data_component_impl::MapIdImpl;
+        let handler = merchant_menu();
+        let mut map = ItemStack::new(1, &Item::BURIED_TRIAL_CHAMBERS_MAP);
+        map.set_data_component(MapIdImpl { id: 12 });
+        for container in [
+            ContainerName::CombinedHotBarAndInventory,
+            ContainerName::Cursor,
+        ] {
+            let mut existing = map.copy_with_count(63);
+            let destination = ItemStackRequestSlotInfo {
+                container_name: FullContainerName {
+                    container_name: container,
+                    dynamic_id: None,
+                },
+                slot_id: 0,
+                stack_id: existing.uid.get(),
+            };
+            for count in [63, 64, u8::MAX] {
+                existing.set_count(count);
+                if container == ContainerName::Cursor {
+                    *handler
+                        .get_behaviour()
+                        .cursor_stack
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner) = existing.clone();
+                } else {
+                    handler.get_behaviour().slots[30].set_stack(existing.clone());
+                }
+                let planned = merchant_destination(&handler, &destination, &map, 1);
+                if count == 63 {
+                    let merged =
+                        planned.ok_or_else(|| std::io::Error::other("last map did not fit"))?;
+                    assert_eq!(merged.item_count, 64);
+                    assert_eq!(merged.uid, existing.uid);
+                    let pair = map.copy_with_count(2);
+                    assert!(merchant_destination(&handler, &destination, &pair, 2).is_none());
+                    assert!(merchant_destination(&handler, &destination, &pair, 1).is_none());
+                    let mut different = map.clone();
+                    different.set_data_component(MapIdImpl { id: 13 });
+                    assert!(merchant_destination(&handler, &destination, &different, 1).is_none());
+                } else {
+                    assert!(planned.is_none());
+                }
+                assert!(get_slot_stack(&handler, &destination, None).are_equal(&existing));
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn merchant_response_keeps_the_next_preview_until_payment_runs_out() -> std::io::Result<()> {
+        let handler = merchant_menu();
+        let map = ItemStack::new(1, &Item::FILLED_MAP);
+        for name in [
+            ContainerName::Trade2ResultPreview,
+            ContainerName::TradeResultPreview,
+            ContainerName::CreatedOutput,
+        ] {
+            let source = ItemStackRequestSlotInfo {
+                container_name: FullContainerName {
+                    container_name: name,
+                    dynamic_id: None,
+                },
+                slot_id: 50,
+                stack_id: map.uid.get(),
+            };
+            let mut updates = Vec::new();
+            for (result, expected_id) in [(&map, map.uid.get()), (ItemStack::EMPTY, 0)] {
+                handler.inventory.set_stack(2, result.clone());
+                record_merchant_updates(&handler, &mut updates, Some(&source));
+                for container in [name, ContainerName::Trade2ResultPreview] {
+                    let slot = updates
+                        .iter()
+                        .find(|slot| {
+                            slot.container_name.container_name == container && slot.slot_id == 50
+                        })
+                        .ok_or_else(|| std::io::Error::other("missing trade result"))?;
+                    assert_eq!(
+                        (slot.count, slot.stack_id.0),
+                        (result.item_count, expected_id)
+                    );
+                }
+            }
+        }
+        Ok(())
     }
 
     #[test]

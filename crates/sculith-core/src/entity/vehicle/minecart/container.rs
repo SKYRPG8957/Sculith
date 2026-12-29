@@ -14,13 +14,19 @@ use sculith_nbt::compound::NbtCompound;
 use sculith_util::math::vector3::Vector3;
 use sculith_util::text::TextComponent;
 
-use crate::entity::{Entity, player::Player};
+use crate::{
+    entity::{Entity, player::Player},
+    world::{
+        World,
+        loot::{ContainerLoot, LootContextParameters},
+    },
+};
 
 pub struct MinecartInventory {
     items: RwLock<Vec<ItemStack>>,
     size: usize,
     loot_table: Mutex<Option<(String, i64)>>,
-    drops_claimed: AtomicBool,
+    damaging: AtomicBool,
 }
 
 impl MinecartInventory {
@@ -29,12 +35,15 @@ impl MinecartInventory {
             items: RwLock::new(vec![ItemStack::EMPTY.clone(); size]),
             size,
             loot_table: Mutex::new(None),
-            drops_claimed: AtomicBool::new(false),
+            damaging: AtomicBool::new(false),
         }
     }
 
-    pub fn claim_drops(&self) -> bool {
-        !self.drops_claimed.swap(true, Ordering::AcqRel)
+    pub(crate) fn begin_damage(&self) -> Option<DamageGuard<'_>> {
+        if self.damaging.swap(true, Ordering::AcqRel) {
+            return None;
+        }
+        Some(DamageGuard(&self.damaging))
     }
 
     pub fn read_nbt(&self, nbt: &NbtCompound) {
@@ -44,39 +53,47 @@ impl MinecartInventory {
                 nbt.get_long("LootTableSeed").unwrap_or(0),
             )
         });
-        let has_loot_table = loot_table.is_some();
-        if let Ok(mut guard) = self.loot_table.try_lock() {
-            *guard = loot_table;
-        }
-
-        if !has_loot_table && let Ok(mut items) = self.items.try_write() {
-            items.fill_with(|| ItemStack::EMPTY.clone());
-            self.read_data(nbt, &mut items);
-        }
+        let mut items = vec![ItemStack::EMPTY.clone(); self.size];
+        self.read_data(nbt, &mut items);
+        let mut key = self
+            .loot_table
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        *self
+            .items
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = items;
+        *key = loot_table;
     }
 
     pub fn write_nbt(&self, nbt: &mut NbtCompound) {
-        let loot_table = self
+        // Snapshot both fields in the same order as the payout. Contention
+        // must never turn a populated vehicle into an empty one on disk.
+        let key = self
             .loot_table
-            .try_lock()
-            .ok()
-            .and_then(|guard| guard.clone());
-        if let Some((loot_table, seed)) = loot_table {
-            nbt.put_string("LootTable", loot_table);
-            if seed != 0 {
-                nbt.put_long("LootTableSeed", seed);
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let items = self
+            .items
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if let Some((loot_table, seed)) = key.as_ref() {
+            nbt.put_string("LootTable", loot_table.clone());
+            if *seed != 0 {
+                nbt.put_long("LootTableSeed", *seed);
             }
-        } else if let Ok(items) = self.items.try_read() {
-            let mut list: Vec<sculith_nbt::tag::NbtTag> = Vec::new();
-            for (slot, stack) in items.iter().enumerate() {
-                if !stack.is_empty() {
-                    let mut compound = NbtCompound::new();
-                    compound.put_byte("Slot", slot as i8);
-                    stack.write_item_stack(&mut compound);
-                    list.push(sculith_nbt::tag::NbtTag::Compound(compound));
-                }
+        }
+        let mut list = Vec::new();
+        for (slot, stack) in items.iter().enumerate() {
+            if !stack.is_empty() {
+                let mut compound = NbtCompound::new();
+                compound.put_byte("Slot", slot as i8);
+                stack.write_item_stack(&mut compound);
+                list.push(sculith_nbt::tag::NbtTag::Compound(compound));
             }
-            nbt.put("Items", sculith_nbt::tag::NbtTag::List(list));
+        }
+        if key.is_none() || !list.is_empty() {
+            nbt.put_list("Items", list);
         }
     }
 
@@ -87,25 +104,124 @@ impl MinecartInventory {
             .is_some()
     }
 
-    pub fn unpack_loot(self: &Arc<Self>, params: &crate::world::loot::LootContextParameters<'_>) {
-        let loot_table = self
+    fn roll(key: &str, seed: i64, params: &LootContextParameters<'_>) -> Option<ContainerLoot> {
+        let table = params.world.map_or_else(
+            || crate::world::loot::get_loot_table(key),
+            |world| world.get_loot_table(key),
+        )?;
+        table.generate_container_loot(seed, params)
+    }
+
+    fn fill(mut loot: ContainerLoot, items: &mut [ItemStack]) {
+        let available = items
+            .iter()
+            .enumerate()
+            .filter_map(|(slot, item)| item.is_empty().then_some(slot))
+            .collect();
+        loot.distribute(available, |slot, item| items[slot] = item);
+    }
+
+    pub fn unpack_loot(&self, params: &LootContextParameters<'_>) {
+        // A destruction hook may inspect the vehicle and then veto the hit.
+        if self.damaging.load(Ordering::Acquire) {
+            return;
+        }
+        let current = || {
+            self.loot_table
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+        };
+        let Some(expected) = current().clone() else {
+            return;
+        };
+        // Keep the key visible to saves throughout a cold structure lookup.
+        let Some(loot) = Self::roll(&expected.0, expected.1, params) else {
+            return;
+        };
+        let mut key = current();
+        if key.as_ref() == Some(&expected) && !self.damaging.load(Ordering::Acquire) {
+            let mut items = self
+                .items
+                .write()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            Self::fill(loot, &mut items);
+            *key = None;
+        }
+    }
+
+    pub(crate) fn ready_for_transfer(&self, entity: &Entity) -> bool {
+        if !entity.is_alive() {
+            return false;
+        }
+        if self.has_loot_table() {
+            let world = entity.world.load();
+            self.unpack_loot(&LootContextParameters {
+                world: Some(&world),
+                position: Some(entity.pos.load()),
+                ..Default::default()
+            });
+            return entity.is_alive() && !self.has_loot_table();
+        }
+        true
+    }
+
+    pub(crate) fn remove_with_contents(
+        &self,
+        entity: &Entity,
+        world: &Arc<World>,
+    ) -> Option<Vec<ItemStack>> {
+        let expected = self
             .loot_table
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .take();
-        let Some((loot_table, seed)) = loot_table else {
-            return;
+            .clone();
+        let loot = if let Some((key, seed)) = &expected {
+            Some(Self::roll(
+                key,
+                *seed,
+                &LootContextParameters {
+                    world: Some(world),
+                    position: Some(entity.pos.load()),
+                    ..Default::default()
+                },
+            )?)
+        } else {
+            None
         };
-        let Some(table) = crate::world::loot::get_loot_table(&loot_table) else {
-            *self
-                .loot_table
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner) = Some((loot_table, seed));
-            return;
-        };
+        let mut contents = vec![ItemStack::EMPTY.clone(); self.size];
+        // The transfer callback runs inside the world removal fence. Only
+        // move the slots here. Publish maps and spawn drops outside it.
+        if !world.remove_entity_into(entity, |claim| {
+            let Ok(mut key) = self.loot_table.try_lock() else {
+                return;
+            };
+            if *key != expected || !Arc::ptr_eq(world, &entity.world.load()) {
+                return;
+            }
+            let Ok(mut items) = self.items.try_write() else {
+                return;
+            };
+            if claim() {
+                *key = None;
+                std::mem::swap(&mut *items, &mut contents);
+            }
+        }) {
+            return None;
+        }
+        if let Some(loot) = loot {
+            Self::fill(loot, &mut contents);
+        }
+        Some(contents)
+    }
+}
 
-        let inventory: Arc<dyn Inventory> = self.clone();
-        crate::world::loot::fill_chest_inventory_handle(&inventory, &table, seed, params);
+// No mutex crosses a plugin callback. Nested damage of the same container
+// cannot run another destruction hook or claim a second set of drops.
+pub struct DamageGuard<'a>(&'a AtomicBool);
+
+impl Drop for DamageGuard<'_> {
+    fn drop(&mut self) {
+        self.0.store(false, Ordering::Release);
     }
 }
 
@@ -182,7 +298,7 @@ impl ScreenHandlerFactory for MinecartScreenFactory {
         player_inventory: &Arc<PlayerInventory>,
         player: &dyn InventoryPlayer,
     ) -> Option<SharedScreenHandler> {
-        if self.inventory.has_loot_table() && player.is_spectator() {
+        if self.inventory.has_loot_table() {
             return None;
         }
         let inventory: Arc<dyn Inventory> = self.inventory.clone();
@@ -220,6 +336,9 @@ pub fn open(
         });
     }
 
+    if !entity.is_alive() || inventory.has_loot_table() {
+        return false;
+    }
     player
         .open_handled_screen(
             &MinecartScreenFactory {
@@ -275,6 +394,9 @@ pub(super) fn velocity(
     }
     velocity.multiply(friction, 0.0, friction)
 }
+
+#[cfg(test)]
+mod loot_tests;
 
 #[cfg(test)]
 mod tests {

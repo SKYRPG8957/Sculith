@@ -1856,12 +1856,27 @@ impl Server {
     /// Reserve a distinct map before consuming the player's blank map.
     pub fn try_next_map_id(&self) -> Option<i32> {
         let id = self.map_manager.reserve_id(&self.map_id)?;
+        self.save_map_counter();
+        Some(id)
+    }
+
+    pub(crate) fn provisional_map_id(&self) -> Option<i32> {
+        self.map_manager.provisional_id(&self.map_id)
+    }
+
+    pub(crate) fn commit_explorer_id(&self, id: i32) {
+        // A regular map can be issued while a preview is being rendered.
+        if self.map_id.fetch_max(id + 1, Ordering::SeqCst) <= id {
+            self.save_map_counter();
+        }
+    }
+
+    fn save_map_counter(&self) {
         self.level_info.rcu(|level_info| {
             let mut new_level_info = (**level_info).clone();
             new_level_info.map_id = self.map_id.load(Ordering::SeqCst);
             new_level_info
         });
-        Some(id)
     }
 
     pub const fn get_branding(&self) -> CPluginMessage<'_> {

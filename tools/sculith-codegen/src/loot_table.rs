@@ -6,7 +6,7 @@ use quote::{format_ident, quote};
 use sculith_util::loot_table::{
     DynamicLootCondition, DynamicLootEntry, DynamicLootEntryKind, DynamicLootFunction,
     DynamicLootPool, DynamicLootTable, LootBonusFormula, LootEnchantOptions, LootEntityTarget,
-    LootFunctionKind, LootItemModifier, LootNumberProvider,
+    LootFunctionKind, LootItemModifier, LootNumberProvider, LootRegistryOptions,
     parser::parse_loot_table_with_predicates,
 };
 use serde::Deserialize;
@@ -77,18 +77,22 @@ fn number_tokens(provider: LootNumberProvider) -> TokenStream {
 }
 
 fn enchant_options_tokens(options: &LootEnchantOptions) -> TokenStream {
+    registry_options_tokens(options, quote! { LootEnchantOptions })
+}
+
+fn registry_options_tokens(options: &LootRegistryOptions, ty: TokenStream) -> TokenStream {
     match options {
-        LootEnchantOptions::All => quote! { LootEnchantOptions::All },
-        LootEnchantOptions::Tag(tag) => {
+        LootRegistryOptions::All => quote! { #ty::All },
+        LootRegistryOptions::Tag(tag) => {
             let tag = tag.as_ref();
-            quote! { LootEnchantOptions::Tag(std::borrow::Cow::Borrowed(#tag)) }
+            quote! { #ty::Tag(std::borrow::Cow::Borrowed(#tag)) }
         }
-        LootEnchantOptions::Names(names) => {
+        LootRegistryOptions::Names(names) => {
             let names = names.iter().map(|name| {
                 let name = name.as_ref();
                 quote! { std::borrow::Cow::Borrowed(#name) }
             });
-            quote! { LootEnchantOptions::Names(std::borrow::Cow::Borrowed(&[#(#names),*])) }
+            quote! { #ty::Names(std::borrow::Cow::Borrowed(&[#(#names),*])) }
         }
     }
 }
@@ -308,6 +312,24 @@ impl Generator {
                         let tokens = modifier_tokens(modifier);
                         quote! { LootFunctionKind::ItemModifier(#tokens) }
                     }
+                    LootFunctionKind::SetItemName(ref name) => {
+                        let name = name.as_ref();
+                        quote! { LootFunctionKind::SetItemName(std::borrow::Cow::Borrowed(#name)) }
+                    }
+                    LootFunctionKind::ExplorationMap {
+                        ref destination, ref decoration, zoom, search_radius, skip_existing_chunks,
+                    } => {
+                        let destination = registry_options_tokens(destination, quote! { LootRegistryOptions });
+                        let decoration = decoration.as_ref();
+                        quote! { LootFunctionKind::ExplorationMap {
+                            destination: #destination,
+                            decoration: std::borrow::Cow::Borrowed(#decoration),
+                            zoom: #zoom,
+                            search_radius: #search_radius,
+                            skip_existing_chunks: #skip_existing_chunks,
+                        } }
+                    }
+                    LootFunctionKind::DiscardIfNoMapId => quote! { LootFunctionKind::DiscardIfNoMapId },
                     LootFunctionKind::FurnaceSmelt => quote! { LootFunctionKind::FurnaceSmelt },
                     LootFunctionKind::SetStewEffect(ref effects) => {
                         let effects = effects.iter().map(|effect| {
@@ -572,5 +594,66 @@ pub fn build() -> TokenStream {
         }
         #[must_use]
         pub fn get_chest_loot_table(key: &str) -> Option<&'static LootTable> { get_loot_table(key) }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn item_name_is_emitted_as_a_borrowed_translation_key() {
+        let emitted = Generator::default().functions(&[DynamicLootFunction {
+            kind: LootFunctionKind::SetItemName("filled_map.bamboo_camp_map".into()),
+            condition: DynamicLootCondition::None,
+            enchantment: None,
+        }]);
+        let expected = quote! {
+            &[LootFunction {
+                kind: LootFunctionKind::SetItemName(std::borrow::Cow::Borrowed("filled_map.bamboo_camp_map")),
+                enchantment: None,
+                condition: LootCondition::None
+            }]
+        };
+        assert_eq!(emitted.to_string(), expected.to_string());
+    }
+
+    #[test]
+    fn shipwreck_map_emits_static_modifiers_in_order() -> Result<(), &'static str> {
+        let table = parse_loot_table_with_predicates(
+            include_str!(
+                "../../../assets/datapack/data/minecraft/loot_table/chests/shipwreck_map.json"
+            ),
+            &|_| None,
+        )
+        .ok_or("shipwreck map table")?;
+        let entry = table
+            .pools
+            .first()
+            .and_then(|pool| pool.entries.first())
+            .ok_or("map entry")?;
+        let emitted = Generator::default().functions(&entry.functions);
+        let expected = quote! {
+            &[
+                LootFunction {
+                    kind: LootFunctionKind::ExplorationMap {
+                        destination: LootRegistryOptions::Tag(std::borrow::Cow::Borrowed("minecraft:on_treasure_maps")),
+                        decoration: std::borrow::Cow::Borrowed("minecraft:red_x"),
+                        zoom: 1i8,
+                        search_radius: 50i32,
+                        skip_existing_chunks: false,
+                    },
+                    enchantment: None,
+                    condition: LootCondition::None
+                },
+                LootFunction {
+                    kind: LootFunctionKind::DiscardIfNoMapId,
+                    enchantment: None,
+                    condition: LootCondition::None
+                }
+            ]
+        };
+        assert_eq!(emitted.to_string(), expected.to_string());
+        Ok(())
     }
 }

@@ -1,3 +1,5 @@
+use super::minecart::container::MinecartInventory;
+use sculith_data::{data_component_impl::CustomNameImpl, item::Item, item_stack::ItemStack};
 use sculith_util::atomic_cell::AtomicCell;
 use std::sync::atomic::{AtomicI32, Ordering};
 
@@ -168,8 +170,20 @@ impl VehicleEntity {
     }
 
     pub fn kill_and_drop_self(&self) {
-        let world = self.entity.world.load();
+        self.destroy(None, None);
+    }
+
+    fn destroy(&self, inventory: Option<&MinecartInventory>, item: Option<&'static Item>) -> bool {
+        let world = self.entity.world.load_full();
         let entity_drops = world.level_info.load().game_rules.entity_drops;
+        let contents = if let Some(inventory) = inventory.filter(|_| entity_drops) {
+            let Some(items) = inventory.remove_with_contents(&self.entity, &world) else {
+                return false;
+            };
+            Some(items)
+        } else {
+            None
+        };
 
         if entity_drops {
             let resource_name = self.entity.entity_type.resource_name;
@@ -190,13 +204,58 @@ impl VehicleEntity {
             }
         }
 
-        self.entity.remove();
+        let position = self.entity.block_pos.load();
+        if let Some(contents) = contents {
+            for stack in contents {
+                if !stack.is_empty() {
+                    world.scatter_stack(
+                        f64::from(position.0.x),
+                        f64::from(position.0.y),
+                        f64::from(position.0.z),
+                        stack,
+                    );
+                }
+            }
+        } else {
+            self.entity.remove();
+        }
+        if entity_drops
+            && self.entity.is_removed()
+            && let Some(item) = item
+        {
+            let mut stack = ItemStack::new(1, item);
+            if let Some(custom_name) = self.entity.custom_name.load().as_ref() {
+                stack.set_data_component(CustomNameImpl {
+                    name: custom_name.clone(),
+                });
+            }
+            world.drop_stack(&position, stack);
+        }
+        true
     }
 
     pub fn damage_with_context(&self, amount: f32, source: Option<&dyn EntityBase>) -> bool {
+        self.damage_with_drops(amount, source, None, None)
+    }
+
+    pub(super) fn damage_with_drops(
+        &self,
+        amount: f32,
+        source: Option<&dyn EntityBase>,
+        inventory: Option<&MinecartInventory>,
+        item: Option<&'static Item>,
+    ) -> bool {
         if !self.entity.is_alive() {
             return true;
         }
+        let _damage = if let Some(inventory) = inventory {
+            let Some(guard) = inventory.begin_damage() else {
+                return false;
+            };
+            Some(guard)
+        } else {
+            None
+        };
 
         let attacker_id = source.map(|s| s.get_entity().entity_id);
         let mut damage_event =
@@ -210,7 +269,7 @@ impl VehicleEntity {
                 .plugin_manager
                 .fire_blocking(&server, &mut damage_event);
         }
-        if damage_event.cancelled {
+        if damage_event.cancelled || !self.entity.is_alive() {
             return false;
         }
 
@@ -231,14 +290,14 @@ impl VehicleEntity {
                     .plugin_manager
                     .fire_blocking(&server, &mut destroy_event);
             }
-            if destroy_event.cancelled {
+            if destroy_event.cancelled || !self.entity.is_alive() {
                 return false;
             }
 
             if is_creative {
                 self.entity.remove();
             } else {
-                self.kill_and_drop_self();
+                return self.destroy(inventory, item);
             }
         }
 

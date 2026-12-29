@@ -263,7 +263,7 @@ fn map_reservations_protect_the_last_id_and_limit_outstanding_work() -> Result {
     assert_eq!(manager.reserve_id(&next), None);
     assert_eq!(next.load(Relaxed), i32::MAX);
     let mut ids = manager.reserved.try_lock().map_err(|_| "busy allocator")?;
-    ids.extend(2..(super::MAX_MAPS as i32 - 1));
+    ids.extend((2..(super::MAX_MAPS as i32 - 1)).map(|id| (id, super::Reservation::Issued)));
     drop(ids);
     next.store(2, Relaxed);
     assert_eq!(manager.reserve_id(&next), None);

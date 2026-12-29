@@ -24,6 +24,7 @@ pub mod happy_ghast;
 pub mod horse;
 pub mod iron_golem;
 pub mod llama;
+mod merchant;
 pub mod mooshroom;
 pub mod mule;
 pub mod nautilus;

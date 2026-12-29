@@ -22,6 +22,19 @@ pub struct MerchantOffer {
 }
 
 impl MerchantOffer {
+    /// Shared by Bedrock's displayed first price and the authoritative payment slots.
+    #[must_use]
+    pub fn adjusted_cost_a_count(&self) -> u8 {
+        let cost = &self.base_cost_a.0;
+        let count = i32::from(cost.item_count);
+        let demand = count.saturating_mul(self.demand) as f32;
+        let bonus = (demand * self.price_multiplier).floor().max(0.0) as i32;
+        count
+            .saturating_add(bonus)
+            .saturating_add(self.special_price)
+            .clamp(1, i32::from(cost.get_max_stack_size().max(1))) as u8
+    }
+
     #[must_use]
     pub const fn is_out_of_stock(&self) -> bool {
         self.uses >= self.max_uses

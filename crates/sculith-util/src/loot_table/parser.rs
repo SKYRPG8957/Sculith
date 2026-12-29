@@ -62,9 +62,12 @@ const MAX_OPTIONS: usize = 256;
 const MAX_NAME_BYTES: usize = 256;
 
 fn registry_options(function: &Value) -> Option<LootRegistryOptions> {
-    let Some(value) = function.get("options") else {
-        return Some(LootRegistryOptions::All);
-    };
+    function
+        .get("options")
+        .map_or(Some(LootRegistryOptions::All), registry_selector)
+}
+
+fn registry_selector(value: &Value) -> Option<LootRegistryOptions> {
     if let Some(tag) = value.as_str().and_then(|name| name.strip_prefix('#')) {
         return (!tag.is_empty() && tag.len() <= MAX_NAME_BYTES)
             .then(|| LootRegistryOptions::Tag(tag.to_owned().into()));
@@ -151,6 +154,74 @@ fn resource(value: &Value) -> Option<std::borrow::Cow<'static, str>> {
     (!name.is_empty() && name.len() <= MAX_NAME_BYTES).then(|| name.to_owned().into())
 }
 
+// ItemNameImpl stores one translation key. Dropping arguments, formatting or
+// context from a richer component would change the displayed name.
+fn set_item_name(function: &Value) -> Option<LootFunctionKind> {
+    let fields = function.as_object()?;
+    let name = fields.get("name")?.as_object()?;
+    if fields.get("target")?.as_str()? != "item_name"
+        || name.len() != 1
+        || fields.contains_key("type") == fields.contains_key("function")
+        || (fields.contains_key("condition") && fields.contains_key("conditions"))
+        || !fields.keys().all(|key| {
+            matches!(
+                key.as_str(),
+                "type" | "function" | "target" | "name" | "condition" | "conditions"
+            )
+        })
+    {
+        return None;
+    }
+    let translation = resource(name.get("translate")?)?;
+    Some(LootFunctionKind::SetItemName(translation))
+}
+
+fn exploration_map(function: &Value) -> Option<LootFunctionKind> {
+    Some(LootFunctionKind::ExplorationMap {
+        destination: registry_selector(function.get("destination")?)?,
+        decoration: function
+            .get("decoration")
+            .map_or(Some("minecraft:mansion".into()), resource)?,
+        zoom: function
+            .get("zoom")
+            .map_or(Some(2), |v| i8::try_from(v.as_i64()?).ok())?,
+        search_radius: function
+            .get("search_radius")
+            .map_or(Some(50), |v| i32::try_from(v.as_i64()?).ok())?,
+        skip_existing_chunks: function
+            .get("skip_existing_chunks")
+            .map_or(Some(true), Value::as_bool)?,
+    })
+}
+
+// Specialize only this exact filtered modifier. Additional predicates, a
+// success branch or a conditional discard all change its meaning.
+fn map_id_guard(function: &Value) -> Option<LootFunctionKind> {
+    let filter = function.get("item_filter")?.as_object()?;
+    let predicates = filter.get("predicates")?.as_object()?;
+    let map_id = predicates
+        .get("minecraft:map_id")
+        .or_else(|| predicates.get("map_id"))?
+        .as_object()?;
+    let failure = function.get("on_fail")?.as_object()?;
+    let action = failure
+        .get("type")
+        .or_else(|| failure.get("function"))?
+        .as_str()?;
+    (filter.len() == 1
+        && predicates.len() == 1
+        && map_id.is_empty()
+        && failure.len() == 1
+        && matches!(action, "minecraft:discard" | "discard")
+        && function.as_object()?.keys().all(|key| {
+            matches!(
+                key.as_str(),
+                "type" | "function" | "item_filter" | "on_fail" | "condition" | "conditions"
+            )
+        }))
+    .then_some(LootFunctionKind::DiscardIfNoMapId)
+}
+
 fn item_modifier(function: &Value) -> Option<LootItemModifier> {
     Some(match kind(function) {
         "set_potion" => LootItemModifier::Potion(resource(function.get("id")?)?),
@@ -181,6 +252,9 @@ fn item_modifier(function: &Value) -> Option<LootItemModifier> {
 
 fn function_kind(function: &Value) -> Option<LootFunctionKind> {
     Some(match kind(function) {
+        "set_name" => set_item_name(function)?,
+        "exploration_map" => exploration_map(function)?,
+        "filtered" => map_id_guard(function)?,
         "set_count" => {
             let count = provider(function.get("count")?)?;
             LootFunctionKind::SetCount {
@@ -652,5 +726,189 @@ impl<R: Fn(&str) -> Option<Value>> Parser<'_, R> {
                 })
             })
             .collect()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn each_camp_map_keeps_its_destination_name_before_the_map_guard() -> Result<(), &'static str> {
+        let source = include_str!(
+            "../../../../assets/datapack/data/minecraft/loot_table/chests/abandoned_camp_common_chest.json"
+        );
+        let table = parse_loot_table(source).ok_or("camp loot table")?;
+        let entries = &table.pools.last().ok_or("camp map pool")?.entries;
+        let expected = [
+            ("bamboo_jungle", "bamboo"),
+            ("cherry_grove", "cherry_grove"),
+            ("birch_forest", "birch_forest"),
+            ("dappled_forest", "dappled_forest"),
+            ("flower_forest", "flower_forest"),
+            ("pale_garden", "pale_garden"),
+            ("swamp", "swamp"),
+            ("windswept_forest", "windswept_forest"),
+        ];
+        assert_eq!(entries.len(), expected.len());
+        for (entry, (biome, label)) in entries.iter().zip(expected) {
+            let [name, map, guard] = entry.functions.as_slice() else {
+                return Err("expected name, explorer map and guard");
+            };
+            assert_eq!(
+                name.kind,
+                LootFunctionKind::SetItemName(format!("filled_map.{label}_camp_map").into())
+            );
+            let LootFunctionKind::ExplorationMap {
+                destination,
+                decoration,
+                ..
+            } = &map.kind
+            else {
+                return Err("expected map after name");
+            };
+            assert_eq!(
+                *destination,
+                LootRegistryOptions::Tag(format!("minecraft:on_abandoned_camp_{biome}").into())
+            );
+            assert_eq!(decoration.as_ref(), "minecraft:abandoned_camp");
+            assert_eq!(guard.kind, LootFunctionKind::DiscardIfNoMapId);
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn set_name_accepts_only_a_bounded_item_name_translation() {
+        let rename = json!({
+            "type": "minecraft:set_name",
+            "target": "item_name",
+            "name": {"translate": "filled_map.bamboo_camp_map"}
+        });
+        assert_eq!(
+            function_kind(&rename),
+            Some(LootFunctionKind::SetItemName(
+                "filled_map.bamboo_camp_map".into()
+            ))
+        );
+        for (field, value) in [
+            ("target", json!("custom_name")),
+            ("name", json!("literal")),
+            ("name", json!({"text": "literal"})),
+            ("name", json!({"translate": ""})),
+            ("name", json!({"translate": 42})),
+            ("name", json!({"translate": "x".repeat(MAX_NAME_BYTES + 1)})),
+            ("name", json!({"translate": "camp", "with": ["extra"]})),
+            ("name", json!({"translate": "camp", "color": "green"})),
+            ("name", json!({"translate": "camp", "fallback": "other"})),
+            ("entity", json!("this")),
+            ("function", json!("minecraft:set_name")),
+        ] {
+            let mut other = rename.clone();
+            other[field] = value;
+            assert_eq!(function_kind(&other), None, "{other}");
+        }
+        assert_eq!(
+            function_kind(&json!({"type":"minecraft:set_name","name":{"translate":"camp"}})),
+            None
+        );
+    }
+
+    #[test]
+    fn shipwreck_map_keeps_the_destination_and_discard_order() -> Result<(), &'static str> {
+        let table = parse_loot_table(include_str!(
+            "../../../../assets/datapack/data/minecraft/loot_table/chests/shipwreck_map.json"
+        ))
+        .ok_or("shipwreck map table")?;
+        let entry = table
+            .pools
+            .first()
+            .and_then(|pool| pool.entries.first())
+            .ok_or("map entry")?;
+        let [map, guard] = entry.functions.as_slice() else {
+            return Err("expected map creation followed by a map-ID check");
+        };
+        assert_eq!(
+            map.kind,
+            LootFunctionKind::ExplorationMap {
+                destination: LootRegistryOptions::Tag("minecraft:on_treasure_maps".into()),
+                decoration: "minecraft:red_x".into(),
+                zoom: 1,
+                search_radius: 50,
+                skip_existing_chunks: false,
+            }
+        );
+        assert_eq!(guard.kind, LootFunctionKind::DiscardIfNoMapId);
+        Ok(())
+    }
+
+    #[test]
+    fn exploration_map_requires_a_destination_and_preserves_defaults() {
+        let mut map = json!({"type": "minecraft:exploration_map"});
+        assert_eq!(function_kind(&map), None);
+        map["destination"] = json!("#minecraft:on_woodland_mansion_maps");
+        assert_eq!(
+            function_kind(&map),
+            Some(LootFunctionKind::ExplorationMap {
+                destination: LootRegistryOptions::Tag("minecraft:on_woodland_mansion_maps".into()),
+                decoration: "minecraft:mansion".into(),
+                zoom: 2,
+                search_radius: 50,
+                skip_existing_chunks: true,
+            })
+        );
+        map["destination"] = json!(["minecraft:buried_treasure"]);
+        map["search_radius"] = json!(7);
+        assert!(matches!(
+            function_kind(&map),
+            Some(LootFunctionKind::ExplorationMap {
+                destination: LootRegistryOptions::Names(names),
+                search_radius: 7,
+                ..
+            }) if names.len() == 1 && names[0] == "minecraft:buried_treasure"
+        ));
+        map["search_radius"] = json!(4_294_967_296i64);
+        assert_eq!(function_kind(&map), None);
+    }
+
+    #[test]
+    fn unrelated_filters_must_not_discard_items() {
+        let guard = json!({
+            "type": "minecraft:filtered",
+            "item_filter": {"predicates": {"minecraft:map_id": {}}},
+            "on_fail": {"type": "minecraft:discard"}
+        });
+        assert_eq!(
+            function_kind(&guard),
+            Some(LootFunctionKind::DiscardIfNoMapId)
+        );
+        for (field, value) in [
+            (
+                "on_pass",
+                json!({"type": "minecraft:set_count", "count": 2}),
+            ),
+            ("on_fail", json!({"type": "minecraft:furnace_smelt"})),
+            (
+                "on_fail",
+                json!({"type": "minecraft:discard", "condition": {}}),
+            ),
+            ("item_filter", json!({"predicates": {"other:map_id": {}}})),
+            (
+                "item_filter",
+                json!({"predicates": {"minecraft:map_id": {"id": 3}}}),
+            ),
+            (
+                "item_filter",
+                json!({"predicates": {"minecraft:map_id": {}, "other:test": {}}}),
+            ),
+            (
+                "item_filter",
+                json!({"predicates": {"minecraft:map_id": {}}, "count": 1}),
+            ),
+        ] {
+            let mut other = guard.clone();
+            other[field] = value;
+            assert_eq!(function_kind(&other), None, "{other}");
+        }
     }
 }

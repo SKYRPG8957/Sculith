@@ -22,8 +22,8 @@ pub struct DispenserBlockEntity {
 
 impl BlockEntity for DispenserBlockEntity {
     fn write_nbt(&self, nbt: &mut NbtCompound) {
-        // A save during the loot hook must preserve either the original roll
-        // or the completed inventory. Never serialize both.
+        // Keep the key locked through the inventory snapshot so the save
+        // cannot combine a pending key with newly rolled contents.
         let pending = self
             .loot_table
             .lock()
@@ -34,12 +34,13 @@ impl BlockEntity for DispenserBlockEntity {
             if seed != 0 {
                 nbt.put_long("LootTableSeed", seed);
             }
-        } else {
+        }
+        {
             let items = self
                 .items
                 .read()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
-            if items.iter().all(ItemStack::is_empty) {
+            if pending.is_none() && items.iter().all(ItemStack::is_empty) {
                 nbt.put_list("Items", Vec::new());
             } else {
                 sync_write_items_to_nbt(items.as_slice(), nbt);
@@ -60,15 +61,14 @@ impl BlockEntity for DispenserBlockEntity {
         if let Some(key) = nbt.get_string("LootTable") {
             dispenser.loot_table = Mutex::new(Some(key.to_owned()));
             dispenser.loot_table_seed = AtomicI64::new(nbt.get_long("LootTableSeed").unwrap_or(0));
-        } else {
-            sculith_inventory::sync_read_items_from_nbt(
-                nbt,
-                dispenser
-                    .items
-                    .get_mut()
-                    .unwrap_or_else(std::sync::PoisonError::into_inner),
-            );
         }
+        sculith_inventory::sync_read_items_from_nbt(
+            nbt,
+            dispenser
+                .items
+                .get_mut()
+                .unwrap_or_else(std::sync::PoisonError::into_inner),
+        );
         dispenser
     }
 

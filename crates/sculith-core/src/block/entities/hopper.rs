@@ -325,7 +325,15 @@ impl HopperBlockEntity {
             if block.id == Block::DISPENSER.id {
                 crate::block::blocks::container_loot::unpack_dispenser(world, &entity, None)?;
             }
-            let loot = entity.take_loot_table();
+            let loot = if block.id == Block::DECORATED_POT.id {
+                let pot =
+                    Arc::downcast::<super::decorated_pot::DecoratedPotBlockEntity>(entity.clone())
+                        .ok()?;
+                pot.ensure_loot_ready(world).then_some(())?;
+                None
+            } else {
+                entity.take_loot_table()
+            };
             let inventory = entity.get_inventory()?;
             if let Some((loot_key, seed)) = loot
                 && let Some(table) = get_loot_table(&loot_key)

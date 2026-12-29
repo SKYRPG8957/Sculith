@@ -108,22 +108,8 @@ impl MerchantScreenHandler {
         }
     }
 
-    fn adjusted_cost_a(offer: &sculith_protocol::java::client::play::MerchantOffer) -> ItemStack {
-        let mut cost = offer.base_cost_a.0.as_ref().clone();
-        let demand = i32::from(cost.item_count).saturating_mul(offer.demand) as f32;
-        let demand_bonus = (demand * offer.price_multiplier).floor().max(0.0) as i32;
-        let count = i32::from(cost.item_count)
-            .saturating_add(demand_bonus)
-            .saturating_add(offer.special_price)
-            .clamp(1, i32::from(cost.get_max_stack_size()));
-        cost.set_count(count as u8);
-        cost
-    }
-
-    fn matches_cost(cost: &ItemStack, input: &ItemStack) -> bool {
-        !input.is_empty()
-            && cost.are_items_and_components_equal(input)
-            && input.item_count >= cost.item_count
+    fn matches_cost(cost: &ItemStack, count: u8, input: &ItemStack) -> bool {
+        !input.is_empty() && cost.are_items_and_components_equal(input) && input.item_count >= count
     }
 
     fn satisfies(
@@ -131,10 +117,10 @@ impl MerchantScreenHandler {
         input_a: &ItemStack,
         input_b: &ItemStack,
     ) -> bool {
-        Self::matches_cost(&Self::adjusted_cost_a(offer), input_a)
+        Self::matches_cost(&offer.base_cost_a.0, offer.adjusted_cost_a_count(), input_a)
             && offer.cost_b.as_ref().map_or_else(
                 || input_b.is_empty(),
-                |cost_b| Self::matches_cost(&cost_b.0, input_b),
+                |cost_b| Self::matches_cost(&cost_b.0, cost_b.0.item_count, input_b),
             )
     }
 
@@ -198,7 +184,7 @@ impl MerchantScreenHandler {
         let Some(swapped) = Self::input_order(offer, &input_a, &input_b) else {
             return false;
         };
-        let cost_a = Self::adjusted_cost_a(offer).item_count;
+        let cost_a = offer.adjusted_cost_a_count();
         let cost_b = offer.cost_b.as_ref().map(|cost| cost.0.item_count);
 
         self.consume_payment(usize::from(swapped), cost_a);
@@ -681,6 +667,29 @@ mod tests {
         let result = merchant_inventory.get_stack(2);
         assert_eq!(result.item.id, Item::BOOKSHELF.id);
         assert!(player_inventory.get_stack(0).is_empty());
+    }
+
+    #[test]
+    fn demand_and_discounts_charge_the_price_shown_in_bedrock() {
+        let mut offer = single_cost_offer(&Item::EMERALD, 12, &Item::BOOK, 12);
+        offer.demand = 3;
+        offer.price_multiplier = 0.1;
+        for (special_price, price) in [(-2, 13), (i32::MIN, 1), (i32::MAX, 64)] {
+            offer.special_price = special_price;
+            assert_eq!(offer.adjusted_cost_a_count(), price);
+            let (inventory, payment) = inventories();
+            let player = TestPlayer::new(inventory.clone());
+            let mut handler =
+                MerchantScreenHandler::new(1, &inventory, payment.clone(), vec![offer.clone()]);
+            payment.set_stack(0, ItemStack::new(price - 1, &Item::EMERALD));
+            handler.update_result_slot();
+            assert!(payment.get_stack(2).is_empty());
+            payment.set_stack(0, ItemStack::new(64, &Item::EMERALD));
+            handler.update_result_slot();
+            handler.on_slot_click(2, 0, SlotActionType::Pickup, &player);
+            assert_eq!(handler.offers[0].uses, 1);
+            assert_eq!(payment.get_stack(0).item_count, 64 - price);
+        }
     }
 
     #[test]

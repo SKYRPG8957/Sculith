@@ -52,7 +52,10 @@ impl HopperMinecart {
             pos.y + 1.5,
             pos.z,
         ) {
-            let _ = HopperBlockEntity::try_take_from_source(inventory.as_ref(), source.as_ref());
+            if !source.is_empty() && inventory.ready_for_transfer(entity) {
+                let _ =
+                    HopperBlockEntity::try_take_from_source(inventory.as_ref(), source.as_ref());
+            }
             return;
         }
 
@@ -60,14 +63,15 @@ impl HopperMinecart {
             Vector3::new(pos.x - 0.5, pos.y + 0.6875, pos.z - 0.5),
             Vector3::new(pos.x + 0.5, pos.y + 2.0, pos.z + 0.5),
         );
-        if Self::pick_up_item_internal(&world, inventory, &suction_box) {
+        if Self::pick_up_item_internal(&world, entity, inventory, &suction_box) {
             return;
         }
-        Self::pick_up_item_internal(&world, inventory, &cart_box);
+        Self::pick_up_item_internal(&world, entity, inventory, &cart_box);
     }
 
     fn pick_up_item_internal(
         world: &Arc<crate::world::World>,
+        cart: &Entity,
         inventory: &Arc<MinecartInventory>,
         search_box: &BoundingBox,
     ) -> bool {
@@ -78,7 +82,10 @@ impl HopperMinecart {
             let Some(item) = entity.get_item_entity() else {
                 continue;
             };
-            if HopperBlockEntity::pickup_item_entity(inventory.as_ref(), item) {
+            // A deferred cart cannot receive any item during this tick.
+            if !inventory.ready_for_transfer(cart)
+                || HopperBlockEntity::pickup_item_entity(inventory.as_ref(), item)
+            {
                 return true;
             }
         }

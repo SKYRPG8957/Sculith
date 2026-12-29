@@ -53,3 +53,19 @@ The Java-to-Bedrock skin conversion also uses Geyser's required-opacity masks un
 ### Bedrock 1.26.70
 
 The [CloudburstMC/Data snapshot](https://github.com/CloudburstMC/Data/tree/1e0c2ffd2b6dc5f3c246dc2bd95733d5e06a75e3) supplies the creative inventory, item components, additional item definitions and block palette hashes. See `LICENSE-CLOUDBURST`. Sculith keeps previous server-assigned item IDs and appends new entries. `26_70.json` lists block hashes in Java state order, with `legacy_block` and `legacy` identifying fallback blocks and items for older clients. Existing states whose hashes changed use the previous Bedrock mapping on protocol 2225. Regenerate `block`, `item`, `bedrock_creative` and `entity_type` after registry changes, then rebuild the vanilla pack with `python3 packs/sculith-vanilla/build.py`.
+
+### Explorer maps
+
+Bedrock uses two separate number sets. The auxiliary value on `filled_map` selects
+the localised item variant. The decoration number selects the symbol on the map.
+For buried treasure these are 5 and 4, respectively. Both Bedrock protocols send
+a white decoration tint and a rotation of 8 for the destination.
+
+The reference captures used BDS 1.26.71.1 and 1.26.63.1. For each server, a local
+test world gave a player the result of one `exploration_map` loot function per
+destination. We checked the inventory variant and the first fixed decoration
+for all 23 destinations. The unmodified shipwreck loot table gave the same
+treasure variant. [Geyser's map item table](https://github.com/GeyserMC/Geyser/blob/1e292fe20d4a38bf5230cb49df1ebfa85af50a12/core/src/main/java/org/geysermc/geyser/item/type/MapItem.java)
+provides a second reference for dedicated item types. Sculith uses the translation
+key on a camp map to distinguish the eight biomes. It leaves an unspecified
+destination generic.

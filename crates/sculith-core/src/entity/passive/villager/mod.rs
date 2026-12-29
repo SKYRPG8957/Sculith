@@ -5,8 +5,9 @@ use uuid::Uuid;
 use sculith_data::Enchantment;
 use sculith_data::attributes::Attributes;
 use sculith_data::effect::StatusEffect;
-use sculith_data::item::{Item, JavaToBedrockItemMapping};
+use sculith_data::item::Item;
 use sculith_data::item_stack::ItemStack;
+use sculith_data::map_decoration::MapDecorationType;
 use sculith_data::potion::Effect;
 use sculith_data::tag::{Enchantment as EnchantmentTag, Taggable};
 use sculith_data::tracked_data;
@@ -22,7 +23,6 @@ use sculith_protocol::bedrock::{
     server::actor_event::ActorEventID,
 };
 use sculith_protocol::codec::var_int::VarInt;
-use sculith_protocol::java::client::play::CMerchantOffers;
 use sculith_util::math::position::BlockPos;
 use sculith_util::text::TextComponent;
 
@@ -38,6 +38,7 @@ use crate::entity::{
     mob::{Mob, MobEntity},
 };
 use crate::world::World;
+use crate::world::map::{ExplorerRequest, ExplorerSearches, PendingExplorer};
 use rand::RngExt;
 
 pub mod ai;
@@ -49,12 +50,14 @@ pub mod gossip;
 mod market;
 pub mod reputation;
 pub mod sleep;
+mod trade_generation;
 pub use data::{
     BREEDING_FOOD_THRESHOLD, GossipType, VillagerData, VillagerProfession, VillagerType,
     can_level_up, get_food_points, get_max_xp_per_level,
 };
 pub use gossip::GossipContainer;
 pub use reputation::ReputationEventType;
+use trade_generation::{PENDING_TRADE_LEVEL, TradeBatch};
 
 // MerchantScreenHandler invokes this only after consuming the validated payment.
 // Bind the original session, not a later connection that reuses its UUID.
@@ -251,82 +254,90 @@ pub(crate) fn apply_potion(stack: &mut ItemStack, potion_name: &str) {
     ));
 }
 
-/// Resolves a trade destination to its structure set, structure, fallback map
-/// name and decoration. 26.3 prefixes these with `#` and renamed several, so
-/// both spellings are accepted.
-fn explorer_map_target(
-    destination: &str,
-) -> Option<(
-    &'static str,
-    sculith_data::structures::StructureKeys,
-    &'static str,
-    i32,
-)> {
-    use sculith_data::structures::StructureKeys;
+#[derive(Debug, PartialEq, Eq)]
+struct CartographerTarget {
+    tag: &'static str,
+    decoration: &'static MapDecorationType,
+    fallback_name: &'static str,
+}
 
-    let destination = destination.strip_prefix('#').unwrap_or(destination);
-    Some(match destination {
-        "minecraft:on_jungle_pyramid_maps" | "minecraft:on_jungle_explorer_maps" => (
-            "jungle_temples",
-            StructureKeys::JunglePyramid,
-            "filled_map.explorer_jungle",
-            32,
-        ),
-        "minecraft:on_swamp_hut_maps" | "minecraft:on_swamp_explorer_maps" => (
-            "swamp_huts",
-            StructureKeys::SwampHut,
-            "filled_map.explorer_swamp",
-            33,
-        ),
-        "minecraft:on_desert_village_maps" => (
-            "villages",
-            StructureKeys::VillageDesert,
-            "filled_map.village_desert",
-            27,
-        ),
-        "minecraft:on_plains_village_maps" => (
-            "villages",
-            StructureKeys::VillagePlains,
-            "filled_map.village_plains",
-            28,
-        ),
-        "minecraft:on_savanna_village_maps" => (
-            "villages",
-            StructureKeys::VillageSavanna,
-            "filled_map.village_savanna",
-            29,
-        ),
-        "minecraft:on_snowy_village_maps" => (
-            "villages",
-            StructureKeys::VillageSnowy,
-            "filled_map.village_snowy",
-            30,
-        ),
-        "minecraft:on_taiga_village_maps" => (
-            "villages",
-            StructureKeys::VillageTaiga,
-            "filled_map.village_taiga",
-            31,
-        ),
-        "minecraft:on_ocean_monument_maps" | "minecraft:on_ocean_explorer_maps" => (
-            "ocean_monuments",
-            StructureKeys::Monument,
-            "filled_map.monument",
-            9,
-        ),
-        "minecraft:on_buried_trial_chambers_maps" | "minecraft:on_trial_chambers_maps" => (
-            "trial_chambers",
-            StructureKeys::TrialChambers,
-            "filled_map.trial_chambers",
-            34,
-        ),
-        "minecraft:on_woodland_mansion_maps" | "minecraft:on_woodland_explorer_maps" => (
-            "woodland_mansions",
-            StructureKeys::Mansion,
-            "filled_map.mansion",
-            8,
-        ),
-        _ => return None,
+impl CartographerTarget {
+    fn output(&self, given: ItemStack) -> ItemStack {
+        use sculith_data::data_component_impl::ItemNameImpl;
+
+        // Dedicated maps already have a localized name. Older packs give a plain filled map.
+        if !given.is_empty() && given.item.id != Item::FILLED_MAP.id {
+            return given;
+        }
+        let mut stack = ItemStack::new(1, &Item::FILLED_MAP);
+        stack.set_data_component(ItemNameImpl {
+            name: self.fallback_name.into(),
+        });
+        stack
+    }
+}
+
+/// Trade modifiers currently carry only the destination. Normalize older aliases
+/// to the current structure tags before using the shared exploration-map search.
+fn explorer_map_target(destination: &str) -> Option<CartographerTarget> {
+    let (tag, decoration, fallback_name) =
+        match destination.strip_prefix('#').unwrap_or(destination) {
+            "minecraft:on_jungle_pyramid_maps" | "minecraft:on_jungle_explorer_maps" => (
+                "minecraft:on_jungle_pyramid_maps",
+                &MapDecorationType::JUNGLE_TEMPLE,
+                "filled_map.explorer_jungle",
+            ),
+            "minecraft:on_swamp_hut_maps" | "minecraft:on_swamp_explorer_maps" => (
+                "minecraft:on_swamp_hut_maps",
+                &MapDecorationType::SWAMP_HUT,
+                "filled_map.explorer_swamp",
+            ),
+            "minecraft:on_desert_village_maps" => (
+                "minecraft:on_desert_village_maps",
+                &MapDecorationType::VILLAGE_DESERT,
+                "filled_map.village_desert",
+            ),
+            "minecraft:on_plains_village_maps" => (
+                "minecraft:on_plains_village_maps",
+                &MapDecorationType::VILLAGE_PLAINS,
+                "filled_map.village_plains",
+            ),
+            "minecraft:on_savanna_village_maps" => (
+                "minecraft:on_savanna_village_maps",
+                &MapDecorationType::VILLAGE_SAVANNA,
+                "filled_map.village_savanna",
+            ),
+            "minecraft:on_snowy_village_maps" => (
+                "minecraft:on_snowy_village_maps",
+                &MapDecorationType::VILLAGE_SNOWY,
+                "filled_map.village_snowy",
+            ),
+            "minecraft:on_taiga_village_maps" => (
+                "minecraft:on_taiga_village_maps",
+                &MapDecorationType::VILLAGE_TAIGA,
+                "filled_map.village_taiga",
+            ),
+            "minecraft:on_ocean_monument_maps" | "minecraft:on_ocean_explorer_maps" => (
+                "minecraft:on_ocean_monument_maps",
+                &MapDecorationType::MONUMENT,
+                "filled_map.monument",
+            ),
+            "minecraft:on_buried_trial_chambers_maps" | "minecraft:on_trial_chambers_maps" => (
+                "minecraft:on_buried_trial_chambers_maps",
+                &MapDecorationType::TRIAL_CHAMBERS,
+                "filled_map.trial_chambers",
+            ),
+            "minecraft:on_woodland_mansion_maps" | "minecraft:on_woodland_explorer_maps" => (
+                "minecraft:on_woodland_mansion_maps",
+                &MapDecorationType::MANSION,
+                "filled_map.mansion",
+            ),
+            _ => return None,
+        };
+    Some(CartographerTarget {
+        tag,
+        decoration,
+        fallback_name,
     })
 }
 
@@ -348,6 +359,10 @@ pub struct VillagerEntity {
     pub inventory: std::sync::Mutex<Vec<ItemStack>>,
     pub merchant_inventory: Arc<SimpleInventory>,
     pub offers: std::sync::Mutex<Vec<sculith_protocol::java::client::play::MerchantOffer>>,
+    // Updated under the offers lock and saved alongside Offers. Zero means
+    // every unlocked level already has a committed roll.
+    pending_trade_level: AtomicI32,
+    preparing_trades: AtomicBool,
     pub unhappy_counter: AtomicI32,
     pub trade_sound_cooldown: AtomicI32,
     pub increase_profession_level_on_update: AtomicBool,
@@ -423,6 +438,8 @@ impl VillagerEntity {
             inventory,
             merchant_inventory: Arc::new(SimpleInventory::new(3)),
             offers: std::sync::Mutex::new(Vec::new()),
+            pending_trade_level: AtomicI32::new(0),
+            preparing_trades: AtomicBool::new(false),
             unhappy_counter: AtomicI32::new(0),
             trade_sound_cooldown: AtomicI32::new(0),
             increase_profession_level_on_update: AtomicBool::new(false),
@@ -547,85 +564,71 @@ impl VillagerEntity {
     }
 
     pub fn set_villager_data(&self, data: VillagerData) {
-        let old_profession = {
-            let mut villager_data = self
-                .villager_data
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
-            let old_profession = villager_data.profession;
-            *villager_data = data;
-            old_profession
-        };
+        let mut offers = self
+            .offers
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut current = self
+            .villager_data
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if current.profession != data.profession {
+            offers.clear();
+        }
+        if current.profession != data.profession
+            || self.pending_trade_level.load(Ordering::Relaxed) > data.level.0
+        {
+            self.pending_trade_level.store(0, Ordering::Relaxed);
+        }
+        *current = data;
+        drop(current);
+        drop(offers);
         let bedrock_metadata = Self::bedrock_metadata(data, self.xp.load(Ordering::Relaxed));
         self.get_entity()
             .set_synced_data(tracked_data::villager::VILLAGER_DATA, data);
         self.get_entity().send_bedrock_actor_data(&bedrock_metadata);
-
-        if old_profession != data.profession {
-            self.offers
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
-                .clear();
-        }
     }
 
-    fn create_explorer_map(&self, destination: &str, given: &ItemStack) -> Option<ItemStack> {
-        use sculith_data::data_component::DataComponent;
-        use sculith_data::data_component_impl::{DataComponentImpl, ItemNameImpl, MapIdImpl};
-        use sculith_data::structures::StructureSet;
-        use sculith_world::generation::generator::structure_finder::find_nearest_structure_start;
+    fn prepare_explorer_map(
+        &self,
+        searches: &mut ExplorerSearches,
+        destination: &str,
+        given: ItemStack,
+    ) -> Option<(PendingExplorer, ItemStack)> {
+        use sculith_util::loot_table::LootRegistryOptions;
 
-        let (structure_set, structure, name, icon_type) = explorer_map_target(destination)?;
-
-        let world = self.get_entity().world.load().clone();
-        let generator = world.level.world_gen();
-        let (target, _) = find_nearest_structure_start(
-            self.get_entity().block_pos.load(),
-            StructureSet::get(structure_set)?,
-            &[structure],
-            100,
-            &generator,
-        )?;
-        let server = world.server.upgrade()?;
-        let map_id = server.try_next_map_id()?;
-        server
-            .map_manager
-            .create_explorer_map(map_id, &world, target.0.x, target.0.z, icon_type);
-
-        // 26.3 trades hand out a dedicated map item that already carries its own
-        // name; older data trades a plain filled map that has to be named here.
-        let mut stack = if given.is_empty() || given.item.id == Item::FILLED_MAP.id {
-            let mut stack = ItemStack::new(1, &Item::FILLED_MAP);
-            stack.patch.push((
-                DataComponent::ItemName,
-                Some(ItemNameImpl { name: name.into() }.to_dyn()),
-            ));
-            stack
-        } else {
-            given.clone()
+        let target = explorer_map_target(destination)?;
+        let request = ExplorerRequest {
+            destination: &LootRegistryOptions::Tag(target.tag.into()),
+            decoration: target.decoration.name,
+            zoom: 2,
+            search_radius: 100,
+            skip_existing: true,
         };
-        stack.patch.push((
-            DataComponent::MapId,
-            Some(MapIdImpl { id: map_id }.to_dyn()),
-        ));
-        Some(stack)
+        let entity = self.get_entity();
+        let world = entity.world.load_full();
+        let map = PendingExplorer::prepare(searches, &world, entity.block_pos.load(), &request)?;
+        let mut stack = target.output(given);
+        map.attach(&mut stack);
+        Some((map, stack))
     }
 
     #[allow(clippy::too_many_lines)]
-    pub fn add_trades(&self, profession: VillagerProfession, level: i32) {
+    fn roll_trade_level(
+        &self,
+        data: VillagerData,
+        level: i32,
+        allow_search: bool,
+        batch: &mut TradeBatch,
+    ) -> bool {
         use crate::data::datapack::trade_loader::{DynamicTradeModifier, DynamicVillagerTradeSet};
         use rand::seq::IndexedRandom;
         use rand::{RngExt, SeedableRng, rngs::StdRng};
         use sculith_protocol::codec::item_stack_seralizer::ItemStackSerializer;
         use std::borrow::Cow;
 
-        let villager_type = self
-            .villager_data
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .type_enum();
-        let mut new_offers = Vec::new();
-
+        let villager_type = data.type_enum();
+        let profession = data.profession_enum();
         let trade_set = self
             .get_entity()
             .world
@@ -644,8 +647,18 @@ impl VillagerEntity {
             });
 
         if let Some(trade_set) = trade_set {
+            // The promotion callback runs inside the active inventory transaction.
+            // Leave terrain reads for the post-trade refresh outside its screen lock.
+            if !allow_search
+                && trade_set.trades.iter().any(|trade| {
+                    matches!(trade.modifier, DynamicTradeModifier::ExplorationMap { .. })
+                })
+            {
+                return false;
+            }
             let mut rng = StdRng::from_rng(&mut rand::rng());
-            let mut remaining_trades = trade_set.trades.clone();
+            let mut searches = ExplorerSearches::default();
+            let mut remaining_trades = trade_set.trades;
             let mut added = 0;
             while added < trade_set.amount && !remaining_trades.is_empty() {
                 let index = rng.random_range(0..remaining_trades.len());
@@ -685,10 +698,16 @@ impl VillagerEntity {
                         base_cost_a.set_count(count as u8);
                     }
                     DynamicTradeModifier::ExplorationMap { destination } => {
-                        let Some(map) = self.create_explorer_map(destination, &output) else {
+                        let Some((map, stack)) =
+                            self.prepare_explorer_map(&mut searches, destination, output)
+                        else {
+                            if searches.needs_retry() {
+                                return false;
+                            }
                             continue;
                         };
-                        output = map;
+                        batch.maps.push((batch.offers.len(), map));
+                        output = stack;
                     }
                     DynamicTradeModifier::RandomDyes => apply_random_dye(&mut rng, &mut output),
                     DynamicTradeModifier::RandomPotion => {
@@ -705,7 +724,7 @@ impl VillagerEntity {
                     }
                     DynamicTradeModifier::Potion(potion) => apply_potion(&mut output, potion),
                 }
-                new_offers.push(sculith_protocol::java::client::play::MerchantOffer {
+                let offer = sculith_protocol::java::client::play::MerchantOffer {
                     base_cost_a: ItemStackSerializer(Cow::Owned(base_cost_a)),
                     output: ItemStackSerializer(Cow::Owned(output)),
                     cost_b: cost_b.map(|stack| ItemStackSerializer(Cow::Owned(stack))),
@@ -716,23 +735,12 @@ impl VillagerEntity {
                     special_price: 0,
                     price_multiplier: trade.price_multiplier,
                     demand: 0,
-                });
+                };
+                batch.offers.push(offer);
                 added += 1;
             }
         }
-
-        self.offers
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .extend(new_offers);
-    }
-
-    pub fn generate_trades(&self, profession: VillagerProfession, level: i32) {
-        self.offers
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .clear();
-        self.add_trades(profession, level);
+        true
     }
 
     #[must_use]
@@ -806,7 +814,9 @@ impl VillagerEntity {
     }
 
     fn complete_trade(&self, offer_index: usize, world: &Arc<World>, player_uuid: Uuid) {
-        let (xp_gain, reward_exp) = {
+        // A checkpoint must see the charge and promotion together, including
+        // the first missing level if its maps have not yet been issued.
+        let (villager_data, current_xp, reward_exp, promoted) = {
             let mut offers = self
                 .offers
                 .lock()
@@ -815,14 +825,7 @@ impl VillagerEntity {
                 return;
             };
             offer.uses += 1;
-            (offer.xp, offer.reward_exp)
-        };
-
-        let mut pop_xp = 3 + self.get_random().random_range(0..4);
-        let current_xp = self.xp.fetch_add(xp_gain, Ordering::Relaxed) + xp_gain;
-        // Java 26.3 rewards each purchase, even several in one quick move.
-        // Do not leave the new level or its offers pending until a later AI tick.
-        let (villager_data, promoted) = {
+            let current_xp = self.xp.fetch_add(offer.xp, Ordering::Relaxed) + offer.xp;
             let mut data = self
                 .villager_data
                 .lock()
@@ -831,11 +834,13 @@ impl VillagerEntity {
                 can_level_up(data.level.0) && current_xp >= get_max_xp_per_level(data.level.0);
             if advance {
                 data.level.0 += 1;
+                self.queue_trade_level(data.level.0);
             }
-            (*data, advance)
+            (*data, current_xp, offer.reward_exp, advance)
         };
+        let mut pop_xp = 3 + self.get_random().random_range(0..4);
         if promoted {
-            self.add_trades(villager_data.profession_enum(), villager_data.level.0);
+            self.finish_pending_trades(false);
             // The caller still holds the active merchant screen. Let its regular
             // reputation refresh publish both offer lists after the click returns.
             self.increase_profession_level_on_update
@@ -1064,8 +1069,7 @@ impl VillagerEntity {
     }
 
     pub fn open_trading_screen(&self, player: &Arc<Player>) {
-        // Open the merchant screen and then send the current offers packet
-        if let Some(sync_id) = player.open_handled_screen(self, None) {
+        if let Some(sync_id) = self.open_after_trade_roll(player) {
             let offers = self
                 .offers
                 .lock()
@@ -1079,112 +1083,6 @@ impl VillagerEntity {
         }
     }
 
-    fn bedrock_trade_item(stack: &ItemStack, count: u8) -> NbtCompound {
-        let mut item = NbtCompound::new();
-        if stack.is_empty() {
-            return item;
-        }
-        let Some(mapping) = JavaToBedrockItemMapping::from_java_item_id(stack.item.id) else {
-            return item;
-        };
-        item.put_byte("Count", count as i8);
-        item.put_short("Damage", mapping.bedrock_data as i16);
-        item.put_string("Name", mapping.bedrock_item.registry_key.to_owned());
-        item
-    }
-
-    fn bedrock_trade_data(
-        offers: &[sculith_protocol::java::client::play::MerchantOffer],
-        level: i32,
-    ) -> NbtCompound {
-        use sculith_nbt::tag::NbtTag;
-
-        let tier = level.saturating_sub(1).max(0);
-        let mut recipes = Vec::with_capacity(offers.len() + usize::from(level < 5));
-        for (index, offer) in offers.iter().enumerate() {
-            let base_cost = &offer.base_cost_a.0;
-            let demand_bonus = (i32::from(base_cost.item_count).saturating_mul(offer.demand) as f32
-                * offer.price_multiplier)
-                .floor()
-                .max(0.0) as i32;
-            let adjusted_count = i32::from(base_cost.item_count)
-                .saturating_add(demand_bonus)
-                .saturating_add(offer.special_price)
-                .clamp(1, i32::from(base_cost.get_max_stack_size()))
-                as u8;
-
-            let mut recipe = NbtCompound::new();
-            recipe.put_int("netId", index as i32 + 1);
-            recipe.put_int(
-                "maxUses",
-                if offer.is_out_of_stock() {
-                    0
-                } else {
-                    offer.max_uses
-                },
-            );
-            recipe.put_int("traderExp", offer.xp);
-            recipe.put_float("priceMultiplierA", offer.price_multiplier);
-            recipe.put_float("priceMultiplierB", 0.0);
-            recipe.put_compound(
-                "sell",
-                Self::bedrock_trade_item(&offer.output.0, offer.output.0.item_count),
-            );
-            recipe.put_int("buyCountA", i32::from(base_cost.item_count));
-            recipe.put_int(
-                "buyCountB",
-                offer
-                    .cost_b
-                    .as_ref()
-                    .map_or(0, |cost| i32::from(cost.0.item_count)),
-            );
-            recipe.put_int("demand", offer.demand);
-            recipe.put_int("tier", (index as i32 / 2).min(tier));
-            recipe.put_compound("buyA", Self::bedrock_trade_item(base_cost, adjusted_count));
-            recipe.put_compound(
-                "buyB",
-                offer.cost_b.as_ref().map_or_else(NbtCompound::new, |cost| {
-                    Self::bedrock_trade_item(&cost.0, cost.0.item_count)
-                }),
-            );
-            recipe.put_int("uses", offer.uses);
-            recipe.put_byte("rewardExp", i8::from(offer.reward_exp));
-            recipes.push(NbtTag::Compound(recipe));
-        }
-
-        // Bedrock uses this hidden next-tier entry to render the villager XP bar.
-        if level < 5 {
-            let mut recipe = NbtCompound::new();
-            recipe.put_int("maxUses", 0);
-            recipe.put_int("traderExp", 0);
-            recipe.put_float("priceMultiplierA", 0.0);
-            recipe.put_float("priceMultiplierB", 0.0);
-            recipe.put_int("buyCountA", 0);
-            recipe.put_int("buyCountB", 0);
-            recipe.put_int("demand", 0);
-            recipe.put_int("tier", 5);
-            recipe.put_int("uses", 0);
-            recipe.put_byte("rewardExp", 0);
-            recipes.push(NbtTag::Compound(recipe));
-        }
-
-        let mut data = NbtCompound::new();
-        data.put_list("Recipes", recipes);
-        data.put_list(
-            "TierExpRequirements",
-            [0, 10, 70, 150, 250]
-                .into_iter()
-                .enumerate()
-                .map(|(tier, xp)| {
-                    let mut requirement = NbtCompound::new();
-                    requirement.put_int(&tier.to_string(), xp);
-                    NbtTag::Compound(requirement)
-                })
-                .collect(),
-        );
-        data
-    }
-
     fn send_trade_offers(
         &self,
         player: &Player,
@@ -1192,29 +1090,11 @@ impl VillagerEntity {
         offers: &[sculith_protocol::java::client::play::MerchantOffer],
         villager_data: VillagerData,
     ) {
-        use sculith_protocol::{bedrock::client::CUpdateTrade, codec::var_long::VarLong};
-
-        let java = CMerchantOffers::new(
-            VarInt(i32::from(sync_id)),
-            offers.to_owned(),
-            villager_data.level,
-            VarInt(self.xp.load(Ordering::Relaxed)),
-            true,
-            true,
-        );
-        let bedrock = CUpdateTrade {
-            container_id: sync_id,
-            r#type: 15,
-            size: VarInt(0),
-            trader_tier: VarInt(villager_data.level.0.saturating_sub(1)),
-            entity_unique_id: VarLong(i64::from(self.get_entity().entity_id)),
-            last_trading_player: VarLong(i64::from(player.entity_id())),
-            display_name: ScreenHandlerFactory::get_display_name(self).to_pretty_console(),
-            use_new_trade_screen: true,
-            using_economy_trade: true,
-            data: Self::bedrock_trade_data(offers, villager_data.level.0),
-        };
-        player.client.try_enqueue_packet_editioned(&java, &bedrock);
+        super::merchant::Merchant::Villager {
+            level: villager_data.level.0,
+            xp: self.xp.load(Ordering::Relaxed),
+        }
+        .send(self, player, sync_id, offers);
     }
 }
 
@@ -1347,6 +1227,7 @@ impl VillagerEntity {
             .increase_profession_level_on_update
             .swap(false, Ordering::AcqRel)
         {
+            self.finish_pending_trades(true);
             self.mob_entity.living_entity.add_effect(Effect {
                 effect_type: &StatusEffect::REGENERATION,
                 duration: 200,
@@ -1523,6 +1404,10 @@ impl Mob for VillagerEntity {
     }
 
     fn mob_write_nbt(&self, nbt: &mut NbtCompound) {
+        let offers = self
+            .offers
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         {
             let data = self
                 .villager_data
@@ -1549,10 +1434,10 @@ impl Mob for VillagerEntity {
             nbt.put_long("LastGossipShare", last_gossip_share);
         }
 
-        let offers = self
-            .offers
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let pending = self.pending_trade_level.load(Ordering::Relaxed);
+        if pending != 0 {
+            nbt.put_int(PENDING_TRADE_LEVEL, pending);
+        }
         if !offers.is_empty() {
             let mut recipes = Vec::new();
             for offer in offers.iter() {
@@ -1589,6 +1474,7 @@ impl Mob for VillagerEntity {
             offers_compound.put("Recipes", NbtTag::List(recipes));
             nbt.put_compound("Offers", offers_compound);
         }
+        drop(offers);
 
         let inventory = self
             .inventory
@@ -1656,6 +1542,17 @@ impl Mob for VillagerEntity {
                 .store(last_decay, Ordering::Relaxed);
         }
 
+        let level = self
+            .villager_data
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .level
+            .0;
+        let pending = nbt
+            .get_int(PENDING_TRADE_LEVEL)
+            .filter(|&start| (1..=5).contains(&level) && (1..=level).contains(&start))
+            .unwrap_or(0);
+        self.pending_trade_level.store(pending, Ordering::Relaxed);
         if let Some(offers_compound) = nbt.get_compound("Offers")
             && let Some(recipes) = offers_compound.get_list("Recipes")
         {
@@ -1929,55 +1826,12 @@ impl Mob for VillagerEntity {
             return true;
         }
 
-        let trade_params = {
-            let offers = self
-                .offers
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
-            if offers.is_empty() {
-                let data = self
-                    .villager_data
-                    .lock()
-                    .unwrap_or_else(std::sync::PoisonError::into_inner);
-                (data.profession_enum() != VillagerProfession::None
-                    && data.profession_enum() != VillagerProfession::Nitwit)
-                    .then(|| (data.profession_enum(), data.level.0))
-            } else {
-                None
-            }
-        };
-        if let Some((prof, level)) = trade_params {
-            self.generate_trades(prof, level);
-        }
-
-        let has_offers = !self
-            .offers
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .is_empty();
-        if !has_offers {
-            self.set_unhappy();
-        }
-
         player.increment_stat(
             sculith_data::statistic::StatisticCategory::Custom,
             sculith_data::statistic::CustomStatistic::TalkedToVillager as i32,
             1,
         );
-        if !has_offers {
-            return true;
-        }
-
-        let villager = self
-            .self_weak
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .as_ref()
-            .and_then(Weak::upgrade);
-        if let Some(villager) = villager {
-            villager.open_trading_screen(player);
-        }
-
+        self.open_trading_screen(player);
         true
     }
 }
@@ -2068,30 +1922,79 @@ mod tests {
     }
 
     #[test]
-    fn every_exploration_map_destination_resolves() {
-        // An unresolved destination makes the trade get skipped silently, so the
-        // generated data and the lookup have to stay in step.
-        let mut checked = 0;
-        for id in 0..=14 {
-            let Some(profession) = VillagerProfession::from_i32(id) else {
+    fn every_exploration_map_destination_resolves() -> Result<(), &'static str> {
+        use sculith_data::tag::{RegistryKey, get_tag_values};
+
+        let mut checked = std::collections::BTreeSet::new();
+        for level in 1..=5 {
+            let Some(set) = VillagerProfession::Cartographer.trade_set(level) else {
                 continue;
             };
-            for level in 1..=5 {
-                let Some(trade_set) = profession.trade_set(level) else {
+            for trade in set.trades {
+                let VillagerTradeModifier::ExplorationMap { destination } = trade.modifier else {
                     continue;
                 };
-                for trade in trade_set.trades {
-                    if let VillagerTradeModifier::ExplorationMap { destination } = trade.modifier {
-                        assert!(
-                            explorer_map_target(destination).is_some(),
-                            "unresolved exploration map destination: {destination}"
-                        );
-                        checked += 1;
-                    }
-                }
+                let target = explorer_map_target(destination).ok_or("unknown map destination")?;
+                assert_eq!(destination.strip_prefix('#'), Some(target.tag));
+                assert_eq!(
+                    target.tag,
+                    format!("minecraft:on_{}s", trade.gives.item.registry_key)
+                );
+                let [structure] = get_tag_values(RegistryKey::WorldgenStructure, target.tag)
+                    .ok_or("unknown structure tag")?
+                else {
+                    return Err("expected one structure per cartographer tag");
+                };
+                let icon = match *structure {
+                    "jungle_pyramid" => "jungle_temple",
+                    other => other,
+                };
+                assert_eq!(MapDecorationType::from_name(icon), Some(target.decoration));
+                let given = ItemStack::new(1, trade.gives.item);
+                let output = target.output(given);
+                assert_eq!(output.item, trade.gives.item);
+                assert!(output.patch.is_empty());
+                checked.insert(target.tag);
             }
         }
-        assert!(checked > 0, "no exploration map trades found");
+        assert_eq!(checked.len(), 10);
+        Ok(())
+    }
+
+    #[test]
+    fn legacy_cartographer_tags_keep_their_filled_map_names() -> Result<(), &'static str> {
+        use sculith_data::data_component_impl::ItemNameImpl;
+
+        for (alias, tag, name) in [
+            ("jungle_explorer", "jungle_pyramid", "explorer_jungle"),
+            ("swamp_explorer", "swamp_hut", "explorer_swamp"),
+            ("ocean_explorer", "ocean_monument", "monument"),
+            ("trial_chambers", "buried_trial_chambers", "trial_chambers"),
+            ("woodland_explorer", "woodland_mansion", "mansion"),
+        ] {
+            let target = explorer_map_target(&format!("minecraft:on_{alias}_maps"))
+                .ok_or("missing legacy trade alias")?;
+            assert_eq!(
+                explorer_map_target(&format!("#minecraft:on_{tag}_maps")),
+                Some(target)
+            );
+            let target = explorer_map_target(&format!("#minecraft:on_{alias}_maps"))
+                .ok_or("missing prefixed legacy trade alias")?;
+            for given in [
+                ItemStack::EMPTY.clone(),
+                ItemStack::new(1, &Item::FILLED_MAP),
+            ] {
+                let stack = target.output(given);
+                assert_eq!(stack.item, &Item::FILLED_MAP);
+                assert_eq!(stack.item_count, 1);
+                let label = stack
+                    .get_data_component::<ItemNameImpl>()
+                    .ok_or("unlabelled map")?;
+                assert_eq!(label.name, format!("filled_map.{name}"));
+            }
+        }
+        assert!(explorer_map_target("example:on_ocean_monument_maps").is_none());
+        Ok(())
     }
 
     #[test]

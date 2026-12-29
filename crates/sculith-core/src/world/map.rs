@@ -1,5 +1,5 @@
 use crate::{entity::player::Player, world::World};
-use rustc_hash::FxHashSet;
+use rustc_hash::FxHashMap;
 use sculith_data::data_component_impl::MapPostProcessing;
 use sculith_data::dimension::Dimension;
 use sculith_util::shard_map::ShardMap;
@@ -11,7 +11,10 @@ use std::{
     },
 };
 
+mod explorer;
 mod persistence;
+mod preview;
+pub(crate) use explorer::{ExplorerRequest, ExplorerSearches, PendingExplorer};
 mod sampling;
 pub(crate) use persistence::MapSnapshot;
 
@@ -20,10 +23,17 @@ const MAX_MAPS: usize = 8_192;
 #[cfg(test)]
 mod persistence_tests;
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Reservation {
+    Issued,
+    Explorer,
+}
+
 pub struct MapManager {
     pub maps: ShardMap<i32, Arc<Mutex<MapData>>>,
     // Count IDs returned to concurrent callers even before they publish their pixels.
-    reserved: Mutex<FxHashSet<i32>>,
+    reserved: Mutex<FxHashMap<i32, Reservation>>,
+    explorer_targets: Mutex<FxHashMap<(uuid::Uuid, String), usize>>,
     saved: Arc<Mutex<Option<persistence::FileStamp>>>,
 }
 
@@ -39,6 +49,7 @@ impl MapManager {
         Self {
             maps: ShardMap::new(),
             reserved: Mutex::default(),
+            explorer_targets: Mutex::default(),
             saved: Arc::default(),
         }
     }
@@ -72,6 +83,7 @@ impl MapManager {
         self.publish(id, MapData::for_world(world, x, z, scale))
     }
 
+    #[cfg(test)]
     pub(crate) fn create_explorer_map(
         &self,
         id: i32,
@@ -80,34 +92,48 @@ impl MapManager {
         z: i32,
         icon_type: i32,
     ) {
-        let mut map = MapData::for_world(world, x, z, 2);
-        map.decorations.push(MapDecoration {
-            icon_type,
-            x: map_offset(x, map.center_x, 0, 0, map.scale),
-            z: map_offset(z, map.center_z, 0, 0, map.scale),
-            direction: 8,
-            display_name: None,
-        });
+        let map = MapData::explorer(world, x, z, 2, icon_type);
         let _ = self.publish(id, map);
     }
 
     pub(crate) fn reserve_id(&self, next: &AtomicI32) -> Option<i32> {
+        let id = self.reserve(next, Reservation::Issued)?;
+        next.fetch_max(id + 1, Ordering::SeqCst);
+        Some(id)
+    }
+
+    // A container can be vetoed after another half has rolled. Keep the
+    // chosen number private until the stack enters a real slot.
+    pub(crate) fn provisional_id(&self, next: &AtomicI32) -> Option<i32> {
+        self.reserve(next, Reservation::Explorer)
+    }
+
+    fn reserve(&self, next: &AtomicI32, kind: Reservation) -> Option<i32> {
         let mut reserved = self.reserved.lock().unwrap_or_else(PoisonError::into_inner);
         if self.maps.len() + reserved.len() >= MAX_MAPS {
             return None;
         }
         let mut id = next.load(Ordering::SeqCst).max(0);
-        while self.maps.contains_key(&id) || reserved.contains(&id) {
+        while self.maps.contains_key(&id) || reserved.contains_key(&id) {
             id = id.checked_add(1)?;
         }
-        next.store(id.checked_add(1)?, Ordering::SeqCst);
-        reserved.insert(id);
+        if id == i32::MAX {
+            return None;
+        }
+        reserved.insert(id, kind);
         Some(id)
     }
 
     fn publish(&self, id: i32, map: MapData) -> Arc<Mutex<MapData>> {
         let mut reserved = self.reserved.lock().unwrap_or_else(PoisonError::into_inner);
-        let reserved_id = reserved.remove(&id);
+        // Plugins may directly publish a numbered map while the second
+        // half of a chest is still in its loot hook. An explorer reservation
+        // belongs exclusively to the transaction that prepared its pixels.
+        if reserved.get(&id) == Some(&Reservation::Explorer) {
+            tracing::warn!(id, "Map ID is reserved by an explorer map");
+            return Arc::new(Mutex::new(map));
+        }
+        let reserved_id = reserved.remove(&id).is_some();
         if let Some(existing) = self.get_map(id) {
             return existing;
         }
@@ -121,6 +147,32 @@ impl MapManager {
             return data;
         }
         self.maps.entry(id).or_insert(data).clone()
+    }
+
+    fn publish_explorer(&self, id: i32, map: MapData) -> bool {
+        use sculith_util::shard_map::Entry;
+        let mut reserved = self.reserved.lock().unwrap_or_else(PoisonError::into_inner);
+        if reserved.get(&id) != Some(&Reservation::Explorer) {
+            return false;
+        }
+        reserved.remove(&id);
+        let Entry::Vacant(slot) = self.maps.entry(id) else {
+            return false;
+        };
+        drop(slot.insert(Arc::new(Mutex::new(map))));
+        true
+    }
+}
+
+// Java clips both axes separately. For negative offsets the +0.5 is
+// followed by truncation toward zero, not nearest-integer rounding.
+pub(crate) fn decoration_coordinate(pixels: f32) -> i8 {
+    if pixels <= -63.0 {
+        -128
+    } else if pixels >= 63.0 {
+        127
+    } else {
+        (f64::from(pixels) * 2.0 + 0.5) as i8
     }
 }
 
@@ -182,6 +234,19 @@ impl MapData {
             || world.level.level_folder.root_folder.clone(),
             |server| server.world_storage_key(world).to_owned(),
         );
+        map
+    }
+
+    fn explorer(world: &World, x: i32, z: i32, scale: i8, icon_type: i32) -> Self {
+        let mut map = Self::for_world(world, x, z, scale);
+        let step = f32::from(1u8 << map.scale);
+        map.decorations.push(MapDecoration {
+            icon_type,
+            x: decoration_coordinate(x.saturating_sub(map.center_x) as f32 / step),
+            z: decoration_coordinate(z.saturating_sub(map.center_z) as f32 / step),
+            direction: 8,
+            display_name: None,
+        });
         map
     }
 

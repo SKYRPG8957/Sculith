@@ -571,7 +571,7 @@ impl LootTableHandle {
         &self,
         seed: i64,
         params: &LootContextParameters<'_>,
-    ) -> ContainerLoot {
+    ) -> Option<ContainerLoot> {
         ContainerLoot::roll(self.table(), seed, params)
     }
 
@@ -688,11 +688,16 @@ pub fn generate_loot_from_handle(
 // with the payout so the live empty slots can be shuffled after that lock.
 pub(crate) struct ContainerLoot {
     items: Vec<ItemStack>,
+    maps: Vec<super::map::PendingExplorer>,
     rng: RandomGenerator,
 }
 
 impl ContainerLoot {
-    fn roll(table: generation::Table<'_>, seed: i64, params: &LootContextParameters<'_>) -> Self {
+    fn roll(
+        table: generation::Table<'_>,
+        seed: i64,
+        params: &LootContextParameters<'_>,
+    ) -> Option<Self> {
         // Zero denotes an absent seed. As for brushable blocks, use fresh
         // randomness when the table has no stored world sequence.
         let mut rng = if seed == 0 {
@@ -700,11 +705,12 @@ impl ContainerLoot {
         } else {
             RandomGenerator::Legacy(LegacyRand::from_seed(seed as u64))
         };
-        let items = generation::generate_with_rng(table, &mut rng, params);
-        Self { items, rng }
+        let mut searches = super::map::ExplorerSearches::default();
+        let (items, maps) = generation::generate_with_rng(table, &mut rng, params, &mut searches);
+        (!searches.needs_retry()).then_some(Self { items, maps, rng })
     }
 
-    fn fill(mut self, inventory: &std::sync::Arc<dyn sculith_inventory::Inventory>) {
+    pub(crate) fn fill(mut self, inventory: &std::sync::Arc<dyn sculith_inventory::Inventory>) {
         if self.items.is_empty() {
             return;
         }
@@ -726,6 +732,7 @@ impl ContainerLoot {
                 tracing::warn!("Tried to over-fill a container");
                 return;
             };
+            super::map::PendingExplorer::publish_for(&mut self.maps, &item);
             place(slot, item);
         }
     }
@@ -737,7 +744,9 @@ pub fn fill_chest_inventory_handle(
     seed: i64,
     params: &LootContextParameters<'_>,
 ) {
-    handle.generate_container_loot(seed, params).fill(inventory);
+    if let Some(loot) = handle.generate_container_loot(seed, params) {
+        loot.fill(inventory);
+    }
 }
 
 pub fn fill_chest_inventory(
@@ -745,12 +754,13 @@ pub fn fill_chest_inventory(
     table: &LootTable,
     seed: i64,
 ) {
-    ContainerLoot::roll(
+    if let Some(loot) = ContainerLoot::roll(
         generation::Table::Static(table),
         seed,
         &LootContextParameters::default(),
-    )
-    .fill(inventory);
+    ) {
+        loot.fill(inventory);
+    }
 }
 
 // Mth.nextInt returns the sole possible value without consuming a draw.

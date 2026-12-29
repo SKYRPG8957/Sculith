@@ -92,7 +92,9 @@ impl BlockBehaviour for DecoratedPotBlock {
             return BlockActionResult::Pass;
         };
 
-        DecoratedPotBlockEntity::unpack_loot_table(&pot_entity, args.world);
+        if !pot_entity.ensure_loot_ready(args.world) {
+            return BlockActionResult::Fail;
+        }
 
         if args.item_stack.is_empty() {
             return BlockActionResult::PassToDefaultBlockAction;

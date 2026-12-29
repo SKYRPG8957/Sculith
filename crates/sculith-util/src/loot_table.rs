@@ -125,6 +125,17 @@ pub enum LootItemModifier {
 #[derive(Clone, Debug, PartialEq)]
 pub enum LootFunctionKind {
     ItemModifier(LootItemModifier),
+    /// An unstyled translation key for the item's base name, distinct from a custom name.
+    SetItemName(Cow<'static, str>),
+    ExplorationMap {
+        destination: LootRegistryOptions,
+        decoration: Cow<'static, str>,
+        zoom: i8,
+        search_radius: i32,
+        skip_existing_chunks: bool,
+    },
+    /// Only the map-ID presence check with an unconditional discard on failure.
+    DiscardIfNoMapId,
     EnchantWithLevels {
         levels: LootNumberProvider,
         options: LootEnchantOptions,

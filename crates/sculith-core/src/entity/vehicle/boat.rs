@@ -10,7 +10,6 @@ use crate::server::Server;
 use crate::world::game_event::GameEventContext;
 
 use sculith_data::damage::DamageType;
-use sculith_data::data_component_impl::CustomNameImpl;
 use sculith_data::entity::EntityType;
 use sculith_data::game_event::GameEvent;
 use sculith_data::item::Item;
@@ -22,7 +21,6 @@ use sculith_protocol::bedrock::client::set_actor_data::{
     MetadataValue, SyncedActorDataList, entity_data_flag, entity_data_key,
 };
 use sculith_protocol::java::client::play::Metadata;
-use sculith_util::GameMode;
 use sculith_util::math::vector3::Vector3;
 use sculith_util::text::TextComponent;
 
@@ -235,15 +233,9 @@ impl EntityBase for BoatEntity {
 
     fn get_container_inventory(&self) -> Option<Arc<dyn Inventory>> {
         let container = self.inventory.as_ref()?;
-        if container.has_loot_table() {
-            let world = self.vehicle.entity.world.load();
-            container.unpack_loot(&crate::world::loot::LootContextParameters {
-                world: Some(&world),
-                position: Some(self.vehicle.entity.pos.load()),
-                ..Default::default()
-            });
-        }
-        Some(container.clone() as Arc<dyn Inventory>)
+        container
+            .ready_for_transfer(&self.vehicle.entity)
+            .then(|| container.clone() as Arc<dyn Inventory>)
     }
 
     fn tick(&self, _caller: &dyn EntityBase, _server: &Server) {
@@ -284,44 +276,12 @@ impl EntityBase for BoatEntity {
         source: Option<&dyn EntityBase>,
         _cause: Option<&dyn EntityBase>,
     ) -> bool {
-        let creative = source
-            .and_then(EntityBase::get_player)
-            .is_some_and(|player| player.gamemode.load() == GameMode::Creative);
-        let will_break = self.vehicle.entity.is_alive()
-            && (creative || self.vehicle.get_damage() + amount * 10.0 > 40.0);
-
-        let damaged = self.vehicle.damage_with_context(amount, source);
-
-        if will_break && !creative && self.vehicle.entity.is_removed() {
-            let world = self.vehicle.entity.world.load();
-            if world.level_info.load().game_rules.entity_drops {
-                let position = self.vehicle.entity.block_pos.load();
-                if let Some(container) = &self.inventory
-                    && container.claim_drops()
-                {
-                    container.unpack_loot(&crate::world::loot::LootContextParameters {
-                        world: Some(&world),
-                        position: Some(self.vehicle.entity.pos.load()),
-                        ..Default::default()
-                    });
-                    let inventory: Arc<dyn Inventory> = container.clone();
-                    world.scatter_inventory(&position, &inventory);
-                }
-                if let Some(item) =
-                    Item::from_registry_key(self.vehicle.entity.entity_type.resource_name)
-                {
-                    let mut stack = ItemStack::new(1, item);
-                    if let Some(custom_name) = self.vehicle.entity.custom_name.load().as_ref() {
-                        stack.set_data_component(CustomNameImpl {
-                            name: custom_name.clone(),
-                        });
-                    }
-                    world.drop_stack(&position, stack);
-                }
-            }
-        }
-
-        damaged
+        self.vehicle.damage_with_drops(
+            amount,
+            source,
+            self.inventory.as_deref(),
+            Item::from_registry_key(self.vehicle.entity.entity_type.resource_name),
+        )
     }
 
     fn interact(&self, player: &Arc<Player>, _item_stack: &mut ItemStack) -> bool {

@@ -39,6 +39,15 @@ fn pending(key: &str) -> NbtCompound {
 }
 
 fn chest(world: &Arc<World>, pos: BlockPos, kind: ChestType, key: &str) -> Arc<ChestBlockEntity> {
+    chest_with_nbt(world, pos, kind, &pending(key))
+}
+
+fn chest_with_nbt(
+    world: &Arc<World>,
+    pos: BlockPos,
+    kind: ChestType,
+    data: &NbtCompound,
+) -> Arc<ChestBlockEntity> {
     let mut props = ChestLikeProperties::default(&Block::CHEST);
     props.facing = HorizontalFacing::North;
     props.r#type = kind;
@@ -49,7 +58,7 @@ fn chest(world: &Arc<World>, pos: BlockPos, kind: ChestType, key: &str) -> Arc<C
             | BlockFlags::SKIP_BLOCK_ADDED_CALLBACK
             | BlockFlags::UPDATE_KNOWN_SHAPE,
     );
-    let actor = Arc::new(ChestBlockEntity::from_nbt(&pending(key), pos));
+    let actor = Arc::new(ChestBlockEntity::from_nbt(data, pos));
     world.add_block_entity(actor.clone());
     actor
 }
@@ -227,6 +236,132 @@ async fn loot_chest_both_halves_commit_together_when_hopper_retries() -> Check {
         Ok(())
     })
     .await
+}
+
+async fn explorer_anvil_server(
+    root: &tempfile::TempDir,
+) -> Result<Arc<Server>, Box<dyn std::error::Error>> {
+    use sculith_config::{
+        AdvancedConfiguration, BasicConfiguration, TelemetryConfig,
+        chunk::{AnvilChunkConfig, ChunkConfig},
+    };
+    use sculith_util::world_seed::Seed;
+
+    crate::content::install_for_test(root)?;
+    let basic = BasicConfiguration {
+        seed: Seed(0),
+        default_level_name: root.path().join("world").to_string_lossy().into_owned(),
+        vanilla_modules: "all".into(),
+        packs_directory: root.path().join("packs"),
+        allow_nether: false,
+        allow_end: false,
+        ..BasicConfiguration::default()
+    };
+    let mut advanced = AdvancedConfiguration::default();
+    advanced.networking.bedrock.enabled = false;
+    advanced.world.chunk = ChunkConfig::Anvil(AnvilChunkConfig::default());
+    Ok(Server::new(
+        basic,
+        advanced,
+        TelemetryConfig::default(),
+        crate::data::VanillaData::default(),
+        Vec::new(),
+    )
+    .await?)
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn loot_chest_busy_explorer_read_preserves_both_halves_for_retry() -> Check {
+    use sculith_data::{
+        data_component_impl::{MapDecorationsImpl, MapIdImpl},
+        structures::StructureKeys,
+    };
+    use sculith_world::chunk::ChunkData;
+
+    let root = tempfile::tempdir()?;
+    let server = explorer_anvil_server(&root).await?;
+    let world = server.worlds.load().first().ok_or("overworld")?.clone();
+    let origin = BlockPos::new(224, 90, 145);
+    let chunk = origin.chunk_position();
+    world
+        .level
+        .loaded_chunks
+        .insert(chunk, ChunkData::empty_sync(chunk.x, chunk.y));
+    let place = |pos, kind, key: &'static str, seed| {
+        let mut data = pending(key);
+        data.put_long("LootTableSeed", seed);
+        let actor = chest_with_nbt(&world, pos, kind, &data);
+        actor.set_stack(26, ItemStack::new(3, &Item::DIAMOND));
+        (actor, key, seed)
+    };
+    // The first half prepares a reusable treasure map. Only the second
+    // half needs the cold Anvil lookup for a previously unclaimed chamber.
+    let west = place(
+        origin,
+        ChestType::Left,
+        "minecraft:chests/shipwreck_map",
+        -1_727_584_034_355_291_285,
+    );
+    let east = place(
+        BlockPos::new(225, 90, 145),
+        ChestType::Right,
+        "minecraft:chests/abandoned_camp_secret_chest",
+        4,
+    );
+    let fence = &server.player_data_storage.checkpoint;
+    let guard = fence.materialize_terrain().await;
+    let probe = world.level.explorer_structure_referenced(
+        BlockPos::new(224, 0, 80).chunk_position(),
+        StructureKeys::TrialChambers,
+    );
+    let first = HopperBlockEntity::get_container_at(&world, &origin);
+    fence.terrain_materialized();
+    drop(guard);
+    assert!(probe.is_err_and(|err| err.kind() == std::io::ErrorKind::WouldBlock));
+    assert!(first.is_none());
+    assert!(server.map_manager.maps.is_empty());
+    for (actor, key, seed) in [&west, &east] {
+        let nbt = world
+            .get_block_entity_nbt(&actor.get_position())
+            .ok_or("deferred chest")?;
+        assert_eq!(nbt.get_string("LootTable"), Some(*key));
+        assert_eq!(nbt.get_long("LootTableSeed"), Some(*seed));
+        assert!((0..26).all(|slot| actor.get_stack(slot).is_empty()));
+        assert!(
+            actor
+                .get_stack(26)
+                .are_equal(&ItemStack::new(3, &Item::DIAMOND))
+        );
+    }
+    let inventory = HopperBlockEntity::get_container_at(&world, &origin).ok_or("retry")?;
+    assert_eq!(inventory.size(), 54);
+    for (actor, item, id, expected) in [
+        (&west.0, &Item::BURIED_TREASURE_MAP, 0, (9, -343)),
+        (&east.0, &Item::BURIED_TRIAL_CHAMBERS_MAP, 1, (224, 80)),
+    ] {
+        assert!(!actor.has_loot_table());
+        assert!(
+            actor
+                .get_stack(26)
+                .are_equal(&ItemStack::new(3, &Item::DIAMOND))
+        );
+        let stack = (0..26)
+            .map(|slot| actor.get_stack(slot))
+            .find(|s| s.item == item)
+            .ok_or("map")?;
+        assert_eq!(
+            stack.get_data_component::<MapIdImpl>().ok_or("map ID")?.id,
+            id
+        );
+        let icons = stack
+            .get_data_component::<MapDecorationsImpl>()
+            .ok_or("markers")?;
+        let target = icons.decorations().get("+").ok_or("map target")?;
+        assert_eq!((target.x as i32, target.z as i32), expected);
+    }
+    assert_eq!(server.map_manager.maps.len(), 2);
+    server.shutdown().await;
+    Ok(())
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -435,4 +570,121 @@ async fn dispenser_loot_veto_keeps_the_seed_until_a_hopper_retries() -> Check {
         Ok(())
     })
     .await
+}
+
+fn scattered(world: &World, item: &Item) -> u32 {
+    world
+        .entities
+        .load()
+        .iter()
+        .filter_map(|entity| {
+            let stack = entity
+                .get_item_entity()?
+                .get_item_stack()
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            (stack.item == item).then(|| u32::from(stack.item_count))
+        })
+        .sum()
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn unopened_trap_survives_a_veto_and_scatters_only_once_on_break() -> Check {
+    session(|server, world, _| {
+        let actor = trap(world);
+        let calls = watch(server, |i, event| event.cancelled = i == 0);
+        let remove = || world.break_block(&POS, None, BlockFlags::NOTIFY_ALL);
+        assert!(remove().is_none());
+        assert!(actor.has_loot_table());
+        assert_eq!(scattered(world, &Item::ARROW), 0);
+        assert_eq!(remove(), Some(Block::DISPENSER.default_state.id));
+        assert!(!actor.has_loot_table());
+        assert!(remove().is_none());
+        assert_eq!(calls.load(Ordering::Relaxed), 2);
+        assert_eq!(scattered(world, &Item::ARROW), 9);
+        Ok(())
+    })
+    .await
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn breaking_an_unopened_container_commits_its_explorer_only_after_removal() -> Check {
+    use crate::block::entities::decorated_pot::DecoratedPotBlockEntity;
+    use sculith_world::chunk::ChunkData;
+
+    let root = tempfile::tempdir()?;
+    let server = explorer_anvil_server(&root).await?;
+    let world = server.worlds.load().first().ok_or("overworld")?.clone();
+    let origin = BlockPos::new(224, 90, 145);
+    let chunk = origin.chunk_position();
+    world
+        .level
+        .loaded_chunks
+        .insert(chunk, ChunkData::empty_sync(chunk.x, chunk.y));
+    let key = "minecraft:chests/abandoned_camp_secret_chest";
+    let mut data = pending(key);
+    data.put_long("LootTableSeed", 4);
+    let chest = chest_with_nbt(&world, origin, ChestType::Single, &data);
+    let other = origin.east();
+    world.set_block_state(
+        &other,
+        Block::DECORATED_POT.default_state.id,
+        BlockFlags::FORCE_STATE | BlockFlags::SKIP_BLOCK_ADDED_CALLBACK,
+    );
+    let pot = Arc::new(DecoratedPotBlockEntity::from_nbt(&data, other));
+    world.add_block_entity(pot.clone());
+    let remove = |p| world.break_block(p, None, BlockFlags::NOTIFY_ALL);
+    let fence = &server.player_data_storage.checkpoint;
+    let guard = fence.materialize_terrain().await;
+    let first = remove(&origin);
+    let second = remove(&other);
+    fence.terrain_materialized();
+    drop(guard);
+    assert!(first.is_none() && second.is_none());
+    assert!(chest.has_loot_table() && pot.has_loot_table());
+    assert!(
+        world
+            .break_block_guarded(&origin, None, BlockFlags::NOTIFY_ALL, None, |_| false)
+            .is_none()
+    );
+    assert!(chest.has_loot_table());
+    assert!(server.map_manager.maps.is_empty());
+    assert_eq!(scattered(&world, &Item::BURIED_TRIAL_CHAMBERS_MAP), 0);
+    assert!(remove(&origin).is_some());
+    assert!(!chest.has_loot_table());
+    assert_eq!(server.map_manager.maps.len(), 1);
+    assert_eq!(scattered(&world, &Item::BURIED_TRIAL_CHAMBERS_MAP), 1);
+    assert!(remove(&other).is_some());
+    assert!(!pot.has_loot_table());
+    server.shutdown().await;
+    Ok(())
+}
+
+#[test]
+fn deferred_loot_saves_existing_slots_without_fabricating_a_payout() {
+    use crate::block::entities::{
+        decorated_pot::DecoratedPotBlockEntity, dispenser::DispenserBlockEntity,
+    };
+    fn round_trip<T: BlockEntity + Inventory>() {
+        let actor = T::from_nbt(&pending(END), POS);
+        let mut fresh = NbtCompound::new();
+        actor.write_nbt(&mut fresh);
+        assert!(fresh.get("Items").is_none() && fresh.get("item").is_none());
+        actor.set_stack(0, ItemStack::new(2, &Item::EMERALD));
+        let mut data = NbtCompound::new();
+        actor.write_nbt(&mut data);
+        assert_eq!(data.get_string("LootTable"), Some(END));
+        assert_eq!(data.get_long("LootTableSeed"), Some(618));
+        let loaded = T::from_nbt(&data, POS);
+        assert!(loaded.has_loot_table());
+        assert!(
+            loaded
+                .get_stack(0)
+                .are_equal(&ItemStack::new(2, &Item::EMERALD))
+        );
+    }
+    round_trip::<ChestBlockEntity>();
+    round_trip::<TrappedChestBlockEntity>();
+    round_trip::<DispenserBlockEntity>();
+    round_trip::<DecoratedPotBlockEntity>();
 }

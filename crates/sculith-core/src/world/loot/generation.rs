@@ -1,3 +1,6 @@
+use crate::world::map::{ExplorerRequest, ExplorerSearches, PendingExplorer};
+use sculith_data::data_component_impl::{ItemNameImpl, MapIdImpl};
+use sculith_util::math::position::BlockPos;
 use std::collections::HashSet;
 
 mod components;
@@ -215,6 +218,16 @@ struct Stack {
 }
 
 impl Stack {
+    fn set_item_name(&mut self, name: std::borrow::Cow<'static, str>) {
+        self.edit(|item| item.set_data_component(ItemNameImpl { name }));
+    }
+
+    fn has_map_id(&mut self) -> bool {
+        let mut assigned = false;
+        self.edit(|item| assigned = item.get_data_component::<MapIdImpl>().is_some());
+        assigned
+    }
+
     fn edit(&mut self, operation: impl FnOnce(&mut ItemStack)) {
         if self.count <= 0 {
             return;
@@ -236,14 +249,22 @@ pub(super) fn generate(
     params: &LootContextParameters<'_>,
 ) -> Vec<ItemStack> {
     let mut rng = RandomGenerator::Xoroshiro(Xoroshiro::from_seed(seed as u64));
-    generate_with_rng(table, &mut rng, params)
+    let (items, mut maps) =
+        generate_with_rng(table, &mut rng, params, &mut ExplorerSearches::default());
+    if !maps.is_empty() {
+        for item in &items {
+            PendingExplorer::publish_for(&mut maps, item);
+        }
+    }
+    items
 }
 
 pub(super) fn generate_with_rng(
     table: Table<'_>,
     rng: &mut RandomGenerator,
     params: &LootContextParameters<'_>,
-) -> Vec<ItemStack> {
+    searches: &mut ExplorerSearches,
+) -> (Vec<ItemStack>, Vec<PendingExplorer>) {
     let has_silk_touch = params
         .tool
         .as_ref()
@@ -256,6 +277,8 @@ pub(super) fn generate_with_rng(
         params,
         rng,
         visited: HashSet::new(),
+        maps: Vec::new(),
+        searches,
         has_silk_touch,
         has_shears,
     };
@@ -283,10 +306,12 @@ pub(super) fn generate_with_rng(
             count -= split;
         }
     }
-    result
+    (result, generator.maps)
 }
 
 struct Generator<'a, 'b> {
+    maps: Vec<PendingExplorer>,
+    searches: &'a mut ExplorerSearches,
     params: &'a LootContextParameters<'b>,
     rng: &'a mut RandomGenerator,
     visited: HashSet<*const ()>,
@@ -587,6 +612,56 @@ impl Generator<'_, '_> {
         stack.edit(|item| add_stew_effect(item, effect, duration));
     }
 
+    fn explore(&mut self, stack: &mut Stack, kind: &LootFunctionKind) {
+        let LootFunctionKind::ExplorationMap {
+            destination,
+            decoration,
+            zoom,
+            search_radius,
+            skip_existing_chunks,
+        } = kind
+        else {
+            return;
+        };
+        let (Some(world), Some(pos)) = (self.params.world, self.params.position) else {
+            return;
+        };
+        let request = ExplorerRequest {
+            destination,
+            decoration,
+            zoom: *zoom,
+            search_radius: *search_radius,
+            skip_existing: *skip_existing_chunks,
+        };
+        if stack.count > 0
+            && let Some(map) =
+                PendingExplorer::prepare(self.searches, world, BlockPos::floored_v(pos), &request)
+        {
+            stack.edit(|item| map.attach(item));
+            self.maps.push(map);
+        }
+    }
+
+    fn increase_enchanted_count(
+        &mut self,
+        stack: &mut Stack,
+        enchantment: Option<&str>,
+        count: LootNumberProvider,
+        limit: i32,
+    ) {
+        let level = enchantment.map_or(0, |name| {
+            super::attacker_enchantment_level(self.params, name)
+        });
+        if level > 0 {
+            let addition =
+                (f64::from(level as f32 * self.number_float(count)) + 0.5).floor() as i32;
+            stack.count = stack.count.max(0).saturating_add(addition);
+            if limit > 0 {
+                stack.count = stack.count.min(limit);
+            }
+        }
+    }
+
     fn emit(&mut self, mut stack: Stack, functions: &[Functions<'_>], output: &mut Vec<Stack>) {
         for functions in functions {
             for (kind, condition, enchantment) in functions.iter() {
@@ -594,6 +669,10 @@ impl Generator<'_, '_> {
                     continue;
                 }
                 match kind {
+                    LootFunctionKind::SetItemName(name) => stack.set_item_name(name.clone()),
+                    LootFunctionKind::ExplorationMap { .. } => self.explore(&mut stack, kind),
+                    LootFunctionKind::DiscardIfNoMapId if !stack.has_map_id() => return,
+                    LootFunctionKind::DiscardIfNoMapId => {}
                     LootFunctionKind::EnchantWithLevels { levels, options } => {
                         let level = self.number_int(*levels);
                         enchant::with_levels(&mut stack, self.rng, options, level);
@@ -635,18 +714,7 @@ impl Generator<'_, '_> {
                         );
                     }
                     LootFunctionKind::EnchantedCountIncrease { count, limit } => {
-                        let level = enchantment.map_or(0, |name| {
-                            super::attacker_enchantment_level(self.params, name)
-                        });
-                        if level > 0 {
-                            let addition = (f64::from(level as f32 * self.number_float(*count))
-                                + 0.5)
-                                .floor() as i32;
-                            stack.count = stack.count.max(0).saturating_add(addition);
-                            if *limit > 0 {
-                                stack.count = stack.count.min(*limit);
-                            }
-                        }
+                        self.increase_enchanted_count(&mut stack, enchantment, *count, *limit);
                     }
                     LootFunctionKind::LimitCount { min, max } => {
                         let count = stack.count.max(0);
@@ -682,5 +750,62 @@ impl Generator<'_, '_> {
             }
         }
         output.push(stack);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use sculith_data::{
+        data_component_impl::MapDecorationsImpl, map_decoration::MapDecorationType,
+    };
+    use sculith_nbt::compound::NbtCompound;
+
+    #[test]
+    fn generated_camp_names_survive_map_components_and_save() -> Result<(), &'static str> {
+        let Some(LootTableHandle::Static(table)) =
+            get_loot_table("chests/abandoned_camp_common_chest")
+        else {
+            return Err("missing generated camp table");
+        };
+        let mut pool = DynamicLootPool::from(*table.pools.last().ok_or("no camp map pool")?);
+        let entries = std::mem::take(&mut pool.entries);
+        assert_eq!(entries.len(), 8);
+        let mut names = HashSet::new();
+        for mut entry in entries {
+            // Exercise each generated name without a terrain search. Adding the
+            // shared marker and ID afterwards must not erase the variant.
+            entry.condition = DynamicLootCondition::None;
+            entry.functions.truncate(1);
+            let table = DynamicLootTable {
+                pools: vec![DynamicLootPool {
+                    entries: vec![entry],
+                    ..pool.clone()
+                }],
+                functions: Vec::new(),
+            };
+            let mut drops = generate(Table::Dynamic(&table), 7, &LootContextParameters::default());
+            let [item] = drops.as_mut_slice() else {
+                return Err("expected one camp map");
+            };
+            assert_eq!(item.item.id, Item::ABANDONED_CAMP_MAP.id);
+            item.set_data_component(MapIdImpl { id: 5 });
+            item.set_data_component(MapDecorationsImpl::target(
+                &MapDecorationType::ABANDONED_CAMP,
+                224,
+                80,
+            ));
+            let mut saved = NbtCompound::new();
+            item.write_item_stack(&mut saved);
+            let restored = ItemStack::read_item_stack(&saved).ok_or("invalid saved map")?;
+            assert!(item.are_equal(&restored));
+            assert!(restored.get_custom_name().is_none());
+            let name = restored
+                .get_data_component::<ItemNameImpl>()
+                .ok_or("missing item name")?;
+            assert!(name.name.starts_with("filled_map.") && name.name.ends_with("_camp_map"));
+            assert!(names.insert(name.name.clone()));
+        }
+        Ok(())
     }
 }
