@@ -20,6 +20,7 @@ use uuid::Uuid;
 use crate::{
     entity::{
         Entity, EntityBase,
+        boss::ender_dragon::phase::SitBreathingPhase,
         item::ItemEntity,
         r#type::{from_type, load_entity_from_nbt, self_and_passengers},
     },
@@ -43,6 +44,7 @@ const PREPARED_CHUNK_LIMIT: usize = 16;
 #[derive(Default)]
 pub(super) struct EntityChunkChanges {
     pending: Mutex<PendingEntityChunks>,
+    ended_breaths: Mutex<VecDeque<(Uuid, Uuid)>>,
     // Manual entity snapshots and residency transitions share the saved cache.
     pub(super) snapshot: tokio::sync::RwLock<()>,
 }
@@ -803,6 +805,39 @@ impl World {
         }) == Some(true)
     }
 
+    // The fight can restore a dragon before the adjacent cloud column. Do
+    // not load a column just to clean it up, or poll for it each tick.
+    pub(crate) fn defer_breath_cleanup(&self, dragon: Uuid, cloud: Uuid) {
+        // Broken links (including a bottled cloud) may never arrive.
+        const MAX_LINKS: usize = 16;
+        let mut links = self
+            .entity_chunk_changes
+            .ended_breaths
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        if links.len() == MAX_LINKS {
+            links.pop_front();
+        }
+        links.push_back((dragon, cloud));
+    }
+
+    fn take_ended_breath(&self, actor: &dyn EntityBase) -> bool {
+        let mut links = self
+            .entity_chunk_changes
+            .ended_breaths
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        let id = actor.get_entity().entity_uuid;
+        let Some(index) = links
+            .iter()
+            .position(|&(owner, cloud)| cloud == id && SitBreathingPhase::owns_cloud(owner, actor))
+        else {
+            return false;
+        };
+        links.remove(index);
+        true
+    }
+
     fn load_chunk_actors(
         self: &Arc<Self>,
         pos: Vector2<i32>,
@@ -851,6 +886,15 @@ impl World {
                 };
                 entity
             };
+            // Filter before registration or tracking. Never discard a
+            // passenger tree through a saved breath link.
+            if root.get_entity().entity_type == &EntityType::AREA_EFFECT_CLOUD
+                && !root.get_entity().has_passengers()
+                && self.take_ended_breath(root.as_ref())
+            {
+                chunk.mark_dirty(true);
+                continue;
+            }
             for entity in self_and_passengers(&root) {
                 init_loaded_actor(entity.as_ref());
                 if let (Some(item), Some(storage)) =

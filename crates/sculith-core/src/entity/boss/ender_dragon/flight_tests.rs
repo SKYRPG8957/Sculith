@@ -695,6 +695,185 @@ async fn perched_dragon_scans_roars_then_breathes_on_the_ground_until_driven_off
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn restored_perched_breath_keeps_one_cloud_and_takes_off_on_schedule() -> TestResult {
+    use crate::entity::r#type::load_entity_from_nbt;
+    use sculith_nbt::compound::NbtCompound;
+
+    let dir = tempfile::tempdir()?;
+    let (server, world) = end(&dir).await?;
+    let dragon = spawn(&world, PERCH)?;
+    dragon.flame_count.store(3, Relaxed);
+    dragon.set_phase(EnderDragonPhase::SitBreathing);
+    advance(&dragon, &server, 30);
+    let cloud = actor(&world, &EntityType::AREA_EFFECT_CLOUD).ok_or("missing breath")?;
+    let id = cloud.get_entity().entity_uuid;
+    let pos = cloud.get_entity().pos.load();
+    assert_ne!(
+        cloud.get_entity().chunk_pos.load(),
+        dragon.get_entity().chunk_pos.load()
+    );
+    let mut saved_dragon = NbtCompound::new();
+    let mut saved_cloud = NbtCompound::new();
+    dragon.write_nbt(&mut saved_dragon);
+    cloud.write_nbt(&mut saved_cloud);
+    world.remove_entity(cloud.as_ref());
+    world.remove_entity(dragon.as_ref());
+
+    // The adjacent column can load several ticks later than the dragon.
+    let restored = load_entity_from_nbt(&saved_dragon, PERCH, &world).ok_or("dragon")?;
+    world.spawn_entity_non_save(restored.clone());
+    let dragon = restored
+        .cast_any()
+        .downcast_ref::<EnderDragonEntity>()
+        .ok_or("wrong boss")?;
+    dragon.set_fight_origin(CENTER);
+    check_clients(dragon, 5, true)?;
+    advance(dragon, &server, 5);
+    let cloud = load_entity_from_nbt(&saved_cloud, pos, &world).ok_or("breath")?;
+    world.spawn_entity_non_save(cloud.clone());
+    advance(dragon, &server, 5);
+    let clouds = world
+        .entities
+        .load()
+        .iter()
+        .filter(|actor| actor.get_entity().entity_type == &EntityType::AREA_EFFECT_CLOUD)
+        .map(|actor| actor.get_entity().entity_uuid)
+        .collect::<Vec<_>>();
+    assert_eq!(clouds, [id]);
+    advance(dragon, &server, 159);
+    assert!(!cloud.get_entity().is_removed());
+    assert_eq!(dragon.current_phase(), EnderDragonPhase::SitBreathing);
+    advance(dragon, &server, 1);
+    assert_eq!(dragon.current_phase(), EnderDragonPhase::TakingOff);
+    check_clients(dragon, 4, false)?;
+    assert!(cloud.get_entity().is_removed());
+    server.shutdown().await;
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn breath_ending_before_its_column_loads_only_discards_the_linked_cloud() -> TestResult {
+    use crate::entity::r#type::load_entity_from_nbt;
+    use sculith_nbt::compound::NbtCompound;
+
+    let dir = tempfile::tempdir()?;
+    let (server, world) = end(&dir).await?;
+    let dragon = spawn(&world, PERCH)?;
+    dragon.set_phase(EnderDragonPhase::SitBreathing);
+    advance(&dragon, &server, 199);
+    let cloud = actor(&world, &EntityType::AREA_EFFECT_CLOUD).ok_or("missing breath")?;
+    let id = cloud.get_entity().entity_uuid;
+    let pos = cloud.get_entity().pos.load();
+    let column = cloud.get_entity().chunk_pos.load();
+    assert_ne!(column, dragon.get_entity().chunk_pos.load());
+    let mut saved_dragon = NbtCompound::new();
+    dragon.write_nbt(&mut saved_dragon);
+    let mut saved_cloud = NbtCompound::new();
+    cloud.write_nbt(&mut saved_cloud);
+    world.remove_entity(cloud.as_ref());
+    world.remove_entity(dragon.as_ref());
+
+    let restored = load_entity_from_nbt(&saved_dragon, PERCH, &world).ok_or("dragon")?;
+    world.spawn_entity_non_save(restored.clone());
+    let dragon = restored
+        .cast_any()
+        .downcast_ref::<EnderDragonEntity>()
+        .ok_or("wrong boss")?;
+    dragon.set_fight_origin(CENTER);
+    advance(dragon, &server, 1);
+    assert_eq!(dragon.current_phase(), EnderDragonPhase::SitScanning);
+
+    let owner = dragon.get_entity();
+    let other = Entity::new(world.clone(), PERCH, &EntityType::ENDER_DRAGON);
+    let base = || Entity::new(world.clone(), pos, &EntityType::AREA_EFFECT_CLOUD);
+    let potion = AreaEffectCloudEntity::new(base());
+    potion
+        .cast_any()
+        .downcast_ref::<AreaEffectCloudEntity>()
+        .ok_or("cloud")?
+        .owner
+        .set_uuid(Some(owner.entity_uuid));
+    let unrelated = [
+        AreaEffectCloudEntity::create_perched_dragon_breath(base(), &other),
+        AreaEffectCloudEntity::create_dragon_breath(base(), Some(owner)),
+        potion,
+        AreaEffectCloudEntity::create_perched_dragon_breath(base(), owner),
+    ];
+    let mut records = vec![saved_cloud];
+    for (index, target) in unrelated.iter().enumerate() {
+        // Even a stale link to one of the first three cannot authorize
+        // cleanup. The last is a new attack with its own UUID.
+        if index < 3 {
+            world.defer_breath_cleanup(owner.entity_uuid, target.get_entity().entity_uuid);
+        }
+        let mut record = NbtCompound::new();
+        target.write_nbt(&mut record);
+        records.push(record);
+    }
+    let chunk = world.level.get_entity_chunk(column).await?;
+    chunk
+        .data
+        .lock()
+        .map_err(|_| "entity chunk")?
+        .extend(records);
+    world.level.mark_chunks_as_newly_watched(&[column]);
+    world.queue_entity_chunk_changes([column]);
+    world.apply_entity_chunk_changes();
+    assert!(world.get_entity_by_uuid(id).is_none());
+    for target in unrelated {
+        assert!(
+            world
+                .get_entity_by_uuid(target.get_entity().entity_uuid)
+                .is_some()
+        );
+    }
+    server.shutdown().await;
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn saved_breath_links_cannot_remove_unrelated_actors() -> TestResult {
+    use sculith_nbt::compound::NbtCompound;
+
+    let dir = tempfile::tempdir()?;
+    let (server, world) = end(&dir).await?;
+    let dragon = spawn(&world, PERCH)?;
+    let other = Entity::new(world.clone(), PERCH, &EntityType::ENDER_DRAGON);
+    let base = || Entity::new(world.clone(), PERCH, &EntityType::AREA_EFFECT_CLOUD);
+    let potion = AreaEffectCloudEntity::new(base());
+    potion
+        .cast_any()
+        .downcast_ref::<AreaEffectCloudEntity>()
+        .ok_or("cloud")?
+        .owner
+        .set_uuid(Some(dragon.get_entity().entity_uuid));
+    for target in [
+        AreaEffectCloudEntity::create_perched_dragon_breath(base(), &other),
+        AreaEffectCloudEntity::create_dragon_breath(base(), Some(dragon.get_entity())),
+        potion,
+        Arc::new(EndCrystalEntity::new(Entity::new(
+            world.clone(),
+            PERCH,
+            &EntityType::END_CRYSTAL,
+        ))),
+    ] {
+        assert!(world.spawn_entity(target.clone()));
+        let mut input = NbtCompound::new();
+        input.put_int("DragonPhase", EnderDragonPhase::SitBreathing.network_id());
+        input.put_int(super::PERCH_TICKS, i32::MAX);
+        input.put_int(super::FLAME_COUNT, i32::MAX);
+        input.put_uuid(super::BREATH_CLOUD, target.get_entity().entity_uuid);
+        dragon.read_nbt_non_mut(&input);
+        assert_eq!(dragon.phase_ticks.load(Relaxed), 199);
+        assert_eq!(dragon.flame_count.load(Relaxed), 4);
+        dragon.set_phase(EnderDragonPhase::TakingOff);
+        assert!(!target.get_entity().is_removed());
+    }
+    server.shutdown().await;
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn plugins_can_redirect_or_cancel_wing_push_without_cancelling_contact_damage() -> TestResult
 {
     use crate::plugin::{

@@ -34,6 +34,12 @@ pub const NODE_Y: i32 = 105;
 pub const NODE_REACH_SQ: f64 = 100.0;
 pub const DEATH_TIMER_MAX: i32 = 200;
 const DEATH_TARGET: &str = "sculith:death_target";
+const PERCH_TICKS: &str = "sculith:perch_ticks";
+const FLAME_COUNT: &str = "sculith:flame_count";
+const BREATH_CLOUD: &str = "sculith:breath_cloud";
+const BREATH_CLOUD_TICK: u32 = 10;
+const BREATH_END_TICK: u32 = 200;
+const BREATH_LIMIT: u8 = 4;
 const GROWL_COOLDOWN_BASE: i32 = 200;
 const FLAP_SPEED: f32 = 0.2;
 pub const FLY_ACCEL: f64 = 0.1;
@@ -456,10 +462,41 @@ impl EnderDragonEntity {
         if old.is_sitting() != phase_type.is_sitting() {
             entity.set_bedrock_flag(entity_data_flag::SITTING, phase_type.is_sitting());
         }
-        if let Some(id) = breath
-            && let Some(cloud) = entity.world.load().get_entity_by_uuid(id)
+        if let Some(id) = breath {
+            let world = entity.world.load();
+            if let Some(cloud) = world.get_entity_by_uuid(id) {
+                if phase::SitBreathingPhase::owns_cloud(entity.entity_uuid, cloud.as_ref()) {
+                    cloud.get_entity().remove();
+                }
+            } else {
+                world.defer_breath_cleanup(entity.entity_uuid, id);
+            }
+        }
+    }
+
+    fn restore_perch(&self, phase: EnderDragonPhase, nbt: &NbtCompound) {
+        let breathing = phase == EnderDragonPhase::SitBreathing;
+        if let Some(count) = nbt.get_int(FLAME_COUNT) {
+            // Entering the breathing phase already counted this attack.
+            let first = i32::from(breathing);
+            let last = i32::from(BREATH_LIMIT) - i32::from(!breathing);
+            self.flame_count
+                .store(count.clamp(first, last) as u8, Ordering::Relaxed);
+        }
+        if let Some(ticks) = nbt.get_int(PERCH_TICKS) {
+            let elapsed = ticks.clamp(0, (BREATH_END_TICK - 1) as i32) as u32;
+            self.phase_ticks.store(elapsed, Ordering::Relaxed);
+        }
+        // The cloud can be restored from a different chunk after the dragon.
+        // Resolve and validate its owner and kind only when the phase ends.
+        if breathing
+            && self.phase_ticks.load(Ordering::Relaxed) >= BREATH_CLOUD_TICK
+            && nbt.has(BREATH_CLOUD)
         {
-            cloud.get_entity().remove();
+            *self
+                .breath_cloud
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner) = nbt.get_uuid(BREATH_CLOUD);
         }
     }
 
@@ -1060,7 +1097,20 @@ impl Mob for EnderDragonEntity {
     fn mob_write_nbt(&self, nbt: &mut NbtCompound) {
         let phase = self.current_phase();
         nbt.put_int("DragonPhase", phase.network_id());
-        if phase == EnderDragonPhase::Dying {
+        if phase.is_sitting() {
+            nbt.put_int(PERCH_TICKS, self.phase_ticks.load(Ordering::Relaxed) as i32);
+            nbt.put_int(
+                FLAME_COUNT,
+                i32::from(self.flame_count.load(Ordering::Relaxed)),
+            );
+            let breath = *self
+                .breath_cloud
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            if let Some(id) = breath {
+                nbt.put_uuid(BREATH_CLOUD, id);
+            }
+        } else if phase == EnderDragonPhase::Dying {
             let elapsed = *self
                 .dragon_death_time
                 .lock()
@@ -1099,6 +1149,9 @@ impl Mob for EnderDragonEntity {
             // Re-enter through the normal transition so metadata and the
             // Bedrock sitting flag agree with the saved Java phase.
             self.set_phase(phase);
+            if phase.is_sitting() {
+                self.restore_perch(phase, nbt);
+            }
         }
         // Placement is restored after construction, before the first AI tick.
         self.tick_parts();
