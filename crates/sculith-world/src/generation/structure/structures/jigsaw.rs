@@ -820,6 +820,15 @@ impl StructurePieceBase for PoolElementStructurePiece {
         let origin =
             sculith_util::math::vector3::Vector3::new(self.pos.0.x, self.pos.0.y, self.pos.0.z);
 
+        // Terrain-matching pool elements use the per-column worldgen surface
+        // snapshot. Blocks placed earlier in this piece cannot raise it.
+        let surface = (self.projection == JigsawProjection::TerrainMatching).then(|| {
+            if chunk.flat_surface_wg_height_map[0] == i16::MIN {
+                chunk.flat_surface_height_map
+            } else {
+                chunk.flat_surface_wg_height_map
+            }
+        });
         self.element
             .for_each_template(|_name, processor_list, legacy, template| {
                 let corner = self.rotation.rotate_offset(
@@ -837,7 +846,7 @@ impl StructurePieceBase for PoolElementStructurePiece {
                     }
                     ProcessorListRef::Empty => Arc::from([]),
                 };
-                crate::generation::structure::template::place_template(
+                crate::generation::structure::template::place_template_with_projection(
                     chunk,
                     &template,
                     placement_origin,
@@ -847,6 +856,8 @@ impl StructurePieceBase for PoolElementStructurePiece {
                     self.liquid_settings == LiquidSettings::ApplyWaterlog,
                     processors.as_ref(),
                     Some(chunk_box),
+                    false,
+                    surface.as_ref(),
                 );
                 crate::generation::structure::template::place_template_entities(
                     chunk,
@@ -1080,6 +1091,112 @@ impl StructureGenerator for JigsawGenerator {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn place_sloped_street(projection: JigsawProjection) -> crate::ProtoChunk {
+        use crate::generation::{
+            get_world_gen,
+            proto_chunk_test::stage_parity::TestBlockRegistry,
+            structure::{
+                piece::StructurePieceType, structures::StructurePiece, template::TemplateBlock,
+            },
+        };
+        use sculith_data::{Block, dimension::Dimension};
+        use sculith_util::{
+            random::{RandomGenerator, legacy_rand::LegacyRand},
+            world_seed::Seed,
+        };
+
+        let generator = get_world_gen(
+            Seed(0),
+            Dimension::OVERWORLD,
+            false,
+            Vec::new(),
+            String::new(),
+        );
+        let mut chunk = crate::ProtoChunk::new(0, 0, &generator);
+        chunk.set_block_state(7, 70, 1, Block::GRASS_BLOCK.default_state);
+        chunk.set_block_state(7, 73, 0, Block::GRASS_BLOCK.default_state);
+        chunk.snapshot_wg_heightmaps();
+        // The street rule sees water at the original path position. The
+        // chest is waterlogged only at its projected destination.
+        chunk.set_block_state(7, 84, 1, Block::WATER.default_state);
+        chunk.set_block_state(7, 74, 0, Block::WATER.default_state);
+
+        let mut template = StructureTemplate::default();
+        template.size = Vector3::new(3, 2, 1);
+        template.palette = ["minecraft:dirt_path", "minecraft:stone", "minecraft:chest"]
+            .map(PaletteEntry::from_string)
+            .into();
+        template.blocks = [(0, 0, 0), (1, 0, 1), (1, 1, 2), (2, 0, 1)]
+            .map(|(x, y, state)| TemplateBlock {
+                pos: Vector3::new(x, y, 0),
+                state,
+                nbt: None,
+            })
+            .into();
+        let mut piece = PoolElementStructurePiece {
+            piece: StructurePiece::new(
+                StructurePieceType::Jigsaw,
+                BlockBox::new(7, 84, -1, 7, 85, 1),
+                0,
+            ),
+            element: Arc::new(PoolElement {
+                weight: 1,
+                projection,
+                kind: PoolElementKind::Single {
+                    template: String::new(),
+                    resolved_template: Some(Arc::new(template)),
+                    processors: ProcessorListRef::Named("minecraft:street_snowy_or_taiga".into()),
+                    legacy: true,
+                },
+            }),
+            pos: BlockPos::new(7, 84, 1),
+            rotation: BlockRotation::CounterClockwise90,
+            mirror: BlockMirror::None,
+            jigsaw_blocks: Vec::new(),
+            junctions: Vec::new(),
+            ground_level_delta: 1,
+            liquid_settings: LiquidSettings::ApplyWaterlog,
+            projection,
+        };
+        let mut random = RandomGenerator::Legacy(LegacyRand::from_seed(0));
+        piece.place(
+            &mut chunk,
+            &TestBlockRegistry,
+            &mut random,
+            0,
+            &BlockBox::new(0, 0, 0, 15, 127, 15),
+        );
+        chunk
+    }
+
+    #[test]
+    fn terrain_matching_projects_each_rotated_column_after_pool_rules() {
+        use sculith_data::BlockId;
+        let chunk = place_sloped_street(JigsawProjection::TerrainMatching);
+        let at = |y, z| chunk.get_block_state(&Vector3::new(7, y, z));
+        assert_eq!(at(70, 1).to_block_id(), BlockId::SPRUCE_PLANKS);
+        assert_eq!(at(84, 1).to_block_id(), BlockId::WATER);
+        assert_eq!(at(73, 0).to_block_id(), BlockId::STONE);
+        assert_eq!(at(74, 0).to_block_id(), BlockId::CHEST);
+        assert!(at(74, 0).is_waterlogged());
+        assert_eq!(at(84, 0).to_block_id(), BlockId::AIR);
+        assert_eq!(chunk.pending_block_entities.len(), 1);
+        assert_eq!(chunk.pending_block_entities[0].get_int("y"), Some(74));
+    }
+
+    #[test]
+    fn rigid_pool_uses_the_original_height_and_respects_chunk_bounds() {
+        use sculith_data::BlockId;
+        let chunk = place_sloped_street(JigsawProjection::Rigid);
+        let at = |y, z| chunk.get_block_state(&Vector3::new(7, y, z));
+        assert_eq!(at(70, 1).to_block_id(), BlockId::GRASS_BLOCK);
+        assert_eq!(at(84, 1).to_block_id(), BlockId::SPRUCE_PLANKS);
+        assert_eq!(at(84, 0).to_block_id(), BlockId::STONE);
+        assert_eq!(at(85, 0).to_block_id(), BlockId::CHEST);
+        assert!(!at(85, 0).is_waterlogged());
+        assert_eq!(at(84, 15).to_block_id(), BlockId::AIR);
+    }
 
     #[test]
     fn ancient_city_pools_match_vanilla_weights() {

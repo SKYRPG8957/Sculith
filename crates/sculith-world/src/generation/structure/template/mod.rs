@@ -99,7 +99,7 @@ pub fn place_template(
     );
 }
 
-#[allow(clippy::too_many_arguments, clippy::too_many_lines)]
+#[allow(clippy::too_many_arguments)]
 pub fn place_template_with_options(
     placer: &mut impl BlockPlacer,
     template: &StructureTemplate,
@@ -111,6 +111,35 @@ pub fn place_template_with_options(
     processors: &[StructureProcessor],
     chunk_box: Option<&sculith_util::math::block_box::BlockBox>,
     keep_jigsaws: bool,
+) {
+    place_template_with_projection(
+        placer,
+        template,
+        origin,
+        offset,
+        rotation,
+        skip_air,
+        apply_waterlogging,
+        processors,
+        chunk_box,
+        keep_jigsaws,
+        None,
+    );
+}
+
+#[allow(clippy::too_many_arguments, clippy::too_many_lines)]
+pub(super) fn place_template_with_projection(
+    placer: &mut impl BlockPlacer,
+    template: &StructureTemplate,
+    origin: Vector3<i32>,
+    offset: (i32, i32),
+    rotation: Rotation,
+    skip_air: bool,
+    apply_waterlogging: bool,
+    processors: &[StructureProcessor],
+    chunk_box: Option<&sculith_util::math::block_box::BlockBox>,
+    keep_jigsaws: bool,
+    surface: Option<&[i16; crate::chunk::CHUNK_AREA]>,
 ) {
     let (rotated_ox, rotated_oz) = rotation.rotate_offset(offset.0, offset.1);
     let world_x = origin.x + rotated_ox;
@@ -124,8 +153,15 @@ pub fn place_template_with_options(
         let local_pos = rotation.transform_pos(block.pos, template.size);
 
         let wx = world_x + local_pos.x;
-        let wy = origin.y + local_pos.y;
         let wz = world_z + local_pos.z;
+        // Pool processors run before terrain projection. Their location
+        // predicates and per-block RNG use the original rotated position.
+        let source = Vector3::new(wx, origin.y + local_pos.y, wz);
+        let wy = surface.map_or(source.y, |heights| {
+            let index = ProtoChunk::local_position_to_height_map_index(wx & 15, wz & 15);
+            // Stored heights already equal WORLD_SURFACE_WG minus one.
+            i32::from(heights[index]) + local_pos.y
+        });
 
         if let Some(bbox) = chunk_box
             && (wx < bbox.min.x
@@ -186,12 +222,11 @@ pub fn place_template_with_options(
         // Apply processors
         let mut should_place = true;
         let mut capped_idx = 0;
-        let mut rng =
-            LegacyRand::from_seed(hash_block_pos(world_pos.x, world_pos.y, world_pos.z) as u64);
+        let mut rng = LegacyRand::from_seed(hash_block_pos(source.x, source.y, source.z) as u64);
         for processor in processors {
             let Some(processed_state) = processor.process_with_context(
                 placer,
-                world_pos,
+                source,
                 state,
                 &mut block_entity_nbt,
                 &mut context,
@@ -211,7 +246,7 @@ pub fn place_template_with_options(
             continue;
         }
 
-        placer.set_block_state(&Vector3::new(wx, wy, wz), state);
+        placer.set_block_state(&world_pos, state);
 
         // Create block entities for interactive blocks (furnaces, chests, etc.)
         let final_block = sculith_data::Block::from_id(state.id.to_block_id());
