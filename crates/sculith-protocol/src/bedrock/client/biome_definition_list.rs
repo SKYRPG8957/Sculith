@@ -18,6 +18,16 @@ impl PacketWrite for CBiomeDefinitionList {
     }
 }
 
+/// Protocol 2259 also registers ice caves. Legacy clients use the original list.
+#[packet(sculith_data::bedrock_packet::BIOME_DEFINITION_LIST)]
+pub struct CBiomeDefinitionList26_70;
+
+impl PacketWrite for CBiomeDefinitionList26_70 {
+    fn write<W: Write>(&self, writer: &mut W) -> Result<(), Error> {
+        sculith_data::bedrock_biome::write_26_70(writer)
+    }
+}
+
 /// Biome definitions and the string table referenced by their indices.
 #[derive(PacketRead)]
 #[packet(sculith_data::bedrock_packet::BIOME_DEFINITION_LIST)]
@@ -227,6 +237,48 @@ pub struct BiomeNoiseBlock {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn current_list_appends_ice_caves_without_moving_legacy_strings() -> std::io::Result<()> {
+        let mut encoded = Vec::new();
+        CBiomeDefinitionList26_70.write(&mut encoded)?;
+        let old = CBiomeDefinitionListPayload::read(&mut BIOME_DEFINITIONS.as_slice())?;
+        let mut body = encoded.as_slice();
+        let new = CBiomeDefinitionListPayload::read(&mut body)?;
+        assert!(body.is_empty());
+        assert_eq!(new.biomes.len(), 90);
+        assert!(!old.strings.iter().any(|s| s == "minecraft:ice_caves"));
+        assert!(new.strings.starts_with(&old.strings));
+        for (a, b) in old.biomes.iter().zip(&new.biomes) {
+            assert_eq!(a.name_index, b.name_index);
+            assert_eq!(a.tags, b.tags);
+        }
+        let ice = new
+            .biomes
+            .last()
+            .ok_or_else(|| Error::other("missing biome"))?;
+        assert_eq!(
+            new.strings[usize::from(ice.name_index)],
+            "minecraft:ice_caves"
+        );
+        assert_eq!(ice.biome_id, u16::MAX);
+        assert!(!ice.rain);
+        assert!(ice.chunk_generation.is_none());
+        let tags: Vec<_> = ice
+            .tags
+            .as_ref()
+            .ok_or_else(|| Error::other("missing biome tags"))?
+            .iter()
+            .map(|&id| new.strings[usize::from(id)].as_str())
+            .collect();
+        assert_eq!(tags.len(), 12);
+        assert!(
+            tags.contains(&"frozen")
+                && tags.contains(&"ice_caves")
+                && tags.contains(&"no_glow_lichen")
+        );
+        Ok(())
+    }
 
     #[test]
     fn generated_registry_contains_all_biomes() {

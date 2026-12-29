@@ -976,6 +976,50 @@ impl ChunkSections {
 }
 
 impl ChunkData {
+    /// Replace matching biome cells in local quart coordinates. The result
+    /// counts command matches and indicates whether the palette actually changed.
+    /// One write lock keeps the edit atomic relative to disk and network readers.
+    pub fn set_biomes(
+        &self,
+        cells: &[(usize, usize, usize)],
+        target: u8,
+        replace: Option<&[u8]>,
+    ) -> (usize, bool) {
+        if sculith_data::biome::Biome::from_id(target).is_none() {
+            return (0, false);
+        }
+        let sections = &self.section.biome_sections;
+        let mut palettes = sections
+            .palettes
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut matched = 0;
+        let mut changed = false;
+        for &(x, y, z) in cells {
+            if x >= BiomePalette::SIZE || z >= BiomePalette::SIZE {
+                continue;
+            }
+            let Some(palette) = palettes.get_mut(y / BiomePalette::SIZE) else {
+                continue;
+            };
+            let layer = y % BiomePalette::SIZE;
+            let previous = palette.get(x, layer, z);
+            if replace.is_some_and(|ids| !ids.contains(&previous)) {
+                continue;
+            }
+            matched += 1;
+            if previous != target {
+                palette.set(x, layer, z, target);
+                changed = true;
+            }
+        }
+        if changed {
+            sections.mark_changed();
+            self.dirty.store(true, std::sync::atomic::Ordering::Release);
+        }
+        (matched, changed)
+    }
+
     #[must_use]
     pub fn block_actor_revision(&self) -> u64 {
         self.block_actor_revision

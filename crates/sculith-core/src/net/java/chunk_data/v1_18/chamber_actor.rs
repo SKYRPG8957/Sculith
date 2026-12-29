@@ -75,11 +75,12 @@ fn trial_chamber_initial_java_chunk_projects_the_running_pack()
         let content = crate::content::Content::load(&folder.path().join("packs"), selection)?;
         for version in [JavaMinecraftVersion::V_26_3, JavaMinecraftVersion::V_26_4] {
             let mut bytes = Vec::new();
-            write_chunk_data_with_content(&chunk, &mut bytes, version, Some(&content))
+            let biomes = BiomeRegistry::vanilla(version);
+            write_chunk_data_with_content(&chunk, &mut bytes, version, Some(&content), biomes)
                 .map_err(|_| "chunk encoding")?;
             let mut resend = Vec::new();
             assert_eq!(CWorldChunkData::to_id(version), CChunkData::to_id(version));
-            CWorldChunkData(&chunk, &content)
+            CWorldChunkData(&chunk, &content, biomes)
                 .write_packet_data(&mut resend, &version)
                 .map_err(|_| "biome resend")?;
             for body in [&bytes, &resend] {

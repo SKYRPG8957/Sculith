@@ -1,3 +1,4 @@
+use super::biomes::BiomeRegistry;
 use super::util::write_compound_nbt;
 use crate::block::entities::command_block::{PENDING_COMMANDS_TAG, REPEAT_COUNTDOWN_TAG};
 use crate::block::entities::{
@@ -22,7 +23,13 @@ pub fn write_chunk_data(
     write: impl Write,
     version: &JavaMinecraftVersion,
 ) -> Result<(), WritingError> {
-    write_chunk_data_with_content(chunk, write, *version, None)
+    write_chunk_data_with_content(
+        chunk,
+        write,
+        *version,
+        None,
+        BiomeRegistry::vanilla(*version),
+    )
 }
 
 // Initial columns carry the same public previews as live block actor packets.
@@ -33,6 +40,7 @@ pub(crate) fn write_chunk_data_with_content(
     mut write: impl Write,
     version: JavaMinecraftVersion,
     content: Option<&crate::content::Content>,
+    biomes: BiomeRegistry,
 ) -> Result<(), WritingError> {
     write.write_i32_be(chunk.x)?;
     write.write_i32_be(chunk.z)?;
@@ -143,44 +151,13 @@ pub(crate) fn write_chunk_data_with_content(
                 }
             }
 
-            let biome_network = biome_palette.convert_network();
-            blocks_and_biomes_buf.write_u8(biome_network.bits_per_entry)?;
-
-            match biome_network.palette {
-                NetworkPalette::Single(registry_id) => {
-                    blocks_and_biomes_buf.write_var_int(&registry_id.into())?;
-                }
-                NetworkPalette::Indirect(palette) => {
-                    blocks_and_biomes_buf.write_var_int(&palette.len().try_into().map_err(
-                        |_| {
-                            WritingError::Message(format!(
-                                "{} is not representable as a VarInt!",
-                                palette.len()
-                            ))
-                        },
-                    )?)?;
-                    for registry_id in palette {
-                        blocks_and_biomes_buf.write_var_int(&registry_id.into())?;
-                    }
-                }
-                NetworkPalette::Direct => {}
-            }
-
-            if version <= JavaMinecraftVersion::V_1_21_4 {
-                blocks_and_biomes_buf.write_list(&biome_network.packed_data, |buf, &packed| {
-                    buf.write_i64_be(packed)
-                })?;
-            } else {
-                for packed in &biome_network.packed_data {
-                    blocks_and_biomes_buf.write_i64_be(*packed)?;
-                }
-            }
+            let biome_storage_len =
+                biomes.write(biome_palette, &mut blocks_and_biomes_buf, version)?;
 
             if version == JavaMinecraftVersion::V_1_21_5 {
                 let block_storage_len = block_network.packed_data.len() as i32;
-                let biome_storage_len = biome_network.packed_data.len() as i32;
                 zero_bytes_count += VarInt(block_storage_len).written_size()
-                    + VarInt(biome_storage_len).written_size();
+                    + VarInt(biome_storage_len as i32).written_size();
             }
         }
 

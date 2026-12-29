@@ -8,7 +8,7 @@ use crate::command::context::command_context::CommandContext;
 use crate::command::errors::error_types::CommandErrorType;
 use crate::command::node::dispatcher::CommandDispatcher;
 use crate::command::node::{CommandExecutor, CommandExecutorResult};
-use crate::net::java::chunk_data::CWorldChunkData;
+use crate::net::java::chunk_data::resend_biomes;
 use rustc_hash::FxHashMap;
 use sculith_data::translation;
 use sculith_util::PermissionLvl;
@@ -94,40 +94,22 @@ impl CommandExecutor for FillBiomeExecutor {
         let world = context.world().clone();
 
         let mut changed_count = 0;
+        let mut changed_columns = Vec::new();
         for (chunk_pos, mods) in chunk_modifications {
             let result = world.level.read_chunk_sync(&chunk_pos, |chunk| {
-                let mut local_count = 0;
-                let mut modified = false;
-                for &(rel_x, rel_y, rel_z) in &mods {
-                    let section_index = rel_y / 4;
-                    let scale_y = rel_y % 4;
-                    if let Some(current_id) =
-                        chunk
-                            .section
-                            .get_noise_biome(section_index, rel_x, scale_y, rel_z)
-                        && replace_biomes
-                            .as_ref()
-                            .is_none_or(|replace| replace.contains(&current_id))
-                    {
-                        chunk
-                            .section
-                            .set_relative_biome(rel_x, rel_y, rel_z, target_biome_id);
-                        local_count += 1;
-                        modified = true;
-                    }
-                }
-                (local_count, modified.then(|| chunk.clone()))
+                let (count, changed) =
+                    chunk.set_biomes(&mods, target_biome_id, replace_biomes.as_deref());
+                (count, changed.then(|| chunk.clone()))
             });
-
-            if let Some((count, Some(chunk))) = result {
+            if let Some((count, updated)) = result {
                 changed_count += count;
-                world.broadcast_to_chunk_except(
-                    chunk_pos,
-                    &[],
-                    &CWorldChunkData(&chunk, context.server().content.as_ref()),
-                );
+                if let Some(chunk) = updated {
+                    resend_biomes(&world, &chunk, context.server().content.as_ref());
+                    changed_columns.push(chunk_pos);
+                }
             }
         }
+        world.refresh_biome_viewers(&changed_columns, true);
 
         let msg = TextComponent::translate_cross(
             translation::java::COMMANDS_FILLBIOME_SUCCESS_COUNT,
@@ -144,7 +126,8 @@ impl CommandExecutor for FillBiomeExecutor {
         );
         context.source.send_feedback(msg, true);
 
-        Ok(changed_count)
+        // Each sampled cell is counted at most once and volume is capped at 32,768.
+        Ok(changed_count as i32)
     }
 }
 
@@ -171,4 +154,37 @@ pub fn register(dispatcher: &mut CommandDispatcher, registry: &PermissionRegistr
     );
 
     dispatcher.register(builder);
+}
+
+#[cfg(test)]
+mod tests {
+    use sculith_data::biome::Biome;
+    use sculith_world::chunk::ChunkData;
+    use std::sync::atomic::Ordering;
+
+    #[test]
+    fn fillbiome_marks_real_edits_dirty_and_keeps_matching_no_ops_in_the_count() {
+        let chunk = ChunkData::empty(-1, 2);
+        let a = Biome::PLAINS.id;
+        let b = Biome::ICE_CAVES.id;
+        let cells = [(3, 3, 0), (0, 4, 3)];
+        for &(x, y, z) in &cells {
+            chunk.section.set_relative_biome(x, y, z, a);
+        }
+        chunk.dirty.store(false, Ordering::Relaxed);
+        let initial = chunk.section.terrain_revision();
+        assert_eq!(
+            chunk.set_biomes(&[(4, 0, 0), (0, usize::MAX, 0), (0, 0, 4)], b, None),
+            (0, false)
+        );
+        assert_eq!(chunk.set_biomes(&cells, b, Some(&[b])), (0, false));
+        assert_eq!(chunk.set_biomes(&cells, a, None), (2, false));
+        assert!(!chunk.dirty.load(Ordering::Acquire));
+        assert_eq!(chunk.section.terrain_revision(), initial);
+        assert_eq!(chunk.set_biomes(&cells, b, Some(&[a])), (2, true));
+        assert!(chunk.dirty.load(Ordering::Acquire));
+        assert_eq!(chunk.section.terrain_revision(), (initial.0, initial.1 + 1));
+        assert_eq!(chunk.section.get_noise_biome(0, 3, 3, 0), Some(b));
+        assert_eq!(chunk.section.get_noise_biome(1, 0, 0, 3), Some(b));
+    }
 }

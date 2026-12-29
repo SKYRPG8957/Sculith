@@ -159,43 +159,46 @@ fn encode_block_actors<'a>(
     Ok(encoded)
 }
 
-fn encode_biomes(chunk: &ChunkData) -> Result<BedrockSectionBlobs, Error> {
-    chunk.section.biome_sections.bedrock_blobs(|biomes| {
-        let mut data = Vec::new();
-        let mut ceiling = None;
-        for (index, palette) in biomes.iter().enumerate() {
-            let network_repr = palette.convert_be_network();
-            (network_repr.bits_per_entry << 1 | 1).write(&mut data)?;
-            for word in network_repr.packed_data {
-                word.write(&mut data)?;
-            }
-            match network_repr.palette {
-                NetworkPalette::Single(id) => VarInt(i32::from(id)).write(&mut data)?,
-                NetworkPalette::Indirect(palette) => {
-                    VarInt(palette.len() as i32).write(&mut data)?;
-                    for id in palette {
-                        VarInt(i32::from(id)).write(&mut data)?;
-                    }
+fn encode_biomes(chunk: &ChunkData, legacy: bool) -> Result<BedrockSectionBlobs, Error> {
+    chunk
+        .section
+        .biome_sections
+        .bedrock_blobs_for_protocol(legacy, |biomes| {
+            let mut data = Vec::new();
+            let mut ceiling = None;
+            for (index, palette) in biomes.iter().enumerate() {
+                let network_repr = palette.convert_be_network_for_protocol(legacy);
+                (network_repr.bits_per_entry << 1 | 1).write(&mut data)?;
+                for word in network_repr.packed_data {
+                    word.write(&mut data)?;
                 }
-                NetworkPalette::Direct => (),
+                match network_repr.palette {
+                    NetworkPalette::Single(id) => VarInt(i32::from(id)).write(&mut data)?,
+                    NetworkPalette::Indirect(palette) => {
+                        VarInt(palette.len() as i32).write(&mut data)?;
+                        for id in palette {
+                            VarInt(i32::from(id)).write(&mut data)?;
+                        }
+                    }
+                    NetworkPalette::Direct => (),
+                }
+                if chunk.section.min_y == NETHER_DIMENSION.min_y
+                    && index + 1 == NETHER_SECTIONS
+                    && biomes.len() > NETHER_SECTIONS
+                {
+                    ceiling = Some(data.len());
+                }
             }
-            if chunk.section.min_y == NETHER_DIMENSION.min_y
-                && index + 1 == NETHER_SECTIONS
-                && biomes.len() > NETHER_SECTIONS
-            {
-                ceiling = Some(data.len());
-            }
-        }
 
-        // A cached palette can supply the full frame and a Nether prefix from
-        // the same byte allocation, with a different hash for each view.
-        let full = blob(data);
-        let restricted = ceiling.map(|end| {
-            let bytes = full.1.slice(..end);
-            (xxh64(&bytes, 0), bytes)
-        });
-        Ok([Some(full), restricted].into_iter().flatten().collect())
-    })
+            // A cached palette can supply the full frame and a Nether prefix from
+            // the same byte allocation, with a different hash for each view.
+            let full = blob(data);
+            let restricted = ceiling.map(|end| {
+                let bytes = full.1.slice(..end);
+                (xxh64(&bytes, 0), bytes)
+            });
+            Ok([Some(full), restricted].into_iter().flatten().collect())
+        })
 }
 
 impl CLevelChunk<'_> {
@@ -256,7 +259,7 @@ impl CLevelChunk<'_> {
                     }
                     Ok(blobs)
                 })?;
-        let biome_blobs = encode_biomes(chunk)?;
+        let biome_blobs = encode_biomes(chunk, legacy)?;
         let (block_count, biomes) = if nether {
             (block_blobs.len().min(NETHER_SECTIONS), biome_blobs.last())
         } else {
@@ -304,8 +307,9 @@ impl CLevelChunk<'_> {
         }
         writer.write_all(&[0])?;
         writer.write_all(&actors)?;
-        // client_biome_update: false
-        false.write(&mut writer)?;
+        // A live biome edit must replace the client's existing biome data.
+        // Fresh columns start with revision zero, including after a cold load.
+        (chunk.section.terrain_revision().1 != 0).write(&mut writer)?;
 
         Ok((writer, blobs))
     }
@@ -448,6 +452,56 @@ mod tests {
         chunk.section.biome_sections.write().unwrap()[0].set(0, 0, 0, 9);
         assert!(cache.get(&chunk, 0).is_none());
         assert_ne!(make_frame(), revised);
+    }
+
+    #[test]
+    fn ice_caves_cache_is_scoped_to_bedrock_version_and_terrain_revision() -> std::io::Result<()> {
+        use sculith_data::biome::Biome;
+        use sculith_world::chunk::palette::BiomePalette;
+        let chunk = empty_chunk();
+        chunk
+            .section
+            .biome_sections
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)[0] =
+            BiomePalette::Homogeneous(Biome::ICE_CAVES.id);
+        let snapshot = |legacy| -> std::io::Result<(u64, Vec<u32>)> {
+            let (_, blobs) = CLevelChunk::encode_chunk_for_protocol(&chunk, 0, true, &[], legacy)?;
+            let (hash, bytes) = blobs
+                .last()
+                .ok_or_else(|| std::io::Error::other("missing biome blob"))?;
+            Ok((*hash, skip_storage(bytes, &mut 0)))
+        };
+        for legacy in [true, false] {
+            for use_cache in [true, false] {
+                let (data, _) =
+                    CLevelChunk::encode_chunk_for_protocol(&chunk, 0, use_cache, &[], legacy)?;
+                assert_eq!(data.last(), Some(&1));
+            }
+        }
+        let current = snapshot(false)?;
+        let old = snapshot(true)?;
+        assert_eq!(current.1, [196]);
+        assert_eq!(old.1, [46]);
+        assert_ne!(current.0, old.0);
+        assert_eq!(current, snapshot(false)?);
+        chunk
+            .section
+            .biome_sections
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)[0]
+            .set(0, 0, 0, Biome::PLAINS.id);
+        for (legacy, (hash, expected)) in [(true, old), (false, current)] {
+            let (fresh, mut ids) = snapshot(legacy)?;
+            assert_ne!(fresh, hash);
+            ids.sort_unstable();
+            assert_eq!(ids, [1, expected[0]]);
+        }
+        assert_eq!(
+            chunk.section.get_noise_biome(0, 1, 0, 0),
+            Some(Biome::ICE_CAVES.id)
+        );
+        Ok(())
     }
 
     #[test]

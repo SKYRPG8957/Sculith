@@ -152,6 +152,68 @@ fn loaded_chunk_data(
         .ok_or_else(|| wasmtime::Error::msg("Chunk unloaded"))
 }
 
+/// World positions are absolute. Chunk handles use local X/Z and must still
+/// name the exact instance published by the world that issued the handle.
+fn set_live_biome(
+    world: &Arc<sculith_core::world::World>,
+    expected: Option<&sculith_world::level::SyncChunk>,
+    pos: WitBlockPos,
+    target: u8,
+) -> wasmtime::Result<()> {
+    use sculith_util::math::vector2::Vector2;
+
+    let (coords, x, z) = expected.map_or_else(
+        || {
+            (
+                Vector2::new(pos.x.div_euclid(16), pos.z.div_euclid(16)),
+                pos.x.rem_euclid(16),
+                pos.z.rem_euclid(16),
+            )
+        },
+        |chunk| (Vector2::new(chunk.x, chunk.z), pos.x, pos.z),
+    );
+    let current_world = world.server.upgrade().is_some_and(|server| {
+        !server.stop_token.is_cancelled()
+            && server
+                .worlds
+                .load()
+                .iter()
+                .any(|live| Arc::ptr_eq(world, live))
+    });
+    let mut changed = None;
+    let loaded = current_world
+        && world
+            .level
+            .read_chunk_sync(&coords, |live| {
+                if expected.is_some_and(|held| !Arc::ptr_eq(held, live)) {
+                    return false;
+                }
+                if (0..16).contains(&x)
+                    && (0..16).contains(&z)
+                    && let Some(y) = pos
+                        .y
+                        .checked_sub(live.section.min_y)
+                        .and_then(|v| usize::try_from(v).ok())
+                    && y / 16 < live.section.count
+                    && live
+                        .set_biomes(&[(x as usize >> 2, y >> 2, z as usize >> 2)], target, None)
+                        .1
+                {
+                    changed = Some(live.clone());
+                }
+                true
+            })
+            .unwrap_or(false);
+    if !loaded && expected.is_some() {
+        return Err(wasmtime::Error::msg("Chunk unloaded"));
+    }
+    // Delivery may look the chunk up again. Release the loaded map guard first.
+    if let Some(live) = changed {
+        world.refresh_biome_chunk(&live);
+    }
+    Ok(())
+}
+
 async fn set_block_state_with_store(
     accessor: &Accessor<PluginHostState, HasSelf<PluginHostState>>,
     world: Resource<World>,
@@ -1100,23 +1162,7 @@ impl sculith::plugin::world::HostWorld for PluginHostState {
         pos: WitBlockPos,
         biome: sculith::plugin::biomes::Biome,
     ) -> wasmtime::Result<()> {
-        let world_ref = self.get(&world)?;
-        let internal_biome = from_wit_biome(biome)?;
-        let chunk_pos =
-            sculith_util::math::vector2::Vector2::new(pos.x.div_euclid(16), pos.z.div_euclid(16));
-        if let Some(chunk) = world_ref.level.loaded_chunks.get(&chunk_pos) {
-            let y_rel = pos.y - chunk.section.min_y;
-            if y_rel >= 0 {
-                let rel_x = (pos.x.rem_euclid(16) as usize >> 2) & 3;
-                let rel_y = y_rel as usize >> 2;
-                let rel_z = (pos.z.rem_euclid(16) as usize >> 2) & 3;
-                chunk
-                    .section
-                    .set_relative_biome(rel_x, rel_y, rel_z, internal_biome.id);
-                chunk.mark_dirty(true);
-            }
-        }
-        Ok(())
+        set_live_biome(self.get(&world)?, None, pos, from_wit_biome(biome).id)
     }
 
     fn get_entities(
@@ -2147,19 +2193,11 @@ impl sculith::plugin::world::HostChunk for PluginHostState {
         pos: WitBlockPos,
         biome: sculith::plugin::biomes::Biome,
     ) -> wasmtime::Result<()> {
-        let chunk_data = loaded_chunk_data(self, &chunk)?;
-        let internal_biome = from_wit_biome(biome)?;
-        let y_rel = pos.y - chunk_data.section.min_y;
-        if y_rel >= 0 && (0..16).contains(&pos.x) && (0..16).contains(&pos.z) {
-            let rel_x = (pos.x as usize >> 2) & 3;
-            let rel_y = y_rel as usize >> 2;
-            let rel_z = (pos.z as usize >> 2) & 3;
-            chunk_data
-                .section
-                .set_relative_biome(rel_x, rel_y, rel_z, internal_biome.id);
-            chunk_data.mark_dirty(true);
-        }
-        Ok(())
+        let (world, handle) = self.get(&chunk)?;
+        let held = handle
+            .upgrade()
+            .ok_or_else(|| wasmtime::Error::msg("Chunk unloaded"))?;
+        set_live_biome(world, Some(&held), pos, from_wit_biome(biome).id)
     }
 
     fn get_block_entity(
@@ -2651,20 +2689,7 @@ impl sculith::plugin::world::HostChunkBuffer for PluginHostState {
         z: u8,
         biome: sculith::plugin::biomes::Biome,
     ) -> wasmtime::Result<()> {
-        let res = self.get(&this)?;
-        if x < 16 && z < 16 {
-            let biome_id = biome as u8;
-            let mut proto = res.proto_chunk.lock_ignore_poison();
-            let biome_x = x as i32 / 4;
-            let biome_z = z as i32 / 4;
-            let biome_y = (y - proto.bottom_y() as i32) / 4;
-            if biome_y >= 0 && (biome_y as usize) < (proto.height() as usize / 4) {
-                let index = proto.local_biome_pos_to_biome_index(biome_x, biome_y, biome_z);
-                if index < proto.flat_biome_map.len() {
-                    proto.flat_biome_map[index] = biome_id;
-                }
-            }
-        }
+        self.get(&this)?.set_biome(x, y, z, from_wit_biome(biome));
         Ok(())
     }
 
@@ -2674,7 +2699,7 @@ impl sculith::plugin::world::HostChunkBuffer for PluginHostState {
         biome: sculith::plugin::biomes::Biome,
     ) -> wasmtime::Result<()> {
         let res = self.get(&this)?;
-        let biome_id = biome as u8;
+        let biome_id = from_wit_biome(biome).id;
         let mut proto = res.proto_chunk.lock_ignore_poison();
         proto.flat_biome_map.fill(biome_id);
         Ok(())
@@ -2852,34 +2877,204 @@ pub const fn from_wit_sound_category(
     }
 }
 
-pub(crate) fn to_wit_biome(
-    biome: &sculith_data::biome::Biome,
-) -> wasmtime::Result<sculith::plugin::biomes::Biome> {
-    let name = biome
-        .registry_id
-        .strip_prefix("minecraft:")
-        .unwrap_or(biome.registry_id);
-    let index = sculith_data::biome::Biome::ALL
-        .binary_search_by_key(&name, |b| b.registry_id)
-        .map_err(|_| wasmtime::Error::msg(format!("Unknown biome: {}", biome.registry_id)))?;
-
-    // SAFETY: The WIT enum is generated with variants matching Biome::ALL in alphabetical order.
-    Ok(unsafe { std::mem::transmute::<u8, sculith::plugin::biomes::Biome>(index as u8) })
-}
-
-pub(crate) fn from_wit_biome(
-    biome: sculith::plugin::biomes::Biome,
-) -> wasmtime::Result<&'static sculith_data::biome::Biome> {
-    let index = biome as usize;
-    sculith_data::biome::Biome::ALL
-        .get(index)
-        .copied()
-        .ok_or_else(|| wasmtime::Error::msg(format!("Invalid biome index: {index}")))
-}
+sculith_wasm_host_common::legacy_biome_conversions!(
+    sculith::plugin::biomes::Biome,
+    to_wit_biome,
+    from_wit_biome,
+);
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn legacy_biomes_round_trip_all_67_discriminants() -> wasmtime::Result<()> {
+        use sculith_data::biome::Biome;
+
+        for id in 0..=66 {
+            let internal = Biome::from_id(id)
+                .ok_or_else(|| wasmtime::Error::msg(format!("Missing legacy biome {id}")))?;
+            let wit = to_wit_biome(internal)?;
+            assert_eq!(wit as u8, id, "{}", internal.registry_id);
+            assert_eq!(from_wit_biome(wit).registry_id, internal.registry_id);
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn ice_caves_read_as_frozen_ocean_without_aliasing_other_biomes() -> wasmtime::Result<()> {
+        use sculith::plugin::biomes::Biome as WitBiome;
+        use sculith_data::biome::Biome;
+
+        let caves = Biome::from_id(67).ok_or_else(|| wasmtime::Error::msg("Missing ice caves"))?;
+        assert_eq!(caves.registry_id, "ice_caves");
+        let wit = to_wit_biome(caves)?;
+        assert_eq!(wit, WitBiome::FrozenOcean);
+        assert_eq!(from_wit_biome(wit), &Biome::FROZEN_OCEAN);
+        let unknown = Biome {
+            registry_id: "example:ice_caves",
+            ..Biome::FROZEN_OCEAN
+        };
+        assert!(to_wit_biome(&unknown).is_err());
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn live_biome_edits_require_current_chunks_and_dirty_only_changes() -> wasmtime::Result<()>
+    {
+        use sculith_config::{
+            AdvancedConfiguration, BasicConfiguration, TelemetryConfig, world::WorldPreset,
+        };
+        use sculith_core::{data::VanillaData, server::Server};
+
+        struct TestDirectory(std::path::PathBuf);
+
+        impl Drop for TestDirectory {
+            fn drop(&mut self) {
+                let _ = std::fs::remove_dir_all(&self.0);
+            }
+        }
+
+        let path =
+            std::env::temp_dir().join(format!("sculith-wasm-biomes-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir(&path)?;
+        let directory = TestDirectory(path);
+        let basic = BasicConfiguration {
+            default_level_name: directory.0.to_string_lossy().into_owned(),
+            allow_chat_reports: false,
+            allow_nether: false,
+            allow_end: false,
+            ..BasicConfiguration::default()
+        };
+        let mut advanced = AdvancedConfiguration::default();
+        advanced.world.generator = WorldPreset::Flat;
+        advanced.networking.bedrock.online_mode = false;
+        advanced.advancement.enabled = false;
+        let server = Server::new(
+            basic,
+            advanced,
+            TelemetryConfig::default(),
+            VanillaData::default(),
+            Vec::new(),
+        )
+        .await?;
+        let world = server
+            .worlds
+            .load()
+            .first()
+            .cloned()
+            .ok_or_else(|| wasmtime::Error::msg("Missing fixture world"))?;
+        let result = check_live_biome_edits(&world);
+        server.shutdown().await;
+        result
+    }
+
+    fn check_live_biome_edits(world: &Arc<sculith_core::world::World>) -> wasmtime::Result<()> {
+        use sculith::plugin::{
+            biomes::Biome as WitBiome,
+            world::{HostChunk, HostWorld},
+        };
+        use sculith_data::biome::Biome;
+        use sculith_util::math::vector2::Vector2;
+        use sculith_world::chunk::ChunkData;
+
+        let mut state = PluginHostState::new();
+        let world_handle = state.add::<World>(world.clone())?;
+        let coords = Vector2::new(-100, -101);
+        let absolute = WitBlockPos {
+            x: coords.x * 16 + 15,
+            y: -64,
+            z: coords.y * 16 + 2,
+        };
+        let set_world = |state: &mut PluginHostState, pos| {
+            HostWorld::set_biome(
+                state,
+                Resource::new_borrow(world_handle.rep()),
+                pos,
+                WitBiome::FrozenOcean,
+            )
+        };
+        set_world(&mut state, absolute)?;
+        assert!(!world.level.loaded_chunks.contains_key(&coords));
+        let original = ChunkData::empty_sync(coords.x, coords.y);
+        world.level.loaded_chunks.insert(coords, original.clone());
+        let chunk_handle = state.add::<WitChunk>((world.clone(), Arc::downgrade(&original)))?;
+        let set_chunk = |state: &mut PluginHostState, pos, biome| {
+            HostChunk::set_biome(state, Resource::new_borrow(chunk_handle.rep()), pos, biome)
+        };
+
+        set_world(&mut state, absolute)?;
+        assert_eq!(
+            original.section.get_noise_biome(0, 3, 0, 0),
+            Some(Biome::FROZEN_OCEAN.id)
+        );
+        assert!(original.is_dirty());
+        original.mark_dirty(false);
+        let revision = original.section.terrain_revision();
+        let local = WitBlockPos {
+            x: 15,
+            y: -64,
+            z: 2,
+        };
+        set_world(&mut state, absolute)?;
+        set_chunk(&mut state, local, WitBiome::FrozenOcean)?;
+        for y in [i32::MIN, -65, 320, i32::MAX] {
+            set_world(&mut state, WitBlockPos { y, ..absolute })?;
+            set_chunk(&mut state, WitBlockPos { y, ..local }, WitBiome::Desert)?;
+        }
+        for pos in [
+            WitBlockPos { x: -1, ..local },
+            WitBlockPos { z: 16, ..local },
+        ] {
+            set_chunk(&mut state, pos, WitBiome::Desert)?;
+        }
+        assert!(!original.is_dirty());
+        assert_eq!(original.section.terrain_revision(), revision);
+
+        set_chunk(
+            &mut state,
+            WitBlockPos {
+                x: 7,
+                y: 319,
+                z: 13,
+            },
+            WitBiome::Desert,
+        )?;
+        assert_eq!(
+            original.section.get_noise_biome(23, 1, 3, 3),
+            Some(Biome::DESERT.id)
+        );
+        assert!(original.is_dirty());
+        original.mark_dirty(false);
+
+        // A retained world resource can itself outlive the server registry entry.
+        let server = world
+            .server
+            .upgrade()
+            .ok_or_else(|| wasmtime::Error::msg("Missing fixture server"))?;
+        let registered = server.worlds.swap(Arc::new(Vec::new()));
+        let world_write = set_world(&mut state, WitBlockPos { y: 0, ..absolute });
+        let chunk_write = set_chunk(&mut state, local, WitBiome::Desert);
+        server.worlds.store(registered);
+        world_write?;
+        assert!(chunk_write.is_err());
+        assert!(!original.is_dirty());
+
+        // A strong reference can outlive the loaded map entry. A weak upgrade
+        // alone would let the plugin change the detached chunk.
+        let replacement = ChunkData::empty_sync(coords.x, coords.y);
+        world
+            .level
+            .loaded_chunks
+            .insert(coords, replacement.clone());
+        assert!(set_chunk(&mut state, local, WitBiome::Desert).is_err());
+        assert!(!original.is_dirty());
+        assert!(!replacement.is_dirty());
+        drop(original);
+        assert!(set_chunk(&mut state, local, WitBiome::Desert).is_err());
+        world.level.loaded_chunks.remove(&coords);
+        Ok(())
+    }
 
     #[test]
     fn typed_sound_names_preserve_word_boundaries() -> wasmtime::Result<()> {

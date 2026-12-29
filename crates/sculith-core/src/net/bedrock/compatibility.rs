@@ -17,6 +17,26 @@ impl BedrockClient {
         self.protocol_version.load(Ordering::Relaxed) == BEDROCK_26_70_PROTOCOL
     }
 
+    pub(crate) async fn send_vanilla_biome_registry(&self) {
+        use sculith_protocol::bedrock::client::{CBiomeDefinitionList, CBiomeDefinitionList26_70};
+        use std::sync::OnceLock;
+
+        // The definition list is shared, but a client's compressed frame
+        // and callbacks are still produced on its own connection.
+        static REGISTRIES: [OnceLock<std::io::Result<Bytes>>; 2] = [const { OnceLock::new() }; 2];
+        let legacy = !self.uses_26_70_layout();
+        match REGISTRIES[usize::from(legacy)].get_or_init(|| {
+            if legacy {
+                self.serialize_packet(&CBiomeDefinitionList)
+            } else {
+                self.serialize_packet(&CBiomeDefinitionList26_70)
+            }
+        }) {
+            Ok(data) => self.send_game_packet(data.clone()).await,
+            Err(err) => tracing::error!(%err,"Failed to serialize Bedrock biome registry"),
+        }
+    }
+
     pub(crate) async fn send_vanilla_item_registry(&self) {
         use sculith_protocol::bedrock::client::item_registry::CItemRegistry;
         use std::sync::OnceLock;

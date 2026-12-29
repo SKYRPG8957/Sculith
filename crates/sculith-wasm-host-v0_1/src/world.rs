@@ -2102,23 +2102,7 @@ impl sculith::plugin::world::HostChunkBuffer for PluginHostState {
         z: u8,
         biome: sculith::plugin::biomes::Biome,
     ) -> wasmtime::Result<()> {
-        let res = self.get(&this)?;
-        if x < 16 && z < 16 {
-            let biome_id = biome as u8;
-            let mut proto = res
-                .proto_chunk
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
-            let biome_x = x as i32 / 4;
-            let biome_z = z as i32 / 4;
-            let biome_y = (y - proto.bottom_y() as i32) / 4;
-            if biome_y >= 0 && (biome_y as usize) < (proto.height() as usize / 4) {
-                let index = proto.local_biome_pos_to_biome_index(biome_x, biome_y, biome_z);
-                if index < proto.flat_biome_map.len() {
-                    proto.flat_biome_map[index] = biome_id;
-                }
-            }
-        }
+        self.get(&this)?.set_biome(x, y, z, from_wit_biome(biome));
         Ok(())
     }
 
@@ -2128,7 +2112,7 @@ impl sculith::plugin::world::HostChunkBuffer for PluginHostState {
         biome: sculith::plugin::biomes::Biome,
     ) -> wasmtime::Result<()> {
         let res = self.get(&this)?;
-        let biome_id = biome as u8;
+        let biome_id = from_wit_biome(biome).id;
         let mut proto = res
             .proto_chunk
             .lock()
@@ -2312,24 +2296,47 @@ pub const fn from_wit_sound_category(
     }
 }
 
-pub(crate) fn to_wit_biome(
-    biome: &sculith_data::biome::Biome,
-) -> wasmtime::Result<sculith::plugin::biomes::Biome> {
-    let name = biome
-        .registry_id
-        .strip_prefix("minecraft:")
-        .unwrap_or(biome.registry_id);
-    let index = sculith_data::biome::Biome::ALL
-        .binary_search_by_key(&name, |b| b.registry_id)
-        .map_err(|_| wasmtime::Error::msg(format!("Unknown biome: {}", biome.registry_id)))?;
-
-    // SAFETY: The WIT enum is generated with variants matching Biome::ALL in alphabetical order.
-    Ok(unsafe { std::mem::transmute::<u8, sculith::plugin::biomes::Biome>(index as u8) })
-}
+sculith_wasm_host_common::legacy_biome_conversions!(
+    sculith::plugin::biomes::Biome,
+    to_wit_biome,
+    from_wit_biome,
+);
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn legacy_biomes_round_trip_all_67_discriminants() -> wasmtime::Result<()> {
+        use sculith_data::biome::Biome;
+
+        for id in 0..=66 {
+            let internal = Biome::from_id(id)
+                .ok_or_else(|| wasmtime::Error::msg(format!("Missing legacy biome {id}")))?;
+            let wit = to_wit_biome(internal)?;
+            assert_eq!(wit as u8, id, "{}", internal.registry_id);
+            assert_eq!(from_wit_biome(wit).registry_id, internal.registry_id);
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn ice_caves_read_as_frozen_ocean_without_aliasing_other_biomes() -> wasmtime::Result<()> {
+        use sculith::plugin::biomes::Biome as WitBiome;
+        use sculith_data::biome::Biome;
+
+        let caves = Biome::from_id(67).ok_or_else(|| wasmtime::Error::msg("Missing ice caves"))?;
+        assert_eq!(caves.registry_id, "ice_caves");
+        let wit = to_wit_biome(caves)?;
+        assert_eq!(wit, WitBiome::FrozenOcean);
+        assert_eq!(from_wit_biome(wit), &Biome::FROZEN_OCEAN);
+        let unknown = Biome {
+            registry_id: "example:ice_caves",
+            ..Biome::FROZEN_OCEAN
+        };
+        assert!(to_wit_biome(&unknown).is_err());
+        Ok(())
+    }
 
     #[test]
     fn typed_sound_names_preserve_word_boundaries() -> wasmtime::Result<()> {

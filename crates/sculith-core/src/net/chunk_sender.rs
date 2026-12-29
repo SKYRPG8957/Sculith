@@ -10,7 +10,7 @@ use std::sync::{
 use std::time::Instant;
 use tracing::warn;
 
-use crate::net::java::chunk_data::CChunkData;
+use crate::net::java::chunk_data::{CChunkData, biomes::BiomeRegistry};
 use sculith_data::chunk_view_lut::MAX_VIEW_DISTANCE;
 #[cfg(test)]
 use sculith_data::packet::CURRENT_MC_VERSION;
@@ -102,6 +102,7 @@ pub struct PreparedBatch {
 #[derive(Clone)]
 pub struct EncodedChunk {
     version: JavaMinecraftVersion,
+    biomes: BiomeRegistry,
     pub position: Vector2<i32>,
     pub payload: Bytes,
     pub chunk_ref: Weak<ChunkData>,
@@ -113,6 +114,7 @@ impl EncodedChunk {
     fn encode(
         candidate: &PreparedChunk,
         version: JavaMinecraftVersion,
+        biomes: BiomeRegistry,
         content: Option<&crate::content::Content>,
     ) -> Option<Self> {
         let chunk = &candidate.chunk;
@@ -128,10 +130,12 @@ impl EncodedChunk {
             &mut buffer,
             version,
             content,
+            biomes,
         )
         .ok()?;
         Some(Self {
             version,
+            biomes,
             position: candidate.position,
             payload: Bytes::from(buffer),
             chunk_ref: Arc::downgrade(chunk),
@@ -142,9 +146,33 @@ impl EncodedChunk {
 
     // This cache stores only the encoded terrain column. The surrounding
     // batch and connection checks still use the exact negotiated version.
-    fn supports_version(&self, target: JavaMinecraftVersion) -> bool {
-        self.version == target.native_codec()
-            || (self.version.uses_26_4_layout() && target.uses_26_4_layout())
+    fn supports_wire(&self, target: JavaMinecraftVersion, biomes: BiomeRegistry) -> bool {
+        self.biomes == biomes
+            && (self.version == target.native_codec()
+                || (self.version.uses_26_4_layout() && target.uses_26_4_layout()))
+    }
+
+    // The public encode_batch helpers are session independent. Their caller
+    // supplies the recipient for the first time at commit.
+    fn for_recipient(
+        &self,
+        target: JavaMinecraftVersion,
+        client: &ClientPlatform,
+    ) -> Option<std::borrow::Cow<'_, Self>> {
+        use std::borrow::Cow;
+
+        let Some(client) = client.java() else {
+            return Some(Cow::Borrowed(self));
+        };
+        let biomes = client.biome_registry(target);
+        if self.supports_wire(target, biomes) {
+            return Some(Cow::Borrowed(self));
+        }
+        let candidate = PreparedChunk {
+            position: self.position,
+            chunk: self.current_chunk()?,
+        };
+        Self::encode(&candidate, target.native_codec(), biomes, None).map(Cow::Owned)
     }
 
     fn matches_revisions(&self, chunk: &ChunkData) -> bool {
@@ -720,6 +748,7 @@ impl ChunkSender {
         cache: &mut FxHashMap<Vector2<i32>, EncodedChunk>,
     ) -> Vec<EncodedChunk> {
         let cached_map = &*cache;
+        let biomes = BiomeRegistry::vanilla(batch.target_version);
 
         let encoded_results: Vec<Option<EncodedChunk>> = batch
             .chunks
@@ -727,13 +756,13 @@ impl ChunkSender {
             .map(|candidate| {
                 let pos = candidate.position;
                 if let Some(cached) = cached_map.get(&pos)
-                    && cached.supports_version(batch.target_version)
+                    && cached.supports_wire(batch.target_version, biomes)
                     && cached.is_fresh_for(candidate)
                 {
                     return Some(cached.clone());
                 }
 
-                EncodedChunk::encode(candidate, batch.target_version.native_codec(), None)
+                EncodedChunk::encode(candidate, batch.target_version.native_codec(), biomes, None)
             })
             .collect();
 
@@ -751,12 +780,20 @@ impl ChunkSender {
         batch: &PreparedBatch,
         cache: &ShardMap<Vector2<i32>, EncodedChunk>,
     ) -> Vec<EncodedChunk> {
-        Self::encode_current_batch_shared(batch, cache, None, || true).unwrap_or_default()
+        Self::encode_current_batch_shared(
+            batch,
+            cache,
+            BiomeRegistry::vanilla(batch.target_version),
+            None,
+            || true,
+        )
+        .unwrap_or_default()
     }
 
     pub(crate) fn encode_current_batch_shared(
         batch: &PreparedBatch,
         cache: &ShardMap<Vector2<i32>, EncodedChunk>,
+        biomes: BiomeRegistry,
         content: Option<&crate::content::Content>,
         current: impl Fn() -> bool + Sync,
     ) -> Option<Vec<EncodedChunk>> {
@@ -774,7 +811,7 @@ impl ChunkSender {
                 }
                 let pos = candidate.position;
                 if let Some(cached) = cache.get(&pos)
-                    && cached.supports_version(batch.target_version)
+                    && cached.supports_wire(batch.target_version, biomes)
                     && cached.is_fresh_for(candidate)
                 {
                     if started.is_some() {
@@ -783,8 +820,12 @@ impl ChunkSender {
                     return Some(cached.value().clone());
                 }
 
-                let encoded =
-                    EncodedChunk::encode(candidate, batch.target_version.native_codec(), content)?;
+                let encoded = EncodedChunk::encode(
+                    candidate,
+                    batch.target_version.native_codec(),
+                    biomes,
+                    content,
+                )?;
                 if !current() {
                     return None;
                 }
@@ -848,8 +889,11 @@ impl ChunkSender {
             .terrain_queue_room()
             .saturating_sub(start.len() + largest_end.len());
         let mut selected = Vec::with_capacity(encoded_chunks.len());
+        let biomes = client.biome_registry(batch.target_version);
         for chunk in encoded_chunks {
-            if !self.pending_chunks.contains(&chunk.position) {
+            if !chunk.supports_wire(batch.target_version, biomes)
+                || !self.pending_chunks.contains(&chunk.position)
+            {
                 continue;
             }
             let Some(live) = chunk.current_chunk() else {
@@ -965,11 +1009,15 @@ impl ChunkSender {
         }
 
         let mut sent = Vec::with_capacity(encoded_chunks.len());
+        let biomes = client.biome_registry(batch.target_version);
         for chunk in encoded_chunks {
             if !current() {
                 break;
             }
-            if !chunk.has_current_terrain() || !lock().pending_chunks.contains(&chunk.position) {
+            if !chunk.supports_wire(batch.target_version, biomes)
+                || !chunk.has_current_terrain()
+                || !lock().pending_chunks.contains(&chunk.position)
+            {
                 continue;
             }
             let Some(packet) = client.prepare_outgoing_packet(chunk.payload.clone(), true) else {
@@ -1053,6 +1101,9 @@ impl ChunkSender {
             if !chunk.has_current_terrain() || !self.pending_chunks.contains(&chunk.position) {
                 continue;
             }
+            let Some(chunk) = chunk.for_recipient(version, client) else {
+                continue;
+            };
 
             // A dropped packet (e.g. cancelled `PacketSentEvent`) never reached the client.
             let queued = match client {
@@ -1557,7 +1608,14 @@ mod tests {
 
         // Independent encodes must agree even with a remapped block and a
         // visible block actor. Only then is it safe to reuse the allocation.
-        let encode = |version| EncodedChunk::encode(&batch.chunks[0], version, None);
+        let encode = |version| {
+            EncodedChunk::encode(
+                &batch.chunks[0],
+                version,
+                BiomeRegistry::vanilla(version),
+                None,
+            )
+        };
         let old = encode(V_26_3).ok_or("missing 26.3 terrain")?;
         let first = encode(V_26_4).ok_or("missing 26.4 terrain")?;
         let second = encode(V_26_4_1).ok_or("missing 26.4.1 terrain")?;

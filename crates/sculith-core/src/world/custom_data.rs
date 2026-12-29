@@ -53,6 +53,12 @@ impl CustomDataFile {
         )
     }
 
+    // A missing file is a fresh world. A failed load instead leaves a
+    // placeholder compound which must not be used to issue unique rewards.
+    pub(super) const fn read_failed(&self) -> bool {
+        self.read_failure.is_some()
+    }
+
     pub(super) async fn lock_files(&self) -> OwnedMutexGuard<()> {
         self.save_order.clone().lock_owned().await
     }

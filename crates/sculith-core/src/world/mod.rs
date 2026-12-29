@@ -18,8 +18,8 @@ use sculith_data::packet::CURRENT_MC_VERSION;
 use sculith_data::poi_type::PoiType;
 use sculith_protocol::bedrock::client::level_event::{CLevelEvent, LevelEvent};
 use sculith_protocol::bedrock::client::{
-    CAvailableActorIdentifiers, CBiomeDefinitionList, CJigsawStructureData, CVoxelShapes,
-    VANILLA_ACTOR_IDENTIFIERS, block_actor_data::CBlockActorData,
+    CAvailableActorIdentifiers, CJigsawStructureData, CVoxelShapes, VANILLA_ACTOR_IDENTIFIERS,
+    block_actor_data::CBlockActorData,
 };
 use sculith_protocol::bedrock::network_item::NetworkItemDescriptor;
 use sculith_protocol::codec::data_component::data_to_proto_sound;
@@ -4491,9 +4491,7 @@ impl World {
             }
         }
 
-        if let Ok(data) = client.serialize_packet(&CBiomeDefinitionList) {
-            client.send_game_packet(data).await;
-        }
+        client.send_vanilla_biome_registry().await;
 
         let actors = CAvailableActorIdentifiers {
             identifiers: server.shared_resources.as_ref().map_or_else(
@@ -7668,6 +7666,44 @@ impl World {
             .level
             .light_engine
             .set_sky_light_level(&self.level, position, light_level);
+    }
+
+    /// Enqueue a revised column in the normal delivery budget. This avoids
+    /// re-entering a plugin's outbound packet callback from a biome edit.
+    pub fn refresh_biome_chunk(&self, chunk: &SyncChunk) {
+        self.refresh_biome_viewers(&[Vector2::new(chunk.x, chunk.z)], false);
+    }
+
+    /// Java commands can send an immediate biomes-only packet. Bedrock
+    /// needs the whole column with the client override bit set.
+    pub(crate) fn refresh_biome_viewers(&self, changed: &[Vector2<i32>], bedrock_only: bool) {
+        if changed.is_empty() {
+            return;
+        }
+        for player in self.players.load().iter() {
+            let bedrock = player.client.bedrock().is_some();
+            if bedrock_only && !bedrock {
+                continue;
+            }
+            let mut sender = player
+                .chunk_sender
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            if !std::ptr::eq(self, player.world().as_ref()) {
+                continue;
+            }
+            let view = player.watched_section.load();
+            for &pos in changed {
+                let visible = if bedrock {
+                    chunker::bedrock_column_in_view(view, pos)
+                } else {
+                    view.is_within_distance(pos.x, pos.y)
+                };
+                if visible && sender.is_chunk_sent(&pos) {
+                    sender.enqueue_chunk(pos);
+                }
+            }
+        }
     }
 
     pub fn get_biome(&self, position: &BlockPos) -> &'static Biome {

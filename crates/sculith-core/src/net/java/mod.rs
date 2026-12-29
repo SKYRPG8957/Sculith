@@ -68,6 +68,7 @@ pub mod recipe_helper;
 pub mod status;
 pub mod versions;
 
+use chunk_data::biomes::BiomeRegistry;
 pub use chunk_data::{CChunkData, ChunkLightExt};
 use outgoing::{DISCONNECT_FLUSH_TIMEOUT, OutgoingPacket, run_outgoing_packet_writer};
 pub use versions::JavaVersions;
@@ -232,6 +233,9 @@ pub struct JavaClient {
     /// On `SClientTickEnd` (≥1.21.4), if still `false`, the player's known
     /// movement is zeroed (they stood still). Matches vanilla's `receivedMovementThisTick`.
     pub received_movement_this_tick: AtomicBool,
+    // Login snapshot. These fields fit the existing padding before keep_alive_id.
+    biome_direct_bits: u8,
+    ice_caves_id: i32,
     /// The keep alive packet payload we send. The client should respond with the same id.
     pub keep_alive_id: AtomicCell<i64>,
     /// The last time we sent a keep alive packet.
@@ -242,12 +246,29 @@ pub struct JavaClient {
     pub pending_keep_alives: std::sync::Mutex<Vec<(i64, Instant)>>,
 
     pub packet_sequence: AtomicI32,
+    // Login snapshot in the alignment gap before the packet limiter.
+    jukebox_song_count: u32,
     /// Packet rate limiter for incoming client packets.
     pub packet_limiter: PacketRateLimiter,
     command_suggestions: std::sync::Mutex<play::command_suggestion::PendingCommandSuggestions>,
     /// Vanilla `suspendFlushingOnServerThread`.
     suspend_flushing: Arc<AtomicBool>,
 }
+
+#[cfg(target_pointer_width = "64")]
+const _: () = {
+    use std::mem::{align_of, offset_of, size_of};
+    let end = offset_of!(JavaClient, received_movement_this_tick) + size_of::<AtomicBool>();
+    assert!(
+        offset_of!(JavaClient, keep_alive_id)
+            == end.next_multiple_of(align_of::<AtomicCell<i64>>())
+    );
+    let sequence_end = offset_of!(JavaClient, packet_sequence) + size_of::<AtomicI32>();
+    assert!(
+        offset_of!(JavaClient, packet_limiter)
+            == sequence_end.next_multiple_of(align_of::<PacketRateLimiter>())
+    );
+};
 
 impl JavaClient {
     #[must_use]
@@ -257,6 +278,9 @@ impl JavaClient {
         config: PlayerConfig,
     ) -> Self {
         let (send, recv) = tokio::sync::mpsc::unbounded_channel();
+        let biomes = pending
+            .biome_registry
+            .unwrap_or_else(|| BiomeRegistry::vanilla(pending.version.load()));
 
         Self {
             id: pending.id,
@@ -278,11 +302,14 @@ impl JavaClient {
             player: ArcCell::from_pointee(None),
             wait_for_keep_alive: AtomicBool::new(false),
             received_movement_this_tick: AtomicBool::new(false),
+            biome_direct_bits: biomes.direct_bits,
+            ice_caves_id: biomes.ice_caves_id,
             keep_alive_id: AtomicCell::new(0),
             last_keep_alive_time: AtomicCell::new(Instant::now()),
             last_packet_time: AtomicCell::new(Instant::now()),
             pending_keep_alives: std::sync::Mutex::new(Vec::new()),
             packet_sequence: AtomicI32::new(-1),
+            jukebox_song_count: pending.jukebox_song_count,
             packet_limiter: pending.packet_limiter,
             command_suggestions: std::sync::Mutex::default(),
             suspend_flushing: Arc::new(AtomicBool::new(false)),
@@ -458,22 +485,31 @@ impl JavaClient {
         self.send_chunks_for_view(chunks, None).await
     }
 
+    pub(crate) const fn biome_registry(&self, version: JavaMinecraftVersion) -> BiomeRegistry {
+        BiomeRegistry {
+            direct_bits: self.biome_direct_bits,
+            ice_caves_id: if version.uses_26_4_layout() {
+                self.ice_caves_id
+            } else {
+                sculith_data::biome::Biome::FROZEN_OCEAN.id as i32
+            },
+        }
+    }
+
     fn encode_chunk_frame(
         chunk: &sculith_world::chunk::ChunkData,
         version: JavaMinecraftVersion,
         content: &crate::content::Content,
+        biomes: BiomeRegistry,
     ) -> Option<Bytes> {
         let mut buf = Vec::with_capacity(32 * 1024);
         if let Err(err) = buf.write_var_int(&VarInt(CChunkData::to_id(version))) {
             error!("Failed to write chunk data id: {err:?}");
             return None;
         }
-        if let Err(err) = chunk_data::v1_18::write_chunk_data_with_content(
-            chunk,
-            &mut buf,
-            version,
-            Some(content),
-        ) {
+        if let Err(err) = chunk_data::CWorldChunkData(chunk, content, biomes)
+            .write_packet_data(&mut buf, &version)
+        {
             error!("Failed to write chunk data: {err:?}");
             return None;
         }
@@ -527,12 +563,14 @@ impl JavaClient {
 
         let (tx, rx) = oneshot::channel();
         let version = target.native_codec();
+        let biomes = self.biome_registry(version);
         let content = server.content.clone();
         server.compute_pool.spawn(move || {
             let mut serialized = Vec::with_capacity(valid_chunks.len());
             for chunk in valid_chunks {
                 let pos = Vector2::new(chunk.x, chunk.z);
-                serialized.push((pos, Self::encode_chunk_frame(&chunk, version, &content)));
+                let frame = Self::encode_chunk_frame(&chunk, version, &content, biomes);
+                serialized.push((pos, frame));
             }
             let _ = tx.send(serialized);
         });
@@ -1469,9 +1507,13 @@ impl JavaClient {
                 );
             }
             id if id == SSetCreativeSlot::to_id(version) => {
-                self.handle_set_creative_slot(
+                self.handle_creative_edit(
                     player,
-                    SSetCreativeSlot::read(&mut payload, &version)?,
+                    SSetCreativeSlot::read_for_login(
+                        &mut payload,
+                        version,
+                        self.jukebox_song_count,
+                    )?,
                 )?;
             }
             id if id == SSwingArm::to_id(version) => {

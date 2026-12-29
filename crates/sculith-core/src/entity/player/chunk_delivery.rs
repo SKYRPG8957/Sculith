@@ -140,6 +140,7 @@ impl Player {
         let Some(encoded) = ChunkSender::encode_current_batch_shared(
             &batch,
             world.encoded_chunk_cache.get(version),
+            client.biome_registry(version),
             Some(&server.content),
             current,
         ) else {
