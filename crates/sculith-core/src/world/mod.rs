@@ -5237,20 +5237,29 @@ impl World {
             },
         );
         let block_count = explosion.explode(self);
-        let particle = explosion.particle();
-        let sound = IdOr::<SoundEvent>::Id(explosion.sound() as u16);
-        for player in self.players.load().iter() {
-            if player.position().squared_distance_to_vec(&position) > 4096.0 {
-                continue;
-            }
-            player.try_send_client_packet(&CExplosion::new(
-                position,
-                power,
-                block_count as i32,
-                None,
-                VarInt(particle as i32),
-                sound.clone(),
-            ));
+        let packet = CExplosion::new(
+            position,
+            power,
+            block_count as i32,
+            None,
+            VarInt(explosion.particle() as i32),
+            IdOr::<SoundEvent>::Id(explosion.sound() as u16),
+        );
+        let players = self.players.load();
+        let audience = || {
+            players.iter().filter(|player| {
+                player.initial_spawn_complete.load(Ordering::Acquire)
+                    && !player.get_entity().is_removed()
+                    && Arc::ptr_eq(&player.get_entity().world.load(), self)
+                    && player.position().squared_distance_to_vec(&position) <= 64.0 * 64.0
+            })
+        };
+        Self::broadcast_java_players(&packet, audience());
+        if let Some((particles, sound)) = explosion.bedrock_effects() {
+            // A packet hook can move a viewer out of range or to another world.
+            let viewers = || audience().filter_map(|player| player.client.bedrock());
+            Self::broadcast_bedrock_grouped(&particles, viewers());
+            Self::broadcast_bedrock_grouped(&sound, viewers());
         }
         true
     }

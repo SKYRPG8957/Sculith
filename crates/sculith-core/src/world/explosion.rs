@@ -13,6 +13,10 @@ use sculith_data::{
     sound::Sound,
     tag::{Tag, Taggable},
 };
+use sculith_protocol::{
+    VarInt,
+    bedrock::client::{level_event::CLevelEvent, level_sound_event::CLevelSoundEvent},
+};
 use sculith_util::math::{boundingbox::BoundingBox, position::BlockPos, vector3::Vector3};
 use sculith_world::chunk::ChunkData;
 
@@ -339,6 +343,43 @@ impl<'a> Explosion<'a> {
     #[must_use]
     pub const fn sound(&self) -> Sound {
         self.sound
+    }
+
+    // Dragonfly uses a positional LevelEvent and a separate LevelSoundEvent.
+    // These event IDs and sound keys are shared by Bedrock 2225 and 2259.
+    pub(super) fn bedrock_effects(&self) -> Option<(CLevelEvent, CLevelSoundEvent)> {
+        let (event, sound) = match (self.particle(), self.sound) {
+            (Particle::Explosion | Particle::ExplosionEmitter, Sound::EntityGenericExplode) => {
+                (2025, "explode")
+            }
+            (
+                Particle::GustEmitterSmall | Particle::GustEmitterLarge,
+                Sound::EntityWindChargeWindBurst,
+            ) => (3614, "wind_charge.burst"),
+            (
+                Particle::GustEmitterSmall | Particle::GustEmitterLarge,
+                Sound::EntityBreezeWindBurst,
+            ) => (3610, "breeze_wind_charge.burst"),
+            _ => return None,
+        };
+        let position = self.pos.to_f32_lossy();
+        Some((
+            CLevelEvent {
+                event_id: VarInt(event),
+                position,
+                data: VarInt(0),
+            },
+            CLevelSoundEvent {
+                sound_event: sound.into(),
+                position,
+                data: VarInt(-1),
+                actor_identifier: ":".into(),
+                is_baby: false,
+                is_global: false,
+                actor_unique_id: 0,
+                fire_at_position: None,
+            },
+        ))
     }
 
     fn protects_rail(&self, world: &World, pos: &BlockPos, block: &Block) -> bool {
@@ -832,8 +873,157 @@ mod tests {
     use super::{
         BlockInteraction, Explosion, ExplosionDamageCalculator, SimpleExplosionDamageCalculator,
     };
+    use crate::{
+        plugin::{
+            BoxFuture, EventHandler, EventPriority,
+            api::events::entity::entity_explode::EntityExplodeEvent,
+            server::packet::PacketSentEvent,
+        },
+        server::Server,
+    };
     use sculith_data::{Block, fluid::Fluid, particle::Particle, sound::Sound, tag};
     use sculith_util::math::{position::BlockPos, vector3::Vector3};
+    use std::sync::{
+        Arc, Mutex, PoisonError,
+        atomic::{AtomicBool, AtomicUsize, Ordering::Relaxed},
+    };
+
+    #[derive(Default)]
+    struct BlastObserver {
+        veto: AtomicBool,
+        java: AtomicUsize,
+        bedrock: Mutex<Vec<(i32, Vec<u8>)>>,
+    }
+
+    impl EventHandler<EntityExplodeEvent> for BlastObserver {
+        fn handle_blocking<'a>(
+            &'a self,
+            _: &'a Arc<Server>,
+            event: &'a mut EntityExplodeEvent,
+        ) -> BoxFuture<'a, ()> {
+            Box::pin(async move {
+                if self.veto.load(Relaxed) {
+                    event.cancelled = true;
+                }
+            })
+        }
+    }
+
+    impl EventHandler<PacketSentEvent> for BlastObserver {
+        fn handle_blocking<'a>(
+            &'a self,
+            _: &'a Arc<Server>,
+            event: &'a mut PacketSentEvent,
+        ) -> BoxFuture<'a, ()> {
+            use sculith_protocol::{MultiVersionJavaPacket, java::client::play::CExplosion};
+
+            Box::pin(async move {
+                if let Some(java) = event.player.client.java() {
+                    if event.packet_id == CExplosion::to_id(java.version.load()) {
+                        self.java.fetch_add(1, Relaxed);
+                    }
+                } else if matches!(event.packet_id, 25 | 86 | 118 | 123) {
+                    self.bedrock
+                        .lock()
+                        .unwrap_or_else(PoisonError::into_inner)
+                        .push((event.packet_id, event.payload.to_vec()));
+                }
+            })
+        }
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn explosion_effects_reach_each_edition_once_in_range_after_plugin_approval()
+    -> Result<(), Box<dyn std::error::Error>> {
+        use crate::{entity::EntityBase, net::bedrock::mixed_content_session};
+        use sculith_protocol::ConnectionState;
+        use sculith_util::version::JavaMinecraftVersion::{V_26_3, V_26_4_1};
+
+        let folder = tempfile::tempdir()?;
+        crate::content::install_for_test(&folder)?;
+        let (server, world, [bedrock, java], client) = mixed_content_session(&folder, "all").await;
+        let connection = java.client.java().ok_or("Java")?;
+        connection.connection_state.store(ConnectionState::Play);
+        connection.set_player(java.clone());
+        client.set_player(bedrock.clone());
+        let observer = Arc::new(BlastObserver::default());
+        server.plugin_manager.register::<PacketSentEvent, _>(
+            observer.clone(),
+            EventPriority::Normal,
+            true,
+        );
+        server.plugin_manager.register::<EntityExplodeEvent, _>(
+            observer.clone(),
+            EventPriority::Normal,
+            true,
+        );
+        let center = Vector3::new(8.5, 100.125, 8.5);
+        let blast = Explosion::new(3.0, center, BlockInteraction::Destroy);
+        let wind = Explosion::new(1.2, center, BlockInteraction::TriggerBlock)
+            .with_particles_and_sound(
+                Particle::GustEmitterSmall,
+                Particle::GustEmitterLarge,
+                Sound::EntityWindChargeWindBurst,
+            );
+        let breeze = Explosion::new(3.0, center, BlockInteraction::TriggerBlock)
+            .with_particles_and_sound(
+                Particle::GustEmitterSmall,
+                Particle::GustEmitterLarge,
+                Sound::EntityBreezeWindBurst,
+            );
+        let drain = || {
+            std::mem::take(
+                &mut *observer
+                    .bedrock
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner),
+            )
+        };
+        for (protocol, version) in [(2225, V_26_3), (2259, V_26_4_1)] {
+            client.protocol_version.store(protocol, Relaxed);
+            connection.version.store(version);
+            for (distance, veto) in [(64.01, false), (64.0, true), (64.0, false)] {
+                bedrock
+                    .get_entity()
+                    .set_pos(center.add_raw(distance, 0.0, 0.0));
+                java.get_entity()
+                    .set_pos(center.add_raw(-distance, 0.0, 0.0));
+                observer.veto.store(veto, Relaxed);
+                // Signed VarInts for 2025, 3614 and 3610 in gophertunnel.
+                for (source, event, name) in [
+                    (&blast, [0xd2, 0x1f], "explode"),
+                    (&wind, [0xbc, 0x38], "wind_charge.burst"),
+                    (&breeze, [0xb4, 0x38], "breeze_wind_charge.burst"),
+                ] {
+                    assert_eq!(world.try_run_explosion(source, || true), !veto);
+                    let visible = !veto && distance <= 64.0;
+                    assert_eq!(observer.java.swap(0, Relaxed), usize::from(visible));
+                    if !visible {
+                        assert!(drain().is_empty());
+                        continue;
+                    }
+                    let mut particles = event.to_vec();
+                    let mut sound = vec![u8::try_from(name.len())?];
+                    sound.extend_from_slice(name.as_bytes());
+                    for axis in [8.5f32, 100.125, 8.5] {
+                        particles.extend(axis.to_le_bytes());
+                        sound.extend(axis.to_le_bytes());
+                    }
+                    particles.push(0);
+                    // ExtraData -1, actor ":", local adult sound, no source or fire position.
+                    sound.extend([1, 1, b':']);
+                    sound.extend([0; 11]);
+                    assert_eq!(drain(), [(25, particles), (123, sound)]);
+                }
+            }
+        }
+        connection.clear_player();
+        client.clear_player();
+        world.players.store(Arc::default());
+        client.close().await;
+        server.shutdown().await;
+        Ok(())
+    }
 
     #[test]
     fn tnt_minecart_rail_protection_covers_every_rail_type() {
@@ -912,8 +1102,6 @@ mod tests {
         use sculith_data::entity::EntityType;
         use sculith_util::Difficulty;
         use sculith_world::world::BlockFlags;
-        use std::sync::Arc;
-        use std::sync::atomic::Ordering::Relaxed;
 
         let folder = tempfile::tempdir()?;
         crate::content::install_for_test(&folder)?;

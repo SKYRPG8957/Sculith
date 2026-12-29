@@ -1136,10 +1136,7 @@ fn spawn_cluster(
                 let Some(spawner) = current_spawner else {
                     break;
                 };
-                let name = spawner
-                    .r#type
-                    .strip_prefix("minecraft:")
-                    .unwrap_or(spawner.r#type);
+                let name = mob_name(spawner.r#type);
                 let Some(entity_type) = EntityType::from_name(name) else {
                     break;
                 };
@@ -1147,12 +1144,16 @@ fn spawn_cluster(
                     break;
                 }
 
-                if is_valid_spawn_position_for_type(
+                if valid_spawn_position(
                     world,
                     &check_pos,
                     category,
                     entity_type,
-                    spawner.r#type,
+                    || {
+                        spawn_table_at(world, category, &check_pos).is_some_and(|(_, entries)| {
+                            entries.iter().any(|entry| same_group(spawner, entry))
+                        })
+                    },
                     player_distance_sq,
                     is_thundering,
                 ) && spawn_state.can_spawn(entity_type, &check_pos, world)
@@ -1292,10 +1293,7 @@ pub(super) fn supports_spawns(content: &crate::content::Content, category: &MobC
                 .flat_map(|biome| biome_spawners(biome, id))
                 .chain(structure_spawners(id))
             {
-                let name = entry
-                    .r#type
-                    .strip_prefix("minecraft:")
-                    .unwrap_or(entry.r#type);
+                let name = mob_name(entry.r#type);
                 if let Some(kind) = EntityType::from_name(name)
                     && !kinds.contains(&kind)
                 {
@@ -1310,6 +1308,18 @@ pub(super) fn supports_spawns(content: &crate::content::Content, category: &MobC
         .any(|kind| content.entity(kind))
 }
 
+fn mob_name(id: &str) -> &str {
+    id.strip_prefix("minecraft:").unwrap_or(id)
+}
+
+// The roll selects a mob and its group size. Weight only affects the initial
+// choice, so a pack can cross into a differently weighted table with that rule.
+fn same_group(group: &Spawner, entry: &Spawner) -> bool {
+    group.min_count == entry.min_count
+        && group.max_count == entry.max_count
+        && mob_name(group.r#type) == mob_name(entry.r#type)
+}
+
 #[must_use]
 pub fn can_spawn_mob_at(
     world: &World,
@@ -1320,13 +1330,10 @@ pub fn can_spawn_mob_at(
     let Some((_, spawners)) = spawn_table_at(world, category, pos) else {
         return false;
     };
-    let target = spawner_type
-        .strip_prefix("minecraft:")
-        .unwrap_or(spawner_type);
-    spawners.iter().any(|s| {
-        let name = s.r#type.strip_prefix("minecraft:").unwrap_or(s.r#type);
-        name == target
-    })
+    let target = mob_name(spawner_type);
+    spawners
+        .iter()
+        .any(|entry| mob_name(entry.r#type) == target)
 }
 
 #[must_use]
@@ -1386,6 +1393,26 @@ pub fn is_valid_spawn_position_for_type(
     distance: f64,
     is_thundering: bool,
 ) -> bool {
+    valid_spawn_position(
+        world,
+        block_pos,
+        category,
+        entity_type,
+        || can_spawn_mob_at(world, category, spawner_type, block_pos),
+        distance,
+        is_thundering,
+    )
+}
+
+fn valid_spawn_position(
+    world: &Arc<World>,
+    block_pos: &BlockPos,
+    category: &MobCategory,
+    entity_type: &'static EntityType,
+    allowed_here: impl FnOnce() -> bool,
+    distance: f64,
+    is_thundering: bool,
+) -> bool {
     if category == &MobCategory::MISC || entity_type.category == &MobCategory::MISC {
         return false;
     }
@@ -1396,7 +1423,7 @@ pub fn is_valid_spawn_position_for_type(
     {
         return false;
     }
-    if !entity_type.summonable || !can_spawn_mob_at(world, category, spawner_type, block_pos) {
+    if !entity_type.summonable || !allowed_here() {
         return false;
     }
     if !is_spawn_position_ok(world, block_pos, entity_type) {
@@ -1655,6 +1682,18 @@ mod tests {
                 (weight, min, max)
             );
         }
+        let magma = table
+            .iter()
+            .find(|entry| entry.r#type == "minecraft:magma_cube")
+            .ok_or_else(|| std::io::Error::other("missing magma cubes"))?;
+        let matches = |biome: &Biome| {
+            biome_spawners(biome, monsters.id)
+                .iter()
+                .any(|entry| same_group(magma, entry))
+        };
+        // Fortress and wastes both use groups of four, unlike basalt deltas (2–5).
+        assert!(matches(&Biome::NETHER_WASTES));
+        assert!(!matches(&Biome::BASALT_DELTAS));
         assert!(!eligible(&world, &bridge, &EntityType::BLAZE));
         chunk.set_block_absolute_y(2, 54, 11, Block::STONE.default_state.id);
         assert!(eligible(&world, &bridge, &EntityType::BLAZE));
