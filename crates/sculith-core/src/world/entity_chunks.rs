@@ -245,11 +245,7 @@ impl EntityWrites {
     }
 }
 
-fn save_chunk_entities(
-    world: &World,
-    chunk: &ChunkEntityData,
-    records: Vec<NbtCompound>,
-) {
+fn save_chunk_entities(world: &World, chunk: &ChunkEntityData, records: Vec<NbtCompound>) {
     if !chunk.live.load(Relaxed) && records.is_empty() {
         return;
     }

@@ -10612,8 +10612,8 @@ mod tests {
         Ok(())
     }
     #[tokio::test]
-    async fn unreadable_entity_column_keeps_live_actors_and_fails_the_save()
-    -> std::io::Result<()> {
+    async fn unreadable_entity_column_keeps_live_actors_and_fails_the_save() -> std::io::Result<()>
+    {
         use crate::entity::{Entity, EntityBase, ai::test_support::world, passive::cow::CowEntity};
         use sculith_data::entity::EntityType;
         use sculith_util::math::vector3::Vector3;
@@ -10684,7 +10684,9 @@ mod tests {
             });
             world.entities.store(Arc::new(vec![cow.clone()]));
             if unload {
-                world.remove_entities_in_chunks([Vector2::new(0, 0)]).await?;
+                world
+                    .remove_entities_in_chunks([Vector2::new(0, 0)])
+                    .await?;
                 let chunk = world.level.get_entity_chunk(Vector2::new(0, 0)).await?;
                 let saved_home = {
                     let records = chunk
