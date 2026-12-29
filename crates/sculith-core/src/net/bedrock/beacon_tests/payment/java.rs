@@ -92,14 +92,36 @@ async fn java_beacon_clicks_stay_with_the_original_payment_slot() -> Result<()> 
     reject(3)?;
     java.close_handled_screen();
     open(&server, &java)?;
+
+    // A stack of two travels between inventory sections without paying.
     shift_click(&server, &java, 28)?;
+    assert!(java.inventory.held_item().is_empty());
+    assert!(payment(&java)?.is_empty());
+    assert_eq!(java.inventory.get_stack(9).item_count, 2);
+    shift_click(&server, &java, 1)?;
+    assert_eq!(java.inventory.held_item().item_count, 2);
+    assert!(java.inventory.get_stack(9).is_empty());
+    assert!(payment(&java)?.is_empty());
+
+    java.inventory
+        .set_stack(9, ItemStack::new(1, &Item::DIAMOND));
+    shift_click(&server, &java, 1)?;
     let paid = payment(&java)?;
-    assert_eq!((paid.item.id, paid.item_count), (Item::EMERALD.id, 1));
-    assert_eq!(java.inventory.count(&Item::EMERALD), 1);
+    assert_eq!((paid.item.id, paid.item_count), (Item::DIAMOND.id, 1));
+    assert_eq!(java.inventory.count(&Item::DIAMOND), 0);
+
+    // No replacement or consumption of a payment while the slot is full.
+    java.inventory
+        .set_stack(1, ItemStack::new(1, &Item::GOLD_INGOT));
+    shift_click(&server, &java, 29)?;
+    assert_eq!(java.inventory.get_stack(9).item.id, Item::GOLD_INGOT.id);
+    assert_eq!(payment(&java)?.uid, paid.uid);
     shift_click(&server, &java, 0)?;
     assert!(payment(&java)?.is_empty());
+    assert_eq!(java.inventory.count(&Item::DIAMOND), 1);
+    assert_eq!(java.inventory.count(&Item::GOLD_INGOT), 1);
     assert_eq!(java.inventory.count(&Item::EMERALD), 2);
-    assert_eq!(gate.calls.load(Relaxed), 6);
+    assert_eq!(gate.calls.load(Relaxed), 9);
     assert_eq!(veto.0.load(Relaxed), 0);
 
     java.close_handled_screen();

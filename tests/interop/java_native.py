@@ -380,7 +380,7 @@ def check_beacon(process, log, clients, position):
     offset = log.stat().st_size
     command(process, f"fill {x-4} {y-4} {z-4} {x+4} {y-1} {z+4} minecraft:iron_block")
     command(process, f"setblock {x} {y} {z} minecraft:beacon")
-    command(process, f"give {payer.name} minecraft:emerald 2")
+    command(process, f"give {payer.name} minecraft:emerald 1")
     destinations = {}
     for i, client in enumerate(clients):
         dx, dz = 2 * (i % 3 - 1), 2 if i >= 3 else -2
@@ -404,17 +404,18 @@ def check_beacon(process, log, clients, position):
     payer.send(sb["set_beacon"], bytes([1, 0, 1, 0]))
     for client in clients:
         cb = client.profile["clientbound"]["play"]
+        pulses = []
         for packet, fields in play_packets(client, deadline=time.monotonic() + 12):
             if packet != cb["update_mob_effect"] or fields.vi() != client.entity or fields.vi() != 0:
                 continue
-            amplifier, duration, flags = fields.take(1)[0], fields.vi(), fields.take(1)[0]
-            assert (amplifier, duration, flags) == (1, 340, 7), (client.name, amplifier, duration, flags)
-            break
-        else:
-            raise AssertionError(("no beacon pulse", client.name))
+            pulses.append((fields.vi(), fields.vi(), fields.take(1)[0]))
+            if len(pulses) == 2:
+                break
+        # First application blends. The next 80-tick pulse extends the same effect.
+        assert pulses == [(1, 340, 15), (1, 340, 7)], (client.name, pulses)
         client.send(client.profile["serverbound"]["play"]["container_close"], varint(menus[client][0]))
     flush_views(clients, b"beacondn")
-    print(f"JAVA_BEACON_PASS clients={len(clients)} payer={payer.name} levels=4 speed=2 ticks=340")
+    print(f"JAVA_BEACON_PASS clients={len(clients)} payer={payer.name} levels=4 speed=2 ticks=340 flags=15,7")
 
 
 def setup(root, port, extra):

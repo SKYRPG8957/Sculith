@@ -114,15 +114,27 @@ impl ScreenHandler for BeaconScreenHandler {
     }
 
     fn quick_move(&mut self, _player: &dyn InventoryPlayer, slot_index: i32) -> ItemStack {
+        const HOTBAR: i32 = 1 + (PlayerInventory::MAIN_SIZE - PlayerInventory::HOTBAR_SIZE) as i32;
         let Some(slot) = self.behaviour.slots.get(slot_index as usize).cloned() else {
             return ItemStack::EMPTY.clone();
         };
         let mut stack = slot.get_stack();
+        if stack.is_empty() {
+            return ItemStack::EMPTY.clone();
+        }
         let original = stack.clone();
+        let end = self.behaviour.slots.len() as i32;
+        let payment = &self.behaviour.slots[0];
+        // Java only quick-moves a single payment. A larger stack moves
+        // intact between the hotbar and main inventory, even when eligible.
         let moved = if slot_index == 0 {
-            self.insert_item(&mut stack, 1, self.behaviour.slots.len() as i32, true)
-        } else {
+            self.insert_item(&mut stack, 1, end, true)
+        } else if stack.item_count == 1 && !payment.has_stack() && payment.can_insert(&stack) {
             self.insert_item(&mut stack, 0, 1, false)
+        } else if slot_index < HOTBAR {
+            self.insert_item(&mut stack, HOTBAR, end, false)
+        } else {
+            self.insert_item(&mut stack, 1, HOTBAR, false)
         };
         if !moved {
             return ItemStack::EMPTY.clone();

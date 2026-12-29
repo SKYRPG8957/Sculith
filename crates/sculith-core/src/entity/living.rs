@@ -1986,11 +1986,17 @@ impl LivingEntity {
         if effect.show_icon {
             flag |= 4;
         }
-        if effect.blend
-            || effect.effect_type.fade_in_ticks != 0
-            || effect.effect_type.fade_out_ticks != 0
-            || effect.effect_type.fade_out_threshold_ticks != 0
-        {
+        // Java starts a player's blend on the first application. Refreshes
+        // (including repeated beacon pulses) must not restart the transition.
+        let blend = if self.entity.entity_type == &EntityType::PLAYER {
+            was_absent
+        } else {
+            effect.blend
+                || effect.effect_type.fade_in_ticks != 0
+                || effect.effect_type.fade_out_ticks != 0
+                || effect.effect_type.fade_out_threshold_ticks != 0
+        };
+        if blend {
             flag |= 8;
         }
 

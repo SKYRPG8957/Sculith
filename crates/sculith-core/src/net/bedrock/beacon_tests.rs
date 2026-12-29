@@ -128,8 +128,9 @@ fn pay_for_speed(server: &Arc<Server>, player: &Arc<Player>) -> Result<u8> {
         click.extend([0, 0, if pos == POS { 2 } else { 1 }]);
         send(66, click)
     })?;
-    // Shift-click the first hotbar stack, select Speed II and close.
-    send(18, vec![window, 1, 0, 28, 0, 1, 0, 0])?;
+    // Pick up half the two-emerald stack and place one in the payment slot.
+    send(18, vec![window, 1, 0, 28, 1, 0, 0, 0])?;
+    send(18, vec![window, 2, 0, 0, 0, 0, 0, 0])?;
     assert_eq!(player.inventory.held_item().item_count, 1);
     // A late close and a wider VarInt with the same low byte are both stale.
     send(19, vec![window - 1])?;
@@ -141,12 +142,12 @@ fn pay_for_speed(server: &Arc<Server>, player: &Arc<Player>) -> Result<u8> {
     Ok(window)
 }
 
-// Speed II, 340 ticks, ambient with particles and icon.
+// Initial Speed II, 340 ticks, ambient with particles, icon and blend.
 fn speed_ii(player: &Player, mut payload: &[u8]) -> bool {
     payload
         .get_var_int()
         .is_ok_and(|target| target.0 == player.entity_id())
-        && payload == [0, 1, 0xd4, 2, 7]
+        && payload == [0, 1, 0xd4, 2, 15]
 }
 
 fn check_java(server: &Arc<Server>, player: &Arc<Player>) -> Result<()> {
