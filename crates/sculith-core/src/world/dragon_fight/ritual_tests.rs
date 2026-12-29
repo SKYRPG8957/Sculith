@@ -223,14 +223,15 @@ async fn rebuilding_a_cold_pillar_waits_for_its_protected_crystal() -> TestResul
     assert!(world.get_entity_by_uuid(id).is_none());
 
     let stage = DragonRespawnStage::SummoningPillars;
-    {
+    let cursor = {
         let mut state = fight.lock().map_err(|_| "fight")?;
         state.skip_arena_loaded_check = false;
         state.respawn_stage = Some(stage);
         state.respawn_time = 39;
         assert!(state.tick_respawn_stage(&world, stage).is_none());
-        assert_eq!(state.respawn_time, 39)
+        state.respawn_time
     };
+    assert_eq!(cursor, 39);
     load_ritual_columns(&world, fight).await?;
     let effect = fight
         .lock()
@@ -262,8 +263,8 @@ async fn old_ritual_save_restores_only_finished_pillars_and_keeps_its_cursor() -
     let stage = DragonRespawnStage::SummoningPillars;
     let tops =
         DragonFight::get_spikes().map(|s| BlockPos::new(s.center_x, s.height + 1, s.center_z));
+    let world = arena(&directory);
     let (altar, ids) = {
-        let world = arena(&directory);
         let fight = world.dragon_fight.as_ref().ok_or("End fight")?;
         let crystals = begin(&world, fight);
         let altar = crystals[0].get_entity().entity_uuid;
@@ -273,15 +274,14 @@ async fn old_ritual_save_restores_only_finished_pillars_and_keeps_its_cursor() -
             assert!(world.spawn_entity(actor));
             id
         });
-        {
-            let mut state = fight.lock().map_err(|_| "fight")?;
-            state.ritual_id = None;
-            state.respawn_stage = Some(stage);
-            state.respawn_time = 41
-        };
-        world.shutdown().await;
+        let mut state = fight.lock().map_err(|_| "fight")?;
+        state.ritual_id = None;
+        state.respawn_stage = Some(stage);
+        state.respawn_time = 41;
         (altar, ids)
     };
+    world.shutdown().await;
+    drop(world);
     let world = arena(&directory);
     let fight = world.dragon_fight.as_ref().ok_or("End fight")?;
     load_ritual_columns(&world, fight).await?;
@@ -359,7 +359,7 @@ async fn a_cold_pillar_releases_only_ritual_protection_when_the_fight_ends() -> 
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner)
         .abort_respawn_sequence(&world);
-    {
+    let next_ritual = {
         let mut state = fight.lock().map_err(|_| "fight")?;
         let ids = crystals
             .iter()
@@ -367,8 +367,9 @@ async fn a_cold_pillar_releases_only_ritual_protection_when_the_fight_ends() -> 
             .collect();
         state.respawn_dragon(&world, ids);
         assert!(state.is_respawning());
-        assert_ne!(state.ritual_id, Some(ritual))
+        state.ritual_id
     };
+    assert_ne!(next_ritual, Some(ritual));
     for (record, protected, bottom) in [(&pillar, false, true), (&custom, true, false)] {
         let restored = load_entity_from_nbt(record, pos, &world).ok_or("crystal")?;
         let actor = restored
