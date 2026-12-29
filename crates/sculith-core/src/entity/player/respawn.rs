@@ -555,7 +555,8 @@ impl Player {
         // The queued transfer layout is shared with native plugins. Keep the tickets
         // in this task through arrival.
         let (mut saved, _arrival_chunks) = prepared.unzip();
-        let Some(mut destination) = self.respawn_destination(server, source, &mut saved).await else {
+        let Some(mut destination) = self.respawn_destination(server, source, &mut saved).await
+        else {
             return false;
         };
 

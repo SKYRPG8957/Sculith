@@ -297,11 +297,9 @@ async fn cancelled_and_filtered_cloud_pulses_only_charge_accepted_targets() -> C
         keep: bedrock.entity_id(),
         seen: Mutex::default(),
     });
-    server.plugin_manager.register::<AreaEffectCloudApplyEvent, _>(
-        gate.clone(),
-        EventPriority::Normal,
-        true,
-    );
+    server
+        .plugin_manager
+        .register::<AreaEffectCloudApplyEvent, _>(gate.clone(), EventPriority::Normal, true);
     let actor = AreaEffectCloudEntity::lingering(
         Entity::new(world.clone(), center, &EntityType::AREA_EFFECT_CLOUD),
         stack(&Item::LINGERING_POTION, &Potion::SWIFTNESS),

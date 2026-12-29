@@ -163,7 +163,10 @@ impl EntityBase for LingeringPotionEntity {
             .and_then(EntityBase::get_living_entity)
             .map(|living| &living.entity);
         let cloud = crate::entity::area_effect_cloud::AreaEffectCloudEntity::lingering(
-            cloud_entity, stack, effects, owner,
+            cloud_entity,
+            stack,
+            effects,
+            owner,
         );
         world.spawn_entity(cloud);
     }

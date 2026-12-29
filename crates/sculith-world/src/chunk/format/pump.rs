@@ -171,7 +171,10 @@ impl PumpFile {
         if !self.invalid_slots.is_empty() {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidData,
-                format!("Cannot rewrite damaged region header {}", self.path.display()),
+                format!(
+                    "Cannot rewrite damaged region header {}",
+                    self.path.display()
+                ),
             ));
         }
         Ok(())
@@ -647,7 +650,10 @@ mod tests {
     fn sparse_pump_ranges_bound_memory_and_refuse_a_wrapping_tail() -> io::Result<()> {
         let mut runs = FreeRuns::from_ranges(
             HEADER_SECTORS,
-            vec![(u32::MAX - 3, u32::MAX), (HEADER_SECTORS + 1, HEADER_SECTORS + 2)],
+            vec![
+                (u32::MAX - 3, u32::MAX),
+                (HEADER_SECTORS + 1, HEADER_SECTORS + 2),
+            ],
         );
         assert_eq!(runs.allocate(1)?, HEADER_SECTORS);
         assert_eq!(runs.allocate(2)?, HEADER_SECTORS + 2);

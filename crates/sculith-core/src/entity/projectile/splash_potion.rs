@@ -77,7 +77,10 @@ impl SplashPotionEntity {
             .read()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         plain_potion(&stack).is_some_and(|potion| {
-            tagged(potion, tag::Potion::MINECRAFT_HURTS_WATER_SENSITIVE_ENTITIES)
+            tagged(
+                potion,
+                tag::Potion::MINECRAFT_HURTS_WATER_SENSITIVE_ENTITIES,
+            )
         })
     }
 }
@@ -167,7 +170,10 @@ fn apply_water_impact(source: &dyn EntityBase, hit: &ProjectileHit, stack: &Item
             douse(&world, target);
         }
     }
-    let hurts = tagged(potion, tag::Potion::MINECRAFT_HURTS_WATER_SENSITIVE_ENTITIES);
+    let hurts = tagged(
+        potion,
+        tag::Potion::MINECRAFT_HURTS_WATER_SENSITIVE_ENTITIES,
+    );
     let extinguishes = tagged(potion, tag::Potion::MINECRAFT_EXTINGUISHES_ENTITIES);
     let rehydrates = tagged(potion, tag::Potion::MINECRAFT_REHYDRATES_AXOLOTLS);
     if !hurts && !extinguishes && !rehydrates {
@@ -214,7 +220,14 @@ pub(super) fn broadcast_impact(
     source: &dyn EntityBase,
     hit: &ProjectileHit,
     stack: &ItemStack,
-    effects: &[(&'static sculith_data::effect::StatusEffect, i32, u8, bool, bool, bool)],
+    effects: &[(
+        &'static sculith_data::effect::StatusEffect,
+        i32,
+        u8,
+        bool,
+        bool,
+        bool,
+    )],
 ) -> BlockPos {
     let world = source.get_entity().world.load();
     let hit_pos = hit.hit_pos();

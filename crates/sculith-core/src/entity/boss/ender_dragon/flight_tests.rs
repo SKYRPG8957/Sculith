@@ -917,14 +917,7 @@ async fn only_the_linked_end_crystal_heals_and_hurts_the_dragon() -> TestResult 
     };
     assert_eq!(step(9), 120.0);
     assert_eq!(step(10), 121.0);
-    assert!(far.damage_with_context(
-        far.as_ref(),
-        1.0,
-        DamageType::EXPLOSION,
-        None,
-        None,
-        None,
-    ));
+    assert!(far.damage_with_context(far.as_ref(), 1.0, DamageType::EXPLOSION, None, None, None,));
     assert_eq!(living.health.load(), 121.0);
     assert!(!near.damage_with_context(
         near.as_ref(),

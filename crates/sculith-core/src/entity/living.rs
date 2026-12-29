@@ -1784,8 +1784,7 @@ impl LivingEntity {
             return false;
         }
 
-        if (effect_type == &StatusEffect::POISON
-            || effect_type == &StatusEffect::WEAKNESS)
+        if (effect_type == &StatusEffect::POISON || effect_type == &StatusEffect::WEAKNESS)
             && let Some(server) = self.entity.world.load().server.upgrade()
         {
             let rules = &server.content;
@@ -1804,8 +1803,7 @@ impl LivingEntity {
         } else if entity_type.has_tag(&tag::EntityType::MINECRAFT_IMMUNE_TO_OOZING) {
             effect_type != &StatusEffect::OOZING
         } else if entity_type.has_tag(&tag::EntityType::MINECRAFT_IGNORES_POISON_AND_REGEN) {
-            effect_type != &StatusEffect::REGENERATION
-                && effect_type != &StatusEffect::POISON
+            effect_type != &StatusEffect::REGENERATION && effect_type != &StatusEffect::POISON
         } else {
             true
         }

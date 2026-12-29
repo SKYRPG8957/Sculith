@@ -1561,7 +1561,8 @@ mod tests {
     use sculith_nbt::tag::NbtTag;
 
     #[test]
-    fn actor_records_require_coordinates_and_a_list_of_compounds() -> Result<(), ChunkParsingError> {
+    fn actor_records_require_coordinates_and_a_list_of_compounds() -> Result<(), ChunkParsingError>
+    {
         let pos = Vector2::new(0, 0);
         let decode = |root: NbtCompound| {
             let bytes = sculith_nbt::Nbt::from(root).write();

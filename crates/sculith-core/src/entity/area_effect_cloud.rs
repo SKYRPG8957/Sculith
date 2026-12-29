@@ -95,7 +95,8 @@ impl AreaEffectCloudEntity {
         radius_on_use_in: f32,
         duration_on_use_in: i32,
     ) -> Arc<dyn EntityBase> {
-        let mut cloud = Self::potion_cloud(entity, item_stack, effects_in, duration_in, radius_in, None);
+        let mut cloud =
+            Self::potion_cloud(entity, item_stack, effects_in, duration_in, radius_in, None);
         cloud.reapplication_delay = Mutex::new(reapplication_delay_in);
         cloud.wait_time = Mutex::new(wait_time_in);
         cloud.radius_on_use = Mutex::new(radius_on_use_in);
@@ -418,7 +419,9 @@ impl AreaEffectCloudEntity {
             targets.retain(|actor| {
                 let id = actor.get_entity().entity_id;
                 allowed.contains(&id)
-                    && world.get_entity_by_id(id).is_some_and(|live| Arc::ptr_eq(&live, actor))
+                    && world
+                        .get_entity_by_id(id)
+                        .is_some_and(|live| Arc::ptr_eq(&live, actor))
             });
         }
         targets
@@ -687,14 +690,26 @@ mod tests {
         let mut targets: [Arc<dyn EntityBase>; 2] = [bedrock.clone(), java.clone()];
         assert_eq!(cloud.pulse_ids(&targets), [bedrock.entity_id()]);
         targets.reverse();
-        assert_eq!(cloud.pulse_ids(&targets), [java.entity_id(), bedrock.entity_id()]);
+        assert_eq!(
+            cloud.pulse_ids(&targets),
+            [java.entity_id(), bedrock.entity_id()]
+        );
         *cloud
             .duration_on_use
             .lock()
             .unwrap_or_else(PoisonError::into_inner) = -600;
         assert_eq!(cloud.pulse_ids(&targets), [java.entity_id()]);
-        assert_eq!(*cloud.radius.lock().unwrap_or_else(PoisonError::into_inner), 3.0);
-        assert_eq!(*cloud.duration.lock().unwrap_or_else(PoisonError::into_inner), 600);
+        assert_eq!(
+            *cloud.radius.lock().unwrap_or_else(PoisonError::into_inner),
+            3.0
+        );
+        assert_eq!(
+            *cloud
+                .duration
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner),
+            600
+        );
         client.close().await;
         world.level.shutdown().await;
         Ok(())

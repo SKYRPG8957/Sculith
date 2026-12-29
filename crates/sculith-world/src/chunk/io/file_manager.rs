@@ -294,11 +294,7 @@ impl<R: RegionFile, D: SingleChunkDataSerializer> ChunkFileManager<R, D> {
         }
     }
 
-    async fn probe_chunk(
-        &self,
-        folder: &LevelFolder,
-        coord: Vector2<i32>,
-    ) -> std::io::Result<bool>
+    async fn probe_chunk(&self, folder: &LevelFolder, coord: Vector2<i32>) -> std::io::Result<bool>
     where
         D: PathFromLevelFolder,
     {
@@ -322,7 +318,9 @@ impl<R: RegionFile, D: SingleChunkDataSerializer> ChunkFileManager<R, D> {
             let path = entry.path.clone();
             // A negative probe must not publish an empty region handle. A
             // restored region would otherwise be masked on the next write.
-            if !run_blocking(move || crate::chunk::format::region_or_journal_exists(&path)).await?? {
+            if !run_blocking(move || crate::chunk::format::region_or_journal_exists(&path))
+                .await??
+            {
                 return Ok(false);
             }
         }

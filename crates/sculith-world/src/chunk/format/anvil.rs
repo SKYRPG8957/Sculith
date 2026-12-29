@@ -582,7 +582,10 @@ impl AnvilRegion {
         if !self.invalid_slots.is_empty() {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidData,
-                format!("Cannot rewrite damaged region header {}", self.path.display()),
+                format!(
+                    "Cannot rewrite damaged region header {}",
+                    self.path.display()
+                ),
             ));
         }
         Ok(())

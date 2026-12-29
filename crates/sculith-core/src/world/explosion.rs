@@ -514,7 +514,9 @@ impl<'a> Explosion<'a> {
     ) {
         if !dragon.is_live_in(world)
             || !calc.should_damage_entity(self, dragon)
-            || self.source.is_some_and(|s| !s.do_teams_allow_damage(dragon))
+            || self
+                .source
+                .is_some_and(|s| !s.do_teams_allow_damage(dragon))
         {
             return;
         }
