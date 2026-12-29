@@ -302,6 +302,55 @@ async fn sixteen_nether_round_trips() -> Result<(), Box<dyn std::error::Error>> 
 }
 
 #[tokio::test]
+async fn reachable_strip_beats_a_platform_with_an_unreachable_outer_face()
+-> Result<(), Box<dyn std::error::Error>> {
+    let folder = tempfile::tempdir()?;
+    let overworld = world(&folder);
+    let nether = world_in_dimension(&folder, Dimension::THE_NETHER);
+    let dimensions = Entity::type_dimensions(&EntityType::PLAYER);
+    for axis in [HorizontalAxis::X, HorizontalAxis::Z] {
+        let (along, across) = (32, -64);
+        let start = corner(axis, along * 8, across * 8);
+        let target = corner(axis, along, across);
+        preload(&nether, target);
+        platform(&nether, axis, along, across + 15);
+        strip(&nether, axis, along - 3, across - 4);
+
+        // Both access strips are clear at the wider site. Its center scales
+        // back 124 blocks from home, but touching the far face reaches 130.
+        assert_eq!(
+            NetherPortal::find_safe_location(&nether, target, axis),
+            Some((corner(axis, along, across + 15), axis, false))
+        );
+        let source = super::PortalSearchResult::new_frame(start, axis);
+        let strip_exit = corner(axis, along - 3, across - 4);
+        assert_eq!(
+            NetherPortal::find_exit_location(
+                &nether,
+                target,
+                &overworld,
+                Some(&source),
+                Vector3::new(0.5, 0.0, 0.0),
+                &dimensions,
+            ),
+            Some((strip_exit, axis, false))
+        );
+        round_trip(
+            &overworld,
+            &nether,
+            axis,
+            start,
+            (1.0, 0.5),
+            (strip_exit, axis),
+        )
+        .await?;
+    }
+    nether.level.shutdown().await;
+    overworld.level.shutdown().await;
+    Ok(())
+}
+
+#[tokio::test]
 async fn reachable_edge_sites_still_beat_a_fallback() -> Result<(), Box<dyn std::error::Error>> {
     let folder = tempfile::tempdir()?;
     let overworld = world(&folder);
