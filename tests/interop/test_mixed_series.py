@@ -14,12 +14,36 @@ from unittest.mock import patch
 from benchmark_summary import mixed_row
 from mixed_profile import COLUMNS, diagnostic_outputs, read_arrow_groups, read_cleanup, read_detail, summarize
 from mixed_series import (
-    cleanup_transition, command, failure_detail, main, motion_timeline, schedule, validate, world_hash,
+    cleanup_transition, command, endpoint_costs, failure_detail, main, motion_timeline, schedule, validate, world_hash,
 )
 from world_ticks import WorldTick
 
 
 class MixedSeriesTests(unittest.TestCase):
+    def test_endpoint_phase_costs_use_the_same_clock_and_exclude_early_movement(self):
+        ticks = [WorldTick(n, n * 100, n * 100 + 35 + n, 100, 1024, False, (1, 2, 3, 4), 5)
+                 for n in range(10, 14)]
+        phases = {"play": {"first_tick": 10, "last_tick": 13},
+                  "hold": {"first_tick": 11, "last_tick": 12}}
+        with tempfile.TemporaryDirectory() as folder:
+            log = Path(folder) / "server.log"
+            lines = [f"SCULITH_BENCH_WORLD_TICK world={world} command_block_tick={tick.number} "
+                     f"elapsed_ns={tick.work_ns} chunk_ns=10 player_ns={tick.number} entity_ns=6 "
+                     "block_entity_ns=4 players=100 entities=1024 coordinated=false\n"
+                     for tick in ticks for world in ("w", "other")]
+            log.write_text("".join(lines))
+            costs = endpoint_costs(log, "w", ticks, phases)
+            for tick in ticks:
+                self.assertEqual(sum(costs[tick.number].values()), tick.body_ns)
+                self.assertEqual(costs[tick.number]["other"], 5)
+                self.assertEqual(costs[tick.number]["player"], tick.number)
+            for altered in (lines[1:], lines + [lines[0]],
+                            [lines[0].replace("elapsed_ns=50", "elapsed_ns=51"), *lines[1:]],
+                            [lines[0].replace("chunk_ns=10", "chunk_ns=16"), *lines[1:]]):
+                with self.subTest(first=altered[0], count=len(altered)), self.assertRaises(ValueError):
+                    log.write_text("".join(altered))
+                    endpoint_costs(log, "w", ticks, phases)
+
     def test_motion_timeline_keeps_boundaries_and_uses_the_command_world_clock(self):
         origin = 1_800_000_000_000_000_000
         ticks = [WorldTick(i, origin + i * 1_000_000, origin + i * 1_000_000 + 501, 100, 2048, False)
@@ -35,6 +59,24 @@ class MixedSeriesTests(unittest.TestCase):
         self.assertNotIn("command_start_ms", gap)
         gap.update(boundary="between_updates", matched_input_spacing_ms=49.9)
         self.assertEqual(motion_timeline(ticks, record)["matched_input_spacing_ms"], 49.9)
+        gap.update(unmatched_changes=2, new_arrows=224, viewer=6, peer=5)
+        raw = {"viewer": 3, "peer": 2, "duration_ms": 199.1, "new_arrows": 7}
+        record["worst_received_change_gap"] = raw
+        timeline = motion_timeline(ticks, record)
+        self.assertEqual(timeline["received_change_gap"], raw)
+        self.assertEqual(timeline["viewer"], 6)
+        self.assertEqual(timeline["new_arrows"], 224)
+        self.assertEqual(timeline["unmatched_changes"], 2)
+        self.assertNotIn("received_change_gap", gap)
+        record["arrow_receipts"] = {"arrivals": [
+            {"viewer": 3, "viewer_runtime_id": 707, "first_ms": 19, "last_ms": 202},
+            {"viewer": 6, "viewer_runtime_id": 711, "first_ms": 20, "last_ms": 257},
+        ]}
+        timeline = motion_timeline(ticks, record)
+        self.assertEqual(timeline["arrow_delivery"]["viewer_runtime_id"], 711)
+        self.assertEqual(timeline["received_change_gap"]["arrow_delivery"]["viewer_runtime_id"], 707)
+        self.assertNotIn("arrow_delivery", gap)
+        self.assertNotIn("arrow_delivery", raw)
 
     def test_cleanup_includes_the_first_tick_after_the_reply(self):
         wave = {"live_arrow_count": 2048,

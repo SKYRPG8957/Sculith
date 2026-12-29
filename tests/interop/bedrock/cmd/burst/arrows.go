@@ -15,6 +15,31 @@ type childArrows struct {
 	duplicates int
 	zero       int
 	overflow   int
+	delivery   arrowDelivery
+}
+
+// One constant-size record per viewer, even when the wave is incomplete.
+// Times are relative to playStart, just like the two motion gap measurements.
+type arrowDelivery struct {
+	Viewer      int     `json:"viewer"`
+	ViewerID    uint64  `json:"viewer_runtime_id"`
+	Count       int     `json:"count"`
+	FirstMS     float64 `json:"first_ms"`
+	LastMS      float64 `json:"last_ms"`
+	MaxGapMS    float64 `json:"max_gap_ms"`
+	GapBeforeID uint64  `json:"gap_before_id,omitempty"`
+	GapAfterID  uint64  `json:"gap_after_id,omitempty"`
+	previous    uint64
+}
+
+func (d *arrowDelivery) receive(viewer int, viewerID, id uint64, elapsed float64) {
+	if d.Count == 0 {
+		d.Viewer, d.ViewerID, d.FirstMS = viewer, viewerID, elapsed
+	} else if gap := elapsed - d.LastMS; gap > d.MaxGapMS {
+		d.MaxGapMS, d.GapBeforeID, d.GapAfterID = gap, d.previous, id
+	}
+	d.previous, d.LastMS = id, elapsed
+	d.Count++
 }
 
 func (r *run) recordArrow(a *childArrows, p *packet.AddActor) {
@@ -50,20 +75,24 @@ func (r *run) recordArrow(a *childArrows, p *packet.AddActor) {
 }
 
 type receiptSummary struct {
-	Expected   int      `json:"expected_per_viewer"`
-	Complete   int      `json:"complete_viewers"`
-	Identical  bool     `json:"identical_ids"`
-	Zero       int      `json:"zero_ids"`
-	Duplicates int      `json:"duplicates"`
-	Overflow   int      `json:"overflow"`
-	IDs        []uint64 `json:"common_runtime_ids,omitempty"`
-	Order      []uint64 `json:"common_arrival_order,omitempty"`
+	Deliveries []arrowDelivery `json:"arrivals,omitempty"`
+	Expected   int             `json:"expected_per_viewer"`
+	Complete   int             `json:"complete_viewers"`
+	Identical  bool            `json:"identical_ids"`
+	Zero       int             `json:"zero_ids"`
+	Duplicates int             `json:"duplicates"`
+	Overflow   int             `json:"overflow"`
+	IDs        []uint64        `json:"common_runtime_ids,omitempty"`
+	Order      []uint64        `json:"common_arrival_order,omitempty"`
 }
 
 func (r *run) arrowReceipts() receiptSummary {
 	out := receiptSummary{Expected: r.arrowWave, Identical: len(r.results) != 0}
 	for i := range r.results {
 		a := &r.results[i].arrows
+		if a.delivery.Count != 0 {
+			out.Deliveries = append(out.Deliveries, a.delivery)
+		}
 		out.Zero += a.zero
 		out.Duplicates += a.duplicates
 		out.Overflow += a.overflow

@@ -14,7 +14,7 @@ use sculith_protocol::{
     serial::PacketRead,
 };
 
-use super::{OutgoingPacket, is_actor_spawn};
+use super::{BedrockClient, OutgoingPacket, is_actor_spawn};
 
 const TARGET: &str = "sculith::bedrock_outgoing";
 const MAX_EVENTS_PER_KIND: usize = 4096;
@@ -144,7 +144,17 @@ impl BatchTiming {
         })
     }
 
-    pub(super) fn record_accepted(self, prepared_ns: u128, bytes: usize) {
+    pub(super) async fn record_accepted(
+        self,
+        client: &BedrockClient,
+        prepared_ns: u128,
+        bytes: usize,
+    ) {
+        // Sample only traced viewers. Querying the stream takes the WebRTC
+        // core lock, so timestamp acceptance before awaiting its state.
+        let accepted_ns = unix_ns();
+        let pending_including_batch_bytes = client.pending_bytes.load(Ordering::Relaxed);
+        let outstanding = client.session.reliable_outstanding_bytes().await;
         tracing::trace!(
             target: TARGET,
             connection = self.connection,
@@ -155,7 +165,10 @@ impl BatchTiming {
             bytes,
             batch_ns = self.batch_ns,
             prepared_ns,
-            accepted_ns = unix_ns(),
+            accepted_ns,
+            pending_including_batch_bytes,
+            outstanding_bytes = outstanding,
+            sampled_ns = unix_ns(),
             "Bedrock spawn batch sent"
         );
     }

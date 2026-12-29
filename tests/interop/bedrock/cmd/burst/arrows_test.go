@@ -48,3 +48,24 @@ func TestArrowReceipts(t *testing.T) {
 		t.Fatalf("invalid wave: %+v", got)
 	}
 }
+
+func TestArrowDeliverySeparatesViewersAndKeepsIncompleteReceipts(t *testing.T) {
+	r := run{arrowWave: 4, results: make([]playerResult, 3)}
+	a := &r.results[1].arrows.delivery
+	a.receive(1, 38, 920, 101)
+	a.receive(1, 38, 922, 150)
+	a.receive(1, 38, 911, 171)
+	r.results[2].arrows.delivery.receive(2, 57, 920, 199)
+	out := r.arrowReceipts()
+	if out.Identical || out.Complete != 0 || len(out.Deliveries) != 2 {
+		t.Fatalf("arrival timing affected wave validity: %+v", out)
+	}
+	v := out.Deliveries[0]
+	if v.Count != 3 || v.FirstMS != 101 || v.LastMS != 171 || v.MaxGapMS != 49 ||
+		v.GapBeforeID != 920 || v.GapAfterID != 922 || v.Viewer != 1 || v.ViewerID != 38 {
+		t.Fatalf("wrong inter-arrow pause: %+v", v)
+	}
+	if v = out.Deliveries[1]; v.Count != 1 || v.FirstMS != v.LastMS || v.MaxGapMS != 0 || v.Viewer != 2 || v.ViewerID != 57 {
+		t.Fatalf("first arrow: %+v", v)
+	}
+}

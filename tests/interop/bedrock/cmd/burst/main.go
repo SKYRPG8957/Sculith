@@ -84,26 +84,7 @@ type playerResult struct {
 	ChunkRadius                  int
 	PackBytes                    int
 	PackDigest                   string
-	WorstGap                     motionGap
-}
-
-type motionGap struct {
-	DurationMS     float64  `json:"duration_ms"`
-	EndAfterPlayMS float64  `json:"end_after_play_start_ms"`
-	Boundary       string   `json:"boundary"`
-	InputGapMS     *float64 `json:"matched_input_spacing_ms,omitempty"`
-}
-
-func (g *motionGap) record(start, prev, now, prevInput, input time.Time, boundary string) {
-	duration := ms(now.Sub(prev))
-	if duration <= g.DurationMS {
-		return
-	}
-	*g = motionGap{DurationMS: duration, EndAfterPlayMS: ms(now.Sub(start)), Boundary: boundary}
-	if !prevInput.IsZero() && !input.IsZero() {
-		inputGap := ms(input.Sub(prevInput))
-		g.InputGapMS = &inputGap
-	}
+	WorstGap, ReceivedGap        motionGap
 }
 
 type run struct {
@@ -221,7 +202,7 @@ func (r *run) client(i int) {
 		lodScales                          [3]bool
 		rpg, err                           string
 		healMS                             float64
-		gap                                motionGap
+		gap, received                      motionGap
 	}
 	incoming := make(chan sample, 1)
 	go func() {
@@ -236,7 +217,7 @@ func (r *run) client(i int) {
 		rosterAdds := 0
 		terrain := initialTerrain{seen: make(map[protocol.ChunkPos]uint8)}
 		lod := make(map[uint64]float32)
-		var prev, prevInput, lastSeen time.Time
+		var matched, received motionWindow
 		seen := [3]bool{}
 		defer func() {
 			s.uniqueChunks = len(terrain.seen)
@@ -246,10 +227,9 @@ func (r *run) client(i int) {
 			}
 			s.initialTerrain = terrain.coverage(i, spawn)
 			if active.Load() {
-				if prev.IsZero() {
-					prev = r.playStart
-				}
-				s.gap.record(r.playStart, prev, r.playStart.Add(r.play), prevInput, time.Time{}, "play_end")
+				end := r.playStart.Add(r.play)
+				matched.observe(&s.gap, r.playStart, end, time.Time{}, true)
+				received.observe(&s.received, r.playStart, end, time.Time{}, true)
 			}
 			result.OrderedPeer = remote.listed
 			result.RosterAdds = rosterAdds
@@ -275,24 +255,16 @@ func (r *run) client(i int) {
 				}
 			}
 			if remote.moved(pk) && active.Load() {
-				// A changed position can arrive without an exact input match.
-				// Count its receipt even if the server combined multiple inputs.
-				if r.walk {
-					if !lastSeen.IsZero() {
-						s.peerReceive = append(s.peerReceive, ms(now.Sub(lastSeen)))
-					}
-					lastSeen = now
+				if r.walk && !received.last.IsZero() {
+					s.peerReceive = append(s.peerReceive, ms(now.Sub(received.last)))
 				}
+				received.observe(&s.received, r.playStart, now, time.Time{}, false)
 				result.PeerMoves++
-				if sent, ok := r.traces[peer].stamp(remote.pos); ok && sent.After(prevInput) {
+				if sent, ok := r.traces[peer].stamp(remote.pos); ok && sent.After(matched.input) {
 					s.motion = append(s.motion, ms(now.Sub(sent)))
-					boundary := "between_updates"
-					if prev.IsZero() {
-						prev = r.playStart
-						boundary = "play_start"
-					}
-					s.gap.record(r.playStart, prev, now, prevInput, sent, boundary)
-					prev, prevInput = now, sent
+					matched.observe(&s.gap, r.playStart, now, sent, false)
+				} else {
+					matched.changes++
 				}
 			}
 			switch v := pk.(type) {
@@ -335,7 +307,13 @@ func (r *run) client(i int) {
 				}
 			case *packet.AddActor:
 				if r.arrowWave > 0 {
+					before := len(s.arrows.order)
 					r.recordArrow(&s.arrows, v)
+					if len(s.arrows.order) > before && active.Load() {
+						s.arrows.delivery.receive(i, g.EntityRuntimeID, v.EntityRuntimeID, ms(now.Sub(r.playStart)))
+						matched.arrow(now)
+						received.arrow(now)
+					}
 				}
 				if strings.HasPrefix(v.EntityType, "sculith:lod_") {
 					id := v.EntityRuntimeID
@@ -500,7 +478,7 @@ wait:
 	result.Deaths = s.deaths
 	result.RPG = s.rpg
 	result.HealMS = s.healMS
-	result.WorstGap = s.gap
+	result.WorstGap, result.ReceivedGap = s.gap, s.received
 	if s.deaths > 0 {
 		result.Survived = false
 	}
@@ -810,8 +788,7 @@ func main() {
 	var packBytes int64
 	var lodViewers, lodFull, lodPeak, lodInvalid, lodAdds int
 	var scaleViewers [3]int
-	var worst motionGap
-	var worstViewer int
+	var worst, arrival viewerGap
 	var minPeerMoves int
 	var loginVersion string
 	for i, p := range r.results {
@@ -851,6 +828,9 @@ func main() {
 		if p.Survived {
 			alive++
 		}
+		if p.ReceivedGap.DurationMS > arrival.DurationMS {
+			arrival = viewerGap{p.ReceivedGap, i, (i + 1) % r.count}
+		}
 		if len(p.Motion) > 0 {
 			peers++
 			sorted := append([]float64(nil), p.Motion...)
@@ -862,7 +842,7 @@ func main() {
 			}
 			gaps = append(gaps, p.WorstGap.DurationMS)
 			if p.WorstGap.DurationMS > worst.DurationMS {
-				worst, worstViewer = p.WorstGap, i
+				worst = viewerGap{p.WorstGap, i, (i + 1) % r.count}
 			}
 		}
 		if len(p.Blocks) == 3 {
@@ -926,11 +906,10 @@ func main() {
 	report["minimum_peer_motion_changes"] = minPeerMoves
 	report["roster_add_entries_seen"] = adds
 	if worst.DurationMS > 0 {
-		report["worst_motion_gap"] = struct {
-			motionGap
-			Viewer int `json:"viewer"`
-			Peer   int `json:"peer"`
-		}{worst, worstViewer, (worstViewer + 1) % r.count}
+		report["worst_motion_gap"] = worst
+	}
+	if arrival.DurationMS > 0 {
+		report["worst_received_change_gap"] = arrival
 	}
 	report["resource_pack_copies_by_sha256"] = packCopies
 	report["resource_pack_bytes_received"] = packBytes

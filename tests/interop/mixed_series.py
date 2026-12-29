@@ -14,6 +14,7 @@ import sys
 from benchmark_summary import append_summary, mixed_row
 from mixed_profile import diagnostic_outputs, summarize
 from mixed_report import load_trial
+from tick_costs import log_times
 from world_ticks import read_world, timing_breakdown
 
 
@@ -116,11 +117,41 @@ def motion_timeline(ticks, record):
     if tick is None:
         return None
     origin = record["play_start_unix_ns"]
-    return {
-        **gap,
+    arrivals = {row["viewer"]: row for row in record.get("arrow_receipts", {}).get("arrivals", ())}
+
+    def with_delivery(window):
+        delivery = arrivals.get(window.get("viewer"))
+        return {**window, "arrow_delivery": delivery} if delivery else window
+
+    result = {
+        **with_delivery(gap),
         "command_start_ms": (tick.start_ns - origin) / 1e6,
         "command_end_ms": (tick.end_ns - origin) / 1e6,
     }
+    if (received := record.get("worst_received_change_gap")) is not None:
+        result["received_change_gap"] = with_delivery(received)
+    return result
+
+
+def endpoint_costs(log, world, ticks, phases):
+    """Match world phase logs to the exact completion-rate endpoints once per run."""
+    endpoints = {metrics[edge] for metrics in phases.values() for edge in ("first_tick", "last_tick")}
+    selected = {tick.number: tick for tick in ticks if tick.number in endpoints}
+    if selected.keys() != endpoints:
+        raise ValueError("missing completion endpoint")
+    times = log_times(log, world, selected)
+    costs = {}
+    for number, tick in selected.items():
+        parts = dict(zip(("chunk", "player", "entity", "block_entity"), times[number], strict=True))
+        if tick.phases_ns is not None:
+            parts.update(zip(("prelude", "snapshot", "visibility", "packets"), tick.phases_ns, strict=True))
+        # Early movement is charged to work/P95 but ran before the body clock
+        # started. Counting it here would double charge the start time.
+        parts["other"] = tick.body_ns - sum(parts.values())
+        if min(parts.values()) < 0:
+            raise ValueError(f"overlapping endpoint phase timings at tick {number}")
+        costs[number] = parts
+    return costs
 
 
 def cleanup_transition(ticks, wave):
@@ -297,10 +328,13 @@ def main():
             profile = read_world(path.with_suffix(".ticks.tsv"), wave["world"])
             details = {key: timing_breakdown(profile, metrics, wave["command_block_tick"])
                        for key, metrics in phases.items()}
+            endpoints = endpoint_costs(path.with_suffix(".server.log"), wave["world"], profile, phases)
             seen.add(record["ticks_sha256"])
             for phase, metrics in phases.items():
                 row = result_row(name, record, phase, metrics)
                 row["timing"] = details[phase]
+                row["timing"]["first_body_ns"] = endpoints[metrics["first_tick"]]
+                row["timing"]["last_body_ns"] = endpoints[metrics["last_tick"]]
                 if phase == "play":
                     row["cleanup"] = cleanup_transition(profile, wave)
                     row["motion_timeline"] = motion_timeline(profile, record)

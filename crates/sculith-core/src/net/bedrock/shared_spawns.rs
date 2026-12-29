@@ -74,7 +74,7 @@ impl BedrockClient {
         let prepared = timing.as_ref().map(|_| outgoing_timing::unix_ns());
         self.session.send(payload.as_ref()).await?;
         if let Some((sample, at)) = timing.zip(prepared) {
-            sample.record_accepted(at, payload.len());
+            sample.record_accepted(self, at, payload.len()).await;
         }
         Ok(())
     }

@@ -960,7 +960,9 @@ impl BedrockClient {
         let prepared_ns = timing.as_ref().map(|_| outgoing_timing::unix_ns());
         self.session.send(payload).await?;
         if let Some((timing, prepared_ns)) = timing.zip(prepared_ns) {
-            timing.record_accepted(prepared_ns, payload.len());
+            timing
+                .record_accepted(self, prepared_ns, payload.len())
+                .await;
         }
         if encoded.capacity() > RETAINED_BATCH_CAPACITY {
             *encoded = Vec::new();
