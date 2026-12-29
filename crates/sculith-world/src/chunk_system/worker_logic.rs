@@ -355,7 +355,7 @@ pub(crate) async fn io_write_work(
     loop {
         // Don't check cancel_token here (keep saving chunks)
         let received = tokio::time::timeout(REGION_FLUSH_INTERVAL, recv.recv()).await;
-        let Some(access) = level.checkpoint_access().await else {
+        let Some(access) = level.region_write_access().await else {
             break;
         };
         if last_flush.elapsed() >= REGION_FLUSH_INTERVAL {

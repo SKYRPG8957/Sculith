@@ -192,13 +192,19 @@ def verify_gameplay(server, folder):
             command(process, "item replace block 8 81 8 container.0 with minecraft:stone 32")
             assert count(81) == 32
             start = age()
-            # The first transfer is on tick 1. Tick 81 starts the next cycle.
-            for ticks, elapsed, moved in ((80, 80, 10), (1, 81, 11), (7, 88, 11), (1, 89, 12)):
-                sprint(ticks)
-                actual = age() - start, count(80), count(81)
-                print(f"HOPPER_RESULT ticks={actual[0]} chest={actual[1]} hopper={actual[2]}")
-                assert actual == (elapsed, moved, 32 - moved), (actual, elapsed, moved)
-            print("PASS hopper transfer counts at sprint ticks 80, 81, 88 and 89")
+            # Tick 1 starts the first cycle. Keep saving enabled through the
+            # initial chunk unload, where a region write used to cost transfers.
+            previous = 0
+            for elapsed in (80, 81, 88, 89, 160, 161, 240, 241):
+                sprint(elapsed - previous)
+                previous = elapsed
+                moved = (elapsed + 7) // 8
+                cooldown = number("data get block 8 81 8 TransferCooldown 1",
+                                  "on block 8, 81, 8 after scale factor of 1.00 is ")
+                actual = age() - start, count(80), count(81), cooldown
+                print(f"HOPPER_RESULT ticks={actual[0]} chest={actual[1]} hopper={actual[2]} cooldown={cooldown}")
+                assert actual == (elapsed, moved, 32 - moved, 8 - (elapsed - 1) % 8), actual
+            print("PASS hopper transfer counts and cooldown through 241 sprint ticks")
 
         def sensor():
             # Power an actual trapdoor four blocks from the sensor. Its opening

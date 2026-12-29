@@ -8,7 +8,7 @@ use crate::{
         io::{Dirtiable, FileIO, LoadedData, file_manager::LevelFileIO},
         palette::has_random_ticking_fluid,
     },
-    data::checkpoint::{CheckpointFence, EntityChunkImage, write_entities},
+    data::checkpoint::{CheckpointFence, EntityChunkImage, RegionWriteAccess, write_entities},
     generation::get_world_gen_with_all_settings,
     tick::{OrderedTick, ScheduledTick, TickPriority, order},
     world::WorldPortalExt,
@@ -688,7 +688,11 @@ impl Level {
         }
     }
 
-    pub(crate) async fn checkpoint_access(&self) -> Option<tokio::sync::OwnedRwLockReadGuard<()>> {
+    pub(crate) async fn region_write_access(&self) -> Option<RegionWriteAccess<'_>> {
+        self.checkpoint_fence.region_write(&self.cancel_token).await
+    }
+
+    async fn checkpoint_access(&self) -> Option<tokio::sync::OwnedRwLockReadGuard<()>> {
         self.checkpoint_fence.read(&self.cancel_token).await
     }
 

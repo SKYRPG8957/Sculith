@@ -43,7 +43,8 @@ pub type BoxFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
 /// Bump for incompatible public API or shared layout changes.
 ///
 /// Version 82 adds pending forced actor watches to the world's active chunk tracker.
-pub const PLUGIN_API_VERSION: u32 = 82;
+/// Version 83 adds region write scheduling to CheckpointFence and weights to biome spawners.
+pub const PLUGIN_API_VERSION: u32 = 83;
 
 pub(crate) const PLUGIN_DIR: &str = "./plugins";
 

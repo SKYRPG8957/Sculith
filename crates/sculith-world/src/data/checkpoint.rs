@@ -14,7 +14,9 @@ use bytes::{Buf, BufMut, Bytes};
 use rustc_hash::{FxHashMap, FxHashSet};
 use sculith_nbt::{Nbt, compound::NbtCompound, tag::NbtTag};
 use sculith_util::math::vector2::Vector2;
-use tokio::sync::{Notify, OwnedRwLockReadGuard, OwnedRwLockWriteGuard, RwLock};
+use tokio::sync::{
+    Notify, OwnedRwLockReadGuard, OwnedRwLockWriteGuard, RwLock, RwLockReadGuard, RwLockWriteGuard,
+};
 use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
 use xxhash_rust::xxh64::xxh64;
@@ -121,9 +123,16 @@ fn keep_saved_actor(
     true
 }
 
+// Bound scheduling delays in both directions. A long tick (e.g. a plugin awaiting a
+// save) must let the writer through. The checkpoint lock still applies in every case.
+const SPRINT_IO_WAIT: std::time::Duration = std::time::Duration::from_millis(100);
+
+pub(crate) type RegionWriteAccess<'a> = (OwnedRwLockReadGuard<()>, Option<RwLockReadGuard<'a, ()>>);
+
 /// Keeps ordinary writes behind a checkpoint, including retries after a failed write.
 #[derive(Default)]
 pub struct CheckpointFence {
+    region_writes: RwLock<()>,
     access: Arc<RwLock<()>>,
     terrain_reads: Arc<RwLock<()>>,
     pending: AtomicBool,
@@ -132,6 +141,36 @@ pub struct CheckpointFence {
 }
 
 impl CheckpointFence {
+    /// A sprint may run many world ticks while a single region write holds
+    /// checkpoint access. Give each side a turn at the boundary, outside the
+    /// inventory locks. Player and entity operations keep their normal access.
+    pub async fn sprint_tick(
+        &self,
+        stopping: &CancellationToken,
+    ) -> Option<RwLockWriteGuard<'_, ()>> {
+        if let Ok(turn) = self.region_writes.try_write() {
+            return Some(turn);
+        }
+        tokio::select! {
+            turn = tokio::time::timeout(SPRINT_IO_WAIT, self.region_writes.write()) => turn.ok(),
+            () = self.pending() => None,
+            () = stopping.cancelled() => None,
+        }
+    }
+
+    pub(crate) async fn region_write(
+        &self,
+        cancelling: &CancellationToken,
+    ) -> Option<RegionWriteAccess<'_>> {
+        let turn = match self.region_writes.try_read() {
+            Ok(turn) => Some(turn),
+            Err(_) => tokio::time::timeout(SPRINT_IO_WAIT, self.region_writes.read())
+                .await
+                .ok(),
+        };
+        Some((self.read(cancelling).await?, turn))
+    }
+
     pub async fn read(&self, cancelling: &CancellationToken) -> Option<OwnedRwLockReadGuard<()>> {
         self.read_when_ready(&self.access, &self.pending, cancelling)
             .await
@@ -560,6 +599,48 @@ fn decode(mut bytes: Bytes, format: RegionFormat) -> io::Result<SaveCheckpoint> 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn sprint_and_region_saves_alternate_without_blocking_transfers() {
+        use futures::FutureExt;
+
+        let fence = CheckpointFence::default();
+        let token = CancellationToken::new();
+        let writing = fence.region_write(&token).await;
+        assert!(writing.is_some());
+        assert!(fence.try_write().is_none());
+
+        let mut sprint = std::pin::pin!(fence.sprint_tick(&token));
+        assert!(sprint.as_mut().now_or_never().is_none());
+        drop(writing);
+        let turn = sprint.await;
+        assert!(turn.is_some());
+
+        let mut waiting = std::pin::pin!(fence.region_write(&token));
+        assert!(waiting.as_mut().now_or_never().is_none());
+        assert!(fence.try_read().is_some());
+        let transfer = fence.try_write();
+        assert!(transfer.is_some());
+        fence.set_pending(true);
+        drop(turn);
+        drop(transfer);
+        assert!(waiting.as_mut().now_or_never().is_none());
+        // A queued checkpoint retry cannot depend on the next sprint tick.
+        assert!(fence.sprint_tick(&token).await.is_none());
+        fence.set_pending(false);
+        assert!(waiting.await.is_some());
+    }
+
+    #[tokio::test]
+    async fn long_sprint_ticks_cannot_stop_region_persistence() {
+        let fence = CheckpointFence::default();
+        let token = CancellationToken::new();
+        let turn = fence.sprint_tick(&token).await;
+        assert!(turn.is_some());
+        let writing = fence.region_write(&token).await;
+        assert!(matches!(writing, Some((_, None))));
+        assert!(fence.try_write().is_none());
+    }
 
     #[test]
     fn checkpoint_preserves_both_kinds_of_records_and_checks_the_format() {

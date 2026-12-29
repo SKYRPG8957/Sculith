@@ -182,7 +182,14 @@ impl Ticker {
             if sprinting {
                 manager.start_sprint_tick_work();
                 server.storage_checkpoint.transfers.join_writer(server);
+                let turn = server.runtime.block_on(
+                    server
+                        .player_data_storage
+                        .checkpoint
+                        .sprint_tick(&server.stop_token),
+                );
                 worlds.tick_coordinated(server);
+                drop(turn);
 
                 if manager.end_sprint_tick_work() {
                     manager.finish_tick_sprint(server);
