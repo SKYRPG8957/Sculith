@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"fmt"
+	"os"
 	"slices"
 	"strings"
 	"time"
@@ -93,27 +94,8 @@ func commandCatalog(p *packet.AvailableCommands) (string, error) {
 			}
 		}
 		if cmd.Name == "execute" {
-			var as, run bool
-			for _, overload := range cmd.Overloads {
-				args := overload.Parameters
-				if !overload.Chaining || len(args) < 2 || args[0].Name != "subcommand" || args[0].Type&protocol.CommandArgEnum == 0 {
-					continue
-				}
-				values := p.Enums[args[0].Type&(protocol.CommandArgValid-1)].ValueIndices
-				if len(values) != 1 {
-					continue
-				}
-				last := args[len(args)-1].Type
-				switch p.EnumValues[values[0]] {
-				case "as":
-					as = len(args) == 3 && last&protocol.CommandArgTypeChainedCommand != 0
-				case "run":
-					// BDS advertises Command as 0x5a on 2225 and 2259. The Go enum still uses 0x57.
-					run = last == protocol.CommandArgValid|0x5a
-				}
-			}
-			if !as || !run {
-				return "", fmt.Errorf("incomplete execute chain: as=%t run=%t", as, run)
+			if err := checkExecute(p, cmd); err != nil {
+				return "", err
 			}
 		}
 		slices.Sort(arity)
@@ -124,6 +106,118 @@ func commandCatalog(p *packet.AvailableCommands) (string, error) {
 		return "", err
 	}
 	return fmt.Sprintf("%x", sha256.Sum256(data)), nil
+}
+
+// A chained argument names a table, whose edges bind each literal to its
+// enum. In-range indices alone do not prove that "as" can continue to "run".
+func checkExecute(p *packet.AvailableCommands, cmd protocol.Command) error {
+	for _, offset := range cmd.ChainedSubcommandOffsets {
+		table := p.ChainedSubcommands[offset]
+		literals := make(map[string]uint32, len(table.Values))
+		for _, pair := range table.Values {
+			if pair.Index >= uint32(len(p.ChainedSubcommandValues)) || pair.Value >= uint32(len(p.Enums)) {
+				return fmt.Errorf("invalid execute chain entry %d:%d", pair.Index, pair.Value)
+			}
+			literals[p.ChainedSubcommandValues[pair.Index]] = pair.Value
+		}
+		connected := map[string]bool{}
+		for _, overload := range cmd.Overloads {
+			args := overload.Parameters
+			if !overload.Chaining || len(args) < 2 || args[0].Name != "subcommand" || args[0].Type&protocol.CommandArgEnum == 0 {
+				continue
+			}
+			index := args[0].Type & (protocol.CommandArgValid - 1)
+			last := args[len(args)-1]
+			for _, value := range p.Enums[index].ValueIndices {
+				name := p.EnumValues[value]
+				if id, ok := literals[name]; !ok || id != index || last.Optional {
+					continue
+				}
+				switch name {
+				case "as", "summon":
+					if len(args) == 3 && last.Type == protocol.CommandArgValid|protocol.CommandArgTypeChainedCommand|offset &&
+						last.Options&protocol.ParamOptionAsChainedCommand != 0 {
+						connected[name] = true
+					}
+				case "run":
+					// BDS advertises Command as 0x5a on 2225 and 2259. The Go enum still uses 0x57.
+					if len(args) == 2 && last.Type == protocol.CommandArgValid|0x5a &&
+						last.Options&protocol.ParamOptionHasSemanticConstraint != 0 {
+						connected[name] = true
+					}
+				}
+			}
+		}
+		if connected["as"] && connected["summon"] && connected["run"] {
+			return nil
+		}
+	}
+	return fmt.Errorf("incomplete execute chain from as and summon to run")
+}
+
+// commandCatalog has already checked the indices. Inspect the argument's own
+// enum, since unrelated commands share the global string table. Free-text
+// overloads may coexist with the completion overload.
+func registryChoices(p *packet.AvailableCommands, name string, position int) map[string]bool {
+	choices := make(map[string]bool)
+	for _, cmd := range p.Commands {
+		if cmd.Name != name {
+			continue
+		}
+		for _, overload := range cmd.Overloads {
+			args := overload.Parameters
+			if len(args) <= position {
+				continue
+			}
+			if name == "execute" {
+				first := args[0].Type
+				if first&protocol.CommandArgEnum == 0 {
+					continue
+				}
+				literal := p.Enums[first&(protocol.CommandArgValid-1)].ValueIndices
+				if len(literal) != 1 || p.EnumValues[literal[0]] != "summon" {
+					continue
+				}
+			}
+			t := args[position].Type
+			index := t & (protocol.CommandArgValid - 1)
+			switch {
+			case t&protocol.CommandArgEnum != 0:
+				for _, i := range p.Enums[index].ValueIndices {
+					choices[p.EnumValues[i]] = true
+				}
+			case t&protocol.CommandArgSoftEnum != 0:
+				for _, value := range p.DynamicEnums[index].Values {
+					choices[value] = true
+				}
+			}
+		}
+	}
+	return choices
+}
+
+func checkRegistryChoices(p *packet.AvailableCommands, manifest string) error {
+	var expected struct{ Items, Blocks, Entities, Biomes []string }
+	if err := json.Unmarshal([]byte(manifest), &expected); err != nil {
+		return err
+	}
+	for _, check := range []struct {
+		command  string
+		position int
+		names    []string
+	}{
+		{"give", 1, expected.Items}, {"setblock", 1, expected.Blocks}, {"fillbiome", 2, expected.Biomes},
+		{"summon", 0, expected.Entities}, {"execute", 1, expected.Entities},
+	} {
+		choices := registryChoices(p, check.command, check.position)
+		for _, name := range check.names {
+			if !choices[name] || !choices["minecraft:"+name] {
+				return fmt.Errorf("missing short or namespaced completion %q for /%s argument %d", name, check.command, check.position+1)
+			}
+		}
+	}
+	fmt.Printf("OP_CHOICES items=%d blocks=%d entities=%d biomes=%d\n", len(expected.Items), len(expected.Blocks), len(expected.Entities), len(expected.Biomes))
+	return nil
 }
 
 func observeOperator(c *minecraft.Conn, phase string) error {
@@ -212,6 +306,11 @@ func observeOperator(c *minecraft.Conn, phase string) error {
 				return err
 			}
 			if commands {
+				if manifest := os.Getenv("SCULITH_OP_CHOICES"); manifest != "" {
+					if err := checkRegistryChoices(p, manifest); err != nil {
+						return err
+					}
+				}
 				for name, length := range map[string]int{"kill": 1, "gamemode": 2, "give": 3} {
 					found := false
 					for _, cmd := range p.Commands {
@@ -259,8 +358,12 @@ func observeOperator(c *minecraft.Conn, phase string) error {
 		canTest := (!first || requested) && operator && commands
 		if !sent && (canTest || (revoked && member && catalog)) {
 			sent = true
+			line := "/gamemode creative"
+			if first {
+				line = "/execute as @s at @s run gamemode creative @s"
+			}
 			if err := c.WritePacket(&packet.CommandRequest{
-				CommandLine:   "/gamemode creative",
+				CommandLine:   line,
 				CommandOrigin: protocol.CommandOrigin{Origin: protocol.CommandOriginPlayer, UUID: uuid.New()},
 			}); err != nil {
 				return err

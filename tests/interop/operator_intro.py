@@ -1,6 +1,8 @@
 """Check OP grants, session continuity and intro navigation with an offline Bedrock probe."""
 
 import argparse
+import json
+import os
 from pathlib import Path
 import re
 import shutil
@@ -12,7 +14,19 @@ from prepare_flat import command, running, wait
 from shared_resources import enable_fixture_modules, free_port, write_engine_settings
 
 
-def session(server, probe, root, port, server_log, phase):
+def expected_choices(full_pack):
+    if not full_pack:
+        return {"items": ["arrow"], "blocks": ["stone"], "entities": ["arrow", "zombie"], "biomes": ["plains"]}
+    path = Path(__file__).resolve().parents[2] / "assets/bedrock/26_70.json"
+    palette = json.loads(path.read_bytes())
+    items = [name for name, data in palette.items() if "legacy" in data]
+    blocks = [name for name, data in palette.items() if "legacy_block" in data]
+    if len(items) != 28 or len(blocks) != 25:
+        raise ValueError("unexpected winter registry fixture")
+    return {"items": items, "blocks": blocks, "entities": ["ice_ball", "frostbite"], "biomes": ["ice_caves"]}
+
+
+def session(server, probe, root, port, server_log, phase, choices):
     client_log = root / f"{phase}.log"
     offset = server_log.stat().st_size
     revoked = phase in ("deop-rejoin", "deop-restart")
@@ -20,6 +34,7 @@ def session(server, probe, root, port, server_log, phase):
     with client_log.open("w") as output, subprocess.Popen(
         [probe, f"http://127.0.0.1:{port}", mode],
         stdout=output, stderr=subprocess.STDOUT, cwd=root,
+        env={**os.environ, "SCULITH_OP_CHOICES": json.dumps(choices)},
     ) as client:
         try:
             if phase == "first":
@@ -36,6 +51,9 @@ def session(server, probe, root, port, server_log, phase):
                 command(server, "gamemode adventure OpVerifier")
             else:
                 wait(client, client_log, "OP_COMMAND_APPLIED")
+                if phase == "first":
+                    wait(server, server_log, "executed command /execute as @s at @s run gamemode creative @s", offset, 10)
+                    print("OP_CHAIN_PASS", flush=True)
                 # A delayed, independent server-to-client change proves the connection stayed usable.
                 time.sleep(3)
                 if phase == "restart":
@@ -54,11 +72,11 @@ def session(server, probe, root, port, server_log, phase):
             print(client_log.read_text(encoding="utf-8", errors="replace")[-2400:], flush=True)
 
 
-def launch(server, probe, root, port, phases):
+def launch(server, probe, root, port, choices, phases):
     path = root / f"server-{phases[0]}.log"
     with running(server, root, path) as process:
         for phase in phases:
-            session(process, probe, root, port, path, phase)
+            session(process, probe, root, port, path, phase, choices)
 
 
 def verify_catalogs(root):
@@ -77,6 +95,8 @@ def verify_catalogs(root):
                 raise ValueError(f"{phase}: command names or overload arities changed for op={op}")
             if not states or states[-1] != op:
                 states.append(op)
+        if transcript.count("OP_CHOICES ") < sum(expected):
+            raise ValueError(f"{phase}: missing operator completion checks")
         if states != expected:
             raise ValueError(f"{phase}: unexpected command catalog transitions {states}")
     # The last tested intro fixture supplied 13 member and 98 operator commands.
@@ -203,9 +223,10 @@ def main():
         })
         if options.full_pack:
             enable_fixture_modules(root, "all")
-        launch(server, probe, root, port, ("first", "rejoin"))
-        launch(server, probe, root, port, ("restart", "deop-rejoin"))
-        launch(server, probe, root, port, ("deop-restart",))
+        choices = expected_choices(options.full_pack)
+        launch(server, probe, root, port, choices, ("first", "rejoin"))
+        launch(server, probe, root, port, choices, ("restart", "deop-rejoin"))
+        launch(server, probe, root, port, choices, ("deop-restart",))
         verify_catalogs(root)
         print(f"OP_INTRO_PASS full={options.full_pack} logins=5 fresh_forms=4 repeat_forms=0 commands=3 deop=1 denied=2", flush=True)
         section_fill(server, probe, root, port, options.full_pack)

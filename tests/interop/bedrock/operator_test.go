@@ -69,3 +69,73 @@ func TestCommandCatalog(t *testing.T) {
 		t.Fatal("accepted an out-of-range enum value")
 	}
 }
+
+func TestRegistryChoiceUsesParameterTable(t *testing.T) {
+	const enum = protocol.CommandArgValid | protocol.CommandArgEnum
+	p := &packet.AvailableCommands{
+		Enums:      []protocol.CommandEnum{{ValueIndices: []uint32{0, 1}}, {ValueIndices: []uint32{2}}},
+		EnumValues: []string{"ice_ball", "minecraft:ice_ball", "arrow"},
+		Commands: []protocol.Command{{
+			Name: "give", AliasesOffset: ^uint32(0),
+			Overloads: []protocol.CommandOverload{
+				{Parameters: []protocol.CommandParameter{{Type: enum}, {Type: enum | 1}}},
+				{Parameters: []protocol.CommandParameter{{Type: enum}, {Type: protocol.CommandArgValid | 0x38}}},
+			},
+		}},
+	}
+	if _, err := commandCatalog(p); err != nil {
+		t.Fatal(err)
+	}
+	const manifest = `{"items":["ice_ball"]}`
+	if err := checkRegistryChoices(p, manifest); err == nil {
+		t.Fatal("accepted choices from wrong argument")
+	}
+	p.Enums[1].ValueIndices = []uint32{0}
+	if err := checkRegistryChoices(p, manifest); err == nil {
+		t.Fatal("accepted only the short name")
+	}
+	p.Enums[1].ValueIndices = []uint32{0, 1}
+	if err := checkRegistryChoices(p, manifest); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestExecuteFollowsItsOwnChain(t *testing.T) {
+	var p packet.AvailableCommands
+	cmd := protocol.Command{Name: "execute", AliasesOffset: ^uint32(0), ChainedSubcommandOffsets: []uint32{0}}
+	var table protocol.ChainedSubcommand
+	for i, name := range []string{"as", "summon", "run"} {
+		id := uint32(i)
+		p.ChainedSubcommandValues = append(p.ChainedSubcommandValues, name)
+		p.EnumValues = append(p.EnumValues, name)
+		p.Enums = append(p.Enums, protocol.CommandEnum{ValueIndices: []uint32{id}})
+		table.Values = append(table.Values, protocol.ChainedSubcommandValue{Index: id, Value: id})
+		args := []protocol.CommandParameter{{Name: "subcommand", Type: protocol.CommandArgValid | protocol.CommandArgEnum | id}}
+		if name == "run" {
+			args = append(args, protocol.CommandParameter{Type: protocol.CommandArgValid | 0x5a, Options: protocol.ParamOptionHasSemanticConstraint})
+		} else {
+			args = append(args, protocol.CommandParameter{Type: protocol.CommandArgValid | 8},
+				protocol.CommandParameter{Type: protocol.CommandArgValid | protocol.CommandArgTypeChainedCommand, Options: protocol.ParamOptionAsChainedCommand})
+		}
+		cmd.Overloads = append(cmd.Overloads, protocol.CommandOverload{Chaining: true, Parameters: args})
+	}
+	p.ChainedSubcommands = []protocol.ChainedSubcommand{table}
+	p.Commands = []protocol.Command{cmd}
+	if _, err := commandCatalog(&p); err != nil {
+		t.Fatal(err)
+	}
+	table.Values[2].Value = 0
+	if _, err := commandCatalog(&p); err == nil {
+		t.Fatal("accepted run pointing at the as enum")
+	}
+	table.Values[2].Value = 2
+	table.Values[2].Index = 3
+	if _, err := commandCatalog(&p); err == nil {
+		t.Fatal("accepted missing chain label")
+	}
+	table.Values[2].Index = 2
+	cmd.Overloads[1].Parameters[2].Options = 0
+	if _, err := commandCatalog(&p); err == nil {
+		t.Fatal("accepted summon without a continuation flag")
+	}
+}
