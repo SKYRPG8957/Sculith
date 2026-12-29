@@ -1206,16 +1206,22 @@ impl TrackedEntity {
                 .is_some_and(|roster| roster.len() >= MIN_INDEXED_PLAYER_VIEWS);
         let candidates = if large_roster && let Some(bounds) = snapshots.bounds() {
             let position = base.pos.load();
-            let range = self.get_effective_range();
-            lazy_state = Some((position, range));
+            // Passengers can only extend the base range. When it covers the
+            // snapshot, defer walking the passenger tree until a pairing changes.
+            let range = (!bounds.includes_all(position, self.tracking_range))
+                .then(|| self.get_effective_range());
             // A roster inside the tightest circular range also fits both
             // conservative search windows. It can reconcile without an index.
-            let all_in_range = bounds.includes_all(position, range);
+            let all_in_range = range.is_none_or(|range| {
+                range != self.tracking_range && bounds.includes_all(position, range)
+            });
             if !all_in_range
+                && let Some(range) = range
                 && index_worthwhile
                 && let Some(index) = snapshots.index()
                 && let Some(nearby) = index.nearby(position, range)
             {
+                lazy_state = Some((position, range));
                 Some(index.ordered_candidates(
                     nearby,
                     self.viewers().iter().map(|viewer| viewer.gameprofile.id),
@@ -1285,7 +1291,7 @@ impl TrackedEntity {
         snapshots: &PlayerViews<'_>,
         chunk: Vector2<i32>,
         position: Vector3<f64>,
-        range: u32,
+        range: Option<u32>,
         chunk_changed: bool,
         all_in_range: bool,
     ) {
@@ -1297,9 +1303,13 @@ impl TrackedEntity {
             // A paired viewer can require removal if the destination terrain is pending.
             0
         } else {
-            let Some(first) =
-                self.first_visibility_change(snapshots, &coverage, position, range, all_in_range)
-            else {
+            let Some(first) = self.first_visibility_change(
+                snapshots,
+                &coverage,
+                position,
+                range.unwrap_or(self.tracking_range),
+                all_in_range,
+            ) else {
                 return;
             };
             first
@@ -1307,6 +1317,7 @@ impl TrackedEntity {
 
         // A pairing callback can change a later viewer or the actor. Keep applying
         // transitions in roster order with the live checks after the first change.
+        let range = range.unwrap_or_else(|| self.get_effective_range());
         for (index, snap) in snapshots.players.iter().enumerate().skip(first) {
             if snap.entity_id == self.entity_id {
                 continue;
@@ -4247,6 +4258,102 @@ mod tests {
         assert!(live.ready_at.get().is_some_and(Option::is_some));
         java_client.close();
         tracked.update_players_from_snapshots(&live, false);
+        assert!(!tracked.is_seen_by(&java.gameprofile.id));
+        assert!(tracked.is_seen_by(&bedrock.gameprofile.id));
+
+        world.players.store(Arc::default());
+        client.close().await;
+        world.level.shutdown().await;
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn dense_viewers_skip_passenger_reads_only_inside_the_base_range()
+    -> Result<(), Box<dyn std::error::Error>> {
+        struct Rider {
+            entity: Entity,
+            reads: AtomicU32,
+        }
+
+        impl EntityBase for Rider {
+            fn get_entity(&self) -> &Entity {
+                self.reads.fetch_add(1, Relaxed);
+                &self.entity
+            }
+
+            fn get_living_entity(&self) -> Option<&LivingEntity> {
+                None
+            }
+
+            fn cast_any(&self) -> &dyn std::any::Any {
+                self
+            }
+        }
+
+        let folder = tempfile::tempdir()?;
+        let (_server, world, [bedrock, java], client) =
+            crate::net::bedrock::mixed_block_session(&folder).await;
+        let chunk = Vector2::new(0, 0);
+        let position = Vector3::new(10.5, 100.0, 10.5);
+        let mut players = vec![bedrock.clone(), java.clone()];
+        add_dense_viewers(&mut players, &bedrock, &world, position);
+        let radius = std::num::NonZeroU8::new(8).ok_or("invalid view distance")?;
+        for player in &players {
+            player
+                .watched_section
+                .store(Cylindrical::new(chunk, radius));
+            mark_viewer_terrain_sent(player, chunk);
+        }
+        let players = Arc::new(players);
+        let capture = |distance: f64, view_distance: i32| {
+            java.get_entity()
+                .set_pos(position + Vector3::new(distance, 0.0, 0.0));
+            let mut snapshots = PlayerViews::capture(&players);
+            for view in &mut snapshots.players {
+                view.view_distance = view_distance;
+            }
+            snapshots
+        };
+        let actor =
+            crate::entity::r#type::from_type(&EntityType::ARROW, position, &world, Uuid::new_v4());
+        let tracked = EntityTracker::new_tracked_entity(&actor);
+        let edge = f64::from(tracked.tracking_range) * 16.0;
+        let boundary = capture(edge, 8);
+        tracked.update_players_from_snapshots(&boundary, false);
+        assert_eq!(tracked.viewers().len(), players.len());
+
+        let rider = Arc::new(Rider {
+            entity: Entity::new(world.clone(), position, &EntityType::COW),
+            reads: AtomicU32::new(0),
+        });
+        actor
+            .get_entity()
+            .add_passenger_silently(actor.clone(), rider.clone());
+        rider.reads.store(0, Relaxed);
+        tracked.update_players_from_snapshots(&boundary, false);
+        tracked.update_players_from_snapshots(&boundary, false);
+        assert_eq!(rider.reads.load(Relaxed), 0);
+        assert!(boundary.index.get().is_none());
+        assert!(tracked.is_seen_by(&java.gameprofile.id));
+
+        // A terrain transition still needs the live range even for a dense roster.
+        tracked.update_players_from_snapshots(&boundary, true);
+        assert!(rider.reads.swap(0, Relaxed) > 0);
+        let beyond = capture(edge + 0.25, 8);
+        tracked.update_players_from_snapshots(&beyond, false);
+        assert!(rider.reads.load(Relaxed) > 0);
+        assert!(beyond.index.get().is_none());
+        assert!(tracked.is_seen_by(&java.gameprofile.id));
+
+        let capped = capture(edge + 0.25, 4);
+        tracked.update_players_from_snapshots(&capped, false);
+        assert!(!tracked.is_seen_by(&java.gameprofile.id));
+        tracked.update_players_from_snapshots(&beyond, false);
+        assert!(tracked.is_seen_by(&java.gameprofile.id));
+        actor
+            .get_entity()
+            .remove_passenger_on_disconnect(rider.entity.entity_id);
+        tracked.update_players_from_snapshots(&beyond, false);
         assert!(!tracked.is_seen_by(&java.gameprofile.id));
         assert!(tracked.is_seen_by(&bedrock.gameprofile.id));
 
