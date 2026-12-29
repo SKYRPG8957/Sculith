@@ -222,6 +222,44 @@ async fn parked_death_reopens_at_tick_160_and_finishes_the_first_fight_once() ->
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn living_dragons_expose_and_restore_java_phases_without_replaying_death() -> TestResult {
+    let folder = tempfile::tempdir()?;
+    let (server, world) = end(&folder).await?;
+    let fresh = || {
+        EnderDragonEntity::new(Entity::new(
+            world.clone(),
+            CENTER.to_f64(),
+            &EntityType::ENDER_DRAGON,
+        ))
+    };
+    for id in [0, 1, 2, 3, 4, 5, 6, 7, 8, 10] {
+        let dragon = fresh();
+        let mut input = NbtCompound::new();
+        input.put_float("Health", 200.0);
+        input.put_int("DragonPhase", id);
+        dragon.read_nbt_non_mut(&input);
+        assert_eq!(dragon.current_phase().network_id(), id);
+        let mut record = NbtCompound::new();
+        dragon.write_nbt(&mut record);
+        assert_eq!(record.get_int("DragonPhase"), Some(id));
+        assert_eq!(record.get_int("DragonDeathTime"), None);
+        let restored = fresh();
+        restored.read_nbt_non_mut(&record);
+        assert_eq!(restored.current_phase(), dragon.current_phase());
+    }
+    for id in [-1, 9, 11, i32::MAX] {
+        let mut input = NbtCompound::new();
+        input.put_float("Health", 120.0);
+        input.put_int("DragonPhase", id);
+        let dragon = fresh();
+        dragon.read_nbt_non_mut(&input);
+        assert_eq!(dragon.current_phase(), EnderDragonPhase::Circling);
+    }
+    server.shutdown().await;
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn death_saves_preserve_the_approach_and_respect_restored_health() -> TestResult {
     let folder = tempfile::tempdir()?;
     let (server, world) = end(&folder).await?;

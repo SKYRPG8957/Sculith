@@ -108,6 +108,11 @@ impl PhaseManager {
         }
     }
 
+    pub(super) fn phase_from_id(&self, id: i32) -> Option<EnderDragonPhase> {
+        let index = usize::try_from(id).ok()?;
+        Some(self.phases.get(index)?.get_type())
+    }
+
     #[must_use]
     pub fn get_phase(&self, phase_type: EnderDragonPhase) -> Arc<dyn Phase> {
         self.phases[phase_type as usize].clone()

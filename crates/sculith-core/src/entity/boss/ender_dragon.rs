@@ -1058,12 +1058,13 @@ impl Mob for EnderDragonEntity {
     }
 
     fn mob_write_nbt(&self, nbt: &mut NbtCompound) {
-        if self.is_dying() {
+        let phase = self.current_phase();
+        nbt.put_int("DragonPhase", phase.network_id());
+        if phase == EnderDragonPhase::Dying {
             let elapsed = *self
                 .dragon_death_time
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
-            nbt.put_int("DragonPhase", EnderDragonPhase::Dying.network_id());
             nbt.put_int("DragonDeathTime", elapsed);
             if let Some(goal) = self.flight_target() {
                 nbt.put(DEATH_TARGET, block_pos_to_tag(BlockPos::floored_v(goal)));
@@ -1090,6 +1091,14 @@ impl Mob for EnderDragonEntity {
             // must not turn back toward the podium after a reload.
             let goal = nbt.get(DEATH_TARGET).and_then(block_pos_from_tag);
             self.set_flight_target(goal.map(|pos| pos.to_f64()));
+        } else if let Some(phase) = nbt
+            .get_int("DragonPhase")
+            .and_then(|id| self.phase_manager.phase_from_id(id))
+            .filter(|phase| *phase != EnderDragonPhase::Dying)
+        {
+            // Re-enter through the normal transition so metadata and the
+            // Bedrock sitting flag agree with the saved Java phase.
+            self.set_phase(phase);
         }
         // Placement is restored after construction, before the first AI tick.
         self.tick_parts();
