@@ -674,9 +674,13 @@ mod tests {
         assert_eq!(count("@n[type=player,distance=..1]")?, 1);
 
         let display = from_type(&EntityType::TEXT_DISPLAY, pos, &world, Uuid::new_v4());
+        world.spawn_entity_non_save(display.clone());
+        assert_eq!(count("@e[type=text_display]")?, 1);
         assert!(super::EntitySelectorPredicate::IsAlive.test(display.as_ref()));
-        display.get_entity().removed.store(true, Relaxed);
+        world.remove_entity(display.as_ref());
+        assert!(display.get_entity().is_removed());
         assert!(!super::EntitySelectorPredicate::IsAlive.test(display.as_ref()));
+        assert_eq!(count("@e[type=text_display]")?, 0);
         world.remove_entity(pillager.as_ref());
         world.players.store(Arc::default());
         java.client.java().ok_or("missing Java session")?.close();
