@@ -9,8 +9,8 @@ use mega_pine::MegaPineFoliagePlacer;
 use pine::PineFoliagePlacer;
 use poplar::PoplarFoliagePlacer;
 use random_spread::RandomSpreadFoliagePlacer;
-use sculith_data::BlockDirection;
 use sculith_data::block_properties::{BlockProperties, OakLeavesLikeProperties};
+use sculith_data::{Block, BlockDirection, BlockId, BlockState, BlockStateId};
 use sculith_util::{
     math::{int_provider::IntProvider, position::BlockPos, vector3::Vector3},
     random::{RandomGenerator, RandomImpl},
@@ -161,14 +161,26 @@ impl FoliagePlacer {
         if !TreeFeature::can_replace(block.to_state(), block.to_block_id()) {
             return false;
         }
-        let mut block_state = foliage_provider
+        let block_state = foliage_provider
             .get_for_bonemeal(random, pos)
-            .unwrap_or(sculith_data::Block::AIR.default_state);
-        if block == sculith_data::Block::WATER.default_state.id || block.is_waterlogged() {
-            block_state = block_state.set_waterlogged(true).unwrap_or(block_state);
-        }
-        chunk.set_block_state(&pos.0, block_state);
+            .unwrap_or(Block::AIR.default_state);
+        chunk.set_block_state(&pos.0, Self::waterlog_foliage(block_state, block));
         true
+    }
+
+    fn waterlog_foliage(state: &'static BlockState, replaced: BlockStateId) -> &'static BlockState {
+        // Seagrass is replaceable by trees and contains source water without
+        // a waterlogged property. Flowing water does not waterlog new leaves.
+        let waterlogged = replaced == Block::WATER.default_state.id
+            || replaced.is_waterlogged()
+            || matches!(
+                replaced.to_block_id(),
+                BlockId::SEAGRASS | BlockId::TALL_SEAGRASS
+            );
+        if state.is_waterlogged() == waterlogged {
+            return state;
+        }
+        state.set_waterlogged(waterlogged).unwrap_or(state)
     }
 
     #[must_use]
@@ -434,6 +446,33 @@ impl FoliageType {
             Self::RandomSpread(random_spread) => random_spread.get_random_height(random),
             Self::Cherry(cherry) => cherry.get_random_height(random),
             Self::Poplar(poplar) => poplar.get_random_height(random),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn foliage_uses_source_water_including_both_seagrasses() {
+        let dry = Block::MANGROVE_LEAVES.default_state;
+        let mut props = OakLeavesLikeProperties::from_state_id(dry.id);
+        props.waterlogged = true;
+        let wet = props.to_state_id(&Block::MANGROVE_LEAVES);
+        for source in [
+            Block::WATER.default_state.id,
+            Block::SEAGRASS.default_state.id,
+            Block::TALL_SEAGRASS.default_state.id,
+            wet,
+        ] {
+            assert_eq!(FoliagePlacer::waterlog_foliage(dry, source).id, wet);
+        }
+        for other in [Block::AIR.default_state.id, Block::WATER.states[1].id] {
+            assert_eq!(
+                FoliagePlacer::waterlog_foliage(wet.to_state(), other).id,
+                dry.id
+            );
         }
     }
 }

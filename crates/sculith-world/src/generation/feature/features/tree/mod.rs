@@ -3,7 +3,6 @@ use foliage::FoliagePlacer;
 use root::RootPlacer;
 use sculith_data::BlockState;
 use sculith_data::block_properties::{BlockProperties, OakLeavesLikeProperties};
-use sculith_data::tag::Taggable;
 use sculith_data::{BlockId, tag};
 use sculith_util::{math::position::BlockPos, random::RandomGenerator};
 
@@ -109,6 +108,8 @@ impl TreeFeature {
         foliage: &[BlockPos],
         decorations: &[BlockPos],
     ) {
+        const MAX_LEAF_DISTANCE: u8 = 6;
+
         if logs.is_empty() && foliage.is_empty() {
             return;
         }
@@ -141,81 +142,57 @@ impl TreeFeature {
             )
         };
 
-        for pos in roots.iter().chain(decorations.iter()) {
+        for pos in logs.iter().chain(roots).chain(decorations) {
             if let Some(idx) = get_index(pos.0.x, pos.0.y, pos.0.z) {
                 shape[idx] = true;
             }
         }
 
-        let mut to_check: [JavaBlockPosHashSet; 7] = Default::default();
-
-        for pos in logs {
-            to_check[0].insert(*pos);
-        }
-
-        let mut smallest_distance = 0;
-
-        loop {
-            while smallest_distance >= 7 || !to_check[smallest_distance].is_empty() {
-                if smallest_distance >= 7 {
-                    Self::update_shape_at_edge(
-                        chunk, &shape, min_x, min_y, min_z, x_span, y_span, z_span,
-                    );
-                    return;
-                }
-
-                let Some(pos) = to_check[smallest_distance].pop_first() else {
-                    break;
-                };
-
-                if let Some(idx) = get_index(pos.0.x, pos.0.y, pos.0.z) {
-                    if smallest_distance != 0 {
-                        let (block, state) = chunk.get_block_and_state(&pos);
-                        if OakLeavesLikeProperties::handles_block_id(block.id) {
-                            let mut props = OakLeavesLikeProperties::from_state_id(state.id);
-                            props.distance = smallest_distance as u8;
-                            let new_state = &block.states[props.to_index() as usize];
-                            chunk.set_block_state(&pos.0, new_state);
-                        }
+        // Only the newly placed trunk starts the search. Mark each leaf on
+        // discovery so adjacent leaves at the same depth cannot requeue it
+        // for a later pass and overwrite the shortest path.
+        let mut frontier = logs.to_vec();
+        let mut next = Vec::new();
+        for distance in 1..=MAX_LEAF_DISTANCE {
+            while let Some(pos) = frontier.pop() {
+                for direction in sculith_data::BlockDirection::all() {
+                    let neighbor = pos.offset(direction.to_offset());
+                    let Some(idx) = get_index(neighbor.0.x, neighbor.0.y, neighbor.0.z) else {
+                        continue;
+                    };
+                    if shape[idx] {
+                        continue;
                     }
-
+                    let state = GenerationCache::get_block_state(chunk, &neighbor.0);
+                    let block = state.to_block_id();
+                    if !OakLeavesLikeProperties::handles_block_id(block)
+                        || block.has_tag(tag::Block::MINECRAFT_PREVENTS_NEARBY_LEAF_DECAY)
+                    {
+                        continue;
+                    }
+                    let mut props = OakLeavesLikeProperties::from_state_id(state);
+                    // An existing canopy may have a shorter path to another
+                    // tree. Equal distances still propagate through the leaf.
+                    if props.distance < distance {
+                        continue;
+                    }
+                    props.distance = distance;
+                    chunk.set_block_state(
+                        &neighbor.0,
+                        props.to_state_id(state.to_block()).to_state(),
+                    );
                     shape[idx] = true;
-
-                    for direction in sculith_data::BlockDirection::all() {
-                        let offset = direction.to_offset();
-                        let neighbor_pos = pos.offset(offset);
-                        if let Some(n_idx) =
-                            get_index(neighbor_pos.0.x, neighbor_pos.0.y, neighbor_pos.0.z)
-                            && !shape[n_idx]
-                        {
-                            let (n_block, n_state) = chunk.get_block_and_state(&neighbor_pos);
-                            let distance = if n_block
-                                .has_tag(&tag::Block::MINECRAFT_PREVENTS_NEARBY_LEAF_DECAY)
-                            {
-                                Some(0)
-                            } else if OakLeavesLikeProperties::handles_block_id(n_block.id) {
-                                Some(
-                                    OakLeavesLikeProperties::from_state_id(n_state.id).distance
-                                        as usize,
-                                )
-                            } else {
-                                None
-                            };
-
-                            if let Some(dist) = distance {
-                                let new_distance = dist.min(smallest_distance + 1);
-                                if new_distance < 7 {
-                                    to_check[new_distance].insert(neighbor_pos);
-                                    smallest_distance = smallest_distance.min(new_distance);
-                                }
-                            }
-                        }
+                    if distance < MAX_LEAF_DISTANCE {
+                        next.push(neighbor);
                     }
                 }
             }
-
-            smallest_distance += 1;
+            if next.is_empty() {
+                break;
+            }
+            std::mem::swap(&mut frontier, &mut next);
         }
+        Self::update_shape_at_edge(chunk, &shape, min_x, min_y, min_z, x_span, y_span, z_span);
     }
 
     #[expect(clippy::too_many_arguments)]
@@ -427,9 +404,6 @@ impl TreeFeature {
         let clipped_tree_height = self.get_max_free_tree_height(height, chunk, trunk_start);
         let meets_clipped_threshold =
             clipped_height.is_some_and(|min_clipped| clipped_tree_height >= min_clipped as i32);
-        if pos.0.x == -270 && pos.0.z == -396 {
-            return (vec![], vec![], vec![]);
-        }
         if clipped_tree_height < height as i32 && !meets_clipped_threshold {
             return (vec![], vec![], vec![]);
         }
@@ -499,5 +473,120 @@ impl TreeFeature {
             }
         }
         max_tree_height as i32
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::generation::{
+        block_state_provider::SimpleStateProvider,
+        generator::{GeneratorInit, VanillaGenerator, WorldGenerator},
+        proto_chunk::ProtoChunk,
+    };
+    use sculith_data::{Block, dimension::Dimension};
+    use sculith_util::{random::legacy_rand::LegacyRand, world_seed::Seed};
+
+    fn empty_chunk() -> ProtoChunk {
+        let generator = WorldGenerator::Noise(Box::new(VanillaGenerator::new(
+            Seed(42),
+            Dimension::OVERWORLD,
+        )));
+        ProtoChunk::new(0, 0, &generator)
+    }
+
+    #[test]
+    fn adjacent_leaf_layers_keep_shortest_distance_and_flags() -> Result<(), &'static str> {
+        let mut chunk = empty_chunk();
+        let mut random = RandomGenerator::Legacy(LegacyRand::from_seed(42));
+        let log = BlockPos::new(1, 32, 8);
+        let logs = [log, log.up()];
+        for pos in logs {
+            GenerationCache::set_block_state(&mut chunk, &pos.0, Block::BIRCH_LOG.default_state);
+        }
+        for &name in tag::Block::MINECRAFT_LEAVES.0 {
+            let block = Block::from_name(name).ok_or("missing leaves block")?;
+            let provider = BlockStateProvider::Simple(SimpleStateProvider {
+                state: block.default_state,
+            });
+            let persistent = OakLeavesLikeProperties {
+                distance: 7,
+                persistent: true,
+                waterlogged: false,
+            };
+            let mut foliage = Vec::new();
+            for x in 1..=7 {
+                let pos = log.add(x, 0, 0);
+                GenerationCache::set_block_state(&mut chunk, &pos.0, Block::WATER.default_state);
+                assert!(FoliagePlacer::place_foliage_block(
+                    &mut chunk,
+                    &mut random,
+                    pos,
+                    &provider
+                ));
+                foliage.push(pos);
+                GenerationCache::set_block_state(
+                    &mut chunk,
+                    &pos.up().0,
+                    persistent.to_state_id(block).to_state(),
+                );
+            }
+
+            TreeFeature::update_leaves(&mut chunk, &logs, &[], &foliage, &[]);
+            for (distance, pos) in (1..=7).zip(foliage) {
+                for (pos, waterlogged) in [(pos, true), (pos.up(), false)] {
+                    let expected = OakLeavesLikeProperties {
+                        distance,
+                        waterlogged,
+                        persistent: !waterlogged,
+                    };
+                    assert_eq!(
+                        chunk.get_block_state(&pos.0),
+                        expected.to_state_id(block),
+                        "{name} at {pos:?}"
+                    );
+                }
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn leaf_search_respects_nearby_canopies_and_tree_bounds() {
+        let mut chunk = empty_chunk();
+        let logs = [1, 3, 5, 7, 9].map(|z| BlockPos::new(1, 32, z));
+        let mut foliage = Vec::new();
+        for log in logs {
+            GenerationCache::set_block_state(&mut chunk, &log.0, Block::OAK_LOG.default_state);
+            for x in 2..=5 {
+                chunk.set_block_state(x, 32, log.0.z, Block::OAK_LEAVES.default_state);
+            }
+            foliage.push(log.add(3, 0, 0));
+        }
+        // At x=3 the new path has length two. Only the equal-distance
+        // canopy admits the search. The leaf at x=5 is outside the tree.
+        for (z, distance) in [(1, 1), (3, 2)] {
+            let mut props = OakLeavesLikeProperties::default(&Block::BIRCH_LEAVES);
+            props.distance = distance;
+            chunk.set_block_state(3, 32, z, props.to_state_id(&Block::BIRCH_LEAVES).to_state());
+        }
+        chunk.set_block_state(3, 32, 5, Block::BIRCH_LOG.default_state);
+        let roots = [BlockPos::new(3, 32, 7)];
+        let decorations = [BlockPos::new(3, 32, 9)];
+
+        TreeFeature::update_leaves(&mut chunk, &logs, &roots, &foliage, &decorations);
+        let distance_at = |x, z| {
+            let state = chunk.get_block_state(&BlockPos::new(x, 32, z).0);
+            OakLeavesLikeProperties::from_state_id(state).distance
+        };
+        assert_eq!(distance_at(3, 1), 1);
+        assert_eq!(distance_at(4, 1), 7);
+        assert_eq!(distance_at(4, 3), 3);
+        assert_eq!(distance_at(5, 3), 7);
+        assert_eq!(distance_at(4, 5), 7);
+        for z in [7, 9] {
+            assert_eq!(distance_at(3, z), 7);
+            assert_eq!(distance_at(4, z), 7);
+        }
     }
 }
