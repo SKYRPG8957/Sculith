@@ -632,6 +632,7 @@ async fn an_isolated_force_ticket_only_releases_its_own_receiver() -> Result<()>
     world.set_force_loaded_chunks([pos.chunk_position()], true);
     tick(&world, pos, 1)?;
     assert_output(&world, pos, SculkSensorPhase::Active, 8, 1);
+    world.level.shutdown().await;
     Ok(())
 }
 
@@ -710,8 +711,8 @@ async fn projectile_impact_retains_its_shooter_but_not_across_departure() -> Res
                 &GameEventContext {
                     source_entity: Some(&ball),
                 },
-            );
-        }
+            )
+        };
         let mut data = NbtCompound::new();
         world
             .get_block_entity(&sensor)
