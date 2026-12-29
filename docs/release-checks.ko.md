@@ -4,7 +4,7 @@
 `--build-revision` 결과와 SHA-256을 기록한다. 서버나 플러그인을 바꾸면
 새 회차로 분리한다. 운영 월드는 중지한 상태에서 복사해 사용한다.
 
-이 후보의 네이티브 Rust 플러그인 ABI 버전은 83이다. 서버와 같은 커밋과 Rust 버전으로
+이 후보의 네이티브 Rust 플러그인 ABI 버전은 84다. 발사기에 미개봉 전리품 정보가 추가되어 이전 플러그인과 메모리 구조가 다르다. 서버와 같은 커밋과 Rust 버전으로
 다시 빌드한다. Wasm은 기존 0.1과 0.2 구성 요소로 각각 호환성을 확인한다.
 
 ## 서버와 테스트 클라이언트
@@ -125,7 +125,8 @@ probe_dir=$(mktemp -d)
 (cd tests/interop/bedrock && go build -mod=readonly -o "$probe_dir/probe-2225" .)
 (cd tests/interop/bedrock/protocol-2259 && go build -mod=readonly -o "$probe_dir/probe-2259" ..)
 for protocol in 2259 2225; do
-  python3 tests/interop/bedrock_survival.py target/release/sculith "$probe_dir/probe-$protocol" "$protocol"
+  python3 tests/interop/bedrock_survival.py target/release/sculith "$probe_dir/probe-$protocol" "$protocol" --check-blast-effects
+  python3 tests/interop/bedrock_survival.py target/release/sculith "$probe_dir/probe-$protocol" "$protocol" --portal-pairs 1 14
   for distance in 4 9; do
     python3 tests/interop/bedrock_survival.py target/release/sculith "$probe_dir/probe-$protocol" "$protocol" --end-simulation "$distance"
   done
@@ -139,17 +140,22 @@ python3 tests/interop/full_pack_encounters.py target/release/sculith --case shar
 python3 tests/interop/full_pack_encounters.py target/release/sculith --case edge
 python3 tests/interop/full_pack_encounters.py target/release/sculith --case dragon --simulation 9
 python3 tests/interop/full_pack_encounters.py target/release/sculith --case dragon --simulation 4
+python3 tests/interop/full_pack_encounters.py target/release/sculith --case breath
 ```
 
 * 낙하는 체력 20에서 4·10·22칸을 이동시킨다. 착지 후 서버와 수신 패킷의 피해가 각각 1·7·19이고 위치 보정이 없어야 한다. 폭발은 방어구 없이 체력 100으로 높여 한 번의 피해를 전부 측정한다. 물약은 마신 직후 효과 패킷의 종류·단계·시간을 읽고 서버의 남은 시간을 조회한다.
 * `bedrock_survival.py`에서 두 플레이어가 같은 발판에 차례로 착지한다. 흑요석 위 폭발은 중심을 기준으로 두 플레이어를 반대쪽 등거리에 세우고 같은 폭발에 대한 서버 체력, Java 체력 패킷과 Bedrock 속성 패킷을 대조한다. Bedrock에서 허기와 포화도가 내려간 뒤 포화 효과로 둘 다 20까지 회복되는지 확인한다.
+* `--check-blast-effects`로 크리퍼·엔드 수정·TNT의 폭발 위치마다 Bedrock 입자 이벤트와 폭발음이 각각 한 번 오는지 확인한다.
+* `--portal-pairs 1 14`로 두 에디션의 생존 플레이어가 같은 포털을 차례로 왕복한다. Bedrock의 차원 전환 좌표, 눈높이를 반영한 이동 패킷과 Java의 도착 좌표를 대조한다. 도착 청크를 직접 해석해 발밑의 흑요석과 두 칸의 포털 블록을 확인한다. 각 왕복 후 두 플레이어가 입구를 벗어나야 다음 이동의 대기 시간이 줄어든다.
 * `--end-simulation`을 지정하면 Java 생존 플레이어가 엔드 중앙에서 드래곤의 공격을 유도한다. 옆에 선 Bedrock 관찰자가 받은 드래곤, 수정 10개, 화염구, 효과 구름의 ID를 Java와 대조한다. 착지 후 울음소리 패킷도 확인한다. 화염구 발사음은 발사 위치가 멀면 들리지 않아 수신 횟수만 기록한다.
-* `structures`는 시드 0에서 원점 기준으로 사막 피라미드, 정글 사원, 늪지 오두막, 난파선을 찾는다. 각 지점의 청크가 열린 뒤 함정과 배선, 지붕, 울타리, 계단과 문의 상태를 확인한다. 기존 월드에서 이미 생성한 청크는 검사에 쓰지 않는다.
+* `structures`는 시드 0에서 원점 기준으로 사막 피라미드, 정글 사원, 늪지 오두막, 난파선을 찾는다. 각 지점의 청크가 열린 뒤 사막 피라미드 지붕과 지하실의 수상한 모래, 함정과 배선, 울타리, 계단과 문의 상태를 확인한다. 기존 월드에서 이미 생성한 청크는 검사에 쓰지 않는다.
+* 정글 사원에서는 두 발사기의 방향과 전리품 시드를 대조한다. 전원을 한 번씩 넣으면 북쪽을 향한 발사기에는 화살 5개, 서쪽을 향한 발사기에는 8개가 남아야 한다. 각 발사기에서 한 발이 나왔는지 확인하고 재시작 후 남은 수량을 슬롯별로 비교한다.
 * `interactions`에서는 옆 청크에서 걸을 때 센서의 진동 주파수를 읽는다. 돌 위에서는 1, 양털 벽이나 양털 바닥이 있으면 0, 다시 돌 위에서는 1이어야 한다. 한 칸에 소를 가두고 80틱을 진행한다. 기본 제한에서 24마리는 유지되고 25마리는 줄어야 한다. 제한을 0으로 바꾸면 25마리도 유지된다.
 * 자연 스폰은 바다 신전, 전초기지, 네더 요새에서 시뮬레이션 거리 6으로 검사한다. 주변 16칸의 스포너를 제거하고, 매회 스폰을 끄고 기존 몹을 정리한 뒤 30틱을 더 진행한다. 대상이 0마리인지 먼저 확인하고, 200·600·1,200틱째 반경 128칸의 개체 수를 기록한다. 마지막 시점의 개체 수는 누적 생성 수와 다르다.
 * 포털은 평지에서 320칸씩 떨어진 입구를 사용한다. 양쪽 차원에서 대기 시간을 거친 뒤 실제 차원 전환과 복귀 좌표를 확인한다. 별도의 `shared` 검사에서는 입구 두 개에 네더 출구가 하나다. 양수·음수 좌표 양쪽에서 복귀할 때 출구의 환산 좌표에 가장 가까운 입구가 선택되어야 한다.
 * `edge` 검사는 시드 0의 (4184, 100, 8)에 문을 만든다. 네더의 도착 위치에서 Z 방향으로 0.73칸 비켜 진입해도 원래 문으로 돌아와야 한다. 입구 탐색 범위는 오버월드 128칸, 네더 16칸이다.
 * 드래곤은 수정을 깨지 않고 중앙 근처에서 관찰한다. 6,100틱 동안 착륙과 이륙, 착지 중 숨결 구름, 화염구를 모두 받지 못했다면 최대 20,100틱까지 관찰한다. `DRAGON_RESULT`의 `live_phase`는 서버의 현재 단계다. 다른 구동기와 빈도를 비교할 때 관찰 시간을 맞춘다.
+* `breath`는 착지한 드래곤이 숨결을 내뿜는 도중 월드를 저장하고 재시작한다. 드래곤과 구름의 UUID, 구름 소유자, 공격 횟수와 경과 틱을 대조한다. 16틱 뒤에도 구름은 하나여야 하며 원래 공격의 200번째 틱에 사라져야 한다. 네 번째 공격이면 드래곤은 이륙하고 그 전에는 다음 대상을 찾는다.
 
 ```sh
 cargo test --locked -p sculith-core --lib -- \

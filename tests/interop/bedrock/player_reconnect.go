@@ -3,17 +3,19 @@ package main
 import (
 	"bufio"
 	"fmt"
+	"math"
 	"os"
 	"time"
 
+	"github.com/df-mc/dragonfly/server/world"
+	"github.com/df-mc/dragonfly/server/world/chunk"
 	"github.com/sandertv/gophertunnel/minecraft"
 	"github.com/sandertv/gophertunnel/minecraft/protocol"
 	"github.com/sandertv/gophertunnel/minecraft/protocol/packet"
 )
 
-// The observer stands still while the Java player draws the dragon's attacks.
-// Keep the normal idle timer in force during the long, accelerated encounter.
-func watchEndConnection(c *minecraft.Conn, leaving <-chan struct{}) {
+// Keep the normal idle timeout in force while the observer stands still.
+func keepObserverConnected(c *minecraft.Conn, leaving <-chan struct{}) {
 	tick := time.NewTicker(time.Second)
 	defer tick.Stop()
 	for {
@@ -29,7 +31,7 @@ func watchEndConnection(c *minecraft.Conn, leaving <-chan struct{}) {
 	}
 }
 
-func observeReconnect(c *minecraft.Conn, watchEnd bool) error {
+func observeReconnect(c *minecraft.Conn, watchEnd, travel bool) error {
 	data := c.GameData()
 	var emeraldID int32
 	for _, item := range data.Items {
@@ -50,8 +52,8 @@ func observeReconnect(c *minecraft.Conn, watchEnd bool) error {
 		close(leaving)
 		_ = c.Close()
 	}()
-	if watchEnd {
-		go watchEndConnection(c, leaving)
+	if watchEnd || travel {
+		go keepObserverConnected(c, leaving)
 	}
 
 	reportStack := func(stack protocol.ItemStack) {
@@ -60,6 +62,12 @@ func observeReconnect(c *minecraft.Conn, watchEnd bool) error {
 	input := protocol.NewInputFlagsFromIDs(packet.InputFlagCount, []int32{packet.InputFlagHandledTeleport})
 	var tick uint64
 	pendingRespawn := false
+	var destination *packet.ChangeDimension
+	var registry world.BlockRegistry
+	if travel {
+		registry = world.NewBlockRegistry()
+		registry.Finalize()
+	}
 	for {
 		incoming, err := c.ReadPacket()
 		if err != nil {
@@ -86,8 +94,24 @@ func observeReconnect(c *minecraft.Conn, watchEnd bool) error {
 		case *packet.ChangeDimension:
 			if watchEnd {
 				fmt.Println("END_DIMENSION", p.Dimension)
+			} else if travel {
+				destination = p
+				fmt.Printf("RECONNECT_BEDROCK_DIMENSION dim=%d xyz=%.3f,%.3f,%.3f\n", p.Dimension, p.Position[0], p.Position[1], p.Position[2])
 			}
 			reply = &packet.PlayerAction{EntityRuntimeID: data.EntityRuntimeID, ActionType: protocol.PlayerActionDimensionChangeDone}
+		case *packet.LevelChunk:
+			if destination == nil || p.Dimension != destination.Dimension {
+				continue
+			}
+			cx := int32(math.Floor(float64(destination.Position[0]) / 16))
+			cz := int32(math.Floor(float64(destination.Position[2]) / 16))
+			if p.Position == (protocol.ChunkPos{cx, cz}) {
+				if err := checkPortalColumn(p, destination, registry, data.UseBlockNetworkIDHashes); err != nil {
+					return err
+				}
+				fmt.Printf("RECONNECT_BEDROCK_TERRAIN dim=%d x=%d z=%d sections=%d bytes=%d\n", p.Dimension, cx, cz, p.SubChunkCount, len(p.RawPayload))
+				destination = nil
+			}
 		case *packet.MovePlayer:
 			if p.EntityRuntimeID != data.EntityRuntimeID || p.Mode != packet.MoveModeTeleport {
 				continue
@@ -135,4 +159,39 @@ func observeReconnect(c *minecraft.Conn, watchEnd bool) error {
 			}
 		}
 	}
+}
+
+// Decode the destination column as a client would. A nonempty payload
+// alone does not prove that the portal or its supporting blocks arrived.
+func checkPortalColumn(p *packet.LevelChunk, dest *packet.ChangeDimension, registry world.BlockRegistry, hashed bool) error {
+	height := world.Overworld.Range()
+	if p.Dimension == 1 {
+		height = world.Nether.Range()
+	}
+	column, err := chunk.NetworkDecode(registry, p.RawPayload, int(p.SubChunkCount), height)
+	if err != nil {
+		return fmt.Errorf("portal dimension %d column %v: %w", p.Dimension, p.Position, err)
+	}
+	x := int(math.Floor(float64(dest.Position[0])))
+	y := int(math.Floor(float64(dest.Position[1])))
+	z := int(math.Floor(float64(dest.Position[2])))
+	if y <= height.Min() || y >= height.Max() {
+		return fmt.Errorf("portal at %v outside height range %v", dest.Position, height)
+	}
+	for i, want := range []string{"minecraft:obsidian", "minecraft:portal", "minecraft:portal"} {
+		by := int16(y + i - 1)
+		rid := column.Block(uint8(x&15), by, uint8(z&15), 0)
+		if hashed {
+			raw, ok := registry.HashToRuntimeID(rid)
+			if !ok {
+				return fmt.Errorf("unknown portal frame block %d at %d %d %d", rid, x, by, z)
+			}
+			rid = raw
+		}
+		name, _, ok := registry.RuntimeIDToState(rid)
+		if !ok || name != want {
+			return fmt.Errorf("portal column at %d %d %d: got %q (id %d), want %s", x, by, z, name, rid, want)
+		}
+	}
+	return nil
 }

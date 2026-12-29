@@ -255,7 +255,7 @@ def shared_exits(viewer):
         assert math.dist(back, nearest) < 1.0
 
 
-def portals(viewer, indices, approach=0.0):
+def portals(viewer, indices, approach=0.0, companion=None):
     viewer.freeze()
     viewer.query("tick unfreeze", "game is running normally")
     offsets = []
@@ -267,15 +267,24 @@ def portals(viewer, indices, approach=0.0):
         viewer.sprint(330)
         origin = (x + 0.5, y, z + 0.5)
         nether = cross(viewer, "overworld", "the_nether", origin)
+        if companion:
+            companion.cross("overworld", "the_nether", origin, nether)
         a, b, c = map(math.floor, nether)
         viewer.ready("the_nether", a, b, c)
         front = c + (1 if approach else 3)
         viewer.fill("the_nether", (a - 1, b - 1, front), (a + 1, b - 1, c + 5), "obsidian")
         viewer.fill("the_nether", (a - 1, b, front), (a + 1, b + 2, c + 5), "air")
-        viewer.teleport("the_nether", nether[0], nether[1], nether[2] + 4)
+        away = (nether[0], nether[1], nether[2] + 4)
+        viewer.teleport("the_nether", *away)
+        if companion:
+            companion.position("the_nether", away)
         viewer.sprint(330)
         contact = (nether[0], nether[1], nether[2] + approach)
         back = cross(viewer, "the_nether", "overworld", contact)
+        if companion:
+            companion.cross("the_nether", "overworld", contact, back)
+            # The portal cooldown only runs down outside the frame.
+            companion.position("overworld", (x + 0.5, y, z + 2.5))
         offset = math.dist(origin, back)
         offsets.append(offset)
         print("PORTAL_RESULT", json.dumps(dict(pair=index + 1, start=origin, nether=nether,
@@ -318,6 +327,131 @@ def dragon(viewer, join_observer=None):
     raise AssertionError(("incomplete End encounter", record))
 
 
+def perched_dragon(viewer):
+    query = ("execute in minecraft:the_end run data get entity "
+             "@e[type=minecraft:ender_dragon,limit=1]")
+    raw = viewer.query(query, r"following entity data: (\{.*\})")[1]
+
+    def field(name, pattern):
+        match = re.search(r'(?:^|[ {,])"?' + re.escape(name) + r'"?: (' + pattern + ')', raw)
+        assert match, (name, raw)
+        return match[1]
+
+    phase = int(field("DragonPhase", r"-?\d+"))
+    if phase != 5:
+        return {"phase": phase}
+    ticks = int(field("sculith:perch_ticks", r"\d+"))
+    if ticks < 10:
+        return {"phase": phase, "ticks": ticks}
+    return dict(phase=phase, ticks=ticks,
+                breaths=int(field("sculith:flame_count", r"\d+")),
+                dragon=field("UUID", r"\[I;[^]]+\]"),
+                cloud=field("sculith:breath_cloud", r"\[I;[^]]+\]"))
+
+
+def cloud_count(viewer):
+    return viewer.count("the_end", (0, 69, 0), "@e[type=minecraft:area_effect_cloud,distance=..19]")
+
+
+def single_breath(viewer):
+    assert viewer.count("the_end", (0, 69, 0), "@e[type=minecraft:ender_dragon,distance=..160]") == 1
+    state = perched_dragon(viewer)
+    assert state["phase"] == 5 and cloud_count(viewer) == 1, state
+    query = ("execute in minecraft:the_end positioned 0 69 0 run data get entity "
+             "@e[type=minecraft:area_effect_cloud,distance=..19,limit=1]")
+    raw = viewer.query(query, r"following entity data: (\{.*\})")[1]
+    assert re.search(r'\bUUID"?: ' + re.escape(state["cloud"]), raw), (state, raw)
+    assert re.search(r'\bOwner"?: ' + re.escape(state["dragon"]), raw), (state, raw)
+    return state
+
+
+def save_breath(viewer):
+    viewer.freeze()
+    viewer.teleport("the_end", 6.5, 69, 0.5)
+    viewer.ready("the_end", 6, 69, 0)
+    viewer.fill("the_end", (5, 68, -1), (7, 68, 1), "obsidian")
+    viewer.teleport("the_end", 6.5, 69, 0.5)
+    for _ in range(200):
+        viewer.sprint(100)
+        if cloud_count(viewer) != 1:
+            continue
+        # A fireball also creates a cloud. Wait for the dragon's perched attack.
+        state = perched_dragon(viewer)
+        if state["phase"] == 5 and 10 <= state["ticks"] <= 165:
+            state = single_breath(viewer)
+            viewer.query("save-all", "Saved the game", 60)
+            print("BREATH_SAVED", json.dumps(state), flush=True)
+            return state
+    raise AssertionError("no active perched breath within 20000 ticks")
+
+
+def resume_breath(viewer, saved):
+    viewer.teleport("the_end", 6.5, 69, 0.5)
+    viewer.ready("the_end", 6, 69, 0)
+    # Terrain may be ready before its saved actors have been published.
+    viewer.wait_for(lambda: viewer.count("the_end", (0, 69, 0),
+                                         "@e[type=minecraft:ender_dragon,distance=..160]") >= 1
+                    and cloud_count(viewer) >= 1, "restored dragon and its cloud")
+    restored = single_breath(viewer)
+    # A reset timer would create a duplicate cloud on the tenth tick.
+    viewer.sprint(16)
+    advanced = single_breath(viewer)
+    for key in ("dragon", "cloud", "breaths"):
+        assert saved[key] == restored[key] == advanced[key], (saved, restored, advanced)
+    assert 0 <= restored["ticks"] - saved["ticks"] <= 2, (saved, restored)
+    assert advanced["ticks"] == restored["ticks"] + 16, (restored, advanced)
+    viewer.sprint(200 - advanced["ticks"])
+    phase = perched_dragon(viewer)["phase"]
+    assert phase == (4 if advanced["breaths"] == 4 else 6) and cloud_count(viewer) == 0, (phase, advanced)
+    print("BREATH_RESTORED", json.dumps(restored), "next_phase", phase, flush=True)
+
+
+def trap_data(viewer, pos):
+    return viewer.query(f"data get block {pos}", r"has the following block data: (\{.*\})")[1]
+
+
+def trap_ammo(viewer, pos):
+    data = trap_data(viewer, pos)
+    counts = tuple(map(int, re.findall(r"count: (\d+)", data)))
+    assert "LootTable" not in data and data.count("minecraft:arrow") == len(counts), data
+    slots = tuple(map(int, re.findall(r"Slot: (\d+)", data)))
+    assert len(slots) == len(set(slots)) == len(counts) and all(slot < 9 for slot in slots), data
+    return dict(zip(slots, counts, strict=True))
+
+
+def jungle_traps(viewer):
+    # Paper 26.4.1, seed 0. Both traps share a structure chunk. Reading their
+    # saved data must not roll the loot or consume the neighbouring dispenser.
+    traps = (("131 68 1117", "north", -9005282505029675408, 5),
+             ("137 68 1115", "west", -3153581032646948788, 8))
+    remaining = {}
+
+    def arrows():
+        return viewer.count("overworld", (134, 68, 1115), "@e[type=minecraft:arrow,distance=..16]")
+
+    viewer.teleport("overworld", 134.5, 85, 1115.5)
+    viewer.ready("overworld", 134, 68, 1115)
+    viewer.query("tick freeze", "The game is frozen")
+    assert arrows() == 0
+    for index, (pos, direction, seed, after_shot) in enumerate(traps, 1):
+        line = f"execute if block {pos} minecraft:dispenser[facing={direction},triggered=false]"
+        assert viewer.query(line, "Test passed|Test failed")[0] == "Test passed", line
+        before = trap_data(viewer, pos)
+        assert "minecraft:chests/jungle_temple_dispenser" in before and str(seed) in before, before
+        x, y, z = map(int, pos.split())
+        power = (x, y + 1, z)
+        viewer.fill("overworld", power, power, "redstone_block")
+        viewer.sprint(10)
+        remaining[pos] = trap_ammo(viewer, pos)
+        assert sum(remaining[pos].values()) == after_shot and arrows() == index, (pos, remaining)
+        viewer.fill("overworld", power, power, "air")
+        viewer.sprint(5)
+        assert trap_ammo(viewer, pos) == remaining[pos] and arrows() == index, (pos, remaining)
+        print(f"TRAP_RESULT pos={pos} facing={direction} arrows={index} remaining={sum(remaining[pos].values())}", flush=True)
+    viewer.query("tick unfreeze", "game is running normally")
+    return remaining
+
+
 def structures(viewer):
     # Paper 26.4.1, seed 0. Read the decorated, running world rather than
     # the template palette. The two halves of the door start in another chunk.
@@ -325,6 +459,9 @@ def structures(viewer):
         "desert_pyramid": (0, -3008, (
             (9, 58, -2999, "tnt"),
             (8, 73, -2996, "cut_sandstone"),
+            (15, 71, -3003, "suspicious_sand[dusted=0]"),
+            (16, 68, -2999, "suspicious_sand[dusted=0]"),
+            (16, 69, -3004, "sand"),
         )),
         "jungle_pyramid": (128, 1104, (
             (133, 79, 1110, "cobblestone_stairs[facing=south,shape=straight]"),
@@ -344,6 +481,7 @@ def structures(viewer):
         )),
     }
     command(viewer.process, f"gamemode creative {NAME}")
+    remaining = {}
     for name, (x, z, blocks) in samples.items():
         location = viewer.query(
             f"execute in minecraft:overworld positioned 0 70 0 run locate structure minecraft:{name}",
@@ -355,6 +493,9 @@ def structures(viewer):
             line = f"execute in minecraft:overworld if block {bx} {by} {bz} minecraft:{state}"
             assert viewer.query(line, "Test passed|Test failed")[0] == "Test passed", (name, line)
         print(f"STRUCTURE_RESULT name={name} x={x} z={z} checks={len(blocks)}", flush=True)
+        if name == "jungle_pyramid":
+            remaining = jungle_traps(viewer)
+    return remaining
 
 
 def footsteps(viewer):
@@ -430,12 +571,13 @@ def run(server, case, distance, rounds, pairs):
         root = Path(tmp)
         log = root / "server.log"
         port = free_port()
+        in_end = case in ("dragon", "breath")
         setup(root, port, {
             ("", "allow_nether"): json.dumps(case in ("natural", "portals", "shared", "edge")),
-            ("", "allow_end"): json.dumps(case == "dragon"),
-            ("networking.java", "view_distance"): str(max(distance, 9) if case == "dragon" else distance),
+            ("", "allow_end"): json.dumps(in_end),
+            ("networking.java", "view_distance"): str(max(distance, 9) if in_end else distance),
             ("networking.java", "simulation_distance"): str(distance),
-            ("world", "generator"): '"normal"' if case in ("natural", "dragon", "structures") else '"flat"',
+            ("world", "generator"): '"normal"' if in_end or case in ("natural", "structures") else '"flat"',
             ("world", "spawn_mobs"): json.dumps(case == "natural"),
             ("logging", "color"): "false",
         })
@@ -445,8 +587,10 @@ def run(server, case, distance, rounds, pairs):
         with running(server, root, log) as process, closing(Observer(port, process, log)) as viewer:
             if case == "natural":
                 natural(viewer, rounds)
+            elif case == "breath":
+                saved = save_breath(viewer)
             elif case == "structures":
-                structures(viewer)
+                remaining = structures(viewer)
             elif case == "interactions":
                 footsteps(viewer)
                 cramming(viewer)
@@ -460,13 +604,29 @@ def run(server, case, distance, rounds, pairs):
                 portals(viewer, [13], approach=0.73)
             else:
                 dragon(viewer)
+        if case == "breath":
+            log = root / "restarted.log"
+            with running(server, root, log) as process:
+                command(process, "tick freeze")
+                with closing(Observer(port, process, log)) as viewer:
+                    resume_breath(viewer, saved)
+        if case == "structures":
+            log = root / "restarted.log"
+            with running(server, root, log) as process, closing(Observer(port, process, log)) as viewer:
+                viewer.teleport("overworld", 134.5, 85, 1115.5)
+                viewer.ready("overworld", 134, 68, 1115)
+                assert len(remaining) == 2
+                for pos, expected in remaining.items():
+                    assert trap_ammo(viewer, pos) == expected, (pos, expected)
+                print("TRAP_RESTART matched=2", flush=True)
         print(f"PASS {case}", flush=True)
 
 
 def main():
     cli = argparse.ArgumentParser(description=__doc__)
     cli.add_argument("server", type=Path)
-    defaults = {"natural": 6, "structures": 4, "interactions": 4, "portals": 4, "shared": 4, "edge": 4, "dragon": 9}
+    defaults = {"natural": 6, "structures": 4, "interactions": 4, "portals": 4, "shared": 4, "edge": 4,
+                "dragon": 9, "breath": 4}
     cli.add_argument("--case", choices=list(defaults))
     cli.add_argument("--simulation", type=int, choices=range(2, 17))
     cli.add_argument("--rounds", type=int, default=3)

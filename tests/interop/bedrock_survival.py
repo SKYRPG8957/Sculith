@@ -1,14 +1,15 @@
-"""Verify both editions' survival damage and saturation in one full-pack world."""
+"""Verify survival damage, portal travel and the End fight on both editions."""
 import argparse
 from collections import Counter
 from contextlib import closing, contextmanager
 from pathlib import Path
+import math
 import re
 import subprocess
 import tempfile
 
 from full_pack_damage import BLASTS, Survivor, detonate, falls
-from full_pack_encounters import NAME, PROTOCOL, Observer, dragon
+from full_pack_encounters import NAME, PROTOCOL, Observer, dragon, portals
 from java_native import setup
 from prepare_flat import command, running, wait
 from shared_resources import free_port
@@ -31,7 +32,25 @@ def hunger(viewer, bedrock, transcript, protocol):
     print(f"BEDROCK_SATURATION protocol={protocol} food=20 saturation=20")
 
 
-def shared_blasts(viewer, transcript, protocol):
+def blast_effects(viewer, transcript, offset, kind, protocol):
+    # A later teleport fences the ordered Bedrock stream so a duplicate event
+    # cannot slip past the check as soon as the first sound arrives.
+    mark = transcript.stat().st_size
+    viewer.query("tp SurvivalBedrock 4.5 196 8.5", "Teleported")
+    viewer.wait_for(lambda: b"FALL_POS mode=2 " in transcript.read_bytes()[mark:], ("blast boundary", kind))
+    events = [line for line in transcript.read_bytes()[offset:].decode().splitlines()
+              if line.startswith("BLAST_EVENT ")]
+    # Primed TNT detonates one sixteenth of its height above its feet.
+    y = 196 + (0.98 / 16 if kind == "tnt" else 0)
+    pos = f"8.500,{y:.3f},8.500"
+    assert events == [
+        f"BLAST_EVENT particles=2025 data=0 xyz={pos}",
+        f"BLAST_EVENT sound=explode data=-1 global=false xyz={pos}",
+    ], (kind, events)
+    print(f"BEDROCK_BLAST_EFFECTS protocol={protocol} kind={kind} particles=2025 sound=explode xyz={pos}")
+
+
+def shared_blasts(viewer, transcript, protocol, check_effects=False):
     viewer.fill("overworld", (2, 195, 6), (13, 195, 10), "obsidian")
     for name in (NAME, "SurvivalBedrock"):
         command(viewer.process, f"attribute {name} minecraft:max_health base set 100")
@@ -56,6 +75,8 @@ def shared_blasts(viewer, transcript, protocol):
             return any(abs(100 - float(v) - expected) < 0.0011 for v in values)
 
         viewer.wait_for(received_damage, ("Bedrock explosion damage", kind, expected))
+        if check_effects:
+            blast_effects(viewer, transcript, offset, kind, protocol)
         print(f"SHARED_BLAST protocol={protocol} kind={kind} damage={java}")
 
 
@@ -79,7 +100,7 @@ def connected(root, port, probe, mode):
             raise
 
 
-def damage(viewer, bedrock, transcript, protocol):
+def damage(viewer, bedrock, transcript, protocol, check_effects=False):
     wait(bedrock, transcript, f"FALL_READY protocol={protocol}", seconds=45)
     viewer.query(f"tp {NAME} 6.5 100 8.5", "Teleported")
     command(viewer.process, "gamemode survival SurvivalBedrock")
@@ -99,7 +120,7 @@ def damage(viewer, bedrock, transcript, protocol):
         print(f"BEDROCK_FALL protocol={protocol} height={height} health={expected} damage={20 - expected}")
         viewer.pump(0.65)
     hunger(viewer, bedrock, transcript, protocol)
-    shared_blasts(viewer, transcript, protocol)
+    shared_blasts(viewer, transcript, protocol, check_effects)
 
 
 def end_fight(viewer, bedrock, transcript, protocol):
@@ -133,14 +154,61 @@ def end_fight(viewer, bedrock, transcript, protocol):
           f"shots_in_range={sounds.count('END_SOUND mob.ghast.fireball')}")
 
 
+class BedrockTraveller:
+    def __init__(self, viewer, bedrock, log, protocol):
+        self.viewer, self.bedrock, self.log = viewer, bedrock, log
+        wait(bedrock, log, f"RECONNECT_BEDROCK_READY protocol={protocol}", seconds=45)
+        command(viewer.process, "gamemode survival HandoffBedrock")
+        for effect, level in (("resistance", 4), ("fire_resistance", 0), ("water_breathing", 0)):
+            viewer.query(f"effect give HandoffBedrock minecraft:{effect} infinite {level} true", "Applied effect")
+
+    def position(self, dimension, pos):
+        self.viewer.query("data get entity HandoffBedrock Dimension", f'"minecraft:{dimension}"')
+        self.viewer.query(f"execute in minecraft:{dimension} run tp HandoffBedrock "
+                          + " ".join(map(str, pos)), "Teleported")
+
+    def cross(self, source, target, contact, java):
+        mark = self.log.stat().st_size
+        self.position(source, contact)
+        dim = {"overworld": 0, "the_nether": 1}[target]
+        terrain = f"RECONNECT_BEDROCK_TERRAIN dim={dim}"
+        wait(self.bedrock, self.log, terrain, mark, 30)
+        text = self.log.read_bytes()[mark:].decode()
+        match = re.search(rf"RECONNECT_BEDROCK_DIMENSION dim={dim} xyz=([-0-9.]+),([-0-9.]+),([-0-9.]+)", text)
+        assert match is not None, text[-500:]
+        pos = tuple(map(float, match.groups()))
+        # ChangeDimension carries feet, MovePlayer carries the standing eye position.
+        moved = re.search(r"RECONNECT_BEDROCK_MOVED xyz=([-0-9.]+),([-0-9.]+),([-0-9.]+)", text[match.end():])
+        assert moved is not None, text[-500:]
+        x, eye, z = map(float, moved.groups())
+        assert math.dist(pos, (x, eye - 1.62, z)) < 0.01, (pos, moved[0])
+        chunk = re.search(rf"{terrain} x=(-?\d+) z=(-?\d+) sections=(\d+) bytes=(\d+)", text)
+        assert chunk is not None, text[-500:]
+        cx, cz, sections, size = map(int, chunk.groups())
+        assert (cx, cz) == (math.floor(pos[0] / 16), math.floor(pos[2] / 16))
+        assert sections and size, (target, pos, sections, size)
+        assert math.dist(pos, java) < 0.05, (target, pos, java, text[-500:])
+        self.viewer.query("data get entity HandoffBedrock Dimension", f'"minecraft:{target}"')
+        self.viewer.query(f"execute in minecraft:{target} positioned " + " ".join(map(str, java))
+                          + " if entity @a[name=HandoffBedrock,distance=..0.1]", "Test passed")
+        print(f"BEDROCK_PORTAL dim={dim} target={pos} chunk={cx},{cz} sections={sections} bytes={size}", flush=True)
+
+
 def main():
     cli = argparse.ArgumentParser(description=__doc__)
     cli.add_argument("server", type=Path)
     cli.add_argument("probe", type=Path)
     cli.add_argument("protocol", type=int, choices=(2225, 2259))
-    cli.add_argument("--end-simulation", type=int, choices=(4, 9), help="Observe the End fight on both clients")
+    mode = cli.add_mutually_exclusive_group()
+    mode.add_argument("--check-blast-effects", action="store_true",
+                      help="Require one Bedrock explosion particle event and sound per damage test")
+    mode.add_argument("--portal-pairs", type=int, nargs="+", choices=range(1, 17),
+                      help="Send both players through these numbered portal pairs in order")
+    mode.add_argument("--end-simulation", type=int, choices=(4, 9), help="Observe the End fight on both clients")
     options = cli.parse_args()
     end = options.end_simulation
+    pairs = options.portal_pairs
+    java_distance = 4 if pairs else 2
     probe = options.probe.resolve(strict=True)
     with tempfile.TemporaryDirectory(prefix="cross-survival-") as tmp:
         root = Path(tmp)
@@ -150,10 +218,11 @@ def main():
             port = free_port()
         setup(root, java, {
             ("", "default_gamemode"): '"Survival"', ("", "force_gamemode"): "true",
+            ("", "allow_nether"): "true" if pairs else "false",
             ("", "allow_end"): "true" if end else "false",
             ("world", "generator"): '"normal"' if end else '"flat"',
-            ("networking.java", "view_distance"): "9" if end else "2",
-            ("networking.java", "simulation_distance"): str(end or 2),
+            ("networking.java", "view_distance"): "9" if end else str(java_distance),
+            ("networking.java", "simulation_distance"): str(end or java_distance),
             ("networking.bedrock", "enabled"): "true",
             ("networking.bedrock", "online_mode"): "false",
             ("networking.bedrock.authentication", "enabled"): "false",
@@ -166,10 +235,16 @@ def main():
         })
         with (root / "server.properties").open("a", encoding="utf-8") as settings:
             settings.write("level-seed=0\ndifficulty=normal\nspawn-protection=0\n")
-            if end:
+            if end or pairs:
                 settings.write("generate-structures=true\n")
-        client = Observer if end else Survivor
+        client = Observer if end or pairs else Survivor
         with running(options.server, root, log) as process, closing(client(java, process, log)) as viewer:
+            if pairs:
+                with connected(root, port, probe, "--watch-portals") as (bedrock, transcript):
+                    traveller = BedrockTraveller(viewer, bedrock, transcript, options.protocol)
+                    portals(viewer, [pair - 1 for pair in pairs], companion=traveller)
+                print(f"PORTAL_PARITY_PASS java={PROTOCOL} bedrock={options.protocol} pairs={len(pairs)}")
+                return
             if end:
                 with connected(root, port, probe, "--watch-end") as (bedrock, transcript):
                     end_fight(viewer, bedrock, transcript, options.protocol)
@@ -180,8 +255,9 @@ def main():
             viewer.teleport("overworld", 8.5, 100, 8.5)
             viewer.ready("overworld", 8, 100, 8)
             falls(viewer, 1)
-            with connected(root, port, probe, "--survival") as (bedrock, transcript):
-                damage(viewer, bedrock, transcript, options.protocol)
+            probe_mode = "--check-blast-effects" if options.check_blast_effects else "--survival"
+            with connected(root, port, probe, probe_mode) as (bedrock, transcript):
+                damage(viewer, bedrock, transcript, options.protocol, options.check_blast_effects)
         print(f"SURVIVAL_PARITY_PASS java={PROTOCOL} bedrock={options.protocol}")
 
 

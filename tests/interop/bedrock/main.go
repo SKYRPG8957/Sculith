@@ -26,9 +26,11 @@ func run() error {
 	single := len(os.Args) == 3 && os.Args[2] == "--single-channel"
 	beacon := len(os.Args) == 4 && os.Args[2] == "--section-fill" && os.Args[3] == "--beacon"
 	sectionFill := beacon || (len(os.Args) == 3 && os.Args[2] == "--section-fill")
-	survival := len(os.Args) == 3 && os.Args[2] == "--survival"
+	checkBlasts := len(os.Args) == 3 && os.Args[2] == "--check-blast-effects"
+	survival := checkBlasts || (len(os.Args) == 3 && os.Args[2] == "--survival")
 	watchEnd := len(os.Args) == 3 && os.Args[2] == "--watch-end"
-	if single || sectionFill || survival || watchEnd {
+	travel := len(os.Args) == 3 && os.Args[2] == "--watch-portals"
+	if single || sectionFill || survival || watchEnd || travel {
 		setting.SetIPFilter(loopbackOnly)
 	}
 	api := webrtc.NewAPI(webrtc.WithSettingEngine(setting))
@@ -67,6 +69,9 @@ func run() error {
 	d.IdentityData.DisplayName = "ForkProbe"
 	if survival {
 		d.IdentityData.DisplayName = "SurvivalBedrock"
+		if checkBlasts {
+			d.PacketFunc = observeBlastEffects
+		}
 	}
 	var section sectionProbe
 	if sectionFill {
@@ -86,7 +91,7 @@ func run() error {
 		d.IdentityData.DisplayName = "OpVerifier"
 		d.IdentityData.Identity = "150869ea-419a-4689-81e3-3dbceedaac2a"
 	}
-	if reconnect || watchEnd {
+	if reconnect || watchEnd || travel {
 		d.IdentityData.DisplayName = "HandoffBedrock"
 		d.IdentityData.Identity = "ef537841-7e70-4cdc-873c-7ec4d56a6de4"
 	}
@@ -209,8 +214,8 @@ func run() error {
 	if operatorCheck {
 		return observeOperator(c, os.Args[2])
 	}
-	if reconnect || watchEnd {
-		return observeReconnect(c, watchEnd)
+	if reconnect || watchEnd || travel {
+		return observeReconnect(c, watchEnd, travel)
 	}
 	g := c.GameData()
 	if inventory.frames != nil {
