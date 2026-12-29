@@ -13,11 +13,29 @@ from unittest.mock import patch
 
 from benchmark_summary import mixed_row
 from mixed_profile import COLUMNS, diagnostic_outputs, read_arrow_groups, read_cleanup, read_detail, summarize
-from mixed_series import cleanup_transition, command, failure_detail, main, schedule, validate, world_hash
+from mixed_series import (
+    cleanup_transition, command, failure_detail, main, motion_timeline, schedule, validate, world_hash,
+)
 from world_ticks import WorldTick
 
 
 class MixedSeriesTests(unittest.TestCase):
+    def test_motion_timeline_keeps_boundaries_and_uses_the_command_world_clock(self):
+        origin = 1_800_000_000_000_000_000
+        ticks = [WorldTick(i, origin + i * 1_000_000, origin + i * 1_000_000 + 501, 100, 2048, False)
+                 for i in (10, 11)]
+        gap = {"boundary": "play_start", "duration_ms": 281.3, "end_after_play_start_ms": 281.3}
+        record = {"arrow_wave": {"command_block_tick": 11}, "play_start_unix_ns": origin}
+        self.assertIsNone(motion_timeline(ticks, record))
+        record["worst_motion_gap"] = gap
+        self.assertIsNone(motion_timeline(ticks[:1], record))
+        self.assertEqual(motion_timeline(ticks, record), {
+            **gap, "command_start_ms": 11.0, "command_end_ms": 11.000501,
+        })
+        self.assertNotIn("command_start_ms", gap)
+        gap.update(boundary="between_updates", matched_input_spacing_ms=49.9)
+        self.assertEqual(motion_timeline(ticks, record)["matched_input_spacing_ms"], 49.9)
+
     def test_cleanup_includes_the_first_tick_after_the_reply(self):
         wave = {"live_arrow_count": 2048,
                 "cleanup": {"start_unix_ns": 45_000_000, "wait_ms": 80.0}}

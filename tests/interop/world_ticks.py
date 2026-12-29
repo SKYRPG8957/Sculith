@@ -157,8 +157,14 @@ def timing_breakdown(ticks, metrics, command_tick=None):
                 raise ValueError(f"invalid phase duration in tick {tick.number}")
             for index, ns in enumerate(phases):
                 totals[index] += ns
-            if tick.number == command_tick:
-                detail["command_tick_ms"] = dict(zip(names, (ns / 1e6 for ns in phases), strict=True))
+            if tick is first or tick is last or tick.number == command_tick:
+                durations = {key: ns / 1e6 for key, ns in zip(names, phases, strict=True)}
+                if tick is first:
+                    detail["first_tick_ms"] = durations
+                if tick is last:
+                    detail["last_tick_ms"] = durations
+                if tick.number == command_tick:
+                    detail["command_tick_ms"] = durations
         detail["mean_ms"] = {name: ns / len(selected) / 1e6 for name, ns in zip(names, totals, strict=True)}
     return detail
 

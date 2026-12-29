@@ -110,6 +110,12 @@ class WorldTimingTests(unittest.TestCase):
         self.assertEqual(info["work_delta_ns"], 20)
         self.assertEqual(info["max_completion_gap_ms"], 50.00102)
         self.assertEqual(info["command_tick_ms"]["remaining"], 70 / 1e6)
+        self.assertEqual(info["first_tick_ms"]["remaining"], 50 / 1e6)
+        self.assertEqual(info["last_tick_ms"], info["command_tick_ms"])
+        self.assertAlmostEqual(
+            (sum(info["last_tick_ms"].values()) - sum(info["first_tick_ms"].values())) * 1e6,
+            info["work_delta_ns"],
+        )
         self.assertEqual(info["mean_ms"]["visibility"], 15 / 1e6)
         self.assertNotIn("command_tick_ms", timing_breakdown(ticks, result, 121))
         with self.assertRaises(ValueError):

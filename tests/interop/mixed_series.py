@@ -106,6 +106,23 @@ def emit(label, row):
     print(label, json.dumps(row, separators=(",", ":"), allow_nan=False), flush=True)
 
 
+def motion_timeline(ticks, record):
+    """Align a receiver's longest pause with the command tick on the shared host."""
+    gap = record.get("worst_motion_gap")
+    if not gap or record.get("play_start_unix_ns") is None:
+        return None
+    command = record["arrow_wave"]["command_block_tick"]
+    tick = next((t for t in ticks if t.number == command), None)
+    if tick is None:
+        return None
+    origin = record["play_start_unix_ns"]
+    return {
+        **gap,
+        "command_start_ms": (tick.start_ns - origin) / 1e6,
+        "command_end_ms": (tick.end_ns - origin) / 1e6,
+    }
+
+
 def cleanup_transition(ticks, wave):
     """Time the population change separately from waiting for the console reply."""
     cleanup = wave.get("cleanup")
@@ -286,6 +303,7 @@ def main():
                 row["timing"] = details[phase]
                 if phase == "play":
                     row["cleanup"] = cleanup_transition(profile, wave)
+                    row["motion_timeline"] = motion_timeline(profile, record)
                 emit("MIXED_RESULT", row)
                 with rows.open("a") as output:
                     print(json.dumps(row), file=output)
