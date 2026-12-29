@@ -272,7 +272,7 @@ impl View {
         }
         let radius = std::num::NonZeroI64::from(self.full_chunk_radius).get();
         let edge = ((radius + 1) * 16).pow(2);
-        let rank = |tile: Tile| {
+        let metrics = |tile: Tile| {
             let axis = |x: i32, focus: i32| {
                 let delta = i64::from(x) + i64::from(tile.width) / 2 - i64::from(focus);
                 // At a boundary either adjacent chunk can be the publisher
@@ -291,18 +291,36 @@ impl View {
             } else {
                 distance
             };
-            (priority, distance, tile)
+            ((priority, distance, tile), !unstable, dx, dz)
+        };
+        let rank = |tile| metrics(tile).0;
+        let slot = |tile: Tile| {
+            let tier = tile.width.trailing_zeros() as usize - 3;
+            let east = usize::from(tile.x + i32::from(tile.width) / 2 >= self.focus.0);
+            let south = usize::from(tile.z + i32::from(tile.width) / 2 >= self.focus.1);
+            4 * tier + 2 * east + south
         };
         // Reserve a visible sample in each quadrant at each available scale.
         // A continuous near ring must not crowd every distant tile off the client.
         let mut coverage = [None; 12];
+        let mut spread = [None; 12];
         for &(tile, surface) in &choices {
-            let tier = tile.width.trailing_zeros() as usize - 3;
-            let east = usize::from(tile.x + i32::from(tile.width) / 2 >= self.focus.0);
-            let south = usize::from(tile.z + i32::from(tile.width) / 2 >= self.focus.1);
-            let entry = &mut coverage[4 * tier + 2 * east + south];
-            if entry.is_none_or(|(t, _)| rank(tile) < rank(t)) {
-                *entry = Some((tile, surface));
+            let i = slot(tile);
+            let (key, stable, dx, dz) = metrics(tile);
+            if coverage[i].is_none_or(|(t, _)| key < rank(t)) {
+                coverage[i] = Some((tile, surface));
+            }
+            // Close radial ties can put all three scales along the same axis.
+            // Prefer directions around 45°, 15° and 75° within each quadrant.
+            let (x, z) = (dx.abs(), dz.abs());
+            let distinct = match tile.width {
+                8 => 4 * x.max(z) <= 5 * x.min(z),
+                16 => 3 * z <= x && x <= 5 * z,
+                32 => 3 * x <= z && z <= 5 * x,
+                _ => false,
+            };
+            if stable && distinct && spread[i].is_none_or(|(t, _)| key < rank(t)) {
+                spread[i] = Some((tile, surface));
             }
         }
         let mut result: BTreeMap<_, _> = coverage.into_iter().flatten().take(self.budget).collect();
@@ -315,6 +333,25 @@ impl View {
                 if result.len() == self.budget {
                     break;
                 }
+            }
+        }
+        // Preserve each scale and quadrant count. Exchange at most the last
+        // choice in that group, and only within 25% of its best squared rank.
+        let mut fringe = [None; 12];
+        for &tile in result.keys() {
+            let i = slot(tile);
+            if fringe[i].is_none_or(|t| rank(tile) > rank(t)) {
+                fringe[i] = Some(tile);
+            }
+        }
+        for i in 0..12 {
+            if let (Some(old), Some((best, _)), Some((tile, surface))) =
+                (fringe[i], coverage[i], spread[i])
+                && !result.contains_key(&tile)
+                && 4 * rank(tile).0 <= 5 * rank(best).0
+            {
+                result.remove(&old);
+                result.insert(tile, surface);
             }
         }
         result
@@ -391,6 +428,42 @@ mod tests {
         assert_eq!(tiles.len(), 12);
         assert_eq!(areas.len(), 12);
         assert_eq!(tiles, view.select(&rows));
+    }
+
+    #[test]
+    fn flat_horizon_spreads_centers_across_each_quadrant() {
+        let flat = [Some(Surface { y: 64, material: 1 }); 5];
+        let rows: Atlas = (-48..48)
+            .flat_map(|x| (-48..48).map(move |z| ((x, z), flat)))
+            .collect();
+        for radius in [NonZero::<u8>::MIN.saturating_add(7), RADIUS_16] {
+            let chunks = Cylindrical::new(Vector2::new(0, 0), radius);
+            for budget in [12, 20, 32] {
+                let view = View::from_chunk_view(chunks, radius, budget).at_block(0, 0, None);
+                let tiles = view.select(&rows);
+                let mut sectors = std::collections::BTreeSet::new();
+                for tile in tiles.keys() {
+                    let x = tile.x + i32::from(tile.width) / 2;
+                    let z = tile.z + i32::from(tile.width) / 2;
+                    sectors.insert((x >= 0, z >= 0, x.abs() > 2 * z.abs(), z.abs() > 2 * x.abs()));
+                }
+                assert_eq!(tiles.len(), budget);
+                assert_eq!(sectors.len(), 12, "{radius} / {budget}");
+            }
+        }
+    }
+
+    #[test]
+    fn sparse_horizon_keeps_a_near_patch_over_a_distant_diagonal() {
+        let flat = [Some(Surface { y: 64, material: 1 }); 5];
+        let rows = Atlas::from([((16, 1), flat), ((22, 22), flat)]);
+        let tiles = centered(0, 1).select(&rows);
+        assert_eq!(tiles.len(), 1);
+        assert!(
+            tiles
+                .keys()
+                .all(|tile| tile.x / 16 == 16 && tile.z / 16 == 1)
+        );
     }
 
     #[test]
