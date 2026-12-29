@@ -134,6 +134,8 @@ struct SpawnGroups {
 struct Spawner {
     /// Namespaced entity type ID (e.g. `"minecraft:zombie"`).
     r#type: String,
+    /// Relative weight within this category, independent of the group size.
+    weight: u32,
     /// Minimum number of entities in a spawn group.
     min_count: i32,
     /// Maximum number of entities in a spawn group.
@@ -145,6 +147,7 @@ impl<'de> Deserialize<'de> for Spawner {
         #[derive(Deserialize)]
         struct Raw {
             r#type: String,
+            weight: Option<u32>,
             #[serde(default, alias = "minCount")]
             min_count: Option<i32>,
             #[serde(default, alias = "maxCount")]
@@ -174,6 +177,7 @@ impl<'de> Deserialize<'de> for Spawner {
         };
         Ok(Self {
             r#type: raw.r#type,
+            weight: raw.weight.unwrap_or(1),
             min_count,
             max_count,
         })
@@ -184,11 +188,13 @@ impl Spawner {
     /// Converts this spawner entry into a `TokenStream` for use in generated code.
     pub fn to_tokens(&self) -> TokenStream {
         let r#type = &self.r#type;
+        let weight = self.weight;
         let min_count = &self.min_count;
         let max_count = &self.max_count;
         quote! {
             Spawner {
                 r#type: #r#type,
+                weight: #weight,
                 min_count: #min_count,
                 max_count: #max_count,
             }
@@ -570,6 +576,7 @@ pub fn build() -> TokenStream {
         #[derive(Debug)]
         pub struct Spawner {
             pub r#type: &'static str,
+            pub weight: u32,
             pub min_count: i32,
             pub max_count: i32,
         }
@@ -999,5 +1006,27 @@ pub fn build() -> TokenStream {
 
         pub const OVERWORLD_BIOME_SOURCE: BiomeTree = #overworld_tree;
         pub const NETHER_BIOME_SOURCE: BiomeTree = #nether_tree;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn spawn_weight_is_separate_from_group_size() -> Result<(), serde_json::Error> {
+        let entries: Vec<Spawner> = serde_json::from_str(
+            r#"[
+            {"type":"minecraft:piglin", "weight":5, "count":{"min_inclusive":3,"max_inclusive":4}},
+            {"type":"minecraft:ghast", "weight":50, "count":1},
+            {"type":"minecraft:chicken", "minCount":2, "maxCount":3}
+        ]"#,
+        )?;
+        let actual: Vec<_> = entries
+            .iter()
+            .map(|e| (e.weight, e.min_count, e.max_count))
+            .collect();
+        assert_eq!(actual, [(5, 3, 4), (50, 1, 1), (1, 2, 3)]);
+        Ok(())
     }
 }

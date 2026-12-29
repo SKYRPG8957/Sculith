@@ -17,8 +17,7 @@ struct SpawnTable {
     spawners: Vec<Spawner>,
 }
 
-// The natural picker samples a uniform slice. Expand the small, generated
-// integer weights once (28 entries in a fortress), never per spawn attempt.
+// Keep each entry once. Structure and biome groups share the same weighted picker.
 static TABLES: LazyLock<FxHashMap<StructureKeys, Vec<SpawnTable>>> = LazyLock::new(|| {
     let mut tables = FxHashMap::default();
     for name in StructureKeys::all_names() {
@@ -38,16 +37,17 @@ static TABLES: LazyLock<FxHashMap<StructureKeys, Vec<SpawnTable>>> = LazyLock::n
                 "misc" => MobCategory::MISC.id,
                 _ => continue,
             };
-            let mut spawners = Vec::new();
-            for entry in rule.spawns {
-                for _ in 0..entry.weight {
-                    spawners.push(Spawner {
-                        r#type: entry.entity_type,
-                        min_count: entry.min_count as i32,
-                        max_count: entry.max_count as i32,
-                    });
-                }
-            }
+            let spawners = rule
+                .spawns
+                .iter()
+                .filter(|entry| entry.weight > 0)
+                .map(|entry| Spawner {
+                    r#type: entry.entity_type,
+                    weight: entry.weight,
+                    min_count: entry.min_count as i32,
+                    max_count: entry.max_count as i32,
+                })
+                .collect();
             rules.push(SpawnTable {
                 category,
                 bounds: rule.bounding_box,

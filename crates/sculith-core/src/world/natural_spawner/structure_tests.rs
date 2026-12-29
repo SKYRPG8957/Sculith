@@ -173,7 +173,7 @@ async fn reload(world: &World, pos: BlockPos) -> TestResult {
 
 // Identical offset rolls cancel, pinning every attempt to one block. The
 // quarter and five-eighths rolls land in the blaze and wither skeleton bands
-// of the unmodified 28-entry fortress table, respectively.
+// of the fortress table (total weight 28), respectively.
 struct FixedRoll(u8);
 
 impl rand::TryRng for FixedRoll {
@@ -191,6 +191,35 @@ impl rand::TryRng for FixedRoll {
         dst.fill(self.0);
         Ok(())
     }
+}
+
+#[test]
+fn nether_spawn_weights_cover_the_biome_rolls_without_changing_group_sizes() -> TestResult {
+    let entries = Biome::NETHER_WASTES.spawners.monster;
+    let total: u32 = entries.iter().map(|entry| entry.weight).sum();
+    assert_eq!(total, 168);
+    // The five entries have widths 50, 100, 2, 1 and 15. Sample a roll
+    // in each interval, including the single slot reserved for an enderman.
+    for (roll, expected) in [
+        (0, "minecraft:ghast"),
+        (70, "minecraft:ghast"),
+        (80, "minecraft:zombified_piglin"),
+        (225, "minecraft:zombified_piglin"),
+        (229, "minecraft:magma_cube"),
+        (231, "minecraft:enderman"),
+        (240, "minecraft:piglin"),
+    ] {
+        let chosen = weighted_spawner(entries, &mut FixedRoll(roll)).ok_or("empty nether table")?;
+        assert_eq!(chosen.r#type, expected, "roll {roll}");
+    }
+    let group = weighted_spawner(Biome::CRIMSON_FOREST.spawners.monster, &mut FixedRoll(64))
+        .ok_or("missing crimson forest entry")?;
+    assert_eq!(
+        (group.r#type, group.min_count, group.max_count),
+        ("minecraft:hoglin", 3, 4)
+    );
+    assert!(weighted_spawner(&[], &mut FixedRoll(0)).is_none());
+    Ok(())
 }
 
 fn attempt(world: &Arc<World>, pos: BlockPos, roll: u8) {
@@ -378,7 +407,7 @@ fn is_first_candidate(world: &World, chunk: &ChunkData, seed: u64, base: &Entity
     let Some(table) = chunk.structure_spawners_at(pos, MobCategory::MONSTER.id) else {
         return false;
     };
-    let Some(selected) = table.choose(&mut group) else {
+    let Some(selected) = weighted_spawner(table, &mut group) else {
         return false;
     };
     if selected.r#type.strip_prefix("minecraft:") != Some(kind.resource_name) {

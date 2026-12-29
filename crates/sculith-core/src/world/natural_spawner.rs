@@ -6,7 +6,6 @@ use crate::entity::r#type::{check_spawn_rules, from_type};
 use crate::plugin::api::events::entity::creature_spawn::CreatureSpawnReason;
 use crate::server::Server;
 use crate::world::{World, chunker};
-use rand::seq::IndexedRandom;
 use rand::{RngExt, rng};
 use rustc_hash::FxHashMap;
 use sculith_data::biome::Spawner;
@@ -882,7 +881,7 @@ pub fn spawn_mobs_for_chunk_generation(
     let zo = chunk_z << 4;
 
     while rand::random::<f32>() < biome.creature_spawn_probability {
-        let Some(spawner_data) = creatures.choose(&mut rand::rng()) else {
+        let Some(spawner_data) = weighted_spawner(creatures, &mut rand::rng()) else {
             continue;
         };
 
@@ -1339,6 +1338,27 @@ pub fn get_random_spawn_mob_at(
     choose_spawner(world, category, block_pos, &mut rng())
 }
 
+// The largest biome groups have only a handful of distinct entries. Walk
+// the generated slice directly, without expanding weights or allocating a sampler.
+fn weighted_spawner<'a>(
+    entries: &'a [Spawner],
+    random: &mut impl rand::Rng,
+) -> Option<&'a Spawner> {
+    let total: u64 = entries.iter().map(|entry| u64::from(entry.weight)).sum();
+    if total == 0 {
+        return None;
+    }
+    let mut roll = random.random_range(0..total);
+    entries.iter().find(|entry| {
+        let weight = u64::from(entry.weight);
+        if roll < weight {
+            return true;
+        }
+        roll -= weight;
+        false
+    })
+}
+
 fn choose_spawner(
     world: &World,
     category: &'static MobCategory,
@@ -1352,7 +1372,7 @@ fn choose_spawner(
     {
         None
     } else {
-        spawners.choose(random)
+        weighted_spawner(spawners, random)
     }
 }
 
@@ -1620,16 +1640,20 @@ mod tests {
         let monsters = &MobCategory::MONSTER;
         let (_, table) = spawn_table_at(&world, monsters, &bridge)
             .ok_or_else(|| std::io::Error::other("missing bridge column"))?;
-        assert_eq!(table.len(), 28);
+        assert_eq!(table.len(), 5);
+        assert_eq!(table.iter().map(|entry| entry.weight).sum::<u32>(), 28);
         for (name, weight, min, max) in [
             ("minecraft:blaze", 10, 2, 3),
             ("minecraft:wither_skeleton", 8, 5, 5),
         ] {
-            let matches = table.iter().filter(|entry| entry.r#type == name);
-            assert_eq!(matches.clone().count(), weight);
-            for entry in matches {
-                assert_eq!((entry.min_count, entry.max_count), (min, max));
-            }
+            let entry = table
+                .iter()
+                .find(|entry| entry.r#type == name)
+                .ok_or_else(|| std::io::Error::other(format!("missing {name}")))?;
+            assert_eq!(
+                (entry.weight, entry.min_count, entry.max_count),
+                (weight, min, max)
+            );
         }
         assert!(!eligible(&world, &bridge, &EntityType::BLAZE));
         chunk.set_block_absolute_y(2, 54, 11, Block::STONE.default_state.id);
