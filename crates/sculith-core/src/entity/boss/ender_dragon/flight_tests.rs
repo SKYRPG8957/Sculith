@@ -1446,3 +1446,38 @@ async fn crystals_leave_overworld_obsidian_unlit() -> TestResult {
     server.shutdown().await;
     Ok(())
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn perched_scan_checks_visibility_before_picking_the_nearest_target() -> TestResult {
+    use super::phase::{Phase, SitScanningPhase};
+
+    let dir = tempfile::tempdir()?;
+    let (server, world) = end(&dir).await?;
+    let dragon = spawn(&world, PERCH)?;
+    let near = join(&server, &world, PERCH + Vector3::new(12.0, 0.0, 0.0))?;
+    let far = join(&server, &world, PERCH + Vector3::new(0.0, 0.0, 30.0))?;
+    world
+        .players
+        .store(Arc::new(vec![near.clone(), far.clone()]));
+
+    near.get_entity().set_invisible(true);
+    dragon.set_phase(EnderDragonPhase::SitScanning);
+    for _ in 0..99 {
+        SitScanningPhase.tick(&dragon);
+        assert_eq!(dragon.current_phase(), EnderDragonPhase::SitScanning);
+    }
+    SitScanningPhase.tick(&dragon);
+    assert_eq!(dragon.current_phase(), EnderDragonPhase::Charging);
+    assert_eq!(dragon.flight_target(), Some(far.get_entity().pos.load()));
+
+    // A visible player exactly on the scan radius is eligible for breath.
+    near.get_entity().set_invisible(false);
+    near.get_entity()
+        .set_pos(PERCH + Vector3::new(20.0, 0.0, 0.0));
+    dragon.set_phase(EnderDragonPhase::SitScanning);
+    for _ in 0..26 {
+        SitScanningPhase.tick(&dragon);
+    }
+    assert_eq!(dragon.current_phase(), EnderDragonPhase::SitAttacking);
+    Ok(())
+}

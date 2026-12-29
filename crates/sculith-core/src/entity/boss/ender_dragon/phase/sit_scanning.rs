@@ -1,5 +1,6 @@
 use super::EnderDragonPhase;
 use crate::entity::EntityBase;
+use crate::entity::ai::target_predicate::TargetPredicate;
 use crate::entity::boss::ender_dragon::EnderDragonEntity;
 use sculith_util::math::{vector3::Vector3, wrap_degrees};
 use std::sync::atomic::Ordering;
@@ -15,9 +16,11 @@ impl super::Phase for SitScanningPhase {
         let ticks = dragon.phase_ticks.fetch_add(1, Ordering::Relaxed) + 1;
         let entity = dragon.get_entity();
         let pos = entity.pos.load();
-        let nearby = dragon.nearest_player(pos, 20.0, |player| {
+        let world = entity.world.load();
+        let scan = TargetPredicate::create_attackable().set_base_max_distance(20.0);
+        let nearby = world.get_nearest_player(pos, scan.base_max_distance, |player| {
             (player.get_entity().pos.load().y - pos.y).abs() <= 10.0
-                && entity.has_line_of_sight(player.get_entity())
+                && scan.test(&world, Some(dragon), player.as_ref())
         });
         if let Some(player) = nearby {
             if ticks > 25 {
@@ -26,9 +29,12 @@ impl super::Phase for SitScanningPhase {
                 Self::turn_to(dragon, player.get_entity().pos.load());
             }
         } else if ticks >= 100 {
-            if let Some(player) = dragon.nearest_player(pos, 150.0, |player| {
-                entity.has_line_of_sight(player.get_entity())
-            }) {
+            let charge = scan.set_base_max_distance(150.0);
+            if let Some(player) =
+                world.get_nearest_player(pos, charge.base_max_distance, |player| {
+                    charge.test(&world, Some(dragon), player.as_ref())
+                })
+            {
                 dragon.set_phase(EnderDragonPhase::Charging);
                 dragon.set_flight_target(Some(player.get_entity().pos.load()));
             } else {
