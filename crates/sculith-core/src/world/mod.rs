@@ -513,9 +513,9 @@ impl World {
             .await
     }
 
-    pub async fn get_block_state_id_async(&self, position: &BlockPos) -> BlockStateId {
+    pub async fn get_block_state_id_async(&self, position: &BlockPos) -> io::Result<BlockStateId> {
         if !self.is_in_build_limit(*position) {
-            return Block::AIR.default_state.id;
+            return Ok(Block::AIR.default_state.id);
         }
 
         let (chunk_coordinate, relative) = position.chunk_and_chunk_relative_position();
@@ -529,9 +529,12 @@ impl World {
             .await
     }
 
-    pub async fn get_block_state_async(&self, position: &BlockPos) -> &'static BlockState {
-        let id = self.get_block_state_id_async(position).await;
-        BlockState::from_id(id)
+    pub async fn get_block_state_async(
+        &self,
+        position: &BlockPos,
+    ) -> io::Result<&'static BlockState> {
+        let id = self.get_block_state_id_async(position).await?;
+        Ok(BlockState::from_id(id))
     }
 
     pub async fn get_heightmap_height_async(
@@ -539,7 +542,7 @@ impl World {
         height_map: ChunkHeightmapType,
         x: i32,
         z: i32,
-    ) -> i32 {
+    ) -> io::Result<i32> {
         let chunk_pos = Vector2::new(x >> 4, z >> 4);
         self.level
             .get_or_fetch_chunk(chunk_pos, |chunk| {
@@ -1067,9 +1070,9 @@ impl World {
         self.invalidate_region_layout();
         self.clear_prepared_chunk_mobs();
         self.cancel_block_edits();
-        let entities = self.entities.load_full();
-        self.save_entities_by_chunk(&entities, self.level.live_entity_chunk_positions())
-            .await;
+        if let Err(error) = self.save_entity_snapshot().await {
+            error!(%error, "Failed to save some entity columns on shutdown");
+        }
 
         for chunk_pos in self.block_entities.keys() {
             self.save_block_entities(chunk_pos);
@@ -1111,30 +1114,15 @@ impl World {
         }
     }
 
-    /// Writes `entities` into the saved data of the chunks they are in. A live chunk is
-    /// rebuilt from scratch, so `snapshot_chunks` lists the live chunks that must be rewritten
-    /// even when nothing is left in them; a chunk that never went live keeps its records.
-    async fn save_entities_by_chunk(
-        &self,
-        entities: &[Arc<dyn EntityBase>],
-        snapshot_chunks: impl IntoIterator<Item = Vector2<i32>>,
-    ) {
-        let mut groups = entity_save_records(self, entities);
-        for pos in snapshot_chunks {
-            groups.entry(pos).or_default();
-        }
-
-        for (pos, records) in groups {
-            let chunk = if records.is_empty() {
-                let Some(chunk) = self.level.get_entity_chunk_sync(&pos) else {
-                    continue;
-                };
-                chunk
-            } else {
-                self.level.get_entity_chunk(pos).await
-            };
-            entity_chunks::save_chunk_entities(self, &chunk, records);
-        }
+    async fn save_entity_snapshot(&self) -> io::Result<()> {
+        let entities = self.entities.load_full();
+        entity_chunks::EntityWrites::prepare(
+            self,
+            &entities,
+            self.level.live_entity_chunk_positions(),
+        )
+        .await
+        .commit(self)
     }
 
     /// Refresh the saved data for an explicit save while the chunk is loaded.
@@ -5925,10 +5913,18 @@ impl World {
         }
         let center_chunk = player.get_entity().chunk_pos.load();
         let epoch = player.chunk_send_epoch.load(Ordering::Relaxed);
-        let chunk = self
+        let chunk = match self
             .level
             .get_or_fetch_chunk(center_chunk, std::clone::Clone::clone)
-            .await;
+            .await
+        {
+            Ok(chunk) => chunk,
+            Err(error) => {
+                // Leave the request pending for a normal view retry after repair.
+                error!(?center_chunk, %error, "Cannot load initial terrain");
+                return;
+            }
+        };
         // A cancelled `ChunkSend` keeps the chunk pending -> the batch path fires it again,
         // and parks it for a later retry if cancelled there too.
         if java_client
@@ -6294,7 +6290,7 @@ impl World {
         };
 
         // The entity stays live-only: it is written to its chunk's saved data on
-        // unload (see `save_entities_by_chunk`), never at spawn, so it can't be both live and
+        // unload (see `save_entity_snapshot`), never at spawn, so it can't be both live and
         // serialized at once (which would double it on the next reload).
         self.track_new_entity(&entity, true);
         self.append_live_entity(&entity);
@@ -6422,39 +6418,62 @@ impl World {
     pub async fn remove_entities_in_chunks(
         &self,
         chunks: impl IntoIterator<Item = impl std::borrow::Borrow<Vector2<i32>>>,
-    ) {
-        let chunks_set: FxHashSet<_> = chunks.into_iter().map(|c| *c.borrow()).collect();
-        if chunks_set.is_empty() {
-            return;
+    ) -> io::Result<()> {
+        let chunks: FxHashSet<_> = chunks.into_iter().map(|c| *c.borrow()).collect();
+        if chunks.is_empty() {
+            return Ok(());
         }
-        let entities_to_remove = self.detach_chunk_entities(&chunks_set);
-        self.save_entities_by_chunk(&entities_to_remove, chunks_set.iter().copied())
-            .await;
-        self.finish_chunk_entity_removal(entities_to_remove);
-    }
+        let snapshot = self.entity_chunk_changes.snapshot.write().await;
+        let current = self.entities.load_full();
+        let mut retiring = Vec::new();
+        let mut retained = Vec::new();
+        let mut columns = Vec::new();
+        for actor in current.iter() {
+            let pos = saved_chunk_pos(actor.as_ref());
+            if chunks.contains(&pos) {
+                retiring.push(actor.clone());
+                columns.push(pos);
+            } else {
+                retained.push(actor.clone());
+            }
+        }
+        let mut writes =
+            entity_chunks::EntityWrites::prepare(self, &retiring, chunks.iter().copied()).await;
+        if let Some(error) = writes.error.take() {
+            return Err(error);
+        }
 
-    fn detach_chunk_entities(&self, chunks: &FxHashSet<Vector2<i32>>) -> Vec<Arc<dyn EntityBase>> {
-        let mut entities_to_remove = Vec::new();
-        self.entities.rcu(|current_entities| {
-            entities_to_remove.clear();
-            let mut new_entities = (**current_entities).clone();
-            new_entities.retain(|entity| {
-                let pos = saved_chunk_pos(entity.as_ref());
-                if chunks.contains(&pos) {
-                    entities_to_remove.push(entity.clone());
-                    false
+        // Do not detach an actor before I/O has finished. Cancellation, a read
+        // error or a concurrent roster change must leave it available for retry.
+        {
+            let _placement = self
+                .regional_actors
+                .write()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            if retiring.iter().zip(columns).any(|(actor, pos)| {
+                actor.get_entity().is_removed() || saved_chunk_pos(actor.as_ref()) != pos
+            }) || retained
+                .iter()
+                .any(|actor| chunks.contains(&saved_chunk_pos(actor.as_ref())))
+            {
+                return Err(io::Error::other("Entity moved during chunk unload"));
+            }
+            let retained = Arc::new(retained);
+            let previous = self.entities.rcu(|live| {
+                if Arc::ptr_eq(live, &current) {
+                    retained.clone()
                 } else {
-                    true
+                    live.clone()
                 }
             });
-            if entities_to_remove.is_empty() {
-                current_entities.clone()
-            } else {
-                Arc::new(new_entities)
+            if !Arc::ptr_eq(&previous, &current) {
+                return Err(io::Error::other("Entity list changed during chunk unload"));
             }
-        });
-
-        entities_to_remove
+        }
+        writes.commit(self)?;
+        drop(snapshot);
+        self.finish_chunk_entity_removal(retiring);
+        Ok(())
     }
 
     fn finish_chunk_entity_removal(&self, entities: Vec<Arc<dyn EntityBase>>) {
@@ -9370,9 +9389,10 @@ impl World {
             return Err(format!("World '{}' is closed", self.get_world_name()));
         }
         let snapshot = self.entity_chunk_changes.snapshot.write().await;
-        let entities = self.entities.load_full();
-        self.save_entities_by_chunk(&entities, self.level.live_entity_chunk_positions())
-            .await;
+        let entity_result = self
+            .save_entity_snapshot()
+            .await
+            .map_err(|error| format!("Failed to save entities: {error}"));
 
         let chunks = self
             .block_entities
@@ -9404,12 +9424,13 @@ impl World {
         };
         let regions_result = save.await;
         drop(snapshot);
-        let dimension_result = if regions_result.is_ok() {
+        let dimension_result = if entity_result.is_ok() && regions_result.is_ok() {
             self.save_dimension_state(writer).await.map(drop)
         } else {
             Ok(())
         };
-        portal_result
+        entity_result
+            .and(portal_result)
             .and(custom_data_result)
             .and(ticking_areas_result)
             .and(regions_result)
@@ -10591,6 +10612,48 @@ mod tests {
         Ok(())
     }
     #[tokio::test]
+    async fn unreadable_entity_column_keeps_live_actors_and_fails_the_save()
+    -> std::io::Result<()> {
+        use crate::entity::{Entity, EntityBase, ai::test_support::world, passive::cow::CowEntity};
+        use sculith_data::entity::EntityType;
+        use sculith_util::math::vector3::Vector3;
+
+        let folder = tempfile::tempdir()?;
+        let world = world(&folder);
+        let path = world.level.level_folder.entities_folder.join("r.0.0.pump");
+        let truncated = b"incomplete actor header";
+        std::fs::write(&path, truncated)?;
+        let pos = Vector2::new(0, 0);
+        let cow = CowEntity::new(Entity::new(
+            world.clone(),
+            Vector3::new(0.5, 64.0, 0.5),
+            &EntityType::COW,
+        ));
+        world.entities.store(Arc::new(vec![cow.clone()]));
+        assert!(world.remove_entities_in_chunks([pos]).await.is_err());
+        assert!(world.save().await.is_err());
+        assert_eq!(world.entities.load().len(), 1);
+        assert!(!cow.get_entity().is_removed());
+        assert!(world.level.get_entity_chunk_sync(&pos).is_none());
+        assert_eq!(std::fs::read(&path)?, truncated);
+
+        std::fs::remove_file(&path)?;
+        world.remove_entities_in_chunks([pos]).await?;
+        assert!(world.entities.load().is_empty());
+        let loaded = world.level.get_entity_chunk(pos).await?;
+        assert_eq!(
+            loaded
+                .data
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .len(),
+            1
+        );
+        world.level.shutdown().await;
+        Ok(())
+    }
+
+    #[tokio::test]
     async fn removal_clears_brain_memories_after_unload_serialization()
     -> Result<(), Box<dyn std::error::Error>> {
         use crate::entity::{
@@ -10621,8 +10684,8 @@ mod tests {
             });
             world.entities.store(Arc::new(vec![cow.clone()]));
             if unload {
-                world.remove_entities_in_chunks([Vector2::new(0, 0)]).await;
-                let chunk = world.level.get_entity_chunk(Vector2::new(0, 0)).await;
+                world.remove_entities_in_chunks([Vector2::new(0, 0)]).await?;
+                let chunk = world.level.get_entity_chunk(Vector2::new(0, 0)).await?;
                 let saved_home = {
                     let records = chunk
                         .data

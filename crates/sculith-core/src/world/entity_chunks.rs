@@ -2,6 +2,7 @@
 
 use std::{
     collections::VecDeque,
+    io,
     sync::{Arc, Mutex, PoisonError, TryLockError, Weak, atomic::Ordering::Relaxed},
 };
 
@@ -195,7 +196,56 @@ fn init_loaded_actor(entity: &dyn EntityBase) {
     }
 }
 
-pub(super) fn save_chunk_entities(
+/// Keep actors live until every destination is readable. A checkpoint can still
+/// save the healthy columns on shutdown when another column is damaged.
+#[derive(Default)]
+pub(super) struct EntityWrites {
+    ready: Vec<(SyncEntityChunk, Vec<NbtCompound>)>,
+    pub(super) error: Option<io::Error>,
+}
+
+impl EntityWrites {
+    pub(super) async fn prepare(
+        world: &World,
+        entities: &[Arc<dyn EntityBase>],
+        snapshot_chunks: impl IntoIterator<Item = Vector2<i32>>,
+    ) -> Self {
+        let mut groups = entity_save_records(world, entities);
+        // A live column that became empty must drop its former actors.
+        for pos in snapshot_chunks {
+            groups.entry(pos).or_default();
+        }
+
+        let mut writes = Self::default();
+        for (pos, records) in groups {
+            let chunk = if records.is_empty() {
+                let Some(chunk) = world.level.get_entity_chunk_sync(&pos) else {
+                    continue;
+                };
+                chunk
+            } else {
+                match world.level.get_entity_chunk(pos).await {
+                    Ok(chunk) => chunk,
+                    Err(error) => {
+                        writes.error.get_or_insert(error);
+                        continue;
+                    }
+                }
+            };
+            writes.ready.push((chunk, records));
+        }
+        writes
+    }
+
+    pub(super) fn commit(self, world: &World) -> io::Result<()> {
+        for (chunk, records) in self.ready {
+            save_chunk_entities(world, &chunk, records);
+        }
+        self.error.map_or(Ok(()), Err)
+    }
+}
+
+fn save_chunk_entities(
     world: &World,
     chunk: &ChunkEntityData,
     records: Vec<NbtCompound>,

@@ -49,7 +49,9 @@ impl ConduitBlockEntity {
         let world = Arc::clone(world);
         if let Some(server) = world.server.upgrade() {
             server.spawn_task(async move {
-                world.get_block_state_id_async(&pos).await;
+                if let Err(error) = world.get_block_state_id_async(&pos).await {
+                    tracing::warn!(?pos, %error, "Cannot prepare conduit terrain");
+                }
             });
         }
         false

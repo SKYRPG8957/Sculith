@@ -378,7 +378,13 @@ fn release_forced_game_test_chunk(world: &World, chunk: Vector2<i32>) {
 #[async_trait]
 impl GameTestWorld for ServerGameTestWorld {
     async fn block_state_id(&self, position: &BlockPos) -> BlockStateId {
-        self.world.get_block_state_id_async(position).await
+        self.world
+            .get_block_state_id_async(position)
+            .await
+            .unwrap_or_else(|error| {
+                warn!("Failed to read game test block at {position:?}: {error}");
+                sculith_data::Block::VOID_AIR.default_state.id
+            })
     }
 
     async fn set_block_state(
@@ -574,6 +580,10 @@ impl GameTestWorld for ServerGameTestWorld {
         self.world
             .get_heightmap_height_async(ChunkHeightmapType::WorldSurface, x, z)
             .await
+            .unwrap_or_else(|error| {
+                warn!("Failed to read game test height at {x}, {z}: {error}");
+                self.world.min_y
+            })
     }
 
     async fn block_entity_nbt(&self, position: &BlockPos) -> GameTestResult<Option<NbtCompound>> {
