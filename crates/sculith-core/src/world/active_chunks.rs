@@ -23,6 +23,7 @@ pub(super) struct ActiveChunkTracker {
     pub newly_inactive: Vec<Vector2<i32>>,
     watcher_counts: FxHashMap<Vector2<i32>, u32>,
     forced_chunks: FxHashSet<Vector2<i32>>,
+    pending_force_watches: FxHashSet<Vector2<i32>>,
 }
 
 impl ActiveChunkTracker {
@@ -158,6 +159,13 @@ impl ActiveChunkTracker {
             .difference(&self.forced_chunks)
             .copied()
             .collect();
+        // The aggregate ticket owns one actor watch, even inside a player's
+        // simulation area. Opposite changes before the next drain cancel out.
+        for &pos in removed.iter().chain(&added) {
+            if !self.pending_force_watches.insert(pos) {
+                self.pending_force_watches.remove(&pos);
+            }
+        }
         for pos in removed {
             self.remove_chunk(pos);
         }
@@ -166,6 +174,27 @@ impl ActiveChunkTracker {
         }
         self.forced_chunks.clone_from(forced_chunks);
         self.apply_membership_changes(active_chunks, &newly_active[added_from..], removed_from);
+    }
+
+    pub(super) fn take_force_watches(
+        &mut self,
+        loaded: impl Fn(&Vector2<i32>) -> bool,
+    ) -> (Vec<Vector2<i32>>, Vec<Vector2<i32>>) {
+        let mut added = Vec::new();
+        let mut removed = Vec::new();
+        self.pending_force_watches.retain(|pos| {
+            if !self.forced_chunks.contains(pos) {
+                removed.push(*pos);
+            } else if loaded(pos) {
+                added.push(*pos);
+            } else {
+                // Terrain generation is asynchronous. Activate actors only
+                // once they have a resident column to simulate against.
+                return true;
+            }
+            false
+        });
+        (added, removed)
     }
 }
 
@@ -178,6 +207,33 @@ mod tests {
             center: Vector2::new(x, z),
             simulation_distance,
         }
+    }
+
+    #[test]
+    fn force_watches_wait_for_terrain_and_cancel_opposite_edits() {
+        let mut tracker = ActiveChunkTracker::default();
+        let mut active = Arc::default();
+        let mut newly_active = Vec::new();
+        let pos = Vector2::new(-1, 1);
+        let forced = FxHashSet::from_iter([pos]);
+        let empty = FxHashSet::default();
+        let none = (vec![], vec![]);
+        tracker.update_player(Uuid::nil(), area(0, 0, 1), &mut active, &mut newly_active);
+        tracker.sync_forced_chunks(&forced, &mut active, &mut newly_active);
+        assert_eq!(tracker.take_force_watches(|_| false), none);
+        tracker.sync_forced_chunks(&empty, &mut active, &mut newly_active);
+        assert_eq!(tracker.take_force_watches(|_| true), none);
+
+        tracker.sync_forced_chunks(&forced, &mut active, &mut newly_active);
+        assert_eq!(tracker.take_force_watches(|_| false), none);
+        assert_eq!(tracker.take_force_watches(|_| true), (vec![pos], vec![]));
+        tracker.sync_forced_chunks(&empty, &mut active, &mut newly_active);
+        tracker.sync_forced_chunks(&forced, &mut active, &mut newly_active);
+        assert_eq!(tracker.take_force_watches(|_| true), none);
+        tracker.sync_forced_chunks(&empty, &mut active, &mut newly_active);
+        assert_eq!(tracker.take_force_watches(|_| false), (vec![], vec![pos]));
+        assert_eq!(tracker.take_force_watches(|_| true), none);
+        assert!(active.contains(&pos));
     }
 
     #[test]

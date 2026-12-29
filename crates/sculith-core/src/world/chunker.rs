@@ -283,14 +283,18 @@ pub(crate) struct EntityChunkWatchChanges {
 }
 
 impl EntityChunkWatchChanges {
-    fn register(world: &World, loading: &[Vector2<i32>], unloading: &[Vector2<i32>]) -> Self {
+    pub(super) fn register(
+        world: &World,
+        loading: &[Vector2<i32>],
+        unloading: &[Vector2<i32>],
+    ) -> Self {
         Self {
             load: world.level.mark_chunks_as_newly_watched(loading),
             retire: world.level.mark_chunks_as_not_watched(unloading),
         }
     }
 
-    fn dispatch(self, world: &Arc<World>) {
+    pub(super) fn dispatch(self, world: &Arc<World>) {
         if !self.retire.is_empty() {
             world.queue_entity_chunk_changes(self.retire);
         }

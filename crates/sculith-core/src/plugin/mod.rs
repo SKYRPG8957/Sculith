@@ -42,8 +42,8 @@ pub type BoxFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
 
 /// Bump for incompatible public API or shared layout changes.
 ///
-/// Version 81 changes the layout of dragon fights and End crystals.
-pub const PLUGIN_API_VERSION: u32 = 81;
+/// Version 82 adds pending forced actor watches to the world's active chunk tracker.
+pub const PLUGIN_API_VERSION: u32 = 82;
 
 pub(crate) const PLUGIN_DIR: &str = "./plugins";
 

@@ -409,6 +409,15 @@ impl World {
         let Ok(snapshot) = self.entity_chunk_changes.snapshot.try_write() else {
             return;
         };
+        let (added, removed) = self
+            .active_chunk_tracker
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .take_force_watches(|pos| self.level.is_chunk_loaded(pos));
+        if !added.is_empty() || !removed.is_empty() {
+            super::chunker::EntityChunkWatchChanges::register(self, &added, &removed)
+                .dispatch(self);
+        }
         let (pending, access) = {
             let mut changes = self
                 .entity_chunk_changes
@@ -1119,6 +1128,55 @@ mod tests {
         assert!(reopened.get_entity_by_uuid(uuid).is_some());
         assert_eq!(reopened.entities.load().len(), 1);
         reopened.shutdown().await;
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn a_force_ticket_loads_saved_actors_and_shares_the_last_watch_with_players()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let folder = tempfile::tempdir()?;
+        let world = world(&folder);
+        let pos = Vector2::new(0, 0);
+        let uuid = Uuid::new_v4();
+        let chunk = world.level.get_entity_chunk(pos).await?;
+        let mut record = NbtCompound::new();
+        from_type(&EntityType::COW, Vector3::new(8.5, 64.0, 8.5), &world, uuid)
+            .write_nbt(&mut record);
+        chunk
+            .data
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .push(record);
+        world
+            .level
+            .loaded_chunks
+            .insert(pos, sculith_world::chunk::ChunkData::empty_sync(0, 0));
+        world.set_force_loaded_chunks([pos], true);
+        world.apply_entity_chunk_changes();
+        assert!(world.level.is_chunk_watched(&pos));
+        tokio::time::timeout(Duration::from_secs(10), async {
+            while world.get_entity_by_uuid(uuid).is_none() {
+                tokio::task::yield_now().await;
+                world.apply_entity_chunk_changes();
+            }
+        })
+        .await?;
+
+        assert!(world.level.mark_chunks_as_newly_watched(&[pos]).is_empty());
+        world.set_force_loaded_chunks([pos], false);
+        world.apply_entity_chunk_changes();
+        assert!(world.level.is_chunk_watched(&pos));
+        assert_eq!(world.entities.load().len(), 1);
+        world.set_force_loaded_chunks([pos], true);
+        world.apply_entity_chunk_changes();
+        assert!(world.level.mark_chunks_as_not_watched([pos]).is_empty());
+        assert_eq!(world.entities.load().len(), 1);
+        world.clear_force_loaded_chunks();
+        world.apply_entity_chunk_changes();
+        assert!(!world.level.is_chunk_watched(&pos));
+        assert!(world.get_entity_by_uuid(uuid).is_none());
+        assert_saved_cow(&world, pos, uuid).await?;
+        world.shutdown().await;
         Ok(())
     }
 

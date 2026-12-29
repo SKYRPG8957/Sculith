@@ -340,11 +340,12 @@ def verify_gameplay(server, folder):
         command(process, f"gamerule {rule}")
         wait(process, log, "max_entity_cramming is currently set to 0")
         if not any(error.startswith("herd:") for error in errors):
-            command(process, "forceload add 8 8")
+            # Rely on the saved ticket. A second command or player join can mask
+            # a missing activation during startup.
             deadline = time.monotonic() + 30
             while time.monotonic() < deadline:
-                command(process, "execute if entity @e[type=minecraft:cow,tag=herd] run time query gametime")
-                if b"The game time is " in log.read_bytes():
+                command(process, "execute if entity @e[tag=herd]")
+                if b"Test passed. Count: 3" in log.read_bytes().splitlines():
                     break
                 time.sleep(0.1)
             else:
