@@ -2411,6 +2411,12 @@ impl World {
                 .should_plan(tickable.len());
         let islands = if plan_islands {
             let islands = (|| {
+                if entity_islands::dense_tail(
+                    tickable.iter().map(|(entity, _)| entity.as_ref()),
+                    islands_config,
+                ) {
+                    return None;
+                }
                 let reports: Vec<_> = tickable
                     .par_iter()
                     .map(|(entity, _)| {

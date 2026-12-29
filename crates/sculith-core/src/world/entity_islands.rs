@@ -276,6 +276,34 @@ pub enum EntityReach {
     Conservative(TickReach),
 }
 
+/// Check the minimum reach before constructing link lists or sampling velocity.
+/// For a non-mob without an audited reach, motion and attributes can only
+/// enlarge this box. If the whole tail overlaps its last member, the full
+/// planner would join at least that many actors into one island.
+#[must_use]
+pub(super) fn dense_tail<'a>(
+    actors: impl DoubleEndedIterator<Item = &'a dyn EntityBase> + ExactSizeIterator,
+    config: &EntityIslandsConfig,
+) -> bool {
+    let radius = config.unaudited_reach;
+    if !radius.is_finite() || radius < 0.0 || actors.len() < MIN_PARALLEL_ENTITIES {
+        return false;
+    }
+    let bounds = |actor: &dyn EntityBase| {
+        if actor.get_mob().is_some() || actor.audited_reach().is_some() {
+            return None;
+        }
+        let body = actor.get_entity().bounding_box.load();
+        Some(body.expand(radius, radius, radius))
+    };
+    let count = dominant_island_size(actors.len());
+    let mut tail = actors.rev().take(count);
+    let Some(last) = tail.next().and_then(bounds) else {
+        return false;
+    };
+    tail.all(|actor| bounds(actor).is_some_and(|body| overlaps(&last, &body)))
+}
+
 /// Newly spawned groups are appended in tick order. Conservative bodies and
 /// entity queries survive resolution and block pruning unchanged, so each hit
 /// here would be joined to the last entity by `partition`. On the first miss
@@ -1179,6 +1207,39 @@ mod tests {
                 .ok_or("missing islands")?;
             assert_eq!(schedule.record_plan(largest), !dominant);
         }
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn minimum_reach_only_shortcuts_a_confirmed_dominant_island() -> std::io::Result<()> {
+        use crate::entity::{Entity, projectile::arrow::ArrowEntity};
+
+        let folder = tempfile::tempdir()?;
+        let world = crate::entity::ai::test_support::world(&folder);
+        let arrow = |x| {
+            ArrowEntity::new(
+                Entity::new(world.clone(), Vector3::new(x, 64.0, 0.0), &EntityType::ARROW),
+                None,
+            )
+        };
+        let config = EntityIslandsConfig::default();
+        for count in [15, 16, 17, 63, 64] {
+            let split = count - dominant_island_size(count);
+            for outside in [0, split, split + 1] {
+                let arrows: Vec<_> = (0..count)
+                    .map(|i| arrow(if i < outside { 512.0 } else { 9.0 + (i % 2) as f64 }))
+                    .collect();
+                let actors = || arrows.iter().map(|arrow| arrow as &dyn EntityBase);
+                let shortcut = dense_tail(actors(), &config);
+                let full: Vec<_> = actors().map(|a| EntityReach::of(a, &config)).collect();
+                assert_eq!(shortcut, count >= MIN_PARALLEL_ENTITIES && outside <= split);
+                assert_eq!(
+                    shortcut,
+                    count >= MIN_PARALLEL_ENTITIES && has_dominant_tail(&full)
+                );
+            }
+        }
+        world.level.shutdown().await;
         Ok(())
     }
 
