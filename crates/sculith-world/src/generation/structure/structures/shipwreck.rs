@@ -341,6 +341,18 @@ impl StructurePieceBase for ShipwreckPiece {
         let palette =
             StructurePlaceSettings::new().get_random_palette(palettes, self.template_position);
         let blocks = self.placed_blocks(region, palette, chunk_box);
+        // Placement is serialized per wreck. Adjacent slices can see water from earlier ones.
+        tracing::trace!(
+            target: "sculith::worldgen::shipwreck",
+            origin_x = self.template_position.x,
+            origin_y = self.template_position.y,
+            origin_z = self.template_position.z,
+            chunk_x = chunk_box.min.x.div_euclid(16),
+            chunk_z = chunk_box.min.z.div_euclid(16),
+            blocks = blocks.len(),
+            waterlogged = blocks.iter().filter(|(_, _, state)| state.id.is_waterlogged()).count(),
+            "Resolved shipwreck slice"
+        );
         let chunk = region.get_center_chunk_mut();
         for (block, world_pos, state) in blocks {
             chunk.set_block_state(world_pos.x, world_pos.y, world_pos.z, state);
