@@ -3389,8 +3389,20 @@ impl Entity {
         let min = aabb.min_block_pos();
         let max = aabb.max_block_pos();
 
-        let eye_height = self.get_eye_height();
-        let eye_width = f64::from(self.width()) * 0.8;
+        let world = self.world.load();
+
+        let mut non_air = Vec::new();
+        let _ = world.for_each_non_air_block_in_box(min, max, |pos, id| {
+            non_air.push((pos, id));
+            std::ops::ControlFlow::Continue(())
+        });
+        if non_air.is_empty() {
+            return false;
+        }
+
+        let dimensions = self.entity_dimension.load();
+        let eye_height = f64::from(dimensions.eye_height);
+        let eye_width = f64::from(dimensions.width) * 0.8;
         let mut eye_level_box = aabb;
         let shrink_x = (aabb.max.x - aabb.min.x - eye_width) / 2.0;
         let shrink_z = (aabb.max.z - aabb.min.z - eye_width) / 2.0;
@@ -3402,14 +3414,6 @@ impl Entity {
         eye_level_box.max.y = eye_level_box.min.y;
 
         let mut suffocating = false;
-        let world = self.world.load();
-
-        let mut non_air = Vec::new();
-        let _ = world.for_each_non_air_block_in_box(min, max, |pos, id| {
-            non_air.push((pos, id));
-            std::ops::ControlFlow::Continue(())
-        });
-
         // Keep BlockPos::iterate order for effects that depend on earlier contacts.
         non_air.sort_unstable_by_key(|(pos, _)| (pos.0.z, pos.0.y, pos.0.x));
         for (pos, id) in non_air {
@@ -4473,13 +4477,15 @@ impl Entity {
     }
 
     fn is_in_rain(&self, world: &World) -> bool {
+        if !world.is_raining() {
+            return false;
+        }
         let pos = self.block_pos.load();
-        world.is_raining_at(&pos)
-            || world.is_raining_at(&BlockPos::new(
-                pos.0.x,
-                self.bounding_box.load().max.y.floor() as i32,
-                pos.0.z,
-            ))
+        if world.rain_reaches(&pos) {
+            return true;
+        }
+        let top = self.bounding_box.load().max.y.floor() as i32;
+        top != pos.0.y && world.rain_reaches(&BlockPos::new(pos.0.x, top, pos.0.z))
     }
 
     #[must_use]
@@ -7501,6 +7507,52 @@ mod velocity_sync_tests {
             client.close().await;
             world.level.shutdown().await;
         }
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn stationary_entities_recheck_contacts_and_rain_at_both_heights() -> TestResult {
+        use sculith_data::{Block, biome::Biome};
+        use sculith_util::math::{position::BlockPos, vector2::Vector2};
+        use sculith_world::{
+            chunk::{ChunkData, ChunkLight, format::LightContainer},
+            world::BlockFlags,
+        };
+
+        let folder = tempfile::tempdir()?;
+        let world = world(&folder);
+        let chunk = ChunkData::empty_sync(0, 0);
+        let feet = BlockPos::new(5, 64, 5);
+        let y = usize::try_from(feet.0.y - chunk.section.min_y)?;
+        chunk.section.set_relative_biome(1, y / 4, 1, Biome::PLAINS.id);
+        *chunk.light_engine.lock().map_err(|_| "chunk light")? = ChunkLight {
+            sky_light: vec![LightContainer::new_empty(15); 24].into_boxed_slice(),
+            block_light: vec![LightContainer::new_empty(0); 24].into_boxed_slice(),
+        };
+        world.level.loaded_chunks.insert(Vector2::new(0, 0), chunk);
+        let pos = Vector3::new(5.5, 64.0, 5.5);
+        let arrow = Entity::new(world.clone(), pos, &EntityType::ARROW);
+        let cow = Entity::new(world.clone(), pos, &EntityType::COW);
+        world.set_raining(false);
+        assert!(!arrow.is_in_water_or_rain());
+        assert!(!cow.is_in_water_or_rain());
+
+        world.set_sky_light_level(&feet, 0);
+        world.set_raining(true);
+        assert!(!world.is_raining_at(&feet));
+        assert!(world.is_raining_at(&feet.up()));
+        assert!(!arrow.is_in_water_or_rain());
+        assert!(cow.is_in_water_or_rain());
+        world.set_sky_light_level(&feet, 15);
+        assert!(arrow.is_in_water_or_rain());
+        world.set_raining(false);
+        assert!(!cow.is_in_water_or_rain());
+
+        for block in [&Block::AIR, &Block::STONE, &Block::AIR] {
+            world.set_block_state(&feet, block.default_state.id, BlockFlags::FORCE_STATE);
+            assert_eq!(arrow.tick_block_collisions(&arrow), block == &Block::STONE);
+        }
+        world.level.shutdown().await;
         Ok(())
     }
 

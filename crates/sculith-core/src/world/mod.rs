@@ -4178,9 +4178,11 @@ impl World {
     }
 
     pub fn is_raining_at(&self, pos: &BlockPos) -> bool {
-        if !self.is_raining() {
-            return false;
-        }
+        self.is_raining() && self.rain_reaches(pos)
+    }
+
+    /// Test exposure after sampling the weather once for the entire entity.
+    pub(crate) fn rain_reaches(&self, pos: &BlockPos) -> bool {
         if self.get_heightmap_height(MotionBlocking, pos.0.x, pos.0.z) + 1 > pos.0.y {
             return false;
         }
