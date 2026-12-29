@@ -1169,7 +1169,9 @@ mod tests {
         use sculith_config::world::LevelConfig;
         use sculith_data::dimension::Dimension;
         use sculith_util::{arc_cell::ArcCell, world_seed::Seed};
-        use sculith_world::{data::checkpoint::CheckpointFence, level::Level, world_info::LevelData};
+        use sculith_world::{
+            data::checkpoint::CheckpointFence, level::Level, world_info::LevelData,
+        };
 
         let folder = tempfile::tempdir()?;
         let fence = Arc::new(CheckpointFence::default());

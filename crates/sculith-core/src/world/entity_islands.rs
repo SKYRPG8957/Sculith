@@ -1218,7 +1218,11 @@ mod tests {
         let world = crate::entity::ai::test_support::world(&folder);
         let arrow = |x| {
             ArrowEntity::new(
-                Entity::new(world.clone(), Vector3::new(x, 64.0, 0.0), &EntityType::ARROW),
+                Entity::new(
+                    world.clone(),
+                    Vector3::new(x, 64.0, 0.0),
+                    &EntityType::ARROW,
+                ),
                 None,
             )
         };
@@ -1227,7 +1231,13 @@ mod tests {
             let split = count - dominant_island_size(count);
             for outside in [0, split, split + 1] {
                 let arrows: Vec<_> = (0..count)
-                    .map(|i| arrow(if i < outside { 512.0 } else { 9.0 + (i % 2) as f64 }))
+                    .map(|i| {
+                        arrow(if i < outside {
+                            512.0
+                        } else {
+                            9.0 + (i % 2) as f64
+                        })
+                    })
                     .collect();
                 let actors = || arrows.iter().map(|arrow| arrow as &dyn EntityBase);
                 let shortcut = dense_tail(actors(), &config);
