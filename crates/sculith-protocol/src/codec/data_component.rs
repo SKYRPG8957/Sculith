@@ -10,6 +10,7 @@ use sculith_data::data_component_impl::*;
 
 use sculith_data::effect::StatusEffect;
 use sculith_data::entity::EntityType;
+use sculith_data::jukebox_song::JukeboxSong;
 use sculith_data::sound::Sound;
 use sculith_data::trim_material::TrimMaterial;
 use sculith_data::trim_pattern::TrimPattern;
@@ -1126,12 +1127,26 @@ pub fn deserialize(
     }
 }
 
+pub(super) fn deserialize_for_version(
+    id: DataComponent,
+    seq: &mut impl NetworkReadExt,
+    version: JavaMinecraftVersion,
+) -> Result<Box<dyn DataComponentImpl>, ReadingError> {
+    if id == DataComponent::JukeboxPlayable {
+        return Ok(read_jukebox(seq, version)?.to_dyn());
+    }
+    deserialize(id, seq)
+}
+
 pub(super) fn serialize_for_version(
     id: DataComponent,
     value: &dyn DataComponentImpl,
     seq: &mut impl NetworkWriteExt,
     version: JavaMinecraftVersion,
 ) -> Result<(), WritingError> {
+    if id == DataComponent::JukeboxPlayable {
+        return write_jukebox(get::<JukeboxPlayableImpl>(value), seq, version);
+    }
     if version < JavaMinecraftVersion::V_26_4 && id == DataComponent::PotionContents {
         return get::<PotionContentsImpl>(value)
             .legacy_view()
@@ -2894,37 +2909,81 @@ impl DataComponentCodec<Self> for OminousBottleAmplifierImpl {
     }
 }
 
+fn write_jukebox(
+    value: &JukeboxPlayableImpl,
+    seq: &mut impl NetworkWriteExt,
+    version: JavaMinecraftVersion,
+) -> Result<(), WritingError> {
+    let name = value.song.strip_prefix("minecraft:").unwrap_or(value.song);
+    let song = JukeboxSong::from_name(name)
+        .ok_or_else(|| WritingError::Message("Unknown jukebox song".into()))?;
+    // Registry holders reserve zero for an inline definition.
+    seq.write_var_int(&VarInt(song.java_id(version) as i32 + 1))
+}
+
+fn read_jukebox(
+    seq: &mut impl NetworkReadExt,
+    version: JavaMinecraftVersion,
+) -> Result<JukeboxPlayableImpl, ReadingError> {
+    read_jukebox_holder(seq, version, 0)?
+        .ok_or_else(|| ReadingError::Message("Unsupported inline jukebox song".into()))
+}
+
+// None denotes a real holder that the static song component cannot represent.
+// The creative handler can decline that edit and return the original slot.
+pub(super) fn read_jukebox_holder(
+    seq: &mut impl NetworkReadExt,
+    version: JavaMinecraftVersion,
+    song_count: u32,
+) -> Result<Option<JukeboxPlayableImpl>, ReadingError> {
+    let raw = u32::try_from(seq.get_var_int()?.0)
+        .map_err(|_| ReadingError::Message("negative JukeboxSong holder id".into()))?;
+    if raw == 0 {
+        let sound_raw = seq.get_var_int()?.0;
+        if sound_raw < 0 {
+            return Err(ReadingError::Message("negative sound holder id".into()));
+        }
+        if sound_raw == 0 {
+            let _ = seq.get_str()?;
+            if seq.get_bool()? {
+                let _ = seq.get_f32()?;
+            }
+        }
+        let description = seq.get_nbt_with_version(&version)?;
+        let length = seq.get_f32()?;
+        let output = seq.get_var_int()?.0;
+        if description.is_none()
+            || !length.is_finite()
+            || length <= 0.0
+            || !(0..=15).contains(&output)
+        {
+            return Err(ReadingError::Message("Invalid inline jukebox song".into()));
+        }
+        return Ok(None);
+    }
+    if song_count != 0 && raw > song_count {
+        return Err(ReadingError::Message(
+            "Jukebox song outside login registry".into(),
+        ));
+    }
+    if let Some(song) = JukeboxSong::from_java_id(raw - 1, version) {
+        return Ok(Some(JukeboxPlayableImpl {
+            song: song.registry_key(),
+        }));
+    }
+    if song_count != 0 {
+        return Ok(None);
+    }
+    Err(ReadingError::Message("Unknown jukebox song holder".into()))
+}
+
 impl DataComponentCodec<Self> for JukeboxPlayableImpl {
     fn serialize(&self, seq: &mut impl NetworkWriteExt) -> Result<(), WritingError> {
-        let name = self.song.strip_prefix("minecraft:").unwrap_or(self.song);
-        let song_id = sculith_data::jukebox_song::JukeboxSong::from_name(name)
-            .map_or(1, |s| i32::try_from(s.get_id()).unwrap_or(0) + 1);
-        seq.write_var_int(&VarInt::from(song_id))
+        write_jukebox(self, seq, JavaMinecraftVersion::V_26_4)
     }
 
     fn deserialize(seq: &mut impl NetworkReadExt) -> Result<Self, ReadingError> {
-        let raw = seq.get_var_int()?.0;
-        if raw < 0 {
-            return Err(ReadingError::Message(
-                "negative JukeboxSong holder id".to_string(),
-            ));
-        }
-        if raw == 0 {
-            let sound_raw = seq.get_var_int()?.0;
-            if sound_raw == 0 {
-                let _ = seq.get_str()?;
-                if seq.get_bool()? {
-                    let _ = seq.get_f32()?;
-                }
-            }
-            let _ =
-                seq.get_nbt_with_version(&sculith_util::version::JavaMinecraftVersion::V_26_2)?;
-            let _ = seq.get_f32()?;
-            let _ = seq.get_var_int()?;
-            return Ok(Self { song: "" });
-        }
-        let song = Self::song_from_id((raw - 1) as u32).map_or("", Self::song_registry_key);
-        Ok(Self { song })
+        read_jukebox(seq, JavaMinecraftVersion::V_26_4)
     }
 }
 
@@ -3723,6 +3782,39 @@ impl DataComponentCodec<Self> for WaxedImpl {
 mod tests {
     use super::*;
     use sculith_data::item_stack::ItemStack;
+
+    #[test]
+    fn jukebox_holders_follow_the_negotiated_disc_ids() -> Result<(), Box<dyn std::error::Error>> {
+        use JavaMinecraftVersion::{V_26_3, V_26_4, V_26_4_1};
+        let id = DataComponent::JukeboxPlayable;
+        for (version, source, holder, target) in [
+            (
+                V_26_3,
+                JukeboxSong::LavaChicken,
+                11,
+                JukeboxSong::LavaChicken,
+            ),
+            (V_26_4_1, JukeboxSong::Ward, 22, JukeboxSong::Ward),
+            (V_26_3, JukeboxSong::Flurry, 6, JukeboxSong::Cat),
+            (V_26_4, JukeboxSong::Flurry, 23, JukeboxSong::Flurry),
+            (V_26_4_1, JukeboxSong::Flurry, 23, JukeboxSong::Flurry),
+        ] {
+            let value = JukeboxPlayableImpl {
+                song: source.registry_key(),
+            };
+            let mut bytes = Vec::new();
+            serialize_for_version(id, &value, &mut bytes, version)?;
+            assert_eq!(bytes, [holder]);
+            let decoded = deserialize_for_version(id, &mut bytes.as_slice(), version)?;
+            assert_eq!(
+                get::<JukeboxPlayableImpl>(decoded.as_ref()).song,
+                target.registry_key()
+            );
+        }
+        assert!(deserialize_for_version(id, &mut [23u8].as_slice(), V_26_3).is_err());
+        assert!(deserialize_for_version(id, &mut [24u8].as_slice(), V_26_4_1).is_err());
+        Ok(())
+    }
 
     fn textured_profile() -> ProfileImpl {
         ProfileImpl {

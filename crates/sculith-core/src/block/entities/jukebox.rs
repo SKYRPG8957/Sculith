@@ -7,19 +7,26 @@ use sculith_data::data_component_impl::JukeboxPlayableImpl;
 use sculith_data::item_stack::ItemStack;
 use sculith_data::jukebox_song::JukeboxSong;
 use sculith_nbt::compound::NbtCompound;
-use sculith_nbt::tag::NbtTag;
 use sculith_util::math::position::BlockPos;
 
+use crate::block::blocks::jukebox::JukeboxBlock;
 use crate::block::entities::BlockEntity;
 use crate::world::World;
 use sculith_inventory::{Clearable, Inventory};
+
+mod playlist;
+
+// The cursor must be serialized with the item from the same rotation.
+struct RecordSlot {
+    item: ItemStack,
+    cursor: Option<i32>,
+}
 
 /// Matches vanilla's `JukeboxBlockEntity`
 pub struct JukeboxBlockEntity {
     position: BlockPos,
     world: OnceLock<Weak<World>>,
-    /// The record item stored in the jukebox (`RecordItem` in NBT)
-    record_stack: Arc<Mutex<ItemStack>>,
+    record_stack: Mutex<RecordSlot>,
     /// Ticks since the current song started playing
     ticks_since_song_started: AtomicU64,
     /// Length of the current song in ticks (0 if not playing)
@@ -29,6 +36,7 @@ pub struct JukeboxBlockEntity {
 }
 
 const RECORD_ITEM_NBT_KEY: &str = "RecordItem";
+const PLAYLIST_POSITION_NBT_KEY: &str = "playlist_position";
 const TICKS_SINCE_SONG_STARTED_NBT_KEY: &str = "ticks_since_song_started";
 
 impl BlockEntity for JukeboxBlockEntity {
@@ -71,7 +79,10 @@ impl BlockEntity for JukeboxBlockEntity {
         Self {
             position,
             world: OnceLock::new(),
-            record_stack: Arc::new(Mutex::new(record_stack)),
+            record_stack: Mutex::new(RecordSlot {
+                item: record_stack,
+                cursor: nbt.get_int(PLAYLIST_POSITION_NBT_KEY),
+            }),
             ticks_since_song_started: AtomicU64::new(ticks_since_song_started),
             song_length_ticks: AtomicU64::new(song_length_ticks),
             dirty: AtomicBool::new(false),
@@ -84,9 +95,12 @@ impl BlockEntity for JukeboxBlockEntity {
             .record_stack
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        if !record.is_empty() {
+        if let Some(position) = record.cursor {
+            nbt.put_int(PLAYLIST_POSITION_NBT_KEY, position);
+        }
+        if !record.item.is_empty() {
             let mut record_nbt = NbtCompound::new();
-            record.write_item_stack(&mut record_nbt);
+            record.item.write_item_stack(&mut record_nbt);
             nbt.put(RECORD_ITEM_NBT_KEY, record_nbt);
         }
 
@@ -102,7 +116,7 @@ impl BlockEntity for JukeboxBlockEntity {
         if song_length > 0 {
             let ticks = self.ticks_since_song_started.load(Ordering::Relaxed);
             if ticks >= song_length {
-                self.stop_playing();
+                self.finish_song(true);
             } else {
                 if ticks.is_multiple_of(20) {
                     world.emit_game_event(
@@ -125,6 +139,8 @@ impl BlockEntity for JukeboxBlockEntity {
                 self.ticks_since_song_started
                     .fetch_add(1, Ordering::Relaxed);
             }
+        } else if self.advance_playlist(world) {
+            world.update_neighbors(&self.position, None);
         }
     }
 
@@ -142,17 +158,9 @@ impl BlockEntity for JukeboxBlockEntity {
 
     fn chunk_data_nbt(&self) -> Option<NbtCompound> {
         let mut nbt = NbtCompound::new();
-        if let Ok(record) = self.record_stack.try_lock()
-            && !record.is_empty()
-        {
-            let mut record_nbt = NbtCompound::new();
-            record.write_item_stack(&mut record_nbt);
-            nbt.put("RecordItem", NbtTag::Compound(record_nbt));
-        }
-        nbt.put_long(
-            "ticks_since_song_started",
-            self.ticks_since_song_started.load(Ordering::Relaxed) as i64,
-        );
+        // update_block_entity also persists this payload. Preserve the cursor
+        // and omit the timer for a stopped record, just like the disk form.
+        self.write_nbt(&mut nbt);
         Some(nbt)
     }
 
@@ -161,7 +169,7 @@ impl BlockEntity for JukeboxBlockEntity {
         _state_id: sculith_data::BlockStateId,
     ) -> Option<NbtCompound> {
         let record_guard = self.record_stack.lock().ok();
-        let record = record_guard.as_deref();
+        let record = record_guard.as_ref().map(|slot| &slot.item);
         Some(build_jukebox_actor(
             self.position,
             record,
@@ -198,15 +206,6 @@ impl BlockEntity for JukeboxBlockEntity {
             let item_entity = Arc::new(crate::entity::item::ItemEntity::new(entity, record));
             world.spawn_entity(item_entity);
         }
-        world.emit_game_event(
-            sculith_data::game_event::GameEvent::JukeboxStopPlay.name(),
-            position.to_centered_f64(),
-        );
-        world.sync_world_event(
-            sculith_data::world::WorldEvent::SoundStopJukeboxSong,
-            *position,
-            0,
-        );
     }
 }
 
@@ -219,7 +218,10 @@ impl JukeboxBlockEntity {
         Self {
             position,
             world: OnceLock::new(),
-            record_stack: Arc::new(Mutex::new(ItemStack::EMPTY.clone())),
+            record_stack: Mutex::new(RecordSlot {
+                item: ItemStack::EMPTY.clone(),
+                cursor: None,
+            }),
             ticks_since_song_started: AtomicU64::new(0),
             song_length_ticks: AtomicU64::new(0),
             dirty: AtomicBool::new(false),
@@ -232,29 +234,48 @@ impl JukeboxBlockEntity {
         self.record_stack
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .item
             .clone()
+    }
+
+    // A playlist tick may have filled the slot since the player checked HAS_RECORD.
+    // Do not split the held stack until we own the empty slot.
+    pub(in crate::block) fn try_insert_record(
+        &self,
+        song: JukeboxSong,
+        take: impl FnOnce() -> ItemStack,
+    ) -> bool {
+        let Ok(mut slot) = self.record_stack.try_lock() else {
+            return false;
+        };
+        if !slot.item.is_empty() {
+            return false;
+        }
+        slot.item = take();
+        self.start_playing(song.length_in_ticks() + Self::SONG_END_PADDING_TICKS);
+        true
     }
 
     /// Set the record stack - matches vanilla's `setStack()`
     /// Note: The caller is responsible for updating block state and playing music
     pub fn set_record(&self, stack: ItemStack) {
-        *self
-            .record_stack
+        self.record_stack
             .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner) = stack;
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .item = stack;
         self.mark_dirty();
     }
 
     /// Clear the stack and return what was there - used for dropping
     pub fn clear_record(&self) -> ItemStack {
+        let taken = {
+            let mut slot = self
+                .record_stack
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            std::mem::replace(&mut slot.item, ItemStack::EMPTY.clone())
+        };
         self.stop_playing();
-        let mut record = self
-            .record_stack
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        let taken = record.clone();
-        *record = ItemStack::EMPTY.clone();
-        self.mark_dirty();
         taken
     }
 
@@ -268,6 +289,10 @@ impl JukeboxBlockEntity {
 
     /// Stop playing the current song
     pub fn stop_playing(&self) {
+        self.finish_song(false);
+    }
+
+    fn finish_song(&self, advance: bool) {
         self.ticks_since_song_started.store(0, Ordering::Relaxed);
         let playing = self.song_length_ticks.swap(0, Ordering::Relaxed) != 0;
         if playing && let Some(world) = self.world.get().and_then(Weak::upgrade) {
@@ -280,6 +305,9 @@ impl JukeboxBlockEntity {
                 self.position,
                 0,
             );
+            if advance {
+                self.advance_playlist(&world);
+            }
             world.update_neighbors(&self.position, None);
         }
         self.mark_dirty();
@@ -287,12 +315,9 @@ impl JukeboxBlockEntity {
 
     /// Check if a song is currently playing
     pub fn is_playing(&self) -> bool {
-        let song_length = self.song_length_ticks.load(Ordering::Relaxed);
-        if song_length == 0 {
-            return false;
-        }
-        let ticks = self.ticks_since_song_started.load(Ordering::Relaxed);
-        ticks < song_length
+        // The timer can reach its end one tick before the stop event.
+        // Keep redstone powered through that boundary, including a rotation.
+        self.song_length_ticks.load(Ordering::Relaxed) != 0
     }
 
     fn mark_dirty(&self) {
@@ -311,44 +336,26 @@ impl Inventory for JukeboxBlockEntity {
         self.record_stack
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .item
             .is_empty()
     }
 
     fn get_stack(&self, _slot: usize) -> ItemStack {
-        self.record_stack
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .clone()
+        self.get_record()
     }
 
     fn remove_stack(&self, _slot: usize) -> ItemStack {
-        self.stop_playing();
-        let taken = {
-            let mut record = self
-                .record_stack
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
-            let taken = record.clone();
-            *record = ItemStack::EMPTY.clone();
-            taken
-        };
+        let taken = self.clear_record();
         if !taken.is_empty()
             && let Some(world) = self.world.get().and_then(Weak::upgrade)
         {
-            let (block, _) = world.get_block_and_state(&self.position);
+            let (block, state) = world.get_block_and_state_id(&self.position);
             if block == &sculith_data::Block::JUKEBOX {
-                let state_id =
-                    sculith_data::block_properties::JukeboxLikeProperties { has_record: false }
-                        .to_state_id(block);
+                let state_id = JukeboxBlock::with_record(state, false);
                 world.set_block_state(
                     &self.position,
                     state_id,
                     sculith_world::world::BlockFlags::NOTIFY_ALL,
-                );
-                world.sync_world_event(
-                    sculith_data::world::WorldEvent::SoundStopJukeboxSong,
-                    self.position,
-                    0,
                 );
                 world.emit_game_event(
                     sculith_data::game_event::GameEvent::BlockChange.name(),
@@ -371,26 +378,25 @@ impl Inventory for JukeboxBlockEntity {
             .get_data_component::<sculith_data::data_component_impl::JukeboxPlayableImpl>()
             .and_then(|playable| playable.song.rsplit(':').next())
             .and_then(sculith_data::jukebox_song::JukeboxSong::from_name);
-        *self
-            .record_stack
+        self.record_stack
             .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner) = stack;
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .item = stack;
         if let Some(world) = self.world.get().and_then(Weak::upgrade) {
-            let (block, _) = world.get_block_and_state(&self.position);
+            let (block, state) = world.get_block_and_state_id(&self.position);
             if block == &sculith_data::Block::JUKEBOX {
-                let state_id = sculith_data::block_properties::JukeboxLikeProperties {
-                    has_record: inserted,
-                }
-                .to_state_id(block);
+                let state_id = JukeboxBlock::with_record(state, inserted);
                 world.set_block_state(
                     &self.position,
                     state_id,
                     sculith_world::world::BlockFlags::NOTIFY_ALL,
                 );
-                world.emit_game_event(
-                    sculith_data::game_event::GameEvent::BlockChange.name(),
-                    self.position.to_centered_f64(),
-                );
+                if !inserted || JukeboxBlock::playlist_container(&world, &self.position).is_none() {
+                    world.emit_game_event(
+                        sculith_data::game_event::GameEvent::BlockChange.name(),
+                        self.position.to_centered_f64(),
+                    );
+                }
                 if inserted && let Some(song) = playable_song {
                     self.start_playing(song.length_in_ticks() + Self::SONG_END_PADDING_TICKS);
                     world.sync_world_event(
@@ -401,11 +407,6 @@ impl Inventory for JukeboxBlockEntity {
                     world.update_neighbors(&self.position, None);
                 } else {
                     self.stop_playing();
-                    world.sync_world_event(
-                        sculith_data::world::WorldEvent::SoundStopJukeboxSong,
-                        self.position,
-                        0,
-                    );
                 }
             }
         } else if inserted && let Some(song) = playable_song {
@@ -449,12 +450,7 @@ impl Inventory for JukeboxBlockEntity {
 
 impl Clearable for JukeboxBlockEntity {
     fn clear(&self) {
-        self.stop_playing();
-        *self
-            .record_stack
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner) = ItemStack::EMPTY.clone();
-        self.mark_dirty();
+        self.clear_record();
     }
 }
 
@@ -489,6 +485,20 @@ mod tests {
     use crate::entity::{Entity, ai::test_support::world, passive::allay::AllayEntity};
     use sculith_data::{entity::EntityType, item::Item};
     use sculith_util::math::{vector2::Vector2, vector3::Vector3};
+
+    #[test]
+    fn jukebox_keeps_optional_playlist_position_on_reload() {
+        for position in [None, Some(0), Some(26)] {
+            let mut input = NbtCompound::new();
+            if let Some(index) = position {
+                input.put_int(PLAYLIST_POSITION_NBT_KEY, index);
+            }
+            let entity = JukeboxBlockEntity::from_nbt(&input, BlockPos::new(0, 64, 0));
+            let mut saved = NbtCompound::new();
+            entity.write_nbt(&mut saved);
+            assert_eq!(saved.get_int(PLAYLIST_POSITION_NBT_KEY), position);
+        }
+    }
 
     #[test]
     fn jukebox_actor_builder() {

@@ -1,5 +1,7 @@
 use crate::VarInt;
-use crate::codec::data_component::{DataComponentCodec, deserialize, serialize_for_version};
+use crate::codec::data_component::{
+    DataComponentCodec, deserialize_for_version, read_jukebox_holder, serialize_for_version,
+};
 use crate::ser::{NetworkReadExt, NetworkWriteExt, ReadingError, WritingError};
 use sculith_data::data_component::DataComponent;
 use sculith_data::data_component_impl::{
@@ -217,6 +219,7 @@ fn decode_custom_data(component_data: &[u8]) -> Result<Box<dyn DataComponentImpl
 fn decode_component(
     id: DataComponent,
     component_data: &[u8],
+    version: JavaMinecraftVersion,
 ) -> Result<Box<dyn DataComponentImpl>, ReadingError> {
     match id {
         DataComponent::CustomName => decode_custom_name(component_data),
@@ -224,15 +227,18 @@ fn decode_component(
         DataComponent::CustomData => decode_custom_data(component_data),
         _ => {
             let mut cursor = Cursor::new(component_data);
-            deserialize(id, &mut cursor)
+            deserialize_for_version(id, &mut cursor, version)
         }
     }
 }
 
+type ParsedComponent = (DataComponent, Box<dyn DataComponentImpl>);
+
 fn read_length_prefixed_component(
     read: &mut impl NetworkReadExt,
     version: JavaMinecraftVersion,
-) -> Result<(DataComponent, Box<dyn DataComponentImpl>), ReadingError> {
+    song_count: u32,
+) -> Result<Option<ParsedComponent>, ReadingError> {
     let id = read_component_id(read, version)?;
     let byte_len = read.get_var_int()?.0;
     let byte_len: usize = byte_len
@@ -242,18 +248,28 @@ fn read_length_prefixed_component(
         return Err(ReadingError::TooLarge("Component data too large".into()));
     }
 
+    let decode = |mut data: &[u8]| {
+        if id != DataComponent::JukeboxPlayable {
+            return decode_component(id, data, version).map(Some);
+        }
+        let song = read_jukebox_holder(&mut data, version, song_count)?;
+        if !data.is_empty() {
+            return Err(ReadingError::Message("Trailing jukebox song data".into()));
+        }
+        Ok(song.map(DataComponentImpl::to_dyn))
+    };
     let component_impl = if byte_len <= 256 {
         let mut stack_buf = [0u8; 256];
         let slice = &mut stack_buf[..byte_len];
         read.read_bytes_to_buf(slice)?;
-        decode_component(id, slice)?
+        decode(slice)?
     } else {
         let mut component_data = vec![0u8; byte_len];
         read.read_bytes_to_buf(&mut component_data)?;
-        decode_component(id, &component_data)?
+        decode(&component_data)?
     };
 
-    Ok((id, component_impl))
+    Ok(component_impl.map(|value| (id, value)))
 }
 
 impl ItemStackSerializer<'_> {
@@ -300,7 +316,7 @@ impl ItemStackSerializer<'_> {
             let component_impl = if id == DataComponent::CustomData {
                 CustomDataImpl::deserialize(read)?.to_dyn()
             } else {
-                deserialize(id, read)?
+                deserialize_for_version(id, read, version)?
             };
             patch.push((id, Some(component_impl)));
         }
@@ -454,7 +470,7 @@ impl ItemStackSerializer<'_> {
             let component_impl = if id == DataComponent::CustomData {
                 CustomDataImpl::deserialize(read)?.to_dyn()
             } else {
-                deserialize(id, read)?
+                deserialize_for_version(id, read, version)?
             };
             patch.push((id, Some(component_impl)));
         }
@@ -493,11 +509,20 @@ impl ItemStackSerializer<'_> {
         read: &mut impl NetworkReadExt,
         version: JavaMinecraftVersion,
     ) -> Result<ItemStackSerializer<'static>, ReadingError> {
+        Self::read_prefixed_with_songs(read, version, 0)?
+            .ok_or_else(|| ReadingError::Message("Unsupported inline jukebox song".into()))
+    }
+
+    pub(crate) fn read_prefixed_with_songs(
+        read: &mut impl NetworkReadExt,
+        version: JavaMinecraftVersion,
+        song_count: u32,
+    ) -> Result<Option<ItemStackSerializer<'static>>, ReadingError> {
         const MAX_COMPONENTS: i32 = 256;
 
         let item_count = read.get_var_int()?;
         if item_count.0 == 0 {
-            return Ok(ItemStackSerializer(Cow::Borrowed(ItemStack::EMPTY)));
+            return Ok(Some(ItemStackSerializer(Cow::Borrowed(ItemStack::EMPTY))));
         }
         let item_count_u8 = item_count
             .0
@@ -524,9 +549,17 @@ impl ItemStackSerializer<'_> {
 
         let mut patch = Vec::with_capacity(total_components as usize);
 
+        // Validate the whole patch even when an unsupported song prevents
+        // applying this stack. A truncated later component is still an error.
+        let mut unsupported_song = false;
         for _ in 0..num_to_add {
-            let (id, component_impl) = read_length_prefixed_component(read, version)?;
-            patch.push((id, Some(component_impl)));
+            if let Some((id, component_impl)) =
+                read_length_prefixed_component(read, version, song_count)?
+            {
+                patch.push((id, Some(component_impl)));
+            } else {
+                unsupported_song = true;
+            }
         }
 
         for _ in 0..num_to_remove {
@@ -538,13 +571,16 @@ impl ItemStackSerializer<'_> {
             .try_into()
             .map_err(|_| ReadingError::Message("Invalid item id!".into()))?;
 
-        Ok(ItemStackSerializer(Cow::Owned(
+        if unsupported_song {
+            return Ok(None);
+        }
+        Ok(Some(ItemStackSerializer(Cow::Owned(
             ItemStack::new_with_component(
                 item_count_u8,
                 Item::from_java_id(item_id_u16, version).unwrap_or(&Item::AIR),
                 patch,
             ),
-        )))
+        ))))
     }
 
     pub fn write_with_version(

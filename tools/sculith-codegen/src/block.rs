@@ -255,6 +255,22 @@ impl ToTokens for BlockPropertyStruct {
             Ident::new(&const_block_name_from_block_name(name), Span::call_site())
         });
 
+        // Jukebox states follow the property order but their saved IDs are
+        // non-contiguous. Keep the arithmetic fast path for every other group.
+        let sparse_index = self
+            .data
+            .blocks
+            .iter()
+            .any(|(name, _)| name == "jukebox")
+            .then(|| {
+                quote! {
+                    if block.id == BlockId::JUKEBOX {
+                        let index = block.states.iter().position(|state| state.id == id);
+                        return Self::from_index(index.map_or(3, |index| index as u16));
+                    }
+                }
+            });
+
         let to_index_logic = self.data.variant_mappings.iter().rev().map(|entry| {
             let field = Ident::new_raw(&entry.original_name, Span::call_site());
             match &entry.property_type {
@@ -449,6 +465,7 @@ impl ToTokens for BlockPropertyStruct {
                 #[must_use]
                 pub fn from_state_id(id: BlockStateId) -> Self {
                     let block = Block::from_state_id(id);
+                    #sparse_index
                     let min_id = block.states[0].id.as_u16();
                     Self::from_index(id.as_u16() - min_id)
                 }
@@ -498,6 +515,7 @@ impl ToTokens for BlockPropertyStruct {
                         "{} is not a valid block for {}", block.name, #struct_name
                     );
 
+                    #sparse_index
                     let min_id = block.states[0].id.as_u16();
                     let max_id = block.states.last().map(|s| s.id.as_u16()).unwrap_or(min_id);
 
@@ -882,7 +900,7 @@ pub struct Block {
     pub properties: Vec<i32>,
     /// State ID of the default (canonical) block state.
     pub default_state_id: BlockStateId,
-    /// All possible states for this block in state-ID order.
+    /// All possible states for this block in property order.
     pub states: Vec<BlockState>,
     /// Experience points dropped when the block is mined, if any.
     pub experience: Option<Experience>,
@@ -927,6 +945,11 @@ impl ToTokens for Block {
         let first_state = Literal::usize_unsuffixed(self.states[0].id.0 as usize);
         let state_count = Literal::usize_unsuffixed(self.states.len());
         let default_state = Literal::usize_unsuffixed(self.default_state_id.0 as usize);
+        let states = if self.name == "jukebox" {
+            quote! { &mappings::JUKEBOX_STATES }
+        } else {
+            quote! { block_states(#first_state, #state_count) }
+        };
         let flammable = if let Some(flammable) = &self.flammable {
             let flammable_tokens = flammable.to_token_stream();
             quote! { Some(#flammable_tokens) }
@@ -947,7 +970,7 @@ impl ToTokens for Block {
                 fall_distance_reduction: #fall_distance_reduction,
                 item_id: #item_id,
                 default_state: &mappings::BLOCK_STATES[#default_state],
-                states: block_states(#first_state, #state_count),
+                states: #states,
                 flammable: #flammable,
                 experience: #experience,
                 loot_table: #loot_table,
@@ -1096,6 +1119,58 @@ fn append_build_markers(blocks: &mut Vec<Block>, base: &Block) {
     }
 }
 
+// The two playlist states were added after the stable 26.3 IDs and the
+// Bedrock build markers. Pair each one with its non-playlist equivalent.
+const JUKEBOX_PLAYLIST: [(u16, u16); 2] = [(37840, 8633), (37841, 8634)];
+
+fn extend_jukebox(
+    blocks: &mut [Block],
+    properties: &mut Vec<GeneratedProperty>,
+) -> Option<Vec<TokenStream>> {
+    const PLAYLIST_MODE: i32 = i32::MIN;
+    let [(full, old_full), (empty, old_empty)] = JUKEBOX_PLAYLIST;
+    if blocks
+        .iter()
+        .flat_map(|block| &block.states)
+        .any(|state| state.id.0 >= full)
+        || properties
+            .iter()
+            .any(|prop| prop.hash_key == PLAYLIST_MODE || prop.serialized_name == "playlist_mode")
+    {
+        return None;
+    }
+    let jukebox = blocks.iter_mut().find(|block| block.name == "jukebox")?;
+    let [record, no_record] = jukebox.states.as_slice() else {
+        return None;
+    };
+    if record.id.0 != old_full
+        || no_record.id.0 != old_empty
+        || jukebox.default_state_id.0 != old_empty
+    {
+        return None;
+    }
+    properties.push(GeneratedProperty {
+        hash_key: PLAYLIST_MODE,
+        enum_name: "playlist_mode".to_owned(),
+        serialized_name: "playlist_mode".to_owned(),
+        property_type: GeneratedPropertyType::Boolean,
+    });
+    jukebox.properties.push(PLAYLIST_MODE);
+    jukebox.states = vec![
+        BlockState {
+            id: BlockStateId(full),
+            ..record.clone()
+        },
+        record.clone(),
+        BlockState {
+            id: BlockStateId(empty),
+            ..no_record.clone()
+        },
+        no_record.clone(),
+    ];
+    Some(jukebox.states.iter().map(BlockState::to_tokens).collect())
+}
+
 /// Reads all block assets and generates the complete block registry `TokenStream`.
 pub fn build() -> TokenStream {
     let be_blocks_data = fs::read("../../assets/bedrock/block_states.nbt").unwrap();
@@ -1145,9 +1220,14 @@ pub fn build() -> TokenStream {
         })
         .collect::<Vec<_>>();
 
-    let generated_properties: Vec<GeneratedProperty> =
+    let mut generated_properties: Vec<GeneratedProperty> =
         serde_json::from_str(&fs::read_to_string("../../assets/properties.json").unwrap())
             .expect("Failed to parse properties.json");
+
+    let Some(jukebox_states) = extend_jukebox(&mut blocks_assets.blocks, &mut generated_properties)
+    else {
+        return quote! { compile_error!("Jukebox state or property reservation conflicts with block assets"); };
+    };
 
     let generated_prop_map: BTreeMap<i32, &GeneratedProperty> = generated_properties
         .iter()
@@ -1360,7 +1440,9 @@ pub fn build() -> TokenStream {
     let mut block_from_item_id_arms = Vec::new();
     let mut block_state_to_bedrock = Vec::new();
     let updates = crate::content_update();
-    let mut java_fallbacks = Vec::new();
+    let mut java_fallbacks = JUKEBOX_PLAYLIST
+        .map(|(state, fallback)| quote!(#state => #fallback,))
+        .to_vec();
     let mut legacy_states = Vec::new();
     let mut legacy_hashes = std::collections::BTreeMap::new();
     let state_ranges: std::collections::BTreeMap<_, _> = blocks_assets
@@ -1558,15 +1640,19 @@ pub fn build() -> TokenStream {
             if waterlogged_multiplier.is_some_and(|m| (i as u16 / m) % 2 == 0) {
                 flat_state.state_flags |= BlockState::IS_WATERLOGGED;
             }
-            flat_states.push(flat_state.to_tokens());
+            flat_states.push((state.id.0, flat_state.to_tokens()));
 
             let mut matched_be_id = air_be_network_id;
 
+            let mapping_id = JUKEBOX_PLAYLIST
+                .iter()
+                .find(|(id, _)| *id == state.id.0)
+                .map_or(state.id.0, |&(_, fallback)| fallback);
             if marker.is_some() {
                 let variants = &be_blocks[name_str];
                 assert_eq!(variants.len(), 1, "ambiguous Bedrock state for {name_str}");
                 matched_be_id = variants[0].0;
-            } else if let Some(geyser_entry) = bedrock_mappings_list.get(state.id.0 as usize) {
+            } else if let Some(geyser_entry) = bedrock_mappings_list.get(mapping_id as usize) {
                 let (bedrock_name, bedrock_props) = parse_geyser_entry(geyser_entry, &block.name);
 
                 if let Some(be_variants) = be_blocks.get(&bedrock_name) {
@@ -1711,6 +1797,8 @@ pub fn build() -> TokenStream {
     let type_from_raw_id_items = quote! { #(#type_from_raw_id_vec),* };
 
     assert_eq!(max_state_id, flat_states.len());
+    flat_states.sort_unstable_by_key(|(id, _)| *id);
+    let flat_states = flat_states.into_iter().map(|(_, tokens)| tokens);
 
     let Bitset {
         items,
@@ -1970,6 +2058,9 @@ pub fn build() -> TokenStream {
                 #(#flat_states),*
             ];
 
+            // The four jukebox states in property order for Block::states.
+            pub(super) static JUKEBOX_STATES: [BlockState; 4] = [#(#jukebox_states),*];
+
             // layout asserts
             const _: () = {
                 let mut state = 0;
@@ -1983,12 +2074,16 @@ pub fn build() -> TokenStream {
                     assert!(block.id.as_u16() as usize == index);
                     let first = block.states[0].id.as_u16() as usize;
                     let default = block.default_state.id.as_u16() as usize;
-                    assert!(default >= first && default < first + block.states.len());
+                    let mut found_default = false;
                     let mut offset = 0;
                     while offset < block.states.len() {
-                        assert!(BLOCK_ID_FROM_STATE_ID[first + offset].as_u16() == block.id.as_u16());
+                        let id = block.states[offset].id.as_u16() as usize;
+                        assert!(id == first + offset || block.id.as_u16() == BlockId::JUKEBOX.as_u16());
+                        assert!(BLOCK_ID_FROM_STATE_ID[id].as_u16() == block.id.as_u16());
+                        found_default |= id == default;
                         offset += 1;
                     }
+                    assert!(found_default);
                     index += 1;
                 }
             };

@@ -1,8 +1,8 @@
 use heck::ToPascalCase;
+use indexmap::IndexMap;
 use proc_macro2::TokenStream;
 use quote::{format_ident, quote};
 use serde::Deserialize;
-use serde_json::Value;
 use std::collections::BTreeMap;
 use std::fs;
 
@@ -15,28 +15,48 @@ struct JukeboxSongData {
     comparator_output: u8,
 }
 
-/// Generates the `TokenStream` for the `JukeboxSong` enum and its length, comparator, and name methods.
-pub fn build() -> TokenStream {
+fn read_songs() -> std::io::Result<BTreeMap<String, JukeboxSongData>> {
     let dir = std::path::Path::new("../../assets/datapack/data/minecraft/jukebox_song");
-    let mut song_data: BTreeMap<String, JukeboxSongData> = BTreeMap::new();
-    let mut entries: Vec<_> = fs::read_dir(dir)
-        .expect("Missing jukebox_song directory")
-        .flatten()
-        .filter(|e| e.path().extension().is_some_and(|ext| ext == "json"))
-        .collect();
-    entries.sort_by_key(|e| e.path());
-
-    for entry in entries {
-        let path = entry.path();
-        let stem = path.file_stem().unwrap().to_string_lossy().into_owned();
-        let content = fs::read_to_string(&path).expect("Failed to read jukebox_song file");
-        let data: JukeboxSongData =
-            serde_json::from_str(&content).expect("Failed to parse jukebox_song JSON");
-        song_data.insert(stem, data);
+    let mut songs = BTreeMap::new();
+    for entry in fs::read_dir(dir)? {
+        let path = entry?.path();
+        if path.extension().is_none_or(|ext| ext != "json") {
+            continue;
+        }
+        let Some(stem) = path.file_stem().and_then(|value| value.to_str()) else {
+            return Err(std::io::Error::other("invalid jukebox song filename"));
+        };
+        let contents = fs::read(&path)?;
+        let data = serde_json::from_slice(&contents)
+            .map_err(|err| std::io::Error::other(format!("{}: {err}", path.display())))?;
+        songs.insert(stem.to_owned(), data);
     }
+    Ok(songs)
+}
 
-    let songs: BTreeMap<String, u32> = song_data
+/// Preserve the original lexicographic 26.3 IDs when new discs appear.
+pub fn build() -> TokenStream {
+    let mut song_data = match read_songs() {
+        Ok(songs) => songs,
+        Err(err) => {
+            let message = format!("cannot load jukebox song metadata: {err}");
+            return quote! { compile_error!(#message); };
+        }
+    };
+
+    // The extracted base registry is shared with 26.3. Java 26.4 adds
+    // minecraft:flurry, whose synced registry metadata gives 154 seconds
+    // and comparator output 7. Append it after the existing 22 IDs.
+    song_data
+        .entry("flurry".to_owned())
+        .or_insert(JukeboxSongData {
+            length_in_seconds: 154.0,
+            comparator_output: 7,
+        });
+    let songs: IndexMap<String, u32> = song_data
         .keys()
+        .filter(|key| key.as_str() != "flurry")
+        .chain(song_data.keys().filter(|key| key.as_str() == "flurry"))
         .enumerate()
         .map(|(i, k)| (k.clone(), i as u32))
         .collect();
@@ -82,6 +102,23 @@ pub fn build() -> TokenStream {
         })
         .collect::<TokenStream>();
 
+    let type_from_id = songs
+        .iter()
+        .map(|(name, id)| {
+            let variant_name = make_variant_ident(name);
+            quote! { #id => Some(Self::#variant_name), }
+        })
+        .collect::<TokenStream>();
+
+    let registry_keys = songs
+        .keys()
+        .map(|name| {
+            let variant_name = make_variant_ident(name);
+            let key = format!("minecraft:{name}");
+            quote! { Self::#variant_name => #key, }
+        })
+        .collect::<TokenStream>();
+
     let type_to_length = songs
         .keys()
         .map(|name| {
@@ -103,7 +140,7 @@ pub fn build() -> TokenStream {
         .collect::<TokenStream>();
 
     quote! {
-        #[derive(Clone, Copy, PartialEq, Eq, Hash)]
+        #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
         #[repr(u32)]
         pub enum JukeboxSong {
             #variants
@@ -132,6 +169,21 @@ pub fn build() -> TokenStream {
             pub const fn get_id(&self) -> u32 {
                 match self {
                     #type_to_id
+                }
+            }
+
+            #[must_use]
+            pub const fn from_id(id: u32) -> Option<Self> {
+                match id {
+                    #type_from_id
+                    _ => None
+                }
+            }
+
+            #[must_use]
+            pub const fn registry_key(self) -> &'static str {
+                match self {
+                    #registry_keys
                 }
             }
 

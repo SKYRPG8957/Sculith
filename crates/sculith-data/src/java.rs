@@ -13,7 +13,13 @@ impl crate::BlockStateId {
                 let local = if id < java_ids::BLOCK_STATE.len() {
                     id
                 } else {
-                    self.java_26_3_id() as usize
+                    let fallback = self.java_26_3_id() as usize;
+                    // Playlist states extend the saved palette after the build markers.
+                    // Each precedes its non-playlist counterpart on the 26.4 wire.
+                    if self.to_block_id().as_u16() == crate::BlockId::JUKEBOX.as_u16() {
+                        return java_ids::BLOCK_STATE[fallback] - 1;
+                    }
+                    fallback
                 };
                 java_ids::BLOCK_STATE[local]
             }
@@ -44,6 +50,23 @@ impl crate::item::Item {
         };
         let item = Self::from_id(local)?;
         (item.java_id(version) == id).then_some(item)
+    }
+}
+
+#[cfg(feature = "jukebox_song")]
+impl crate::jukebox_song::JukeboxSong {
+    /// Use the same legacy disc as the item registry for older Java clients.
+    #[must_use]
+    pub const fn java_id(self, version: JavaMinecraftVersion) -> u32 {
+        match self {
+            Self::Flurry if !version.uses_26_4_layout() => Self::Cat.get_id(),
+            _ => self.get_id(),
+        }
+    }
+
+    #[must_use]
+    pub fn from_java_id(id: u32, version: JavaMinecraftVersion) -> Option<Self> {
+        Self::from_id(id).filter(|song| song.java_id(version) == id)
     }
 }
 
@@ -158,6 +181,57 @@ pub fn tag_entry(key: crate::tag::RegistryKey, id: u16, version: JavaMinecraftVe
 mod tests {
     use super::{JavaMinecraftVersion, block};
     use crate::{Block, BlockState};
+
+    #[test]
+    fn jukebox_playlist_states_round_trip_without_shifting_older_ids() -> Result<(), &'static str> {
+        use crate::{Property, PropertyKey, block_properties::JukeboxLikeProperties};
+
+        let jukebox = &Block::JUKEBOX;
+        assert_eq!(jukebox.default_state.id.as_u16(), 8634);
+        assert_eq!(jukebox.states.len(), 4);
+        assert_eq!(Block::OAK_FENCE.states[0].id.as_u16(), 8635);
+        assert_eq!(Block::ALLOW.default_state.id.as_u16(), 37838);
+        assert_eq!(Block::DENY.default_state.id.as_u16(), 37839);
+        let key = PropertyKey::from_str("playlist_mode").ok_or("missing playlist_mode")?;
+        for (record, playlist, saved, legacy, current) in [
+            (true, true, 37840, 8633, 9044),
+            (true, false, 8633, 8633, 9045),
+            (false, true, 37841, 8634, 9046),
+            (false, false, 8634, 8634, 9047),
+        ] {
+            let mode = Property::from_key_value_str(key, if playlist { "true" } else { "false" })
+                .ok_or("cannot parse playlist_mode")?;
+            let state = jukebox
+                .from_properties(&[Property::HasRecord(record), mode])
+                .to_state_id(jukebox);
+            assert_eq!(state.as_u16(), saved);
+            assert_eq!(state.to_block_id(), jukebox.id);
+            assert_eq!(state.to_state().id, state);
+            let props = JukeboxLikeProperties::from_state_id(state);
+            assert_eq!((props.has_record, props.playlist_mode), (record, playlist));
+            let decoded = jukebox
+                .properties(state)
+                .ok_or("missing jukebox properties")?;
+            assert_eq!(
+                jukebox
+                    .from_properties(&decoded.to_props())
+                    .to_state_id(jukebox),
+                state
+            );
+            assert_eq!(state.java_id(JavaMinecraftVersion::V_26_3), legacy);
+            assert_eq!(state.java_id(JavaMinecraftVersion::V_26_4), current);
+            assert_eq!(state.java_id(JavaMinecraftVersion::V_26_4_1), current);
+            let bedrock = BlockState::to_be_network_id(state);
+            assert_eq!(bedrock, 1_605_519_270);
+            assert_eq!(BlockState::legacy_bedrock_network_id(bedrock), bedrock);
+        }
+        // Existing palettes without a playlist key must restore the old states.
+        for (record, saved) in [(true, 8633), (false, 8634)] {
+            let props = jukebox.from_properties(&[Property::HasRecord(record)]);
+            assert_eq!(props.to_state_id(jukebox).as_u16(), saved);
+        }
+        Ok(())
+    }
 
     #[test]
     fn build_markers_preserve_server_and_bedrock_identity() {

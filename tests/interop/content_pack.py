@@ -342,8 +342,38 @@ def verify_gameplay(server, folder):
             command(process, f"{attribute('cow')} set 0.375")
             verify_speed("cow", 0.375, "changed")
 
+        def expect_playlist(cursor, active, stored):
+            check("execute if block 12 150 13 minecraft:jukebox[has_record=true,playlist_mode=true] "
+                  "run time query daytime", "The time is ")
+            assert number("data get block 12 150 13 playlist_position 1",
+                          "on block 12, 150, 13 after scale factor of 1.00 is ") == cursor
+            check("data get block 12 150 13 RecordItem.id", f"minecraft:music_disc_{active}")
+            check("data get block 12 151 13 Items[0].id", f"minecraft:music_disc_{stored}")
+            assert number("data get block 12 150 13 RecordItem.count 1",
+                          "on block 12, 150, 13 after scale factor of 1.00 is ") == 1
+            assert number("data get block 12 151 13 Items[0].count 1",
+                          "on block 12, 151, 13 after scale factor of 1.00 is ") == 1
+
+            # A wildcard query must match exactly one item. The incoming
+            # disc's slot receives the previous disc, even across a restart.
+            assert number("data get block 12 151 13 Items[].Slot 1",
+                          "on block 12, 151, 13 after scale factor of 1.00 is ") == 19
+            return number("data get block 12 150 13 ticks_since_song_started 1",
+                          "on block 12, 150, 13 after scale factor of 1.00 is ")
+
+        def playlist():
+            # Inspect server-side items and the saved cursor, with both listeners disabled.
+            command(process, "setblock 12 150 13 minecraft:jukebox")
+            command(process, "setblock 12 151 13 minecraft:chest")
+            for slot, disc in ((2, "flurry"), (19, "cat")):
+                command(process, f"item replace block 12 151 13 container.{slot} "
+                                 f"with minecraft:music_disc_{disc} 1")
+            sprint(2)
+            assert expect_playlist(2, "flurry", "cat") <= 1
+            sprint(1000)
+
         errors = []
-        for scenario in (hopper, sensor, daylight, powered_rails, floor_explosions, herd):
+        for scenario in (hopper, sensor, daylight, powered_rails, floor_explosions, herd, playlist):
             try:
                 scenario()
             except AssertionError as error:
@@ -366,6 +396,18 @@ def verify_gameplay(server, folder):
             for kind, rate in speeds:
                 verify_speed(kind, 0.375 if kind == "cow" else rate, "reloaded")
             print("PASS full pack animal speeds and a custom movement speed after restart")
+        if not any(error.startswith("playlist:") for error in errors):
+            check("tick freeze", "The game is frozen")
+            # Restart is initially unfrozen. Account for ticks during startup
+            # without letting a reset timer pass the test.
+            elapsed = expect_playlist(2, "flurry", "cat")
+            end = 154 * 20 + 20
+            assert 1000 <= elapsed < end, elapsed
+            sprint(end - elapsed)
+            assert expect_playlist(2, "flurry", "cat") == end
+            sprint(2)
+            assert expect_playlist(19, "cat", "flurry") <= 1
+            print("PASS full pack jukebox cursor, chest exchange and restart")
     print("PASS full pack starts at 24 and preserves a saved crowding limit of 0")
     if errors:
         raise AssertionError("\n".join(errors))

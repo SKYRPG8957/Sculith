@@ -5,7 +5,8 @@ use crate::block::entities::jukebox::JukeboxBlockEntity;
 use crate::block::registry::BlockActionResult;
 use crate::block::{
     BlockBehaviour, EmitsRedstonePowerArgs, GetComparatorOutputArgs, GetRedstonePowerArgs,
-    NormalUseArgs, OnStateReplacedArgs, PlacedArgs, PlayerPlacedArgs, UseWithItemArgs,
+    GetStateForNeighborUpdateArgs, NormalUseArgs, OnNeighborUpdateArgs, OnPlaceArgs,
+    OnStateReplacedArgs, PlacedArgs, PlayerPlacedArgs, UseWithItemArgs,
 };
 use crate::entity::Entity;
 use crate::entity::item::ItemEntity;
@@ -16,7 +17,11 @@ use sculith_data::entity::EntityType;
 use sculith_data::game_event::GameEvent;
 use sculith_data::jukebox_song::JukeboxSong;
 use sculith_data::world::WorldEvent;
-use sculith_data::{Block, BlockStateId, block_properties::JukeboxLikeProperties};
+use sculith_data::{
+    Block, BlockStateId,
+    block_properties::{BlockProperties, ChestLikeProperties, ChestType, JukeboxLikeProperties},
+    tag,
+};
 use sculith_macros::sculith_block;
 use sculith_util::math::position::BlockPos;
 use sculith_util::math::vector3::Vector3;
@@ -32,13 +37,44 @@ impl JukeboxBlock {
         JukeboxLikeProperties::from_state_id(state_id).has_record
     }
 
+    pub(in crate::block) fn with_record(state: BlockStateId, has_record: bool) -> BlockStateId {
+        let mut props = JukeboxLikeProperties::from_state_id(state);
+        props.has_record = has_record;
+        props.to_state_id(&Block::JUKEBOX)
+    }
+
     fn set_record_state(has_record: bool, block: &Block, position: &BlockPos, world: &Arc<World>) {
-        let new_state = JukeboxLikeProperties { has_record };
-        world.set_block_state(
-            position,
-            new_state.to_state_id(block),
-            BlockFlags::NOTIFY_ALL,
-        );
+        let state = world.get_block_state_id(position);
+        if state.to_block_id() == block.id {
+            world.set_block_state(
+                position,
+                Self::with_record(state, has_record),
+                BlockFlags::NOTIFY_ALL,
+            );
+        }
+    }
+
+    pub(in crate::block) fn playlist_container(
+        world: &World,
+        position: &BlockPos,
+    ) -> Option<Arc<dyn BlockEntity>> {
+        let above = position.up();
+        let state = world.get_block_state_id_if_loaded(&above)?;
+        let id = state.to_block_id();
+        if !id.has_tag(tag::Block::MINECRAFT_JUKEBOX_CONTAINERS)
+            || !ChestLikeProperties::handles_block_id(id)
+            || ChestLikeProperties::from_state_id(state).r#type != ChestType::Single
+        {
+            return None;
+        }
+        let actor = world.get_block_entity(&above)?;
+        super::chests::chest_actor_matches(state.to_block(), actor.as_ref()).then_some(actor)
+    }
+
+    fn playlist_state(world: &World, position: &BlockPos, state: BlockStateId) -> BlockStateId {
+        let mut props = JukeboxLikeProperties::from_state_id(state);
+        props.playlist_mode = Self::playlist_container(world, position).is_some();
+        props.to_state_id(&Block::JUKEBOX)
     }
 
     /// Drops the record from the jukebox - matches vanilla's `JukeboxBlockEntity.dropRecord()`
@@ -69,7 +105,6 @@ impl JukeboxBlock {
     fn stop_playing(block: &Block, position: &BlockPos, world: &Arc<World>) {
         Self::set_record_state(false, block, position, world);
         world.emit_game_event(GameEvent::BlockChange.name(), position.to_centered_f64());
-        world.sync_world_event(WorldEvent::SoundStopJukeboxSong, *position, 0);
         world.update_neighbors(position, None);
     }
 
@@ -80,6 +115,32 @@ impl JukeboxBlock {
 }
 
 impl BlockBehaviour for JukeboxBlock {
+    fn on_place(&self, args: OnPlaceArgs<'_>) -> BlockStateId {
+        Self::playlist_state(args.world, args.position, args.block.default_state.id)
+    }
+
+    fn get_state_for_neighbor_update(
+        &self,
+        args: GetStateForNeighborUpdateArgs<'_>,
+    ) -> BlockStateId {
+        Self::playlist_state(args.world, args.position, args.state_id)
+    }
+
+    fn on_neighbor_update(&self, args: OnNeighborUpdateArgs<'_>) {
+        let state = args.world.get_block_state_id(args.position);
+        if state.to_block_id() == args.block.id {
+            let updated = Self::playlist_state(args.world, args.position, state);
+            if updated != state {
+                let _ = args.world.set_block_state_if(
+                    args.position,
+                    updated,
+                    BlockFlags::NOTIFY_LISTENERS,
+                    |current| current == state,
+                );
+            }
+        }
+    }
+
     /// Called when the jukebox is placed - creates the block entity
     fn placed(&self, args: PlacedArgs<'_>) {
         let block_entity = JukeboxBlockEntity::new(*args.position);
@@ -145,26 +206,26 @@ impl BlockBehaviour for JukeboxBlock {
             return BlockActionResult::PassToDefaultBlockAction;
         };
 
-        // Vanilla: ItemStack lv3 = stack.splitUnlessCreative(1, player)
-        let record = item_stack.split_unless_creative(args.player.gamemode.load(), 1);
-
-        // Vanilla: lv4.setStack(lv3)
-        if let Some(block_entity) = world.get_block_entity(args.position)
-            && let Some(jukebox_entity) = block_entity.as_any().downcast_ref::<JukeboxBlockEntity>()
-        {
-            jukebox_entity.set_world(Arc::downgrade(world));
-            jukebox_entity.set_record(record);
-            jukebox_entity.start_playing(
-                jukebox_song.length_in_ticks() + JukeboxBlockEntity::SONG_END_PADDING_TICKS,
-            );
+        let Some(block_entity) = world.get_block_entity(args.position) else {
+            return BlockActionResult::PassToDefaultBlockAction;
+        };
+        let Some(jukebox) = block_entity.as_any().downcast_ref::<JukeboxBlockEntity>() else {
+            return BlockActionResult::PassToDefaultBlockAction;
+        };
+        jukebox.set_world(Arc::downgrade(world));
+        if !jukebox.try_insert_record(jukebox_song, || {
+            item_stack.split_unless_creative(args.player.gamemode.load(), 1)
+        }) {
+            return BlockActionResult::Pass;
         }
 
-        // Update block state to has_record = true
         Self::set_record_state(true, args.block, args.position, world);
-        world.emit_game_event(
-            GameEvent::BlockChange.name(),
-            args.position.to_centered_f64(),
-        );
+        if Self::playlist_container(world, args.position).is_none() {
+            world.emit_game_event(
+                GameEvent::BlockChange.name(),
+                args.position.to_centered_f64(),
+            );
+        }
 
         // Start playing the music (client-side audio) and notify redstone neighbors
         Self::start_playing(args.position, world, jukebox_song.get_id());
@@ -219,5 +280,51 @@ impl BlockBehaviour for JukeboxBlock {
             }
         }
         Some(0)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::entity::ai::test_support::world;
+    use sculith_util::math::vector2::Vector2;
+    use sculith_world::chunk::ChunkData;
+
+    #[tokio::test]
+    async fn playlist_mode_tracks_only_a_single_container_and_preserves_the_record()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let folder = tempfile::tempdir()?;
+        let world = world(&folder);
+        world
+            .level
+            .loaded_chunks
+            .insert(Vector2::new(0, 0), ChunkData::empty_sync(0, 0));
+        let pos = BlockPos::new(8, 64, 8);
+        let state = JukeboxBlock::with_record(Block::JUKEBOX.default_state.id, true);
+        world.set_block_state(&pos, state, BlockFlags::NOTIFY_ALL);
+        let entity = world.get_block_entity(&pos).ok_or("missing jukebox")?;
+        let mut chest = ChestLikeProperties::default(&Block::CHEST);
+        chest.r#type = ChestType::Left;
+        for (above, expected) in [
+            (Block::CHEST.default_state.id, true),
+            (chest.to_state_id(&Block::CHEST), false),
+            (Block::BARREL.default_state.id, false),
+            (Block::TRAPPED_CHEST.default_state.id, true),
+            (Block::AIR.default_state.id, false),
+        ] {
+            world.set_block_state(&pos.up(), above, BlockFlags::NOTIFY_ALL);
+            let live = world.get_block_state_id(&pos);
+            let props = JukeboxLikeProperties::from_state_id(live);
+            assert_eq!((props.playlist_mode, props.has_record), (expected, true));
+            let empty =
+                JukeboxLikeProperties::from_state_id(JukeboxBlock::with_record(live, false));
+            assert_eq!((empty.playlist_mode, empty.has_record), (expected, false));
+            assert!(
+                world
+                    .get_block_entity(&pos)
+                    .is_some_and(|current| Arc::ptr_eq(&current, &entity))
+            );
+        }
+        Ok(())
     }
 }

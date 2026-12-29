@@ -128,6 +128,17 @@ class NativeJava(Java):
                 assert ("minecraft:ice_caves" in registries["minecraft:worldgen/biome"]) == self.current
                 if self.current:
                     assert (registries["minecraft:worldgen/biome"]["minecraft:ice_caves"] is None) == self.known
+                songs = registries["minecraft:jukebox_song"]
+                self.jukebox_songs = tuple(songs)
+                self.registry_count = len(registries)
+                flurry = "minecraft:flurry"
+                assert (flurry in songs) == self.current, (self.name, list(songs))
+                if self.current:
+                    assert list(songs).index(flurry) == 22
+                    assert (songs[flurry] is None) == self.known
+                    if not self.known:
+                        assert songs[flurry]["comparator_output"] == 7
+                        assert songs[flurry]["length_in_seconds"] == 154
                 self.send(3)
                 return
         raise AssertionError("configuration did not finish")
@@ -349,6 +360,42 @@ def check_fills(process, log, clients):
     return x + 8, y, z + 8
 
 
+def check_jukebox(process, clients, position):
+    # All viewers stay connected while a single chest toggles playlist_mode.
+    x, y, z = position
+    pos = struct.pack(">Q", ((x & 0x3ffffff) << 38) | ((z & 0x3ffffff) << 12) | (y & 0xfff))
+    section = struct.pack(">Q", (((x >> 4) & 0x3fffff) << 42)
+                          | (((z >> 4) & 0x3fffff) << 20) | ((y >> 4) & 0xfffff))
+    local = ((x & 15) << 8) | ((z & 15) << 4) | (y & 15)
+
+    def expect(client, expected):
+        cb = client.profile["clientbound"]["play"]
+        for packet, fields in play_packets(client):
+            states = []
+            if packet == cb["block_update"] and fields.take(8) == pos:
+                states.append(fields.vi())
+            elif packet == cb["section_blocks_update"] and fields.take(8) == section:
+                # These states plus a 12-bit offset fit in a VarInt.
+                for _ in range(fields.vi()):
+                    entry = fields.vi()
+                    if entry & 0xfff == local:
+                        states.append(entry >> 12)
+            if states:
+                assert states == [expected], ("jukebox", client.name, states, expected)
+                return
+        raise AssertionError(("missing jukebox state", client.name, expected))
+
+    for height, block, wire in ((y, "jukebox", 9047), (y + 1, "chest", 9046), (y + 1, "air", 9047)):
+        command(process, f"setblock {x} {height} {z} minecraft:{block}")
+        for client in clients:
+            expect(client, wire if client.current else 8634)
+    command(process, f"setblock {x} {y} {z} minecraft:air")
+    for client in clients:
+        expect(client, 0)
+    flush_views(clients, b"jukedone")
+    print("PASS Java jukebox registry, chest attachment and removal on all native protocols")
+
+
 def open_beacon(client, position):
     cb = client.profile["clientbound"]["play"]
     x, y, z = position
@@ -470,6 +517,7 @@ def main():
                 check_effects(process, reconnected)
                 check_rules(process, log, next(c for c in reconnected if c.protocol == 779))
                 position = check_fills(process, log, reconnected)
+                check_jukebox(process, reconnected, position)
                 check_beacon(process, log, reconnected, position)
             finally:
                 for client in clients:

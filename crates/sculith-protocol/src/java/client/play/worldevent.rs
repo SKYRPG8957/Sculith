@@ -4,7 +4,9 @@ use crate::{
     ClientPacket,
     ser::{NetworkWriteExt, WritingError},
 };
-use sculith_data::packet::clientbound::play::LEVEL_EVENT;
+use sculith_data::{
+    jukebox_song::JukeboxSong, packet::clientbound::play::LEVEL_EVENT, world::WorldEvent,
+};
 use sculith_util::math::position::BlockPos;
 use sculith_util::version::JavaMinecraftVersion;
 
@@ -57,9 +59,43 @@ impl ClientPacket for CWorldEvent {
         let mut write = write;
         write.write_i32_be(self.event)?;
         write.write_block_pos(&self.location, version)?;
-        write.write_i32_be(self.data)?;
+        let data = if self.event == WorldEvent::SoundPlayJukeboxSong as i32 {
+            u32::try_from(self.data)
+                .ok()
+                .and_then(JukeboxSong::from_id)
+                .map_or(self.data, |song| song.java_id(*version) as i32)
+        } else {
+            self.data
+        };
+        write.write_i32_be(data)?;
         write.write_bool(self.disable_relative_volume)?;
 
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn jukebox_level_events_use_zero_based_ids_only_for_playback() -> Result<(), WritingError> {
+        use JavaMinecraftVersion::{V_26_3, V_26_4, V_26_4_1};
+        let play = WorldEvent::SoundPlayJukeboxSong;
+        let stop = WorldEvent::SoundStopJukeboxSong;
+        for (version, event, id, expected) in [
+            (V_26_3, play, 22, 5i32),
+            (V_26_4, play, 22, 22),
+            (V_26_4_1, play, 22, 22),
+            (V_26_4_1, play, 10, 10),
+            (V_26_3, stop, 22, 22),
+        ] {
+            let packet = CWorldEvent::new(event as i32, BlockPos::ZERO, id, false);
+            let mut bytes = Vec::new();
+            packet.write_packet_data(&mut bytes, &version)?;
+            assert_eq!(bytes.len(), 17);
+            assert_eq!(&bytes[12..16], &expected.to_be_bytes());
+        }
         Ok(())
     }
 }

@@ -67,7 +67,8 @@ struct Table {
 }
 
 /// Replace only unchanged vanilla entries. A data pack can override even a built-in ID.
-/// New client entries must follow custom entries or existing server IDs would shift.
+/// New client entries normally follow custom entries to preserve server IDs.
+/// The jukebox has a stable server ID for its new entry as well.
 pub fn prepare(registries: &mut Vec<Registry>, version: JavaMinecraftVersion, known_core: bool) {
     let current = version.uses_26_4_layout();
     for table in wire::TABLES {
@@ -129,6 +130,127 @@ pub fn prepare(registries: &mut Vec<Registry>, version: JavaMinecraftVersion, kn
                     });
                 }
             }
+            // Both events and item holders refer to the same zero-based song
+            // registry. Preserve the legacy prefix, the chosen pack payload,
+            // and the relative order of the remaining custom entries.
+            if table.id == "minecraft:jukebox_song"
+                && let Some(offset) = entries[custom_start..]
+                    .iter()
+                    .position(|entry| entry.entry_id == "minecraft:flurry")
+            {
+                entries[custom_start..=custom_start + offset].rotate_right(1);
+            }
         }
+    }
+}
+
+#[cfg(all(
+    test,
+    feature = "jukebox_song",
+    feature = "item",
+    feature = "data_component"
+))]
+mod tests {
+    use super::*;
+    use crate::{
+        data_component_impl::JukeboxPlayableImpl, item::Item, item_stack::ItemStack,
+        jukebox_song::JukeboxSong,
+    };
+    use JavaMinecraftVersion::{V_26_3, V_26_4, V_26_4_1};
+
+    #[test]
+    fn jukebox_registry_keeps_old_ids_and_current_pack_overrides() -> Result<(), &'static str> {
+        let key = "minecraft:jukebox_song";
+        let flurry = JukeboxSong::Flurry;
+        assert_eq!(flurry.get_id(), 22);
+        for version in [V_26_3, V_26_4, V_26_4_1] {
+            for known in [false, true] {
+                for replace in [false, true] {
+                    let mut songs = Registry::get_synced(version)
+                        .into_iter()
+                        .find(|reg| reg.registry_id == key)
+                        .ok_or("missing jukebox registry")?;
+                    assert_eq!(songs.registry_entries.len(), 22);
+                    let custom = |name: &str| RegistryEntryData {
+                        entry_id: name.to_owned(),
+                        data: Some(vec![10, 0].into_boxed_slice()),
+                    };
+                    songs.registry_entries.push(custom("example:first"));
+                    if replace {
+                        songs.registry_entries.push(custom(flurry.registry_key()));
+                    }
+                    songs.registry_entries.push(custom("other:last"));
+                    let mut registries = vec![songs];
+                    prepare(&mut registries, version, known);
+                    let entries = &registries[0].registry_entries;
+                    for (id, entry) in entries.iter().take(22).enumerate() {
+                        let song =
+                            JukeboxSong::from_java_id(id as u32, version).ok_or("legacy disc")?;
+                        assert_eq!(song.registry_key(), entry.entry_id);
+                    }
+                    if version.uses_26_4_layout() {
+                        let item = &entries[22];
+                        assert_eq!(item.entry_id, flurry.registry_key());
+                        if replace {
+                            assert_eq!(item, &custom(flurry.registry_key()));
+                        } else {
+                            assert_eq!(item.data.is_none(), known);
+                        }
+                        assert_eq!(
+                            &entries[23..],
+                            &[custom("example:first"), custom("other:last")]
+                        );
+                    } else {
+                        assert_eq!(entries[22], custom("example:first"));
+                        assert_eq!(entries.len(), if replace { 25 } else { 24 });
+                        assert!(JukeboxSong::from_java_id(22, version).is_none());
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn flurry_metadata_matches_the_synced_entry_and_legacy_disc()
+    -> Result<(), Box<dyn std::error::Error>> {
+        use sculith_nbt::{Nbt, deserializer::NbtReadHelperJava};
+        let song = JukeboxSong::Flurry;
+        let entry = wire::TABLES
+            .iter()
+            .find(|table| table.id == "minecraft:jukebox_song")
+            .and_then(|table| {
+                table
+                    .entries
+                    .iter()
+                    .find(|entry| entry.id == song.registry_key())
+            })
+            .ok_or("missing Flurry metadata")?;
+        let mut reader = NbtReadHelperJava::new(std::io::Cursor::new(entry.current));
+        let data = Nbt::read_unnamed(&mut reader)?.root_tag;
+        assert_eq!(
+            data.get_float("length_in_seconds"),
+            Some(song.length_in_seconds() as f32)
+        );
+        assert_eq!(
+            data.get_int("comparator_output"),
+            Some(i32::from(song.comparator_output()))
+        );
+        let item = ItemStack::new(1, &Item::MUSIC_DISC_FLURRY);
+        let playable = item
+            .get_data_component::<JukeboxPlayableImpl>()
+            .ok_or("missing disc metadata")?;
+        assert_eq!(playable.song, song.registry_key());
+        assert_eq!(
+            JukeboxPlayableImpl::read_data(
+                &crate::data_component_impl::DataComponentImpl::write_data(playable)
+            )
+            .as_ref(),
+            Some(playable)
+        );
+        assert_eq!(item.item.java_id(V_26_3), Item::MUSIC_DISC_CAT.id);
+        assert_eq!(song.java_id(V_26_3), JukeboxSong::Cat.get_id());
+        assert_eq!(song.java_id(V_26_4_1), 22);
+        Ok(())
     }
 }
