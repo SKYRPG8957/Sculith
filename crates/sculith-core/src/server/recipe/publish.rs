@@ -26,11 +26,21 @@ impl Server {
         {
             return;
         }
+        // An independent world can still be moving a player between lists.
+        // Transfers hold a read guard through both edits. If one is in flight,
+        // leave the update pending instead of blocking the ticker or missing it.
+        let membership = match self.admission_closed.try_write() {
+            Ok(guard) => guard,
+            Err(std::sync::TryLockError::Poisoned(error)) => error.into_inner(),
+            Err(std::sync::TryLockError::WouldBlock) => {
+                manager.publishing.store(false, Ordering::Release);
+                return;
+            }
+        };
         manager.changed.store(false, Ordering::Release);
-        // The world-transfer phase runs immediately after this call. Take
-        // membership now, before a player can be between the two world lists.
         let revision = manager.recipe_revision();
         let players = self.get_all_players();
+        drop(membership);
         let server = Arc::clone(self);
         self.spawn_task(async move {
             let manager = &server.recipe_manager;
@@ -63,5 +73,53 @@ impl Server {
             }
             manager.publishing.store(false, Ordering::Release);
         });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::{
+        sync::{Arc, atomic::Ordering},
+        time::{Duration, Instant},
+    };
+
+    use crate::{
+        net::bedrock::play_input_session,
+        server::{tick_observation::WorldTickRates, world_scheduler::WorldScheduler},
+    };
+    use sculith_inventory::crafting::recipe_provider::RecipeProvider;
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn independent_world_retries_a_book_change_during_transfer()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let directory = tempfile::tempdir()?;
+        let (server, world, player, client) = play_input_session(&directory).await;
+        let rates = WorldTickRates::register(&server, Instant::now());
+        let mut scheduler = WorldScheduler::new(rates.rates.clone());
+        let recipes = &server.recipe_manager;
+        recipes.finish_initial_sync(&player, recipes.recipe_revision());
+        recipes.clear();
+        let revision = recipes.recipe_revision();
+        {
+            let _transfer = server.player_admission_state();
+            scheduler.maintain(&server);
+            assert!(recipes.changed.load(Ordering::Acquire));
+            assert!(!recipes.publishing.load(Ordering::Acquire));
+            assert_ne!(player.recipe_revision.load(Ordering::Acquire), revision);
+        }
+        scheduler.maintain(&server);
+        assert!(!recipes.changed.load(Ordering::Acquire));
+        tokio::time::timeout(Duration::from_secs(10), async {
+            while recipes.publishing.load(Ordering::Acquire) {
+                tokio::time::sleep(Duration::from_millis(1)).await;
+            }
+        })
+        .await?;
+        assert_eq!(player.recipe_revision.load(Ordering::Acquire), revision);
+        world.players.store(Arc::default());
+        client.close().await;
+        world.level.shutdown().await;
+        server.stop();
+        Ok(())
     }
 }

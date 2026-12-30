@@ -171,6 +171,9 @@ impl WorldScheduler {
     }
 
     pub(super) fn maintain(&mut self, server: &Arc<Server>) {
+        // Independent worlds skip tick_with_player_commands. Publish once per
+        // server tick here, including while frozen. A world may wake many times.
+        server.publish_recipe_changes();
         server
             .storage_checkpoint
             .capture_at_tick_boundary(server, |fence| {

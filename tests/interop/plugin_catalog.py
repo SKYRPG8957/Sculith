@@ -37,6 +37,7 @@ class CatalogJava(NativeJava):
         self.outline = varint(self.entity) + bytes((0, 0, 0x40, 0xff))
         self.outline_ids = []
         self.sounds = []
+        self.replacements = []
 
     def packet(self, key, observe=None):
         deadline = time.monotonic() + 15
@@ -45,6 +46,13 @@ class CatalogJava(NativeJava):
             body = fields.data[fields.offset:]
             if body == self.outline:
                 self.outline_ids.append(packet)
+            if packet == self.cb["recipe_book_add"] and body[-1:] == b"\x01":
+                # A refresh replaces the whole book. The plugin adds one named
+                # result with lore, which must disappear from both clients on unload.
+                payload = bytes(body)
+                names = payload.count(b"Festival token")
+                assert names == payload.count(b"Round seven") and names <= 1
+                self.replacements.append((Fields(body).vi(), names))
             if packet == self.cb["sound"]:
                 sound = Fields(body)
                 holder = sound.vi()
@@ -69,6 +77,18 @@ class CatalogJava(NativeJava):
             elif packet == self.cb["player_position"]:
                 confirm_position(self, fields)
         raise TimeoutError((self.name, key))
+
+    def wait_for_book(self, previous, expected):
+        deadline = time.monotonic() + 8
+        while len(self.replacements) == previous:
+            assert time.monotonic() < deadline, (self.name, "no live recipe refresh", expected)
+            nonce = struct.pack(">q", time.monotonic_ns())
+            self.send(self.sb["ping_request"], nonce)
+            assert self.packet("pong_response").rest() == nonce
+            time.sleep(.04)
+        changes = self.replacements[previous:]
+        assert all(n == expected for _, n in changes), (self.name, changes)
+        return changes[-1][0]
 
     def role(self, process, grant):
         command(process, f"{'op' if grant else 'deop'} {self.name}")
@@ -240,6 +260,7 @@ def java_check(process, root, stack, port, args):
     actor.expect(EMPTY, member, seconds=25)
     target = install(root, args.wasm)
     actor.expect(AVAILABLE, member, seconds=25)
+    before_load = {client: len(client.replacements) for client in (actor, member)}
     actor.send(actor.sb["chat_command"], string("plugin load " + AVAILABLE[0]))
     actor.expect(ACTIVE, member, previous=AVAILABLE, seconds=25)
     # Both command replies are FIFO barriers after the guest's on_load call.
@@ -251,18 +272,29 @@ def java_check(process, root, stack, port, args):
         holder = 623 if client.protocol == 777 else 451
         assert client.sounds == [holder, "stop"], (client.protocol, "orb pickup", client.sounds)
         print(f"WASM_SOUND_PASS protocol={client.protocol} holder={holder} stopped=true", flush=True)
+    loaded = {client: client.wait_for_book(start, 1) for client, start in before_load.items()}
     check_recipe(process, member)
-    # The console processes /reload before the subsequent /give commands.
+    before_reload = {client: len(client.replacements) for client in (actor, member)}
     command(process, "reload")
+    for client, start in before_reload.items():
+        assert client.wait_for_book(start, 1) == loaded[client]
     check_recipe(process, actor)
 
+    before_unload = {}
+
     def unload():
+        for client in (actor, member):
+            before_unload[client] = len(client.replacements)
         actor.send(actor.sb["chat_command"], string("plugin unload " + PLUGIN))
         actor.expect(AVAILABLE, previous=ACTIVE, seconds=25)
 
     for client in (actor, member):
         command(process, f"clear {client.name}")
     check_recipe(process, member, unload=unload)
+    for client, start in before_unload.items():
+        remaining = client.wait_for_book(start, 0)
+        assert remaining == loaded[client] - 1, (client.name, remaining, loaded[client])
+        print(f"WASM_BOOK_PASS protocol={client.protocol} loaded={loaded[client]} unloaded={remaining}", flush=True)
     check_recipe(process, actor, inactive=True)
     actor.expect(AVAILABLE, member)
     actor.role(process, False)
