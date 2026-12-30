@@ -10096,16 +10096,29 @@ fn bedrock_block_breaking_rate(speed: f32) -> i32 {
 
 /// Fixed radius-8 spawning footprint around every player that loads chunks,
 /// independent of simulation distance.
-fn natural_spawn_chunk_count(player_chunks: impl Iterator<Item = Vector2<i32>>) -> i32 {
-    let offsets =
-        sculith_data::chunk_view_lut::get_chebyshev_square(natural_spawner::SPAWN_DISTANCE_CHUNK);
-    let mut chunks = FxHashSet::default();
-    for center in player_chunks {
-        for &(dx, dz) in offsets {
-            chunks.insert(center.add_raw(i32::from(dx), i32::from(dz)));
+fn natural_spawn_chunk_count(sorted_centers: &[Vector2<i32>]) -> i32 {
+    debug_assert!(sorted_centers.is_sorted_by_key(|center| center.x));
+    let radius = i32::from(natural_spawner::SPAWN_DISTANCE_CHUNK);
+    let width = 2 * radius + 1;
+    if sorted_centers.len() == 1 {
+        return width * width;
+    }
+
+    // Each Z row sees equal-width intervals in increasing X order. The last
+    // center on that row has the rightmost edge, so only the advance (at most
+    // one full width) adds new chunks, even when several squares overlap.
+    let mut last_x = FxHashMap::default();
+    let mut count: i32 = 0;
+    for center in sorted_centers {
+        for dz in -radius..=radius {
+            let row = i64::from(center.y) + i64::from(dz);
+            let added = last_x.insert(row, center.x).map_or(width, |previous| {
+                center.x.saturating_sub(previous).min(width)
+            });
+            count = count.saturating_add(added);
         }
     }
-    chunks.len() as i32
+    count
 }
 
 #[derive(Default)]
@@ -10119,7 +10132,7 @@ impl NaturalSpawnChunkCache {
         player_chunks.sort_unstable_by_key(|pos| (pos.x, pos.y));
         player_chunks.dedup();
         if self.player_chunks != player_chunks {
-            self.count = natural_spawn_chunk_count(player_chunks.iter().copied());
+            self.count = natural_spawn_chunk_count(&player_chunks);
             self.player_chunks = player_chunks;
         }
         self.count
@@ -10473,10 +10486,7 @@ mod tests {
                 .lock()
                 .unwrap_or_else(PoisonError::into_inner);
             assert_eq!(cache.player_chunks, centers);
-            assert_eq!(
-                cache.count,
-                natural_spawn_chunk_count(centers.iter().copied())
-            );
+            assert_eq!(cache.count, natural_spawn_chunk_count(centers));
         };
         let first = bedrock.gameprofile.id;
         let next = java.gameprofile.id;
@@ -11011,14 +11021,52 @@ mod tests {
 
     #[test]
     fn natural_spawn_cap_uses_fixed_eight_chunk_radius() {
+        assert_eq!(natural_spawn_chunk_count(&[Vector2::new(0, 0)]), 289);
         assert_eq!(
-            natural_spawn_chunk_count([Vector2::new(0, 0)].into_iter()),
-            289
-        );
-        assert_eq!(
-            natural_spawn_chunk_count([Vector2::new(0, 0), Vector2::new(1, 0)].into_iter()),
+            natural_spawn_chunk_count(&[Vector2::new(0, 0), Vector2::new(1, 0)]),
             306
         );
+    }
+
+    #[test]
+    fn spawn_rows_match_individually_enumerated_chunks() {
+        let mut cache = NaturalSpawnChunkCache::default();
+        let offsets = sculith_data::chunk_view_lut::get_chebyshev_square(
+            super::natural_spawner::SPAWN_DISTANCE_CHUNK,
+        );
+        let mut players = Vec::new();
+        let mut expected = rustc_hash::FxHashSet::default();
+        // Duplicates, partial overlaps, touching edges, gaps and negative chunks.
+        for (x, z) in [
+            (0, 0),
+            (0, 0),
+            (-16, 16),
+            (17, 0),
+            (-17, 0),
+            (0, -17),
+            (0, 1),
+            (34, 0),
+            (-35, 18),
+            (9, 8),
+            (37, 18),
+            (0, 4_000),
+        ] {
+            let center = Vector2::new(x, z);
+            players.push(center);
+            for &(dx, dz) in offsets {
+                expected.insert(center.add_raw(i32::from(dx), i32::from(dz)));
+            }
+            assert_eq!(
+                usize::try_from(cache.count(players.clone())).ok(),
+                Some(expected.len())
+            );
+            players.reverse();
+            assert_eq!(
+                usize::try_from(cache.count(players.clone())).ok(),
+                Some(expected.len())
+            );
+        }
+        assert_eq!(cache.count(Vec::new()), 0);
     }
 
     #[test]
