@@ -5,9 +5,9 @@ use crate::entity::mob::{
     equipment::RegionalDifficulty,
     spawn::{EntitySpawnReason, SpawnGroupData},
 };
-use crate::entity::projectile::snowball::SnowballEntity;
+use crate::entity::projectile::snowball::{SnowballEntity, ball_sound_pitch};
 use crate::entity::{Entity, EntityBase};
-use crate::world::World;
+use crate::world::{SoundVariant, World};
 use rand::RngExt;
 use sculith_data::BlockState;
 use sculith_data::data_component_impl::EquipmentSlot;
@@ -21,7 +21,7 @@ use sculith_data::world::WorldEvent;
 use sculith_nbt::compound::NbtCompound;
 use sculith_util::Difficulty;
 use sculith_util::math::position::BlockPos;
-use std::sync::{Arc, atomic::Ordering::Relaxed};
+use std::sync::Arc;
 
 const THROW_RANGE: f32 = 16.0;
 
@@ -55,7 +55,12 @@ impl Mob for FrostbiteEntity {
     }
 
     fn mob_play_step_sound(&self, _pos: &BlockPos, _state: &BlockState) {
-        self.play_entity_sound(Sound::EntityZombieStep, 0.15, 1.0);
+        self.get_mob_entity().living_entity.make_sound(
+            Sound::EntityZombieStep,
+            self.sound_source(),
+            0.15,
+            1.0,
+        );
     }
 
     fn finalize_spawn(
@@ -134,8 +139,21 @@ impl RangedAttackMob for FrostbiteEntity {
             1.6,
             uncertainty,
         );
-        if !shooter.silent.load(Relaxed) {
-            world.play_sound(Sound::EntitySnowballThrow, SoundCategory::Hostile, &pos);
+        if !shooter.is_silent() {
+            world.play_versioned_sound(
+                &pos,
+                1.0,
+                SoundVariant::new(
+                    "minecraft:entity.frostbite.throw",
+                    SoundCategory::Hostile,
+                    ball_sound_pitch(),
+                ),
+                Some(SoundVariant::new(
+                    Sound::EntitySnowballThrow,
+                    SoundCategory::Hostile,
+                    1.0,
+                )),
+            );
         }
         world.spawn_entity(Arc::new(ball));
         self.get_mob_entity().living_entity.swing_hand();
@@ -240,7 +258,10 @@ mod tests {
         for target in players {
             let pos = target.get_entity().pos.load() + Vector3::new(1.0, 0.0, 0.0);
             actor.get_entity().set_pos(pos);
-            target.living_entity.hurt_cooldown.store(0, Relaxed);
+            target
+                .living_entity
+                .hurt_cooldown
+                .store(0, std::sync::atomic::Ordering::Relaxed);
             let before = target.living_entity.health.load();
             assert!(mob.do_hurt_target(target.as_ref()));
             assert!(target.living_entity.health.load() < before);

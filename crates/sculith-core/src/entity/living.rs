@@ -43,6 +43,7 @@ use crate::entity::player::Player;
 use crate::entity::player::statistics::{CustomStatistic, StatisticCategory};
 use crate::net::bedrock::BedrockClient;
 use crate::server::{Server, TickDeadline};
+use crate::world::SoundVariant;
 use crate::world::loot::LootContextParameters;
 use rand::RngExt;
 use sculith_data::AttributeModifierSlot;
@@ -498,13 +499,27 @@ impl LivingEntity {
         if self.entity.is_silent() {
             return;
         }
-        self.entity.world.load().play_sound_fine(
-            sound,
-            category,
-            &self.entity.pos.load(),
-            volume,
-            pitch,
-        );
+        let world = self.entity.world.load();
+        let position = self.entity.pos.load();
+        if self.entity.entity_type == &EntityType::FROSTBITE {
+            let name = match sound {
+                Sound::EntityZombieAmbient => Some("minecraft:entity.frostbite.ambient"),
+                Sound::EntityZombieHurt => Some("minecraft:entity.frostbite.hurt"),
+                Sound::EntityZombieDeath => Some("minecraft:entity.frostbite.death"),
+                Sound::EntityZombieStep => Some("minecraft:entity.frostbite.step"),
+                _ => None,
+            };
+            if let Some(name) = name {
+                world.play_versioned_sound(
+                    &position,
+                    volume,
+                    SoundVariant::new(name, category, pitch),
+                    Some(SoundVariant::new(sound, category, pitch)),
+                );
+                return;
+            }
+        }
+        world.play_sound_fine(sound, category, &position, volume, pitch);
     }
 
     fn make_voice_sound(&self, caller: &dyn EntityBase, sound: Sound) {
@@ -2034,12 +2049,23 @@ impl LivingEntity {
         });
 
         world.broadcast_mob_effect_application(&self.entity, effect_type, &je_packet, be_packet);
-        if !effect_type.instantaneous
-            && was_absent
-            && let Some(sound) = apply_sound
-        {
-            let category = self.entity.entity_type.sound_source;
-            world.play_sound_fine(sound, category, &self.entity.pos.load(), 1.0, 1.0);
+        if !effect_type.instantaneous && was_absent {
+            if effect_type == &StatusEffect::FREEZING && !self.entity.is_silent() {
+                let category = if self.entity.entity_type == &EntityType::PLAYER {
+                    SoundCategory::Players
+                } else {
+                    self.entity.entity_type.sound_source
+                };
+                world.play_versioned_sound(
+                    &self.entity.pos.load(),
+                    1.0,
+                    SoundVariant::new("minecraft:event.mob_effect.freezing", category, 1.0),
+                    None,
+                );
+            } else if let Some(sound) = apply_sound {
+                let category = self.entity.entity_type.sound_source;
+                world.play_sound_fine(sound, category, &self.entity.pos.load(), 1.0, 1.0);
+            }
         }
         self.sync_effect_particles();
     }

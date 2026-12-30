@@ -1,14 +1,14 @@
-use rand::{RngExt, rng};
 use std::sync::Arc;
 
 use crate::entity::Entity;
 use crate::entity::EntityBase;
 use crate::entity::player::Player;
-use crate::entity::projectile::snowball::SnowballEntity;
+use crate::entity::projectile::snowball::{SnowballEntity, ball_sound_pitch};
 use crate::item::{ItemBehaviour, ItemMetadata};
+use crate::world::SoundVariant;
 use sculith_data::entity::EntityType;
 use sculith_data::item::Item;
-use sculith_data::sound::Sound;
+use sculith_data::sound::{Sound, SoundCategory};
 use sculith_data::statistic::StatisticCategory;
 
 pub struct SnowBallItem;
@@ -46,16 +46,31 @@ impl ItemBehaviour for SnowBallItem {
 
         let position = player.position();
         let world = player.world();
-        world.play_sound_fine(
-            Sound::EntitySnowballThrow,
-            sculith_data::sound::SoundCategory::Neutral,
-            &position,
-            THROW_SOUND_VOLUME,
-            0.4 / (rng().random::<f32>() * 0.4 + 0.8),
-        );
+        let sound_pitch = ball_sound_pitch();
         let kind = if item.id == Item::ICE_BALL.id {
+            world.play_versioned_sound(
+                &position,
+                THROW_SOUND_VOLUME,
+                SoundVariant::new(
+                    "minecraft:entity.ice_ball.throw",
+                    SoundCategory::Players,
+                    sound_pitch,
+                ),
+                Some(SoundVariant::new(
+                    Sound::EntitySnowballThrow,
+                    SoundCategory::Neutral,
+                    sound_pitch,
+                )),
+            );
             &EntityType::ICE_BALL
         } else {
+            world.play_sound_fine(
+                Sound::EntitySnowballThrow,
+                SoundCategory::Neutral,
+                &position,
+                THROW_SOUND_VOLUME,
+                sound_pitch,
+            );
             &EntityType::SNOWBALL
         };
         let entity = Entity::new(world.clone(), position, kind);

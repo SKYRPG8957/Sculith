@@ -4,13 +4,19 @@ use crate::entity::projectile::ProjectileHit;
 use crate::{
     entity::{Entity, EntityBase, projectile::ThrownItemEntity},
     server::Server,
+    world::SoundVariant,
 };
 use sculith_data::damage::DamageType;
 use sculith_data::entity::{EntityStatus, EntityType};
+use sculith_data::sound::SoundCategory;
 use sculith_protocol::bedrock::server::actor_event::ActorEventID;
 use sculith_util::math::vector3::Vector3;
 
 const GRAVITY: f64 = 0.03;
+
+pub(crate) fn ball_sound_pitch() -> f32 {
+    0.4 / (rand::random::<f32>() * 0.4 + 0.8)
+}
 
 pub struct SnowballEntity {
     pub thrown: ThrownItemEntity,
@@ -70,10 +76,11 @@ impl EntityBase for SnowballEntity {
     }
 
     fn on_hit(&self, hit: crate::entity::projectile::ProjectileHit) {
-        let world = self.get_entity().world.load();
+        let projectile = self.get_entity();
+        let world = projectile.world.load();
 
         // Always send particle status regardless of what was hit
-        world.send_entity_status(self.get_entity(), EntityStatus::Death, ActorEventID::Death);
+        world.send_entity_status(projectile, EntityStatus::Death, ActorEventID::Death);
 
         // Handle entity-specific damage
         if let ProjectileHit::Entity {
@@ -82,7 +89,6 @@ impl EntityBase for SnowballEntity {
             ..
         } = hit
         {
-            let projectile = self.get_entity();
             let damage = impact_damage(
                 projectile.entity_type,
                 entity.get_entity().entity_type,
@@ -96,6 +102,18 @@ impl EntityBase for SnowballEntity {
                 Some(hit_pos),
                 Some(self),
                 owner.as_deref(),
+            );
+        }
+        if projectile.entity_type == &EntityType::ICE_BALL && !projectile.is_silent() {
+            world.play_versioned_sound(
+                &hit.hit_pos(),
+                0.5,
+                SoundVariant::new(
+                    "minecraft:entity.ice_ball.break",
+                    SoundCategory::Neutral,
+                    ball_sound_pitch(),
+                ),
+                None,
             );
         }
     }

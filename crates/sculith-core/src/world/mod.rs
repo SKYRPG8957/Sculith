@@ -241,6 +241,8 @@ pub(crate) use player_columns::PlayerColumns;
 mod player_touch;
 mod regional_pickup;
 pub mod scoreboard;
+mod sound;
+pub(crate) use sound::SoundVariant;
 pub mod weather;
 
 pub use environment::EnvironmentAttributes;
@@ -2183,13 +2185,22 @@ impl World {
         let seed = rand::rng().random::<i64>();
         let packet = CSoundEffect::new(IdOr::Id(sound_id), category, position, volume, pitch, seed);
 
+        self.broadcast_nearby_sound(&packet, position, volume);
+    }
+
+    fn broadcast_nearby_sound(
+        &self,
+        packet: &impl ClientPacket,
+        position: &Vector3<f64>,
+        volume: f32,
+    ) {
         // Calculate the number of chunks the sound can be heard from based on its volume.
         let audible_chunks = f64::from(volume.max(1.0)).ceil() as i32;
         let chunk_pos = BlockPos::floored_v(*position).chunk_position();
 
         let players = self.players.load();
         let recipients = self.sound_audience(&players, chunk_pos, audible_chunks);
-        Self::broadcast_java_players(&packet, recipients);
+        Self::broadcast_java_players(packet, recipients);
     }
 
     pub fn play_sound_raw_expect(
