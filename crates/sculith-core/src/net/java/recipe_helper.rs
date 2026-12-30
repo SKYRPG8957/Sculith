@@ -241,8 +241,10 @@ pub(super) fn place_grid(
         placed
     } else {
         let mut order: [usize; PlayerInventory::MAIN_SIZE] = std::array::from_fn(|i| i);
-        if main.iter().all(|stack| !stack.is_empty()) {
-            // Prefer consuming a last item over splitting another stack.
+        let returning = grid.iter().filter(|s| !s.is_empty()).count();
+        if main.iter().filter(|s| s.is_empty()).count() < returning {
+            // Consuming a whole stack can free the extra slot an old input needs.
+            // Keep normal slot order when every grid stack already has a home.
             order.sort_unstable_by_key(|&i| (main[i].item_count, i));
         }
         let mut staged: Vec<_> = grid
@@ -334,6 +336,51 @@ mod tests {
                     .get_slot(2)
                     .are_equal(&ItemStack::new(1, &Item::EMERALD))
             );
+        }
+    }
+
+    #[test]
+    fn recipe_uses_the_stack_that_makes_space_for_all_old_inputs() {
+        use sculith_inventory::Inventory;
+
+        let ingredient = OwnedRecipeIngredient::Simple("minecraft:echo_shard".into());
+        for side in [2, 3] {
+            let grid = CraftingInventory::new(side, side);
+            let mut slots = vec![None; grid.size()];
+            slots[0] = Some(GenericIngredient::Dynamic(&ingredient));
+            for (small, large) in [(0, 1), (1, 0)] {
+                let inventory =
+                    PlayerInventory::new(std::sync::Arc::default(), std::sync::Arc::default());
+                let last = PlayerInventory::MAIN_SIZE - 1;
+                for slot in 2..last {
+                    inventory.set_slot(slot, ItemStack::new(64, &Item::DIRT));
+                }
+                inventory.set_slot(small, ItemStack::new(1, &Item::ECHO_SHARD));
+                inventory.set_slot(large, ItemStack::new(2, &Item::ECHO_SHARD));
+                grid.set_stack(0, ItemStack::new(1, &Item::NETHER_STAR));
+                grid.set_stack(1, ItemStack::new(1, &Item::COAL));
+                assert!(
+                    place_grid(&inventory, &grid, &slots, true, false),
+                    "side {side}, small {small}"
+                );
+                assert_eq!(grid.get_stack(0).item, &Item::ECHO_SHARD);
+                assert_eq!(grid.get_stack(0).item_count, 1);
+                assert!(grid.get_stack(1).is_empty());
+                assert_eq!(inventory.get_slot(large).item_count, 2);
+                assert_eq!(inventory.get_slot(large).item, &Item::ECHO_SHARD);
+                let returned = [inventory.get_slot(small), inventory.get_slot(last)];
+                for item in [&Item::NETHER_STAR, &Item::COAL] {
+                    assert!(
+                        returned
+                            .iter()
+                            .any(|stack| stack.item == item && stack.item_count == 1)
+                    );
+                }
+                for slot in 2..last {
+                    assert_eq!(inventory.get_slot(slot).item, &Item::DIRT);
+                    assert_eq!(inventory.get_slot(slot).item_count, 64);
+                }
+            }
         }
     }
 
