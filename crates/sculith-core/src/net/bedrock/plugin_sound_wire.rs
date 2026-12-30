@@ -332,6 +332,22 @@ async fn frostbite_ice_ball_and_freezing_sounds_follow_the_listeners_version() -
     Ok(())
 }
 
+fn conversion_sound(name: &str, source: &str, id: i32, baby: bool) -> Result<Bytes> {
+    let actor_name = format!("minecraft:{source}");
+    let mut expected = vec![u8::try_from(name.len())?];
+    expected.extend(name.as_bytes());
+    let coords = [4.5f32, if baby { 200.48999 } else { 200.95 }, 4.5]
+        .map(f32::to_le_bytes)
+        .concat();
+    expected.extend(coords);
+    expected.extend([1, u8::try_from(actor_name.len())?]);
+    expected.extend(actor_name.as_bytes());
+    expected.extend([u8::from(baby), 0]);
+    expected.extend(i64::from(id).to_le_bytes());
+    expected.push(0);
+    Ok(Bytes::from(expected))
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn bedrock_zombie_conversion_sounds_match_the_source_and_client_version() -> Result<()> {
     use crate::entity::{EntityBase, r#type::from_type};
@@ -349,59 +365,23 @@ async fn bedrock_zombie_conversion_sounds_match_the_source_and_client_version() 
     let husk = &EntityType::HUSK;
     let frostbite = &EntityType::FROSTBITE;
     let drowned = &EntityType::DROWNED;
+    let husk_sound = "mob.husk.convert_to_zombie";
+    let to_zombie = "convert_to_zombie";
+    let to_drowned = "convert_to_drowned";
+    let to_frostbite = "convert_to_frostbite";
     for (protocol, kind, wet, baby, silent, nearby, name) in [
         (2225, zombie, false, false, false, true, ""),
         (2225, drowned, false, true, false, true, ""),
         (2259, zombie, false, false, true, true, ""),
         (2259, zombie, false, false, false, false, ""),
-        (
-            2259,
-            zombie,
-            false,
-            false,
-            false,
-            true,
-            "convert_to_frostbite",
-        ),
-        (2259, drowned, false, true, false, true, "convert_to_zombie"),
-        (
-            2259,
-            husk,
-            false,
-            true,
-            false,
-            true,
-            "mob.husk.convert_to_zombie",
-        ),
-        (
-            2259,
-            frostbite,
-            true,
-            false,
-            false,
-            true,
-            "convert_to_zombie",
-        ),
-        (
-            2259,
-            husk,
-            true,
-            false,
-            false,
-            true,
-            "mob.husk.convert_to_zombie",
-        ),
-        (2259, zombie, true, true, false, true, "convert_to_drowned"),
-        (
-            2225,
-            husk,
-            true,
-            false,
-            false,
-            true,
-            "mob.husk.convert_to_zombie",
-        ),
-        (2225, zombie, true, false, false, true, "convert_to_drowned"),
+        (2259, zombie, false, false, false, true, to_frostbite),
+        (2259, drowned, false, true, false, true, to_zombie),
+        (2259, husk, false, true, false, true, husk_sound),
+        (2259, frostbite, true, false, false, true, to_zombie),
+        (2259, husk, true, false, false, true, husk_sound),
+        (2259, zombie, true, true, false, true, to_drowned),
+        (2225, husk, true, false, false, true, husk_sound),
+        (2225, zombie, true, false, false, true, to_drowned),
     ] {
         client.protocol_version.store(protocol, Relaxed);
         bedrock.get_entity().set_pos(if nearby {
@@ -446,19 +426,8 @@ async fn bedrock_zombie_conversion_sounds_match_the_source_and_client_version() 
             assert!(sounds.is_empty());
             continue;
         }
-        let actor_name = format!("minecraft:{}", kind.resource_name);
-        let mut expected = vec![u8::try_from(name.len())?];
-        expected.extend(name.as_bytes());
-        let coords = [4.5f32, if baby { 200.48999 } else { 200.95 }, 4.5]
-            .map(f32::to_le_bytes)
-            .concat();
-        expected.extend(coords);
-        expected.extend([1, u8::try_from(actor_name.len())?]);
-        expected.extend(actor_name.as_bytes());
-        expected.extend([u8::from(baby), 0]);
-        expected.extend(i64::from(entity.entity_id).to_le_bytes());
-        expected.push(0);
-        assert_eq!(sounds, [Bytes::from(expected)]);
+        let expected = conversion_sound(name, kind.resource_name, entity.entity_id, baby)?;
+        assert_eq!(sounds, [expected], "protocol {protocol}, sound {name}");
     }
     client.clear_player();
     world.players.store(Arc::default());

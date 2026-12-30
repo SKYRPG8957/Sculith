@@ -332,14 +332,13 @@ async fn drowned_and_husk_require_powder_contact_without_leather_armor() -> Resu
         );
         base.set_can_pick_up_loot(true);
         assert!(mob.spawn_as_baby());
-        {
-            let _guard = base
-                .living_entity
-                .entity_equipment
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner);
-            advance(&old, 1)?;
-        }
+        let held_equipment = base
+            .living_entity
+            .entity_equipment
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        advance(&old, 1)?;
+        drop(held_equipment);
         assert!(!entity.is_removed());
         assert_eq!(snapshot(&old).get_int("FrostbiteConversionTime"), Some(0));
         advance(&old, 1)?;

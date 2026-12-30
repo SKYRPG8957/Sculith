@@ -655,7 +655,7 @@ mod speleothems {
                 world: &world,
                 block,
                 position: &SOURCE,
-            })
+            });
         };
         tick();
         assert_eq!(world.get_block_state_id(&SOURCE), down);
