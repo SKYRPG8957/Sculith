@@ -18,21 +18,27 @@ Each run used 75 Bedrock and 25 Java protocol clients with up to 2,048 arrows. A
 | [`3444517b4`](https://github.com/SKYRPG8957/Sculith/actions/runs/52455725004/job/162272342043) | 9/27 | 1/9 | 15/36 | 36/36 | 6/27 |
 | [`6ecf331c4`](https://github.com/SKYRPG8957/Sculith/actions/runs/52469698216/job/162318109595) | 10/27 | 1/9 | 17/36 | 36/36 | 2/27 |
 | [`249ded2db`](https://github.com/SKYRPG8957/Sculith/actions/runs/52488186994/job/162379390485) | 9/27 | 3/9 | 16/36 | 36/36 | 7/27 |
+| [`41c95252d`](https://github.com/SKYRPG8957/Sculith/actions/runs/52567735746/job/162651389824) | 10/27 | 1/9 | 17/36 | 36/36 | 3/27 |
+| [`e18c32e42`](https://github.com/SKYRPG8957/Sculith/actions/runs/52586105518/job/162715372076) | 11/27 | 2/9 | 16/36 | 36/36 | 9/27 |
+| [`575c8991b`](https://github.com/SKYRPG8957/Sculith/actions/runs/52709906307/job/163129309559) | 9/27 | 2/9 | 15/36 | 36/36 | 8/27 |
+| [`369c193e4`](https://github.com/SKYRPG8957/Sculith/actions/runs/52727084529/job/163186975249) | 9/27 | 1/9 | 15/36 | 36/36 | 4/27 |
 
-In `249ded2db`, the arrow spawn tick exceeded 50 ms in 7 trials. The longest movement gap overlapped that tick in 17 of 27 trials. The largest gap for the full pack (162.09 ms) overlapped the spawn tick. Runners can differ between builds. All checks include the spawn tick and packet delivery. TPS uses unrounded values. Both tables below cover this build.
+[`18d3ba94d`](https://github.com/SKYRPG8957/Sculith/actions/runs/52557046376/job/162614152855) did not reach the mixed test because the earlier Java check failed.
+
+The next two tables cover `369c193e4`. The arrow spawn tick exceeded 50 ms in 9 of 27 trials. The longest interval between movement updates overlapped that tick in 26 trials. The longest gap with the full pack was 222.25 ms. The last column of the results above also requires passing the spawn and packet checks. We use unrounded TPS for each verdict. Runner hardware can vary across builds.
 
 | Profile | Both tick targets | All checks | Lowest TPS | Worst P95 ms | Peak spawn tick ms | CPU cores | Peak RSS MiB |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| Base | 4/9 | 4/9 | 19.999295 | 20.62 | 65.90 | 0.639 | 293.3 |
-| Full vanilla pack | 3/9 | 1/9 | 19.998671 | 17.67 | 75.51 | 0.615 | 313.3 |
-| Base + Wasm RPG | 2/9 | 2/9 | 19.998600 | 17.43 | 66.22 | 0.628 | 380.3 |
+| Base | 2/9 | 1/9 | 19.998711 | 20.01 | 81.57 | 0.697 | 299.1 |
+| Full vanilla pack | 1/9 | 0/9 | 19.999066 | 19.88 | 70.51 | 0.689 | 309.6 |
+| Base + Wasm RPG | 6/9 | 3/9 | 19.998781 | 21.10 | 66.54 | 0.699 | 385.7 |
 
-CPU is the median of mean logical cores used by the server per trial. RSS measures resident memory of the server process. The next table shows medians of three movement runs with 100 Bedrock clients on the same build. Client FPS remains unmeasured.
+CPU is the median of the mean core counts for each trial. RSS is the highest resident memory use across nine trials. The next table shows medians from three movement runs with 100 Bedrock clients. Client FPS remains unmeasured.
 
 | Server | Both tick targets | Tick P95 ms | Movement latency P95 ms | Receipt gap P95 ms | CPU cores | Peak RSS MiB |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| Sculith | 3/3 | 10.32 | 20.57 | 59.02 | 0.525 | 224.5 |
-| Dragonfly | 2/3 | 1.38 | 45.91 | 54.20 | 0.705 | 289.7 |
+| Sculith | 3/3 | 11.45 | 21.93 | 60.23 | 0.604 | 225.2 |
+| Dragonfly | 2/3 | 1.82 | 49.74 | 55.34 | 0.965 | 292.1 |
 
 ### Earlier protocol combinations
 
@@ -123,7 +129,14 @@ Values are medians of the three runs. In all three pairs, Sculith had lower P95 
 
 ## Reproduce and audit
 
-1. Check out the linked revision and follow the [candidate procedure](../../tests/interop/bedrock/README.md#repeat-a-candidate-run). Use both Java protocols, `777 778`. The [CI workflow](../../.github/workflows/rust.yml) records the build commands.
+Each mixed interval records the first and last tick in `MIXED_RESULT.timing`.
+The `first_body_ns` and `last_body_ns` maps give the time spent in each phase.
+Newer logs also break down the `other` entry in `first_other_ns` and
+`last_other_ns`. These values cover player setup, entity setup, velocity
+updates, time around tracking including block entity collection, and the end
+of the tick. They already count toward the tick duration.
+
+1. Check out the linked revision and follow the [candidate procedure](../../tests/interop/bedrock/README.md#repeat-a-candidate-run). Match the Java client set in the run log. Use `--java-protocol 779` for the 26.4.1 table and `--java-protocol 777 778` for the older two-version run. The [CI workflow](../../.github/workflows/rust.yml) records the build commands.
 2. Compare `MIXED_INPUT`, `MIXED_RESULT` and `MOVEMENT_RESULT` in the runner log to the CSV files. Each row records the commit. The mixed data also include the hash of the tick trace.
 3. Compute TPS as `(ticks - 1) × 1,000,000,000 / elapsed_ns`. A positive `delta_ns` means the interval missed 20 TPS, even if the display rounds to 20.0.
 4. For each consecutive window of 100 ticks, sort the processing durations and take the 95th value. Move the window by one tick. The highest value across all windows must be at most 50 ms. The CSV records this result in `p95_ms`. Recomputing it requires the original tick trace or a fresh run.
