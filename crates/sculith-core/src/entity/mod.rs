@@ -2311,7 +2311,8 @@ impl Entity {
     ) -> SyncedActorDataList {
         self.init_bedrock_flags();
 
-        let mut metadata = SyncedActorDataList::new();
+        // Every spawn carries width, height, scale and both flag words.
+        let mut metadata = SyncedActorDataList(std::collections::HashMap::with_capacity(5));
         let [width, height] = self.bedrock_packet_dimensions(dimension, is_baby);
         let frozen = self.get_frozen_ticks();
         if frozen != 0 {

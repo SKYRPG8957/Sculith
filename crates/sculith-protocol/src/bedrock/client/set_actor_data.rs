@@ -10,7 +10,7 @@ use crate::{
     serial::{PacketRead, PacketWrite},
 };
 use sculith_macros::packet;
-use sculith_nbt::NbtCompound;
+use sculith_nbt::{Nbt, NbtCompound};
 use sculith_util::math::{position::BlockPos, vector3::Vector3};
 
 /// Sent by the server to update metadata and Molang properties of an entity (e.g. name tags, fire, scale).
@@ -104,16 +104,45 @@ impl SyncedActorDataList {
 
 impl PacketWrite for SyncedActorDataList {
     fn write<W: Write>(&self, writer: &mut W) -> Result<(), Error> {
-        VarUInt(self.0.len() as u32).write(writer)?;
-
-        for (key, value) in &self.0 {
-            VarUInt(*key).write(writer)?;
-            VarUInt(value.type_id()).write(writer)?;
-            (value.type_id() as u8).write(writer)?;
-            value.write(writer)?;
-        }
-        Ok(())
+        write_indexed_values(writer, &self.0, |writer, value| {
+            let kind = value.type_id();
+            VarUInt(kind).write(writer)?;
+            (kind as u8).write(writer)?;
+            value.write(writer)
+        })
     }
+}
+
+// Identical actor fields should compress together regardless of the map's seed.
+// Sort references so a typical spawn needs no heap scratch or value clones.
+fn write_indexed_values<W: Write, V>(
+    writer: &mut W,
+    values: &HashMap<u32, V>,
+    mut write_value: impl FnMut(&mut W, &V) -> Result<(), Error>,
+) -> Result<(), Error> {
+    VarUInt(values.len() as u32).write(writer)?;
+    let mut iter = values.iter();
+    let Some(first) = iter.next() else {
+        return Ok(());
+    };
+    let mut inline = [first; 8];
+    let mut overflow;
+    let entries = if values.len() <= inline.len() {
+        let slots = &mut inline[..values.len()];
+        for (slot, entry) in slots[1..].iter_mut().zip(iter) {
+            *slot = entry;
+        }
+        slots
+    } else {
+        overflow = values.iter().collect::<Vec<_>>();
+        overflow.as_mut_slice()
+    };
+    entries.sort_unstable_by_key(|entry| *entry.0);
+    for &(key, value) in entries.iter() {
+        VarUInt(*key).write(writer)?;
+        write_value(writer, value)?;
+    }
+    Ok(())
 }
 
 fn read_indexed_values<R: Read, V>(
@@ -186,7 +215,12 @@ impl MetadataValue {
             Self::Int(v) => VarInt(*v).write(writer),
             Self::Float(v) => v.write(writer),
             Self::String(v) => v.write(writer),
-            Self::CompoundTag(nbt) => nbt.write(writer),
+            Self::CompoundTag(nbt) => {
+                let bytes = Nbt::from(nbt.clone())
+                    .write_bedrock_ordered()
+                    .map_err(Error::other)?;
+                writer.write_all(&bytes)
+            }
             Self::ItemPos(v) => v.write(writer),
             Self::Int64(v) => VarLong(*v).write(writer),
             Self::Vec3(v) => v.write(writer),
@@ -222,18 +256,12 @@ pub struct PropertySyncData {
 
 impl PacketWrite for PropertySyncData {
     fn write<W: Write>(&self, writer: &mut W) -> Result<(), Error> {
-        VarUInt(self.int_entries_list.len() as u32).write(writer)?;
-        for (key, value) in &self.int_entries_list {
-            VarUInt(*key).write(writer)?;
-            VarInt(*value).write(writer)?;
-        }
-
-        VarUInt(self.float_entries_list.len() as u32).write(writer)?;
-        for (key, value) in &self.float_entries_list {
-            VarUInt(*key).write(writer)?;
-            value.write(writer)?;
-        }
-        Ok(())
+        write_indexed_values(writer, &self.int_entries_list, |writer, value| {
+            VarInt(*value).write(writer)
+        })?;
+        write_indexed_values(writer, &self.float_entries_list, |writer, value| {
+            value.write(writer)
+        })
     }
 }
 
@@ -526,6 +554,100 @@ pub mod entity_data_flag {
 #[cfg(test)]
 mod tests {
     use super::{SyncedActorDataList, entity_data_key};
+
+    #[test]
+    fn arrow_metadata_writes_the_same_bytes_in_numeric_key_order() -> Result<(), std::io::Error> {
+        use super::{PacketRead, PacketWrite};
+
+        // The five entries of a captured NoGravity arrow in arrival order.
+        let captured: &[u8] = &[
+            5, 92, 7, 7, 0, // flags two
+            54, 3, 3, 0, 0, 0, 63, // height
+            53, 3, 3, 0, 0, 0, 63, // width
+            38, 3, 3, 0, 0, 128, 63, // scale
+            0, 7, 7, 128, 128, 192, 128, 128, 130, 128, 1, // flags
+        ];
+        let mut input = captured;
+        let fields = SyncedActorDataList::read(&mut input)?;
+        assert!(input.is_empty());
+        let expected = [
+            5, 0, 7, 7, 128, 128, 192, 128, 128, 130, 128, 1, // flags
+            38, 3, 3, 0, 0, 128, 63, // scale
+            53, 3, 3, 0, 0, 0, 63, // width
+            54, 3, 3, 0, 0, 0, 63, // height
+            92, 7, 7, 0, // flags two
+        ];
+        let mut output = Vec::new();
+        fields.write(&mut output)?;
+        assert_eq!(output, expected);
+        Ok(())
+    }
+
+    #[test]
+    fn indexed_actor_fields_keep_all_types_across_the_inline_limit() -> Result<(), std::io::Error> {
+        use super::*;
+
+        let mut tag = NbtCompound::new();
+        let mut nested = NbtCompound::new();
+        for name in ["z", "b", "a"] {
+            nested.put_string(name, name.into());
+        }
+        tag.put_compound("nested", nested);
+        tag.put_int("data", -1);
+        let fields = [
+            (0, MetadataValue::Byte(-1)),
+            (2, MetadataValue::Short(i16::MIN)),
+            (5, MetadataValue::Int(i32::MIN)),
+            (7, MetadataValue::Float(-0.0)),
+            (11, MetadataValue::String("arrow".into())),
+            (31, MetadataValue::CompoundTag(tag)),
+            (127, MetadataValue::ItemPos(BlockPos::new(0, -64, 1))),
+            (128, MetadataValue::Int64(i64::MIN)),
+            (u32::MAX, MetadataValue::Vec3(Vector3::new(-1.0, 0.0, 1.0))),
+        ];
+        for len in [0, 1, 8, fields.len()] {
+            let mut data = SyncedActorDataList::new();
+            for (key, value) in fields[..len].iter().rev() {
+                data.set(*key, value.clone());
+            }
+            let mut expected = vec![len as u8];
+            for (key, value) in &fields[..len] {
+                VarUInt(*key).write(&mut expected)?;
+                expected.extend_from_slice(&[value.type_id() as u8; 2]);
+                value.write(&mut expected)?;
+            }
+            let mut output = Vec::new();
+            data.write(&mut output)?;
+            assert_eq!(output, expected);
+            let mut input = output.as_slice();
+            let decoded = SyncedActorDataList::read(&mut input)?;
+            assert!(input.is_empty());
+            let mut round_trip = Vec::new();
+            decoded.write(&mut round_trip)?;
+            assert_eq!(round_trip, expected);
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn property_maps_keep_independent_numeric_key_order() -> Result<(), std::io::Error> {
+        use super::*;
+
+        let data = PropertySyncData {
+            int_entries_list: (0..257).rev().map(|k| (k, -(k as i32))).collect(),
+            float_entries_list: HashMap::from([(9, 1.5), (2, -0.5)]),
+        };
+        let mut output = Vec::new();
+        data.write(&mut output)?;
+        let mut input = output.as_slice();
+        assert_eq!(VarUInt::read(&mut input)?.0, 257);
+        for key in 0..257 {
+            assert_eq!(VarUInt::read(&mut input)?.0, key);
+            assert_eq!(VarInt::read(&mut input)?.0, -(key as i32));
+        }
+        assert_eq!(input, [2, 2, 0, 0, 0, 191, 9, 0, 0, 192, 63]);
+        Ok(())
+    }
 
     #[test]
     fn preserves_metadata_nbt_and_the_following_properties() {
