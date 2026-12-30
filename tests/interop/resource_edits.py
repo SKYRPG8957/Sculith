@@ -11,7 +11,7 @@ GEOMETRY = "models/entity/sculith_statue.geo.json"
 JAVA_MODEL = "assets/sculith/models/sculith/demo_statue.json"
 
 
-def check(java_port, bedrock_port, root, probe, original_sha1):
+def check(java_port, bedrock_port, root, probe, original_sha1, protocol):
     before, after = root / "resources-before-edit", root / "resources-after-edit"
     before.mkdir()
     after.mkdir()
@@ -28,7 +28,7 @@ def check(java_port, bedrock_port, root, probe, original_sha1):
                 time.sleep(.05)
 
             def edit_on_offer():
-                editor = Java(java_port, "PackEditor")
+                editor = Java(java_port, "PackEditor", protocol=protocol)
                 try:
                     new = editor.join_with_resources(java_port, after, False)
                     assert new["sha1"] != original_sha1, new
@@ -36,7 +36,7 @@ def check(java_port, bedrock_port, root, probe, original_sha1):
                     editor.socket.close()
                 ready.touch()
 
-            pending_java = Java(java_port, "PackPending")
+            pending_java = Java(java_port, "PackPending", protocol=protocol)
             old = pending_java.join_with_resources(java_port, before, False, before_download=edit_on_offer)
             assert old["sha1"] == original_sha1, old
             assert pending.wait(timeout=20) == 0, (before / "bedrock.log").read_text()

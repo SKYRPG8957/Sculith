@@ -8,15 +8,14 @@ import struct
 import subprocess
 import time
 
-from shared_resources import Fields, Java, PACKETS, ROOT, read_nbt, string
+from java_profiles import wire_id
+from shared_resources import Fields, Java, ROOT, read_nbt, string
 
 LAYOUT = json.loads((ROOT / "assets/tracked_data.json").read_text())["item_display"]
 TYPES = json.loads((ROOT / "assets/meta_data_type.json").read_text())
 COMPONENTS = json.loads((ROOT / "assets/data_component.json").read_text())
 MODEL_TYPE = json.loads((ROOT / "assets/entities.json").read_text())["item_display"]["id"]
 PAPER = json.loads((ROOT / "assets/items.json").read_text())["paper"]["id"]
-CB = PACKETS["clientbound"]["play"]
-SB = PACKETS["serverbound"]["play"]
 
 
 def signed_vi(fields):
@@ -30,16 +29,16 @@ def signed_vi(fields):
     raise AssertionError("invalid signed VarInt")
 
 
-def item(fields):
-    assert fields.vi() == 1 and fields.vi() == PAPER
+def item(fields, protocol):
+    assert fields.vi() == 1 and fields.vi() == wire_id(protocol, "item", PAPER)
     added, removed = fields.vi(), fields.vi()
     assert added == 2 and removed == 0
     values = {}
     for _ in range(added):
         type_ = fields.vi()
-        if type_ == COMPONENTS["minecraft:item_model"]["id"]:
+        if type_ == wire_id(protocol, "data_component_type", COMPONENTS["minecraft:item_model"]["id"]):
             values["model"] = fields.text()
-        elif type_ == COMPONENTS["minecraft:custom_data"]["id"]:
+        elif type_ == wire_id(protocol, "data_component_type", COMPONENTS["minecraft:custom_data"]["id"]):
             values["data"] = read_nbt(fields)
         else:
             raise AssertionError(("unexpected carrier component", type_))
@@ -47,7 +46,7 @@ def item(fields):
     return values
 
 
-def metadata(fields, entity_id):
+def metadata(fields, entity_id, protocol):
     values = {}
     while True:
         index = fields.take(1)[0]
@@ -66,29 +65,29 @@ def metadata(fields, entity_id):
         elif type_ == TYPES["quaternion"]:
             value = struct.unpack(">ffff", fields.take(16))
         elif type_ == TYPES["item_stack"]:
-            value = item(fields)
+            value = item(fields, protocol)
         else:
             raise AssertionError(("unexpected display metadata type", index, type_))
         values[index] = value
 
 
 class ModelJava(Java):
-    def __init__(self, port, name):
-        super().__init__(port, name)
+    def __init__(self, port, name, protocol):
+        super().__init__(port, name, protocol=protocol)
         self.model_id = None
         self.values = {}
 
     def enter(self, port, output):
         self.join_with_resources(port, output, False)
-        self.send(SB["player_loaded"])
+        self.send(self.play_serverbound["player_loaded"])
 
     def event(self):
         id_, fields = self.receive()
-        if id_ == CB["keep_alive"]:
-            self.send(SB["keep_alive"], fields.take(8))
-        elif id_ == CB["chunk_batch_finished"]:
-            self.send(SB["chunk_batch_received"], struct.pack(">f", 8.0))
-        elif id_ == CB["disconnect"]:
+        if id_ == self.play_clientbound["keep_alive"]:
+            self.send(self.play_serverbound["keep_alive"], fields.take(8))
+        elif id_ == self.play_clientbound["chunk_batch_finished"]:
+            self.send(self.play_serverbound["chunk_batch_received"], struct.pack(">f", 8.0))
+        elif id_ == self.play_clientbound["disconnect"]:
             raise AssertionError(("model client disconnected", fields.rest()))
         return id_, fields
 
@@ -96,17 +95,17 @@ class ModelJava(Java):
         self.model_id, self.values = None, {}
         for _ in range(8192):
             id_, fields = self.event()
-            if id_ == CB["add_entity"]:
+            if id_ == self.play_clientbound["add_entity"]:
                 entity_id, identity, type_ = fields.vi(), fields.take(16), fields.vi()
                 pos = struct.unpack(">ddd", fields.take(24))
-                if type_ == MODEL_TYPE:
+                if type_ == wire_id(self.java_protocol, "entity_type", MODEL_TYPE):
                     assert self.model_id is None, "duplicate shared model"
                     assert pos == position
                     self.model_id, self.identity = entity_id, identity.hex()
-            elif id_ == CB["set_entity_data"]:
+            elif id_ == self.play_clientbound["set_entity_data"]:
                 entity_id = fields.vi()
                 if entity_id == self.model_id:
-                    entity_id, values = metadata(fields, entity_id)
+                    entity_id, values = metadata(fields, entity_id, self.java_protocol)
                     self.values.update(values)
             if self.model_id and LAYOUT["DATA_ITEM_STACK_ID"]["id"] in self.values:
                 self.check_scale(scale)
@@ -119,15 +118,15 @@ class ModelJava(Java):
         assert self.values[LAYOUT["DATA_TRANSLATION_ID"]["id"]] == (0.0, scale * .5, 0.0)
 
     def command(self, command):
-        self.send(SB["custom_click_action"], string("sculith:probe/model/" + command) + b"\1\0")
+        self.send(self.play_serverbound["custom_click_action"], string("sculith:probe/model/" + command) + b"\1\0")
 
     def scaled(self):
         for _ in range(8192):
             id_, fields = self.event()
-            if id_ == CB["set_entity_data"]:
+            if id_ == self.play_clientbound["set_entity_data"]:
                 entity_id = fields.vi()
                 if entity_id == self.model_id:
-                    entity_id, values = metadata(fields, entity_id)
+                    entity_id, values = metadata(fields, entity_id, self.java_protocol)
                     self.values.update(values)
                     if self.values.get(LAYOUT["DATA_SCALE_ID"]["id"]) == (2.0, 2.0, 2.0):
                         self.check_scale(2.0)
@@ -137,7 +136,7 @@ class ModelJava(Java):
     def moved(self):
         for _ in range(8192):
             id_, fields = self.event()
-            if id_ == CB["entity_position_sync"] and fields.vi() == self.model_id:
+            if id_ == self.play_clientbound["entity_position_sync"] and fields.vi() == self.model_id:
                 assert fields.vi() == 0, "expected a Java 26.3 linear position path"
                 position = struct.unpack(">ddd", fields.take(24))
                 if position == (1.0, -60.0, 4.0):
@@ -149,7 +148,7 @@ class ModelJava(Java):
     def removed(self):
         for _ in range(8192):
             id_, fields = self.event()
-            if id_ == CB["remove_entities"]:
+            if id_ == self.play_clientbound["remove_entities"]:
                 ids = [fields.vi() for _ in range(fields.vi())]
                 if self.model_id in ids:
                     return
@@ -193,8 +192,8 @@ class Native:
         self.log.close()
 
 
-def lifecycle(java_port, native_port, root, probe):
-    owner = ModelJava(java_port, "ModelOwner")
+def lifecycle(java_port, native_port, root, probe, protocol):
+    owner = ModelJava(java_port, "ModelOwner", protocol)
     native = None
     viewer = None
     try:
@@ -208,7 +207,7 @@ def lifecycle(java_port, native_port, root, probe):
         owner.command("move")
         owner.moved()
         native.expect("MODEL_MOVED")
-        viewer = ModelJava(java_port, "ModelViewer")
+        viewer = ModelJava(java_port, "ModelViewer", protocol)
         viewer.enter(java_port, root)
         assert viewer.spawn((3.0, -60.0, 4.0), 2.0) == owner.identity
         assert viewer.model_id == owner.model_id
@@ -235,8 +234,8 @@ def lifecycle(java_port, native_port, root, probe):
             viewer.socket.close()
 
 
-def restored(java_port, native_port, root, probe, identity):
-    client = ModelJava(java_port, "ModelRestored")
+def restored(java_port, native_port, root, probe, identity, protocol):
+    client = ModelJava(java_port, "ModelRestored", protocol)
     try:
         client.enter(java_port, root)
         assert client.spawn((3.0, -60.0, 4.0), 2.0) == identity

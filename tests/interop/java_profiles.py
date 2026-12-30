@@ -1,7 +1,9 @@
 """Packet tables and edition-specific registry IDs used by the loopback Java clients."""
 import json
+from pathlib import Path
 
-from shared_resources import PACKETS, ROOT
+ROOT = Path(__file__).resolve().parents[2]
+PACKETS = json.loads((ROOT / "assets/packets.json").read_text(encoding="utf-8"))
 
 
 VERSIONS = {777: "26.3", 778: "26.4", 779: "26.4.1"}

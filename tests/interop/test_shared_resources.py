@@ -1,6 +1,7 @@
 """The archive client must overlap the Bedrock probe, then leave before inventory tests."""
 
 from pathlib import Path
+import struct
 import subprocess
 import tempfile
 import unittest
@@ -17,6 +18,40 @@ class JavaFrameTests(unittest.TestCase):
         client.compression = compression
         client.socket = Mock()
         return client
+
+    def test_sound_and_named_stop_follow_the_negotiated_version(self):
+        # Frozen packet IDs, independent of the profiles used by the client.
+        name = shared_resources.string("sculith:demo_tone")
+        sound = b"\0" + name + b"\0\0" + struct.pack(">iiiffq", -10, -484, 31, 2.5, .75, 1)
+        for protocol, sound_id, stop_id in ((777, 119, 121), (778, 120, 122), (779, 120, 122)):
+            with self.subTest(protocol=protocol):
+                other_sound, other_stop = (120, 122) if protocol == 777 else (119, 121)
+                frames = [(3, b"\x40")]
+                if protocol != 777:
+                    frames.append((6, b"\x02"))
+                # Invalid decoys from the other version must never be decoded.
+                frames.extend([(2, b""), (other_sound, b""), (sound_id, sound),
+                               (other_stop, b""), (stop_id, b"\x02" + name)])
+                with (
+                    patch("shared_resources.socket.create_connection"),
+                    patch.object(shared_resources.Java, "receive", side_effect=[
+                        (pid, shared_resources.Fields(body)) for pid, body in frames
+                    ]),
+                ):
+                    client = shared_resources.Java(25565, protocol=protocol)
+                    client.check_plugin_sounds()
+                    client.socket.sendall.assert_called_with(client.frame(44, b""))
+
+    def test_join_event_must_name_the_correct_protocol_for_each_edition(self):
+        check = shared_resources.joined_protocol
+        log = ("PROBE_JOIN player=ResourceJava protocol=779\n"
+               "PROBE_JOIN player=ForkProbe protocol=2259\n")
+        self.assertEqual(check(log, "ResourceJava", {779}), 779)
+        self.assertEqual(check(log, "ForkProbe", {2225, 2259}), 2259)
+        for line in ("", log, log.replace("protocol=779", ""),
+                     log + "PROBE_JOIN player=ResourceJava protocol=777"):
+            with self.assertRaises(AssertionError):
+                check(line, "ResourceJava", {777})
 
     def test_section_entries_keep_state_and_local_position_separate_from_lengths(self):
         # Two adjacent jukeboxes from 26.3 and 26.4/26.4.1 section packets.

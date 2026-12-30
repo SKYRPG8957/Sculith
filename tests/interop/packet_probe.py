@@ -9,15 +9,15 @@ import subprocess
 from shared_resources import Java, PACKETS, string, varint
 
 
-def check(java_port, native_port, root, probe):
-    client = Java(java_port, "PacketJava")
+def check(java_port, native_port, root, probe, protocol):
+    client = Java(java_port, "PacketJava", protocol=protocol)
     try:
         client.join_with_resources(java_port, root, False)
         expected = ["sculith:rewritten", "sculith:payload", "sculith:sentinel"]
         for _ in range(4096):
             id_, fields = client.receive()
-            assert id_ != PACKETS["clientbound"]["play"]["sound"], "original packet escaped the plugin"
-            if id_ == PACKETS["clientbound"]["play"]["stop_sound"]:
+            assert id_ != client.play_clientbound["sound"], "original packet escaped the plugin"
+            if id_ == client.play_clientbound["stop_sound"]:
                 assert fields.take(1) == b"\2"
                 assert fields.text() == expected.pop(0)
                 assert fields.rest() == b""

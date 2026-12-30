@@ -28,14 +28,25 @@ struct DialogReplies;
 struct FormReplies;
 static FORMS: Mutex<BTreeMap<String, (u32, u8)>> = Mutex::new(BTreeMap::new());
 
-const JAVA_LEVEL_PARTICLES: i32 = 48;
 const BEDROCK_LEVEL_EVENT: i32 = 25;
 
 fn observe_particle(event: &EventData<PacketSentEvent>) {
     let (edition, particle) = match (event.packet_id, event.raw_payload.as_slice()) {
-        // Java 26.3 starts the payload with the particle type VarInt.
-        (JAVA_LEVEL_PARTICLES, [id, ..]) if *id == Particle::Flame as u8 => ("java", "flame"),
-        (JAVA_LEVEL_PARTICLES, [id, ..]) if *id == Particle::Lava as u8 => ("java", "lava"),
+        (id @ (48 | 49), [particle, ..]) => {
+            let Some(wire) = packets::java_wire(&event.player) else {
+                return;
+            };
+            if wire.particles != id {
+                return;
+            }
+            if *particle == wire.flame {
+                ("java", "flame")
+            } else if *particle == wire.lava {
+                ("java", "lava")
+            } else {
+                return;
+            }
+        }
         // Bedrock encodes the signed LevelEvent IDs 0x4008 and 0x400a as zigzag VarInts.
         (BEDROCK_LEVEL_EVENT, [0x90, 0x80, 0x02, ..]) => ("bedrock", "flame"),
         (BEDROCK_LEVEL_EVENT, [0x94, 0x80, 0x02, ..]) => ("bedrock", "lava"),
@@ -168,7 +179,16 @@ impl EventHandler<PlayerJoinEvent> for Joined {
         event: EventData<PlayerJoinEvent>,
     ) -> EventData<PlayerJoinEvent> {
         let name = event.player.get_name();
-        tracing::info!(player=%name, "PROBE_JOIN");
+        let protocol = event.player.as_java().map_or_else(
+            || {
+                event
+                    .player
+                    .as_bedrock()
+                    .map_or(0, |p| p.get_protocol_version())
+            },
+            |p| p.get_protocol_version(),
+        );
+        tracing::info!(player=%name, protocol, "PROBE_JOIN");
         if packets::on_join(&event.player) {
             return event;
         }
@@ -235,9 +255,6 @@ impl EventHandler<PacketSentEvent> for Sent {
         _server: Server,
         mut event: EventData<PacketSentEvent>,
     ) -> EventData<PacketSentEvent> {
-        if [86, 87, 119, 121].contains(&event.packet_id) {
-            tracing::info!(player=%event.player.get_name(),id=event.packet_id,bytes=event.raw_payload.len(),"PROBE_SENT");
-        }
         observe_particle(&event);
         packets::sent(&mut event);
         event

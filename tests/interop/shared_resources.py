@@ -5,6 +5,7 @@ import io
 import json
 import os
 from pathlib import Path
+import re
 import shutil
 import socket
 import struct
@@ -17,9 +18,9 @@ import uuid
 import zipfile
 import zlib
 
-ROOT = Path(__file__).resolve().parents[2]
+from java_profiles import PACKETS, PROFILES, ROOT, VERSIONS, wire_id
+
 LIMIT = 8 * 1024 * 1024
-PACKETS = json.loads((ROOT / "assets/packets.json").read_text())
 
 
 def nbt_string(value):
@@ -125,7 +126,9 @@ class Java:
         self.socket = socket.create_connection(("127.0.0.1", port), timeout=10)
         self.socket.settimeout(40)
         self.compression = None
-        assert protocol in (777, 778, 779)
+        self.java_protocol = protocol
+        self.play_clientbound = PROFILES[protocol]["clientbound"]["play"]
+        self.play_serverbound = PROFILES[protocol]["serverbound"]["play"]
         threshold = None
         self.send(0, varint(protocol) + string("127.0.0.1") + struct.pack(">H", port) + varint(2))
         self.send(0, string(name) + uuid.UUID(int=0).bytes)
@@ -257,10 +260,10 @@ class Java:
             raise AssertionError("configuration did not finish")
         for _ in range(256):
             id_, fields = self.receive()
-            if id_ == 0x32:
+            if id_ == self.play_clientbound["login"]:
                 return {"url": url, "sha1": sha1, "keepalives": heartbeat_count,
                         "known_pack_exchanges": known_count, "play_login": True}
-            if id_ == 0x20:
+            if id_ == self.play_clientbound["disconnect"]:
                 raise AssertionError(("play disconnect", fields.rest()))
         raise AssertionError("no play login")
 
@@ -268,7 +271,7 @@ class Java:
         played, stopped = False, False
         for _ in range(512):
             id_, fields = self.receive()
-            if id_ == 119:
+            if id_ == self.play_clientbound["sound"]:
                 assert fields.vi() == 0
                 assert fields.text() == "sculith:demo_tone"
                 assert fields.take(1) == bytes([0])
@@ -276,19 +279,19 @@ class Java:
                 assert struct.unpack(">iii", fields.take(12)) == (-10, -484, 31)
                 assert struct.unpack(">ff", fields.take(8)) == (2.5, .75)
                 played = True
-            elif id_ == 121:
+            elif id_ == self.play_clientbound["stop_sound"]:
                 assert fields.take(1) == bytes([2])
                 assert fields.text() == "sculith:demo_tone"
                 stopped = True
             if played and stopped:
-                self.send(44)  # Java 26.3 player_loaded, observed by the Rust fixture.
+                self.send(self.play_serverbound["player_loaded"])
                 return
         raise AssertionError("missing plugin sound or named stop")
 
     def check_plugin_world_sound(self):
         for _ in range(512):
             id_, fields = self.receive()
-            if id_ != 119 or fields.vi() != 0:
+            if id_ != self.play_clientbound["sound"] or fields.vi() != 0:
                 continue
             assert fields.text() == "sculith:demo_tone"
             assert fields.take(1) == bytes([0]) and fields.vi() == 0
@@ -298,13 +301,12 @@ class Java:
         raise AssertionError("missing shared world sound broadcast")
 
     def check_plugin_particles(self, *expected):
-        # Java 26.3 particle registry IDs and coordinates from the interop fixture.
         particles = {
-            39: ("flame", (-1.25, -60.5, 3.875)),
-            66: ("lava", (1.125, -60.25, 4.5)),
+            wire_id(self.java_protocol, "particle_type", 39): ("flame", (-1.25, -60.5, 3.875)),
+            wire_id(self.java_protocol, "particle_type", 66): ("lava", (1.125, -60.25, 4.5)),
         }
-        clientbound = PACKETS["clientbound"]["play"]
-        serverbound = PACKETS["serverbound"]["play"]
+        clientbound = self.play_clientbound
+        serverbound = self.play_serverbound
         pending = set(expected)
         deadline = time.monotonic() + 15
         for _ in range(512):
@@ -341,9 +343,9 @@ class Java:
         for stage in range(4):
             for _ in range(2048):
                 id_, fields = self.receive()
-                if id_ == PACKETS["clientbound"]["play"]["keep_alive"]:
-                    self.send(PACKETS["serverbound"]["play"]["keep_alive"], fields.take(8))
-                elif id_ == PACKETS["clientbound"]["play"]["show_dialog"]:
+                if id_ == self.play_clientbound["keep_alive"]:
+                    self.send(self.play_serverbound["keep_alive"], fields.take(8))
+                elif id_ == self.play_clientbound["show_dialog"]:
                     assert fields.vi() == 0
                     nbt = fields.rest()
                     (output / f"java-form-{stage}.nbt").write_bytes(nbt)
@@ -351,20 +353,20 @@ class Java:
                     dialog = read_nbt(dialog_fields)
                     assert not dialog_fields.rest()
                     break
-                elif id_ == PACKETS["clientbound"]["play"]["disconnect"]:
+                elif id_ == self.play_clientbound["disconnect"]:
                     raise AssertionError(("form disconnect", fields.rest()))
             else:
                 raise AssertionError(("missing shared form", stage))
             assert dialog["type"] == "minecraft:multi_action" and dialog["pause"] == 0
             assert dialog["can_close_with_escape"] == 1 and dialog["after_action"] == "close"
             if previous:
-                self.send(PACKETS["serverbound"]["play"]["custom_click_action"], previous)
+                self.send(self.play_serverbound["custom_click_action"], previous)
             if stage < 2:
                 action = dialog["actions"][stage]["action"]["id"]
                 payload = b"\0"
                 bad = action.rsplit("/", 1)[0] + "/99"
-                self.send(68, string(bad) + b"\1\0")
-                self.send(68, string("sculith:ui/forged/0") + b"\1\0")
+                self.send(self.play_serverbound["custom_click_action"], string(bad) + b"\1\0")
+                self.send(self.play_serverbound["custom_click_action"], string("sculith:ui/forged/0") + b"\1\0")
             elif stage == 2:
                 inputs = dialog["inputs"]
                 assert [value["key"] for value in inputs] == ["f1", "f2", "f3", "f4", "f5"]
@@ -374,13 +376,13 @@ class Java:
                 payload = (b"\x0a\x01" + nbt_string("f1") + b"\x01\x05" + nbt_string("f2") + struct.pack(">f", 2.5)
                     + b"".join(b"\x08" + nbt_string(key) + nbt_string(value)
                     for key, value in [("f3", "1"), ("f4", "0"), ("f5", "가나다😀")]) + b"\0")
-                self.send(68, string(action) + b"\1\0")  # Missing inputs must leave the request pending.
+                self.send(self.play_serverbound["custom_click_action"], string(action) + b"\1\0")  # Missing inputs must leave the request pending.
             else:
                 action = dialog["exit_action"]["action"]["id"]
                 payload = b"\0"
             previous = string(action) + varint(len(payload)) + payload
-            self.send(PACKETS["serverbound"]["play"]["custom_click_action"], previous)
-        self.send(PACKETS["serverbound"]["play"]["custom_click_action"], previous)
+            self.send(self.play_serverbound["custom_click_action"], previous)
+        self.send(self.play_serverbound["custom_click_action"], previous)
 
 
 def free_port():
@@ -502,11 +504,28 @@ def check_particle_observer(server, log_path):
         time.sleep(.05)
 
 
+def joined_protocol(log_text, player, supported):
+    lines = [line for line in log_text.splitlines()
+             if "PROBE_JOIN" in line and f"player={player}" in line]
+    assert lines, ("missing plugin join", player)
+    observed = set()
+    for line in lines:
+        match = re.search(r"\bprotocol=(\d+)\b", line)
+        assert match, ("no numeric protocol from Wasm", player, line)
+        observed.add(int(match.group(1)))
+    assert len(observed) == 1 and observed.issubset(supported), (player, observed, supported)
+    return observed.pop()
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("server", type=Path)
     parser.add_argument("bedrock_probe", type=Path)
     parser.add_argument("--world", type=Path, required=True, help="stopped Java flat world copied for testing")
+    parser.add_argument("--java-protocol", type=int, choices=VERSIONS, default=779,
+                        help="Java protocol for pack downloads, sounds, forms, packet edits, particles and models")
+    parser.add_argument("--bedrock-protocol", type=int, choices=(2225, 2259),
+                        help="require this Bedrock protocol in the Wasm join event")
     parser.add_argument("--delayed", action="store_true", help="hold a partial packet across two keepalives")
     parser.add_argument("--building", action="store_true", help="also exercise native building in the copied flat world")
     parser.add_argument("--teleport-chunks", action="store_true", help="verify the view follows a server teleport before additional movement")
@@ -628,15 +647,16 @@ def main():
         original = {str(p.relative_to(root / "source")): p.read_bytes() for p in (root / "source").rglob("*") if p.is_file()}
         # Both edition archives must remain frozen if the source changes mid-session.
         (root / "source/manifest.json").write_text("not a valid replacement pack")
-        client = Java(java)
+        client = Java(java, protocol=args.java_protocol)
         report = client.join_with_resources(java, root, args.delayed)
+        report["java_pack_protocol"] = args.java_protocol
         if args.plugin:
             client.check_plugin_sounds()
             client.check_plugin_world_sound()
             if args.dialog_replies:
                 for case in ["none", "small", "large"]:
                     data = (ROOT / f"crates/sculith-protocol/tests/fixtures/java_custom_click_{case}_777.bin").read_bytes()
-                    client.send(68, data)  # Java 26.3 custom_click_action.
+                    client.send(client.play_serverbound["custom_click_action"], data)
                 deadline = time.monotonic() + 10
                 while True:
                     replies = [line for line in (root / "server.log").read_text().splitlines()
@@ -653,16 +673,19 @@ def main():
             client.check_plugin_world_sound()
             log_text = (root / "server.log").read_text()
             assert "PROBE_LOADED" in log_text
+            joined_protocol(log_text, "ResourceJava", {args.java_protocol})
+            expected = {args.bedrock_protocol} if args.bedrock_protocol else {2225, 2259}
+            report["bedrock_pack_protocol"] = joined_protocol(log_text, "ForkProbe", expected)
             for player in ["ResourceJava", "ForkProbe"]:
-                for event in ["PROBE_JOIN", "PROBE_RECEIVED", "PROBE_SENT"]:
+                for event in ["PROBE_RECEIVED", "PROBE_SENT"]:
                     assert any(event in line and f"player={player}" in line
                                for line in log_text.splitlines()), ("missing plugin event", player, event)
             report["rust_wasm_sound_dispatch"] = "player and world; both editions; named stop; packet observer enabled"
             if args.particles:
-                particle_client = Java(java, "ParticleJava")
+                particle_client = Java(java, "ParticleJava", protocol=args.java_protocol)
                 try:
                     particle_client.join_with_resources(java, root, False)
-                    particle_client.send(PACKETS["serverbound"]["play"]["player_loaded"])
+                    particle_client.send(particle_client.play_serverbound["player_loaded"])
                     particle_client.check_plugin_particles("flame", "lava")
                     result = subprocess.run([str(args.bedrock_probe.resolve()), f"http://127.0.0.1:{bedrock}", "--particle-check"],
                                             capture_output=True, text=True, timeout=45)
@@ -675,7 +698,7 @@ def main():
                 finally:
                     particle_client.socket.close()
             if args.forms:
-                form_client = Java(java, "FormJava")
+                form_client = Java(java, "FormJava", protocol=args.java_protocol)
                 try:
                     form_client.join_with_resources(java, root, False)
                     form_client.check_common_forms(root)
@@ -708,7 +731,7 @@ def main():
             assert "assets/sculith/models/sculith/demo_statue.json" in archive.namelist()
         if args.resource_edits:
             from resource_edits import check
-            report["resource_edits"] = check(java, bedrock, root, args.bedrock_probe.resolve(), report["sha1"])
+            report["resource_edits"] = check(java, bedrock, root, args.bedrock_probe.resolve(), report["sha1"], args.java_protocol)
         if args.teleport_chunks:
             from teleport_chunks import check
             report["teleport_chunks"] = check(server, java, root)
@@ -822,13 +845,13 @@ def main():
             report["native_creative_inventory"] = "Survival rejects creation; Creative creates one legal stack; invalid catalogue IDs reject the whole request"
         if args.packet_edits:
             from packet_probe import check
-            report["packet_edits"] = check(java, bedrock, root, args.bedrock_probe.resolve())
+            report["packet_edits"] = check(java, bedrock, root, args.bedrock_probe.resolve(), args.java_protocol)
         if args.connections_plugin:
             from packet_probe import connections
             report["connection_events"] = connections(java, bedrock, root, args.bedrock_probe.resolve())
         if args.models:
             from model_probe import lifecycle
-            report["shared_models"] = lifecycle(java, bedrock, root, args.bedrock_probe.resolve())
+            report["shared_models"] = lifecycle(java, bedrock, root, args.bedrock_probe.resolve(), args.java_protocol)
         report.update({"bedrock_spawn": True, "frozen_source": True,
                        "scope": "independent protocol clients; no rendering claim"})
         (root / "result.json").write_text(json.dumps(report, indent=2) + "\n")
@@ -850,7 +873,7 @@ def main():
             while "Server is now running" not in (root / "models-restart-server.log").read_text():
                 assert restarted.poll() is None and time.monotonic() < deadline, "model restart failed"
                 time.sleep(.1)
-            restored(java, bedrock, root, args.bedrock_probe.resolve(), report["shared_models"]["uuid"])
+            restored(java, bedrock, root, args.bedrock_probe.resolve(), report["shared_models"]["uuid"], args.java_protocol)
             report["shared_models"]["normal_restart"] = True
             (root / "result.json").write_text(json.dumps(report, indent=2) + "\n")
         finally:
