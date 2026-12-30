@@ -10,6 +10,10 @@ on:
         description: Run the release build, repeated mixed load and Windows verification without uploads
         type: boolean
         default: false
+      compare_paper:
+        description: I accept the Minecraft EULA to compare the latest public release with Paper 26.4.1
+        type: boolean
+        default: false
       java_clients:
         description: Java protocols for the 25 viewers in each mixed run
         type: choice
@@ -22,11 +26,12 @@ permissions:
   contents: read
 
 concurrency:
-  group: rust-${{ github.ref }}
+  group: ${{ inputs.compare_paper && 'paper-movement' || 'rust' }}-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
   check:
+    if: github.event_name != 'workflow_dispatch' || inputs.compare_paper == false || inputs.verify_candidate
     runs-on: ubuntu-latest
     env:
       CARGO_BUILD_JOBS: 2
@@ -57,12 +62,16 @@ jobs:
       - run: python3 packs/sculith-vanilla/build.py --check
       - run: python3 -m unittest discover -s tests/interop -p test_burst_ticks.py
       - run: python3 -m unittest discover -s tests/interop -p test_check_latest.py
+      - run: python3 -m unittest discover -s tests/interop -p test_paper_compare.py
       - uses: actions/setup-go@v6
         with:
           go-version-file: tests/interop/bedrock/go.mod
           cache-dependency-path: |
             tests/interop/bedrock/go.sum
             tests/interop/bedrock/protocol-2259/go.work.sum
+      - name: Check the Java movement observer
+        working-directory: tests/interop/java_motion
+        run: go test main.go main_test.go
       - name: Test Bedrock movement and arrow receipts on both protocols
         working-directory: tests/interop/bedrock
         run: |
@@ -121,6 +130,71 @@ jobs:
       - run: python3 tests/interop/player_links.py target/debug/sculith
       - run: python3 tests/interop/world_guard.py target/debug/sculith
       - run: python3 tests/interop/native_world.py target/debug/sculith target/debug/libsculith_interop_connections.so
+
+  paper-movement:
+    if: github.event_name == 'workflow_dispatch' && inputs.compare_paper
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    env:
+      CARGO_BUILD_JOBS: 3
+      CARGO_INCREMENTAL: 0
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Resolve the published server revision
+        id: published
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh api "repos/$GITHUB_REPOSITORY/releases/latest" > "$RUNNER_TEMP/latest.json"
+          tag=$(jq -er 'select(.draft == false and .prerelease == false) | .tag_name' "$RUNNER_TEMP/latest.json")
+          sha=$(jq -er '.target_commitish' "$RUNNER_TEMP/latest.json")
+          [[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ && "$sha" =~ ^[0-9a-f]{40}$ ]]
+          test "$(gh api "repos/$GITHUB_REPOSITORY/commits/$tag" --jq .sha)" = "$sha"
+          echo "Measuring $tag ($sha)"
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ steps.published.outputs.sha }}
+          path: published
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@1.100.0
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: tests/interop/bedrock/go.mod
+          cache: false
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '25'
+      - name: Check the observer, clock and current game versions
+        run: |
+          for attempt in 1 2 3; do
+            rc=0
+            python3 tests/interop/check_latest.py --timeout 12 || rc=$?
+            if [ "$rc" -eq 0 ]; then break; fi
+            if [ "$rc" -ne 2 ] || [ "$attempt" -eq 3 ]; then exit "$rc"; fi
+          done
+          python3 -m unittest discover -s tests/interop -p test_paper_compare.py
+          cd tests/interop/java_motion
+          go test main.go main_test.go
+          go vet main.go main_test.go
+      - name: Build the published server with its own content
+        working-directory: published
+        env:
+          EXPECTED_REVISION: ${{ steps.published.outputs.sha }}
+        run: |
+          cargo build --locked --release -p sculith
+          test "$(target/release/sculith --build-revision)" = "$EXPECTED_REVISION"
+      - name: Compare three pairs of 100 Java clients on loopback
+        run: |
+          cp -R tests/interop/java_motion tests/interop/paper_compare.py published/tests/interop/
+          cd published
+          python3 -u tests/interop/paper_compare.py target/release/sculith \
+            --print-ticks --accept-minecraft-eula --cache "$RUNNER_TEMP/paper-downloads" \
+            --output "$RUNNER_TEMP/paper-results"
 
   # Explicit candidate checks only. Regular pushes and PRs use the short smoke test.
   candidate:
