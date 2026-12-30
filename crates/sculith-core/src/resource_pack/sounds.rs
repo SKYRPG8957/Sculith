@@ -1,24 +1,18 @@
 //! Resolve plugin sound selectors without changing user-authored namespaces.
 
 use super::{SharedResources, SoundMapping};
-use sculith_data::sound::Sound;
+use sculith_data::sound::{Sound, event_paths};
 use std::{collections::HashMap, sync::LazyLock};
 
 // Registry names contain both separators. Replacing every underscore in a
 // Bukkit name cannot recover e.g. entity.experience_orb.pickup.
-static ALIASES: LazyLock<HashMap<String, Sound>> = LazyLock::new(|| {
-    Sound::slice()
-        .iter()
-        .map(|&sound| {
-            (
-                sound.to_name().replace('.', "_").to_ascii_uppercase(),
-                sound,
-            )
-        })
+static ALIASES: LazyLock<HashMap<String, &'static str>> = LazyLock::new(|| {
+    event_paths()
+        .map(|path| (path.replace('.', "_").to_ascii_uppercase(), path))
         .collect()
 });
 
-fn alias(path: &str) -> Option<Sound> {
+fn alias(path: &str) -> Option<&'static str> {
     if path.as_bytes().first().is_some_and(u8::is_ascii_uppercase) {
         ALIASES.get(path).copied()
     } else {
@@ -28,7 +22,7 @@ fn alias(path: &str) -> Option<Sound> {
 
 pub fn java_name(name: String) -> String {
     alias(name.strip_prefix("minecraft:").unwrap_or(&name))
-        .map_or(name, |sound| format!("minecraft:{}", sound.to_name()))
+        .map_or(name, |path| format!("minecraft:{path}"))
 }
 
 pub fn bedrock_event(world: &crate::world::World, name: &str) -> Option<String> {
@@ -46,14 +40,16 @@ fn binding<'a>(sounds: &'a [SoundMapping], name: &str) -> Option<&'a str> {
         return Some(&binding.bedrock);
     }
     let path = name.strip_prefix("minecraft:").unwrap_or(name);
-    let sound = Sound::from_name(path).or_else(|| alias(path))?;
+    let path = alias(path).unwrap_or(path);
+    let sound = Sound::from_name(path);
     // An authored override of the default namespace takes priority for every
     // spelling of the same registered event, including typed plugin calls.
     sounds
         .iter()
-        .find(|entry| entry.java.strip_prefix("minecraft:") == Some(sound.to_name()))
+        .find(|entry| entry.java.strip_prefix("minecraft:") == Some(path))
+        .filter(|_| sound.is_some() || event_paths().any(|name| name == path))
         .map(|entry| entry.bedrock.as_str())
-        .or_else(|| vanilla_bedrock(sound))
+        .or_else(|| sound.and_then(vanilla_bedrock))
 }
 
 // Named PlaySound events present in both Mojang/bedrock-samples resource
@@ -150,7 +146,7 @@ mod tests {
 
     #[test]
     fn bukkit_aliases_are_unique_and_round_trip_the_registry() {
-        assert_eq!(ALIASES.len(), Sound::NAMES.len());
+        assert_eq!(ALIASES.len(), event_paths().count());
         for &sound in Sound::slice() {
             let path = sound.to_name();
             let alias = path.replace('.', "_").to_ascii_uppercase();
@@ -161,6 +157,43 @@ mod tests {
             );
             assert_eq!(binding(&[], &alias), vanilla_bedrock(sound));
         }
+    }
+
+    #[test]
+    fn newer_events_preserve_word_boundaries_and_pack_overrides() {
+        let overrides = [SoundMapping {
+            java: "minecraft:entity.chicken_picky.step".into(),
+            bedrock: "pack.chicken.step".into(),
+            file: String::new(),
+        }];
+        for selector in [
+            "ENTITY_CHICKEN_PICKY_STEP",
+            "minecraft:ENTITY_CHICKEN_PICKY_STEP",
+        ] {
+            assert_eq!(java_name(selector.to_owned()), overrides[0].java);
+            assert_eq!(binding(&overrides, selector), Some("pack.chicken.step"));
+            assert_eq!(binding(&[], selector), None);
+        }
+        assert_eq!(
+            java_name("ENTITY_FROSTBITE_AMBIENT".to_owned()),
+            "minecraft:entity.frostbite.ambient"
+        );
+        assert_eq!(binding(&overrides, "other:entity.chicken_picky.step"), None);
+    }
+
+    #[test]
+    fn unregistered_pack_keys_only_match_the_authored_name() {
+        let overrides = [SoundMapping {
+            java: "minecraft:custom.exp_gain".into(),
+            bedrock: "pack.exp".into(),
+            file: String::new(),
+        }];
+        assert_eq!(
+            binding(&overrides, "minecraft:custom.exp_gain"),
+            Some("pack.exp")
+        );
+        assert_eq!(binding(&overrides, "custom.exp_gain"), None);
+        assert_eq!(binding(&overrides, "CUSTOM_EXP_GAIN"), None);
     }
 
     #[test]

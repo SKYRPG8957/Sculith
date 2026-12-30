@@ -1,6 +1,6 @@
 use std::sync::LazyLock;
 
-use sculith_data::sound::Sound;
+use sculith_data::sound::event_paths;
 use sculith_protocol::java::client::play::SuggestionProviders;
 use sculith_util::identifier::Identifier;
 
@@ -18,8 +18,7 @@ use crate::{
     suggestion::suggestions::{Suggestions, SuggestionsBuilder},
 };
 
-static SOUND_EVENT_CHOICES: LazyLock<Vec<String>> =
-    LazyLock::new(|| identifiers(Sound::NAMES.iter().copied()));
+static SOUND_EVENT_CHOICES: LazyLock<Vec<String>> = LazyLock::new(|| identifiers(event_paths()));
 
 /// Returns the built-in sound identifiers and their unqualified aliases.
 #[must_use]
@@ -74,11 +73,11 @@ mod test {
 
     #[test]
     fn offers_the_entire_sound_registry_and_uses_java_client_sound_suggestions() {
-        let expected = Sound::NAMES.len() * 2;
+        let expected = (sculith_data::sound::Sound::NAMES.len() + 59) * 2;
         let names = sound_event_choices();
         assert_eq!(names.len(), expected);
         assert!(names.windows(2).all(|pair| pair[0] < pair[1]));
-        for &name in Sound::NAMES {
+        for name in event_paths() {
             assert!(
                 names
                     .binary_search_by(|value| value.as_str().cmp(name))
@@ -110,6 +109,8 @@ mod test {
         let source = DummySource::dummy();
         for (prefix, expected) in [
             ("block.red_shrub.br", "block.red_shrub.break"),
+            ("entity.frostbite.a", "entity.frostbite.ambient"),
+            ("minecraft:block.ice.a", "minecraft:block.ice.ambient"),
             (
                 "minecraft:block.red_shrub.br",
                 "minecraft:block.red_shrub.break",

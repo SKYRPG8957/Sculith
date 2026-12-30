@@ -46,8 +46,18 @@ def ranges(ids):
     return result
 
 
-def registry_ranges(reports):
-    registries = load(reports / "registries.json")
+def extra_sounds(registries):
+    # A holder for a newer sound can be retained by its resource name even
+    # when no matching stable plugin enum value exists.
+    entries = registries["minecraft:sound_event"]["entries"]
+    source = set(ordered_keys(load(ASSETS / "sounds.json")).values())
+    sounds = {v["protocol_id"]: k for k, v in entries.items()}
+    if sorted(sounds) != list(range(len(entries))):
+        raise ValueError("Expected contiguous Java sound IDs")
+    return {i: name for i, name in sorted(sounds.items()) if name.removeprefix("minecraft:") not in source}
+
+
+def registry_ranges(reports, registries):
     blocks = load(reports / "blocks.json")
     mappings = {}
     for registry, file in SOURCES.items():
@@ -91,9 +101,11 @@ def main():
                     name.removeprefix("minecraft:"): value["protocol_id"] for name, value in entries
                 }
         output_packets[direction] = phases
-    mappings = registry_ranges(reports)
+    registries = load(reports / "registries.json")
+    mappings = registry_ranges(reports, registries)
     OUTPUT.mkdir(exist_ok=True)
     output("26_4_packets.json", output_packets)
+    output("26_4_extra_sounds.json", extra_sounds(registries))
     tables = []
     for registry, runs in mappings.items():
         rows = ",\n    ".join(json.dumps(run) for run in runs)

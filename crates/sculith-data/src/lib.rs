@@ -96,6 +96,16 @@ mod sound_enum;
 pub mod sound {
     pub use crate::sound_category::*;
     pub use crate::sound_enum::*;
+
+    /// The stable plugin enum keeps its existing IDs. Events introduced in
+    /// newer clients are also available by name to commands and plugins.
+    pub fn event_paths() -> impl Iterator<Item = &'static str> + Clone {
+        Sound::NAMES.iter().copied().chain(
+            crate::java_ids::EXTRA_SOUNDS
+                .iter()
+                .map(|&(_, name)| name.trim_start_matches("minecraft:")),
+        )
+    }
 }
 
 #[cfg(feature = "advancement")]

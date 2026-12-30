@@ -111,20 +111,49 @@ pub fn entity_type(id: u16, version: JavaMinecraftVersion) -> u16 {
     }
 }
 
+#[cfg(feature = "entity_type")]
+#[must_use]
+pub fn entity_type_from_java_id(id: u16, version: JavaMinecraftVersion) -> Option<u16> {
+    let local = if version.uses_26_4_layout() {
+        *java_ids::ENTITY_TYPE_FROM_WIRE.get(usize::from(id))?
+    } else {
+        id
+    };
+    crate::entity_type::EntityType::from_raw(local)?;
+    (entity_type(local, version) == id).then_some(local)
+}
+
 #[must_use]
 pub fn block(id: u16, version: JavaMinecraftVersion) -> u16 {
     #[cfg(feature = "block")]
     let id = match crate::BlockId::new(id) {
         Some(crate::BlockId::ALLOW) => crate::BlockId::LIME_CONCRETE.as_u16(),
         Some(crate::BlockId::DENY) => crate::BlockId::RED_CONCRETE.as_u16(),
-        _ => id,
-    };
-    match version {
-        JavaMinecraftVersion::V_26_4 | JavaMinecraftVersion::V_26_4_1 => {
-            java_ids::BLOCK.get(usize::from(id)).copied().unwrap_or(id)
+        // Match the proxy already used for the same block in a legacy chunk.
+        Some(block) if !version.uses_26_4_layout() => {
+            let state = crate::Block::from_id(block).default_state.id;
+            return crate::BlockStateId::new(state.java_26_3_id())
+                .map_or(id, |proxy| proxy.to_block_id().as_u16());
         }
         _ => id,
+    };
+    if version.uses_26_4_layout() {
+        java_ids::BLOCK.get(usize::from(id)).copied().unwrap_or(id)
+    } else {
+        id
     }
+}
+
+#[cfg(feature = "block")]
+#[must_use]
+pub fn block_from_java_id(id: u16, version: JavaMinecraftVersion) -> Option<u16> {
+    let local = if version.uses_26_4_layout() {
+        *java_ids::BLOCK_FROM_WIRE.get(usize::from(id))?
+    } else {
+        id
+    };
+    crate::BlockId::new(local)?;
+    (block(local, version) == id).then_some(local)
 }
 
 #[must_use]
@@ -158,6 +187,30 @@ pub fn sound(id: u16, version: JavaMinecraftVersion) -> Option<u16> {
     }
 }
 
+/// Convert a Java registry index (without the holder offset) to a stable sound.
+/// The extra 26.4 events have names but no equivalent in the plugin enum.
+#[must_use]
+pub fn sound_from_java_id(id: u16, version: JavaMinecraftVersion) -> Option<u16> {
+    if !version.uses_26_4_layout() {
+        return (usize::from(id) < java_ids::SOUND_EVENT.len()).then_some(id);
+    }
+    java_ids::SOUND_EVENT_FROM_WIRE
+        .get(usize::from(id))
+        .copied()
+        .filter(|&local| local != u16::MAX)
+}
+
+#[must_use]
+pub fn extra_sound_name(id: u16, version: JavaMinecraftVersion) -> Option<&'static str> {
+    if !version.uses_26_4_layout() {
+        return None;
+    }
+    let index = java_ids::EXTRA_SOUNDS
+        .binary_search_by_key(&id, |&(wire, _)| wire)
+        .ok()?;
+    Some(java_ids::EXTRA_SOUNDS[index].1)
+}
+
 #[cfg(feature = "tag")]
 #[must_use]
 pub fn tag_entry(key: crate::tag::RegistryKey, id: u16, version: JavaMinecraftVersion) -> u16 {
@@ -177,10 +230,96 @@ pub fn tag_entry(key: crate::tag::RegistryKey, id: u16, version: JavaMinecraftVe
     table.get(usize::from(id)).copied().unwrap_or(id)
 }
 
+#[cfg(all(test, feature = "sound"))]
+mod sound_tests {
+    use super::{JavaMinecraftVersion, extra_sound_name, sound, sound_from_java_id};
+    use crate::sound::Sound;
+
+    #[test]
+    fn every_java_sound_resolves_to_one_stable_id_or_one_inline_name() {
+        let old = JavaMinecraftVersion::V_26_3;
+        for local in 0..Sound::NAMES.len() as u16 {
+            assert_eq!(sound_from_java_id(local, old), Some(local));
+            assert_eq!(extra_sound_name(local, old), None);
+        }
+        assert_eq!(sound_from_java_id(Sound::NAMES.len() as u16, old), None);
+        for version in [JavaMinecraftVersion::V_26_4, JavaMinecraftVersion::V_26_4_1] {
+            let mut names = std::collections::HashSet::new();
+            for wire in 0..2049 {
+                let local = sound_from_java_id(wire, version);
+                let name = extra_sound_name(wire, version);
+                assert_ne!(local.is_some(), name.is_some(), "Java sound {wire}");
+                if let Some(id) = local {
+                    assert_eq!(sound(id, version), Some(wire));
+                } else if let Some(name) = name {
+                    assert!(names.insert(name));
+                    assert!(!Sound::NAMES.contains(&name.trim_start_matches("minecraft:")));
+                }
+            }
+            assert_eq!(names.len(), 59);
+            assert_eq!(
+                extra_sound_name(1404, version),
+                Some("minecraft:entity.frostbite.ambient")
+            );
+            assert_eq!(
+                sound_from_java_id(450, version),
+                Some(Sound::EntityExperienceOrbPickup as u16)
+            );
+            for bad in [2049, u16::MAX] {
+                assert_eq!(sound_from_java_id(bad, version), None);
+                assert_eq!(extra_sound_name(bad, version), None);
+            }
+        }
+    }
+}
+
+#[cfg(all(test, feature = "entity_type"))]
+#[test]
+fn entity_sets_use_the_client_registry_and_reject_legacy_proxies_as_ids() {
+    use JavaMinecraftVersion::{V_26_3, V_26_4, V_26_4_1};
+    for (version, count) in [(V_26_3, 161), (V_26_4, 163), (V_26_4_1, 163)] {
+        for wire in 0..count {
+            assert_eq!(
+                entity_type_from_java_id(wire, version).map(|id| entity_type(id, version)),
+                Some(wire)
+            );
+        }
+        for bad in [count, u16::MAX] {
+            assert_eq!(entity_type_from_java_id(bad, version), None);
+        }
+    }
+    assert_eq!(entity_type_from_java_id(68, V_26_4_1), Some(67));
+    assert_eq!(entity_type_from_java_id(103, V_26_4_1), Some(101));
+    assert_eq!(entity_type_from_java_id(161, V_26_4_1), Some(159));
+}
+
 #[cfg(all(test, feature = "block"))]
 mod tests {
     use super::{JavaMinecraftVersion, block};
     use crate::{Block, BlockState};
+
+    #[test]
+    fn block_sets_share_terrain_fallbacks_and_only_accept_real_wire_ids() {
+        use super::block_from_java_id;
+        use JavaMinecraftVersion::{V_26_3, V_26_4, V_26_4_1};
+
+        for (version, count) in [(V_26_3, 1286), (V_26_4, 1311), (V_26_4_1, 1311)] {
+            for wire in 0..count {
+                assert_eq!(
+                    block_from_java_id(wire, version).map(|id| block(id, version)),
+                    Some(wire)
+                );
+            }
+            for bad in [count, 1311, 1312, u16::MAX] {
+                assert_eq!(block_from_java_id(bad, version), None);
+            }
+        }
+        for local in 1286..1311 {
+            assert!(block(local, V_26_3) < 1286);
+        }
+        assert_eq!(block_from_java_id(336, V_26_4_1), Some(332));
+        assert_eq!(block_from_java_id(1099, V_26_4), Some(1088));
+    }
 
     #[test]
     fn jukebox_playlist_states_round_trip_without_shifting_older_ids() -> Result<(), &'static str> {

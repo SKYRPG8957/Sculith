@@ -23,15 +23,43 @@ pub fn build() -> TokenStream {
             ids.extend((0..=end - start).map(|offset| wire + offset));
         }
         let len = ids.len();
-        if registry == "item" {
+        if matches!(registry.as_str(), "item" | "block" | "entity_type") {
+            let inverse = format_ident!("{name}_FROM_WIRE");
             let mut reverse = vec![u16::MAX; len];
             for (index, &id) in ids.iter().enumerate() {
                 let slot = &mut reverse[usize::from(id)];
-                assert_eq!(*slot, u16::MAX, "Duplicate Java item ID {id}");
+                assert_eq!(*slot, u16::MAX, "Duplicate Java {registry} ID {id}");
                 *slot = index as u16;
             }
             output.extend(quote! {
-                pub static ITEM_FROM_WIRE: [u16; #len] = [#(#reverse),*];
+                pub static #inverse: [u16; #len] = [#(#reverse),*];
+            });
+        }
+        if registry == "sound_event" {
+            let Ok(extras) = serde_json::from_str::<BTreeMap<u16, String>>(include_str!(
+                "../../../assets/java/26_4_extra_sounds.json"
+            )) else {
+                return quote! { compile_error!("Invalid Java sound names"); };
+            };
+            let size = ids.iter().filter(|id| **id != u16::MAX).count() + extras.len();
+            let mut reverse = vec![u16::MAX; size];
+            for (local, &wire) in ids.iter().enumerate() {
+                if wire == u16::MAX {
+                    continue;
+                }
+                let slot = &mut reverse[usize::from(wire)];
+                assert_eq!(*slot, u16::MAX, "Duplicate Java sound ID {wire}");
+                assert!(!extras.contains_key(&wire), "Existing Java sound ID {wire}");
+                *slot = local as u16;
+            }
+            let names = extras.iter().map(|(&wire, name)| {
+                assert!(usize::from(wire) < size && name.starts_with("minecraft:"));
+                quote! { (#wire, #name) }
+            });
+            let count = extras.len();
+            output.extend(quote! {
+                pub static SOUND_EVENT_FROM_WIRE: [u16; #size] = [#(#reverse),*];
+                pub static EXTRA_SOUNDS: [(u16, &str); #count] = [#(#names),*];
             });
         }
         if ranges.len() > len / 4 {
