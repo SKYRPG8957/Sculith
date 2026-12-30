@@ -825,6 +825,24 @@ impl JavaClient {
         self.try_enqueue_packet_data_with_observer_hint(packet_data, None)
     }
 
+    /// A listener can change the primary packet type while still sending a
+    /// valid frame. Only commit the book filter if the update itself went out.
+    pub(crate) fn try_enqueue_recipe_book(&self, data: Bytes) -> bool {
+        let native = self.version.load().is_native();
+        let Ok(id) = data.as_ref().get_var_int() else {
+            return false;
+        };
+        let Some(packet) = self.prepare_outgoing_packet(data, true) else {
+            return false;
+        };
+        // A protocol translator may assign its own packet IDs.
+        let retained = packet
+            .packet
+            .as_ref()
+            .is_some_and(|frame| !native || frame.as_ref().get_var_int().ok() == Some(id));
+        self.try_enqueue_prepared_packet(packet) && retained && !self.is_closed()
+    }
+
     pub(crate) fn try_enqueue_packet_data_with_observer_hint(
         &self,
         packet_data: Bytes,
@@ -2072,6 +2090,42 @@ mod tests {
                 .clear_player();
         }
         world.players.store(Arc::new(Vec::new()));
+        server.shutdown().await;
+        Ok(())
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn replacing_a_java_recipe_update_does_not_confirm_the_original()
+    -> Result<(), Box<dyn std::error::Error>> {
+        use sculith_data::packet::clientbound::play::{RECIPE_BOOK_ADD, RECIPE_BOOK_REMOVE};
+
+        let folder = tempfile::tempdir()?;
+        let server = packet_test_server(&folder).await?;
+        let world = server.get_world_from_dimension(&Dimension::OVERWORLD);
+        let (viewer, mut queue) = packet_test_viewer(&server, &world, 1)?;
+        let client = viewer.client.java().ok_or("missing Java client")?;
+        client.set_player(viewer.clone());
+        drop(packet_test_frames(&mut queue));
+        let add = RECIPE_BOOK_ADD.to_id(CURRENT_MC_VERSION);
+        let remove = RECIPE_BOOK_REMOVE.to_id(CURRENT_MC_VERSION);
+        let book = frame_packet(add, &[0, 1]).ok_or("book frame")?;
+        let changed = frame_packet(remove, &[0]).ok_or("replacement frame")?;
+        assert!(client.try_enqueue_recipe_book(book.clone()));
+        server.plugin_manager.register(
+            Arc::new(ObservePacket(
+                move |_: &Arc<Server>, event: &mut PacketSentEvent| {
+                    if event.packet_id == add {
+                        event.packet_id = remove;
+                        event.payload = Bytes::from_static(&[0]);
+                    }
+                },
+            )),
+            EventPriority::Normal,
+            true,
+        );
+        assert!(!client.try_enqueue_recipe_book(book.clone()));
+        assert_eq!(packet_test_frames(&mut queue), vec![book, changed]);
+        client.clear_player();
         server.shutdown().await;
         Ok(())
     }

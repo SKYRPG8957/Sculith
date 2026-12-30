@@ -4589,6 +4589,7 @@ impl World {
             client.send_game_packet(data).await;
         }
 
+        let recipe_revision = server.recipe_manager.recipe_revision();
         let crafting_data =
             crate::net::bedrock::recipe::crafting_data(&server.recipe_manager, legacy);
         if let Ok(data) = client.serialize_packet(&crafting_data) {
@@ -4695,7 +4696,8 @@ impl World {
             })
             .await;
 
-        self.finish_initial_player_spawn(server, &player).await;
+        self.finish_initial_player_spawn(server, &player, recipe_revision)
+            .await;
     }
 
     #[expect(clippy::too_many_lines)]
@@ -5022,6 +5024,7 @@ impl World {
         player.send_active_effects();
         player.breath_manager.send_air_supply(player);
 
+        let recipe_revision = server.recipe_manager.recipe_revision();
         if let crate::net::ClientPlatform::Java(java_client) = player.client.as_ref()
             && server.advanced_config.recipe.send_recipes
             && java_client.version.load() >= JavaMinecraftVersion::V_1_21_2
@@ -5030,20 +5033,32 @@ impl World {
             if let Ok(data) = java_client.serialize_packet(&settings_packet) {
                 java_client.send_packet_now(data).await;
             }
-            let dynamic_recipes = server.recipe_manager.get_dynamic_recipes();
-            let add_packet = CRecipeBookAdd::new(true, &dynamic_recipes)
-                .with_items(|item| server.content.item(item));
+            let book = server.recipe_manager.java_book();
+            let add_packet = CRecipeBookAdd::new(true, book.recipes()).with_display_ids(
+                |item| server.content.item(item),
+                book.ids(),
+                true,
+            );
             if let Ok(data) = java_client.serialize_packet(&add_packet) {
                 java_client.send_packet_now(data).await;
             }
         }
-        self.finish_initial_player_spawn(server, player).await;
+        self.finish_initial_player_spawn(server, player, recipe_revision)
+            .await;
     }
 
-    async fn finish_initial_player_spawn(&self, server: &Arc<Server>, player: &Arc<Player>) {
+    async fn finish_initial_player_spawn(
+        &self,
+        server: &Arc<Server>,
+        player: &Arc<Player>,
+        recipe_revision: u64,
+    ) {
         if !server.publish_initial_player(self, player).await || player.client.closed() {
             return;
         }
+        server
+            .recipe_manager
+            .finish_initial_sync(player, recipe_revision);
         let msg_comp = TextComponent::translate_cross(
             translation::java::MULTIPLAYER_PLAYER_JOINED,
             translation::bedrock::MULTIPLAYER_PLAYER_JOINED,

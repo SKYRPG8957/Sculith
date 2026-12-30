@@ -61,7 +61,7 @@ use sculith_util::{GameMode, math::position::BlockPos};
 
 use crate::{
     entity::player::Player,
-    net::bedrock::{BedrockClient, CursorDrag},
+    net::bedrock::{BedrockClient, CursorDrag, recipe},
     plugin::{
         inventory::{
             craft_item::CraftItemEvent, inventory_drag::InventoryDragEvent,
@@ -168,12 +168,19 @@ impl CraftGrid {
 
 /// Both grid actions must resolve the output from the server's recipe and
 /// consume exactly the staged inputs. Client result data is only a prediction.
-pub(super) const fn grid_recipe_actions(actions: &[Action]) -> Option<(u8, &[Action])> {
+pub(super) const fn grid_recipe_actions(actions: &[Action]) -> Option<(u32, u8, &[Action])> {
     match actions {
         [
-            Action::CraftRecipe { repetitions, .. } | Action::CraftRecipeAuto { repetitions, .. },
+            Action::CraftRecipe {
+                recipe_id,
+                repetitions,
+            }
+            | Action::CraftRecipeAuto {
+                recipe_id,
+                repetitions,
+            },
             rest @ ..,
-        ] => Some((*repetitions, rest)),
+        ] => Some((recipe_id.0, *repetitions, rest)),
         _ => None,
     }
 }
@@ -194,6 +201,7 @@ pub(super) const fn craft_count(output: &ItemStack, repetitions: u8) -> Option<u
 struct ManualCraft {
     grid: CraftGrid,
     output: ItemStack,
+    recipe_revision: u64,
     remaining_inputs: [u8; 9],
 }
 
@@ -212,6 +220,7 @@ impl ManualCraft {
             height: grid.width,
             items: std::sync::RwLock::new(inputs.to_vec()),
         };
+        let recipe_revision = provider.map_or(0, RecipeProvider::recipe_revision);
         let recipe = match_crafting_recipe(&inventory, provider).ok_or(())?;
         let mut output = recipe.to_item_stack();
         output.item_count = craft_count(&output, repetitions).ok_or(())?;
@@ -229,8 +238,13 @@ impl ManualCraft {
         Ok(Some(Self {
             grid,
             output,
+            recipe_revision,
             remaining_inputs,
         }))
+    }
+
+    fn recipe_current(&self, provider: &dyn RecipeProvider) -> bool {
+        self.recipe_revision == provider.recipe_revision()
     }
 
     fn input(&self, handler: &dyn ScreenHandler, info: &SlotInfo) -> Option<usize> {
@@ -531,11 +545,20 @@ impl RegionalInventoryPlan {
         handler: &PlayerScreenHandler,
         inventory: PersonalInventoryContents<'_>,
     ) -> Option<Self> {
-        let [Action::CraftRecipe { repetitions, .. }, actions @ ..] = request.actions.as_slice()
+        let [
+            Action::CraftRecipe {
+                recipe_id,
+                repetitions,
+            },
+            actions @ ..,
+        ] = request.actions.as_slice()
         else {
             return None;
         };
-        if request.actions.len() > REGIONAL_INVENTORY_ACTIONS {
+        // Dynamic IDs require the layout-specific catalogue in the world planner.
+        if recipe_id.0 >= recipe::FIRST_DYNAMIC
+            || request.actions.len() > REGIONAL_INVENTORY_ACTIONS
+        {
             return None;
         }
         // Built-in matches take precedence in the world planner as well.
@@ -811,7 +834,7 @@ impl InventoryPlan {
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .clone();
         let (craft, actions) = if let Some(grid) = grid {
-            let (repetitions, actions) = grid_recipe_actions(&request.actions).ok_or(())?;
+            let (id, repetitions, actions) = grid_recipe_actions(&request.actions).ok_or(())?;
             let server = world.server.upgrade().ok_or(())?;
             let inputs = before.get(1..=grid.len()).ok_or(())?;
             let Some(craft) = ManualCraft::prepare(
@@ -825,6 +848,19 @@ impl InventoryPlan {
             };
             if !server.content.item(craft.output.item) {
                 return Err(());
+            }
+            if id >= recipe::FIRST_DYNAMIC {
+                let client = player.client.bedrock().ok_or(())?;
+                if !recipe::matches_dynamic_grid(
+                    &server.recipe_manager,
+                    id,
+                    !client.uses_26_70_layout(),
+                    inputs,
+                    &craft.output,
+                    repetitions,
+                ) {
+                    return Err(());
+                }
             }
             (Some(craft), actions)
         } else {
@@ -1327,6 +1363,16 @@ impl InventoryPlan {
         self.commit_with_drop(player, checkpoint_required, None)
     }
 
+    // A craft listener can unregister the matched recipe without changing any inputs.
+    fn craft_current(&self, world: &World) -> bool {
+        self.craft.as_ref().is_none_or(|craft| {
+            world
+                .server
+                .upgrade()
+                .is_some_and(|server| craft.recipe_current(server.recipe_manager.as_ref()))
+        })
+    }
+
     fn commit_with_drop(
         &self,
         player: &Arc<Player>,
@@ -1392,6 +1438,9 @@ impl InventoryPlan {
         // A parked request already needed a checkpoint. Its original backing storage
         // may have been detached or disabled while it was waiting.
         if checkpoint_required && transfer.is_none() {
+            return InventoryCommit::Rejected;
+        }
+        if !self.craft_current(&world) {
             return InventoryCommit::Rejected;
         }
         let Ok(resolved) = self.finish_map(player.as_ref(), dropped) else {
@@ -2168,10 +2217,46 @@ mod tests {
             ];
             assert!(matches!(
                 grid_recipe_actions(&actions),
-                Some((2, [Action::Consume { count: 2, .. }]))
+                Some((123, 2, [Action::Consume { count: 2, .. }]))
             ));
             assert!(grid_recipe_actions(&actions[1..]).is_none());
         }
+    }
+
+    #[test]
+    fn plugin_reload_invalidates_a_staged_craft_even_with_the_same_recipe_id()
+    -> Result<(), &'static str> {
+        use crate::server::RecipeManager;
+        use sculith_data::recipes::RecipeCategoryTypes;
+        use sculith_protocol::codec::recipe::{
+            DynamicRecipe, OwnedCraftingRecipe, OwnedRecipeIngredient, OwnedRecipeResult,
+        };
+
+        let manager = RecipeManager::new();
+        let recipe = DynamicRecipe::Crafting(OwnedCraftingRecipe::Shapeless {
+            recipe_id: Some("festival:token".into()),
+            category: RecipeCategoryTypes::Misc,
+            group: None,
+            ingredients: vec![OwnedRecipeIngredient::Simple(
+                "minecraft:nether_star".into(),
+            )],
+            result: OwnedRecipeResult::from(&ItemStack::new(1, &Item::DIAMOND)),
+        });
+        let grid = CraftGrid::PERSONAL;
+        let mut inputs = vec![ItemStack::EMPTY.clone(); grid.len()];
+        inputs[1] = ItemStack::new(1, &Item::NETHER_STAR);
+        let prepare = || ManualCraft::prepare(grid, &inputs, 1, Some(&manager));
+        manager.register_plugin_recipes("festival", [recipe.clone()]);
+        let staged = prepare().map_err(|()| "denied")?.ok_or("missing craft")?;
+        assert!(staged.recipe_current(&manager));
+        assert!(manager.remove_plugin_recipes("festival"));
+        assert!(!staged.recipe_current(&manager));
+        assert!(prepare().is_err());
+        manager.register_plugin_recipes("festival", [recipe]);
+        assert!(!staged.recipe_current(&manager));
+        let fresh = prepare().map_err(|()| "denied")?.ok_or("missing craft")?;
+        assert!(fresh.recipe_current(&manager));
+        Ok(())
     }
 
     #[test]

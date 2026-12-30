@@ -7,7 +7,7 @@ use crate::{
 };
 use sculith_data::data_component_impl::CookingFuelImpl;
 use sculith_data::item_stack::ItemStack;
-use sculith_data::recipes::{CookingRecipeKind, CookingRecipeType};
+use sculith_data::recipes::{CookingRecipeKind, get_cooking_recipe_with_ingredient};
 use sculith_data::screen::WindowType;
 
 use crate::{
@@ -20,25 +20,19 @@ use crate::{
 
 use super::furnace_like_slot::{FurnaceLikeSlot, FurnaceLikeSlotType, FurnaceOutputSlot};
 
+const fn cooking_kind(window: WindowType) -> Option<CookingRecipeKind> {
+    match window {
+        WindowType::Furnace => Some(CookingRecipeKind::Smelting),
+        WindowType::BlastFurnace => Some(CookingRecipeKind::Blasting),
+        WindowType::Smoker => Some(CookingRecipeKind::Smoking),
+        _ => None,
+    }
+}
+
 #[must_use]
 pub fn can_smelt_item(item: &sculith_data::item::Item, window_type: WindowType) -> bool {
-    let kind = match window_type {
-        WindowType::Furnace => CookingRecipeKind::Smelting,
-        WindowType::BlastFurnace => CookingRecipeKind::Blasting,
-        WindowType::Smoker => CookingRecipeKind::Smoking,
-        _ => return false,
-    };
-
-    sculith_data::recipes::RECIPES_COOKING
-        .iter()
-        .any(|recipe| match (recipe, &kind) {
-            (CookingRecipeType::Smelting(r), CookingRecipeKind::Smelting)
-            | (CookingRecipeType::Blasting(r), CookingRecipeKind::Blasting)
-            | (CookingRecipeType::Smoking(r), CookingRecipeKind::Smoking) => {
-                r.ingredient.match_item(item)
-            }
-            _ => false,
-        })
+    cooking_kind(window_type)
+        .is_some_and(|kind| get_cooking_recipe_with_ingredient(item, kind).is_some())
 }
 
 pub struct FurnaceLikeScreenHandler {
@@ -193,7 +187,8 @@ impl ScreenHandler for FurnaceLikeScreenHandler {
 
                 slot.on_quick_move_crafted(stack.clone(), clicked.clone());
             } else if slot_index != 1 && slot_index != 0 {
-                if self.can_smelt(&stack) {
+                if cooking_kind(self.window_type).is_some_and(|kind| player.can_cook(&stack, kind))
+                {
                     if !self.insert_item(&mut stack, 0, 1, false) {
                         return ItemStack::EMPTY.clone();
                     }

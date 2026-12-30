@@ -418,7 +418,7 @@ pending form and its existing expiry. Later shared forms can open immediately.
 Rebuild native plugins against the server revision you deploy. The [native
 loader](../crates/sculith-core/src/plugin/loader/native.rs) compares the plugin
 version with [`PLUGIN_API_VERSION`](../crates/sculith-core/src/plugin/mod.rs).
-The server uses native ABI 87. Rebuild Rust plugins built for ABI 86 or earlier
+The server uses native ABI 88. Rebuild Rust plugins built for ABI 87 or earlier
 with the same revision and Rust toolchain as the new server. Stop the server
 before replacing the binaries. The Wasm interface is unchanged.
 
@@ -447,6 +447,39 @@ firing. Cancelling either event prevents tracking and leaves the mob cap unchang
 In native recipes, replace result struct literals with `OwnedRecipeResult::new(item_id, count)`.
 For a named item or other custom components, configure the stack first, then use
 `OwnedRecipeResult::from(&stack)`. The recipe keeps a snapshot of the stack.
+
+Use `Context::register_recipe` in native plugins. The server publishes the batch
+after the load hook succeeds. A data pack reload keeps these recipes. Unloading
+the plugin removes them, including results in open crafting grids. Registering
+the same ID again within one plugin replaces that recipe. Direct calls to
+`RecipeManager::add_recipe` modify the base list and do not track ownership.
+The Wasm 0.1 and 0.2 bindings track ownership automatically.
+
+The furnace, blast furnace and smoker accept dynamic recipes for enabled items.
+Built-in recipes take precedence. The duration is 1 to 65,535 ticks, including
+for the blast furnace and smoker. A result must fit in one stack, and any items
+already in the output slot must match its components. For these dynamic recipes
+the appliance pauses if the next result would exceed 32,767 unclaimed XP.
+Collect the output before continuing.
+
+Bedrock expands ingredient choices into recipe rows. Each protocol can publish
+up to 16,384 dynamic rows, with up to 4,096 variants per recipe. If a recipe
+would exceed a limit, the server skips it in the Bedrock book and logs a warning.
+Read recipe IDs from the current book after a reload. Cached display and
+network IDs can become invalid.
+
+Use `/recipe take <player> <id>` to hide a recipe from that player's book and
+`/recipe give <player> <id>` to show it again. Use `*` for the whole book.
+The choice survives a data pack reload during the same session. Reconnecting
+starts a new book. On Bedrock, `*` affects the crafting table and leaves the
+other station and potion data in place. Book visibility does not restrict
+manual crafting. To restrict ingredients or products, configure the content pack.
+
+Bedrock operators receive updated `/recipe` suggestions when a plugin registers
+or removes recipes. A shapeless recipe may accept overlapping ingredients.
+For example, a tag and one of its members can both occur in the same recipe.
+The grid matches all ingredients together. Java recipe placement keeps the
+original grid and inventory intact if the displaced inputs cannot be returned.
 
 Read entity tags with `get_scoreboard_tags` or
 `has_scoreboard_tag` and update them with `add_scoreboard_tag` or

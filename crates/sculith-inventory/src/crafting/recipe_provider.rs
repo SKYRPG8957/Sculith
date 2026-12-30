@@ -1,6 +1,11 @@
 use sculith_protocol::codec::recipe::DynamicRecipe;
 
 pub trait RecipeProvider: Send + Sync {
+    /// Changes whenever an open crafting grid needs to re-evaluate its result.
+    fn recipe_revision(&self) -> u64 {
+        0
+    }
+
     fn item_enabled(&self, _item: &sculith_data::item::Item) -> bool {
         true
     }

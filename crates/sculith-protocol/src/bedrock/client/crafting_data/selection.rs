@@ -71,6 +71,7 @@ fn exhaust(input: &[u8]) -> io::Result<()> {
 #[derive(Default)]
 pub struct RecipeSelection {
     rules: Ingredients,
+    all_items: bool,
     pub(super) shaped: Section,
     pub(super) shapeless: Section,
     other: [Section; 6],
@@ -78,6 +79,37 @@ pub struct RecipeSelection {
     containers: Section,
     materials: Section,
     stonecutters: HashSet<u32>,
+}
+
+impl super::CCraftingData {
+    /// Filter only the table recipes already present in this packet. Returns
+    /// (kept, removed) distinct recipe names, including named variant groups.
+    /// Build a fresh packet before restoring any previously removed recipes.
+    pub fn filter_table(
+        &mut self,
+        mut visible: impl FnMut(&str) -> bool,
+    ) -> io::Result<(usize, usize)> {
+        let mut names = std::collections::HashMap::new();
+        let mut keep = |block: &str, id: &str| {
+            block != "crafting_table"
+                || names.get(id).copied().unwrap_or_else(|| {
+                    let allow = visible(id);
+                    names.insert(id.to_owned(), allow);
+                    allow
+                })
+        };
+        if self.clean_recipes {
+            let selected =
+                RecipeSelection::for_table(self.selection.as_deref(), self.legacy, &mut keep)?;
+            self.selection = Some(std::sync::Arc::new(selected));
+        }
+        self.recipes.retain(|row| match row {
+            BedrockRecipe::Shaped(r) => keep(&r.block, &r.recipe_id),
+            BedrockRecipe::Shapeless(r) => keep(&r.block, &r.recipe_id),
+        });
+        let kept = names.values().filter(|&&value| value).count();
+        Ok((kept, names.len() - kept))
+    }
 }
 
 impl RecipeSelection {
@@ -133,6 +165,7 @@ impl RecipeSelection {
         exhaust(tail)?;
         Ok(Some(Self {
             rules,
+            all_items: false,
             shaped,
             shapeless,
             other,
@@ -143,9 +176,77 @@ impl RecipeSelection {
         }))
     }
 
+    /// Reuse the profile's exact wire rows. A complete profile has no
+    /// selection, so read its bundled tables with the viewer's block palette.
+    fn for_table(
+        active: Option<&Self>,
+        legacy: bool,
+        keep: &mut impl FnMut(&str, &str) -> bool,
+    ) -> io::Result<Self> {
+        let mut bytes = Vec::new();
+        let (mut shapes, n_shapes, mut flat, n_flat, mut tail) = if let Some(profile) = active {
+            profile.write_tail(&mut bytes, &[])?;
+            (
+                profile.shaped.bytes.as_slice(),
+                profile.shaped.count,
+                profile.shapeless.bytes.as_slice(),
+                profile.shapeless.count,
+                bytes.as_slice(),
+            )
+        } else {
+            write_shaped_recipes(&mut bytes, legacy)?;
+            (
+                bytes.as_slice(),
+                SHAPED_COUNT,
+                &SHAPELESS_RECIPES[..],
+                SHAPELESS_COUNT,
+                &TAIL_SECTIONS[..],
+            )
+        };
+        let shaped = Section::known(&mut shapes, n_shapes, |r: &BedrockShapedRecipe| {
+            keep(&r.block, &r.recipe_id)
+        })?;
+        exhaust(shapes)?;
+        let mut stonecutters = HashSet::new();
+        let shapeless = Section::known(&mut flat, n_flat, |r: &BedrockShapelessRecipe| {
+            if r.block == "stonecutter" {
+                stonecutters.insert(r.recipe_network_id.0);
+            }
+            keep(&r.block, &r.recipe_id)
+        })?;
+        exhaust(flat)?;
+        // The user-data shapeless section also contains crafting-table
+        // recipes. Leave non-table sections and their original row bytes alone.
+        let other = [
+            Section::read(&mut tail, |_: &BedrockMultiRecipe| true)?,
+            Section::read(&mut tail, |r: &BedrockShapelessRecipe| {
+                keep(&r.block, &r.recipe_id)
+            })?,
+            Section::read(&mut tail, |_: &BedrockShapelessRecipe| true)?,
+            Section::read(&mut tail, |_: &BedrockShapedRecipe| true)?,
+            Section::read(&mut tail, |_: &BedrockSmithingTransformRecipe| true)?,
+            Section::read(&mut tail, |_: &BedrockSmithingTrimRecipe| true)?,
+        ];
+        let potions = Section::read(&mut tail, |_: &BedrockPotionRecipe| true)?;
+        let containers = Section::read(&mut tail, |_: &BedrockPotionContainerChange| true)?;
+        let materials = Section::read(&mut tail, |_: &BedrockMaterialReducer| true)?;
+        exhaust(tail)?;
+        Ok(Self {
+            rules: active.map_or_else(Ingredients::default, |p| p.rules.clone()),
+            all_items: active.is_none_or(|p| p.all_items),
+            shaped,
+            shapeless,
+            other,
+            potions,
+            containers,
+            materials,
+            stonecutters,
+        })
+    }
+
     #[must_use]
     pub fn allows(&self, recipe: &BedrockRecipe) -> bool {
-        self.rules.extra(recipe)
+        self.all_items || self.rules.extra(recipe)
     }
 
     #[must_use]

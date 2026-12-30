@@ -42,14 +42,7 @@ impl HostRecipeManager for PluginHostState {
             result,
         };
 
-        let server = self
-            .server
-            .as_ref()
-            .ok_or_else(|| wasmtime::Error::msg("Server not available"))?;
-        server
-            .recipe_manager
-            .add_recipe(DynamicRecipe::Crafting(owned_recipe));
-        Ok(())
+        self.register_recipe(DynamicRecipe::Crafting(owned_recipe))
     }
 
     async fn register_shapeless(
@@ -77,14 +70,7 @@ impl HostRecipeManager for PluginHostState {
             result,
         };
 
-        let server = self
-            .server
-            .as_ref()
-            .ok_or_else(|| wasmtime::Error::msg("Server not available"))?;
-        server
-            .recipe_manager
-            .add_recipe(DynamicRecipe::Crafting(owned_recipe));
-        Ok(())
+        self.register_recipe(DynamicRecipe::Crafting(owned_recipe))
     }
 
     async fn register_cooking(
@@ -126,12 +112,7 @@ impl HostRecipeManager for PluginHostState {
             }
         };
 
-        let server = self
-            .server
-            .as_ref()
-            .ok_or_else(|| wasmtime::Error::msg("Server not available"))?;
-        server.recipe_manager.add_recipe(dynamic_recipe);
-        Ok(())
+        self.register_recipe(dynamic_recipe)
     }
 
     fn drop(&mut self, _rep: Resource<WitRecipeManager>) -> wasmtime::Result<()> {

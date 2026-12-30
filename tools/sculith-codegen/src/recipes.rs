@@ -756,12 +756,14 @@ pub fn build() -> TokenStream {
     }
 
     let mut crafting_recipes = Vec::new();
+    let mut crafting_recipe_ids = Vec::new();
     let mut cooking_recipes = Vec::new();
     let mut stonecutting_recipes = Vec::new();
     let mut smithing_trim_recipes = Vec::new();
     let mut smithing_transform_recipes = Vec::new();
 
     for (recipe_id, recipe) in recipes_assets {
+        let start = crafting_recipes.len();
         match recipe {
             RecipeTypes::Blasting(recipe) => {
                 let mut common_cooking_token = TokenStream::new();
@@ -956,13 +958,23 @@ pub fn build() -> TokenStream {
             }
             RecipeTypes::CraftingSpecial => {}
         }
+        // Keep the source key even for special recipes without a result item.
+        let added = crafting_recipes.len() - start;
+        crafting_recipe_ids.extend(std::iter::repeat_n(recipe_id, added));
     }
 
     // Existing recipe indices are used by the server and both client editions.
     let winter_crafting_start = crafting_recipes.len();
     let winter_cutting_start = stonecutting_recipes.len();
     let (shaped, cuts) = winter::recipes();
-    crafting_recipes.extend(shaped.iter().map(ToTokens::to_token_stream));
+    for recipe in shaped {
+        crafting_recipes.push(recipe.to_token_stream());
+        // Each winter table recipe has a single, namespaced output key.
+        let Some(id) = recipe.result.id else {
+            return quote! { compile_error!("Missing winter crafting recipe key"); };
+        };
+        crafting_recipe_ids.push(id);
+    }
     stonecutting_recipes.extend(cuts.iter().map(ToTokens::to_token_stream));
 
     quote! {
@@ -1180,6 +1192,8 @@ pub fn build() -> TokenStream {
         pub const WINTER_CRAFTING_START: usize = #winter_crafting_start;
         pub const WINTER_STONECUTTING_START: usize = #winter_cutting_start;
 
+        /// Namespaced keys in the same order as RECIPES_CRAFTING, including specials.
+        pub static CRAFTING_RECIPE_IDS: &[&str] = &[#(#crafting_recipe_ids),*];
         pub static RECIPES_CRAFTING: &[CraftingRecipeTypes] = &[
             #(#crafting_recipes),*
         ];

@@ -3,8 +3,8 @@ use sculith_data::item::Item;
 use sculith_data::item_stack::ItemStack;
 use sculith_data::packet::clientbound::play::RECIPE_BOOK_ADD;
 use sculith_data::recipes::{
-    CookingRecipeType, CraftingRecipeTypes, RECIPES_COOKING, RECIPES_CRAFTING, RecipeCategoryTypes,
-    RecipeIngredientTypes, RecipeResultStruct, WINTER_CRAFTING_START,
+    CRAFTING_RECIPE_IDS, CookingRecipeType, CraftingRecipeTypes, RECIPES_COOKING, RECIPES_CRAFTING,
+    RecipeCategoryTypes, RecipeIngredientTypes, RecipeResultStruct, WINTER_CRAFTING_START,
 };
 use sculith_macros::java_packet;
 use sculith_util::version::JavaMinecraftVersion;
@@ -113,12 +113,7 @@ fn write_any_fuel_slot_display(
 }
 
 fn resolve_item_tag(tag: &str, version: JavaMinecraftVersion) -> Option<Vec<&'static Item>> {
-    let tag = tag.strip_prefix('#').unwrap_or(tag);
-    let full_tag = if tag.contains(':') {
-        Cow::Borrowed(tag)
-    } else {
-        Cow::Owned(format!("minecraft:{tag}"))
-    };
+    let full_tag = crate::codec::recipe::OwnedRecipeIngredient::item_tag(tag);
 
     let item_names =
         sculith_data::tag::get_registry_key_tags(version, sculith_data::tag::RegistryKey::Item)
@@ -485,12 +480,44 @@ fn write_entry(
 }
 
 const WINTER_COUNT: usize = RECIPES_CRAFTING.len() - WINTER_CRAFTING_START;
+const _: () = assert!(CRAFTING_RECIPE_IDS.len() == RECIPES_CRAFTING.len());
+
+// Zip before filtering: special recipes have data keys but no Java display IDs.
+// Keep all winter keys here so older clients retain the same cooking offsets.
+static BUILTIN_KEYS: std::sync::LazyLock<Vec<&str>> = std::sync::LazyLock::new(|| {
+    RECIPES_CRAFTING
+        .iter()
+        .zip(CRAFTING_RECIPE_IDS)
+        .filter_map(|(row, &key)| match row {
+            CraftingRecipeTypes::CraftingSpecial(_)
+            | CraftingRecipeTypes::CraftingDecoratedPot { .. } => None,
+            _ => Some(key),
+        })
+        .chain(RECIPES_COOKING.iter().map(|row| match row {
+            CookingRecipeType::Smelting(r)
+            | CookingRecipeType::Blasting(r)
+            | CookingRecipeType::Smoking(r)
+            | CookingRecipeType::CampfireCooking(r) => r.recipe_id,
+        }))
+        .collect()
+});
+
+/// IDs assigned together in the complete server book. A partial unlock may
+/// contain only a later member of a group.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct RecipeDisplayIds {
+    pub display: VarInt,
+    pub group: Option<i32>,
+}
 
 // Keep the public packet used by plugins unchanged. Server-generated books
 // additionally know which items are enabled in this world's content profile.
 struct SelectedBook<'a> {
     packet: CRecipeBookAdd<'a>,
     winter: [bool; WINTER_COUNT],
+    dynamic_ids: Option<&'a [RecipeDisplayIds]>,
+    // None includes all visible built-ins. Some(&[]) sends only dynamic rows.
+    builtin: Option<&'a [VarInt]>,
 }
 
 impl MultiVersionJavaPacket for SelectedBook<'_> {
@@ -505,7 +532,13 @@ impl ClientPacket for SelectedBook<'_> {
         write: impl Write,
         version: &JavaMinecraftVersion,
     ) -> Result<(), WritingError> {
-        self.packet.write_book(write, *version, &self.winter)
+        self.packet.write_book(
+            write,
+            *version,
+            &self.winter,
+            self.dynamic_ids,
+            self.builtin,
+        )
     }
 }
 
@@ -515,13 +548,89 @@ impl ClientPacket for CRecipeBookAdd<'_> {
         write: impl Write,
         version: &JavaMinecraftVersion,
     ) -> Result<(), WritingError> {
-        self.write_book(write, *version, &[true; WINTER_COUNT])
+        self.write_book(write, *version, &[true; WINTER_COUNT], None, None)
     }
 }
 
 impl<'a> CRecipeBookAdd<'a> {
     #[must_use]
     pub fn with_items(self, enabled: impl Fn(&Item) -> bool) -> impl ClientPacket + Sync + 'a {
+        self.select(enabled, None, None)
+    }
+
+    /// Contract shared with recipe placement and removal. Hidden winter entries
+    /// keep their display IDs, including when the client uses the older registry.
+    #[must_use]
+    pub fn crafting_display_count() -> usize {
+        BUILTIN_KEYS.len() - RECIPES_COOKING.len()
+    }
+
+    #[must_use]
+    pub fn first_dynamic_id() -> i32 {
+        BUILTIN_KEYS.len() as i32
+    }
+
+    /// Iterate over built-ins visible on this connection in display order.
+    pub fn builtin_recipes(
+        version: JavaMinecraftVersion,
+        enabled: impl Fn(&Item) -> bool,
+    ) -> impl Iterator<Item = (VarInt, &'static str)> {
+        Self::builtin_display_ids(version, enabled).map(|id| (id, BUILTIN_KEYS[id.0 as usize]))
+    }
+
+    /// Wildcard commands use the same holes as the encoded book. Winter recipes
+    /// occupy the last crafting IDs; cooking IDs do not shift on older clients.
+    pub fn builtin_display_ids(
+        version: JavaMinecraftVersion,
+        enabled: impl Fn(&Item) -> bool,
+    ) -> impl Iterator<Item = VarInt> {
+        let winter = if version.uses_26_4_layout() {
+            Self::new(true, &[]).select(enabled, None, None).winter
+        } else {
+            [false; WINTER_COUNT]
+        };
+        Self::visible_ids(winter)
+    }
+
+    fn visible_ids(winter: [bool; WINTER_COUNT]) -> impl Iterator<Item = VarInt> {
+        let end = Self::crafting_display_count();
+        let start = end - WINTER_COUNT;
+        (0..Self::first_dynamic_id()).filter_map(move |id| {
+            let index = id as usize;
+            (index < start || index >= end || winter[index - start]).then_some(VarInt(id))
+        })
+    }
+
+    /// A subset (knowledge book or /recipe give) uses the same IDs as a full
+    /// snapshot. It must not unlock unrelated built-in recipes.
+    #[must_use]
+    pub fn with_display_ids(
+        self,
+        enabled: impl Fn(&Item) -> bool,
+        ids: &'a [RecipeDisplayIds],
+        include_builtin: bool,
+    ) -> impl ClientPacket + Sync + 'a {
+        let builtin: Option<&'a [VarInt]> = if include_builtin { None } else { Some(&[]) };
+        self.select(enabled, Some(ids), builtin)
+    }
+
+    /// Send an ascending subset of visible built-in IDs alongside dynamic rows.
+    #[must_use]
+    pub fn with_selected_ids(
+        self,
+        enabled: impl Fn(&Item) -> bool,
+        ids: &'a [RecipeDisplayIds],
+        builtin: &'a [VarInt],
+    ) -> impl ClientPacket + Sync + 'a {
+        self.select(enabled, Some(ids), Some(builtin))
+    }
+
+    fn select(
+        self,
+        enabled: impl Fn(&Item) -> bool,
+        dynamic_ids: Option<&'a [RecipeDisplayIds]>,
+        builtin: Option<&'a [VarInt]>,
+    ) -> SelectedBook<'a> {
         let winter = std::array::from_fn(|index| {
             let CraftingRecipeTypes::CraftingShaped { key, result, .. } =
                 &RECIPES_CRAFTING[WINTER_CRAFTING_START + index]
@@ -537,6 +646,8 @@ impl<'a> CRecipeBookAdd<'a> {
         SelectedBook {
             packet: self,
             winter,
+            dynamic_ids,
+            builtin,
         }
     }
 
@@ -546,6 +657,8 @@ impl<'a> CRecipeBookAdd<'a> {
         write: impl Write,
         version: JavaMinecraftVersion,
         winter: &[bool; WINTER_COUNT],
+        dynamic_ids: Option<&[RecipeDisplayIds]>,
+        builtin: Option<&[VarInt]>,
     ) -> Result<(), WritingError> {
         let winter = if version.uses_26_4_layout() {
             winter
@@ -566,24 +679,34 @@ impl<'a> CRecipeBookAdd<'a> {
         let campfire = Item::from_registry_key("campfire")
             .ok_or_else(|| WritingError::Message("campfire item must exist".into()))?;
 
-        // First pass - count and skip CraftingSpecial and CraftingDecoratedPot entries.
-        let crafting_count: usize = RECIPES_CRAFTING
-            .iter()
-            .filter(|r| {
-                !matches!(
-                    r,
-                    CraftingRecipeTypes::CraftingSpecial(_)
-                        | CraftingRecipeTypes::CraftingDecoratedPot { .. }
-                )
-            })
-            .count();
+        let builtin_count = if let Some(ids) = builtin {
+            // Consume one iterator across the selection. Duplicates, gaps for
+            // hidden entries and out-of-order IDs all fail before the header.
+            let mut visible = Self::visible_ids(*winter);
+            if !ids.iter().all(|wanted| visible.any(|id| id == *wanted)) {
+                return Err(WritingError::Message(
+                    "Invalid built-in recipe selection".into(),
+                ));
+            }
+            ids.len()
+        } else {
+            Self::first_dynamic_id() as usize - winter.iter().filter(|enabled| !**enabled).count()
+        };
+        let include_builtin = builtin_count != 0;
+        let mut remaining = builtin.unwrap_or_default().iter().peekable();
+        let mut selected =
+            |id: i32| builtin.is_none() || remaining.next_if(|wanted| wanted.0 == id).is_some();
+        if dynamic_ids.is_some_and(|ids| ids.len() != self.dynamic_recipes.len()) {
+            return Err(WritingError::Message(
+                "Recipe display ID count mismatch".into(),
+            ));
+        }
         let dynamic_count = self
             .dynamic_recipes
             .iter()
-            .filter(|r| matches!(r, DynamicRecipe::Crafting(_) | DynamicRecipe::Cooking(_)))
+            .filter(|r| r.has_java_display())
             .count();
-        let hidden = winter.iter().filter(|enabled| !**enabled).count();
-        let total = crafting_count - hidden + RECIPES_COOKING.len() + dynamic_count;
+        let total = builtin_count + dynamic_count;
 
         // Entry count (VarInt)
         write.write_var_int(&VarInt(total as i32))?;
@@ -594,7 +717,12 @@ impl<'a> CRecipeBookAdd<'a> {
         let highlight = !self.replace;
 
         // Write crafting recipes
-        for (index, recipe) in RECIPES_CRAFTING.iter().enumerate() {
+        let crafting = if include_builtin {
+            RECIPES_CRAFTING
+        } else {
+            &[]
+        };
+        for (index, recipe) in crafting.iter().enumerate() {
             // The shared display IDs are also used for placement, furnace
             // recipes and plugin recipes. Omit hidden rows without renumbering.
             if index >= WINTER_CRAFTING_START && !winter[index - WINTER_CRAFTING_START] {
@@ -612,9 +740,14 @@ impl<'a> CRecipeBookAdd<'a> {
                     (group.map(Cow::Borrowed), true)
                 }
                 CraftingRecipeTypes::CraftingDecoratedPot { .. }
-                | CraftingRecipeTypes::CraftingSpecial(_) => (None, true),
+                | CraftingRecipeTypes::CraftingSpecial(_) => continue,
             };
+            // Resolve groups even for skipped visible rows, exactly as for a full book.
             let group_id = resolve_group_id_owned(&mut group_ids, &mut next_group_id, group);
+            if !selected(display_id) {
+                display_id += 1;
+                continue;
+            }
             let flags = entry_flags(self.replace, notification, highlight);
             let written = write_entry(
                 &mut write,
@@ -636,7 +769,12 @@ impl<'a> CRecipeBookAdd<'a> {
         }
 
         // Write cooking recipes
-        for recipe in RECIPES_COOKING {
+        let cooking = if include_builtin {
+            RECIPES_COOKING
+        } else {
+            &[]
+        };
+        for recipe in cooking {
             let (book_category, group) = match recipe {
                 CookingRecipeType::Smelting(r) => (
                     match r.category {
@@ -661,6 +799,10 @@ impl<'a> CRecipeBookAdd<'a> {
                 &mut next_group_id,
                 group.map(Cow::Borrowed),
             );
+            if !selected(display_id) {
+                display_id += 1;
+                continue;
+            }
             let flags = entry_flags(self.replace, true, highlight);
             write_entry(
                 &mut write,
@@ -679,8 +821,19 @@ impl<'a> CRecipeBookAdd<'a> {
             display_id += 1;
         }
 
+        if remaining.next().is_some() {
+            return Err(WritingError::Message(
+                "Built-in recipe count mismatch".into(),
+            ));
+        }
+
         // Write dynamic recipes
-        for recipe in self.dynamic_recipes {
+        for (index, recipe) in self.dynamic_recipes.iter().enumerate() {
+            if !recipe.has_java_display() {
+                continue;
+            }
+            let assigned = dynamic_ids.map(|ids| ids[index]);
+            let id = assigned.map_or(display_id, |ids| ids.display.0);
             match recipe {
                 DynamicRecipe::Crafting(crafting) => {
                     let (group, flags) = match crafting {
@@ -697,11 +850,13 @@ impl<'a> CRecipeBookAdd<'a> {
                             entry_flags(self.replace, true, highlight),
                         ),
                     };
-                    let group_id =
-                        resolve_group_id_owned(&mut group_ids, &mut next_group_id, group);
+                    let group_id = assigned.map_or_else(
+                        || resolve_group_id_owned(&mut group_ids, &mut next_group_id, group),
+                        |ids| ids.group,
+                    );
                     write_dynamic_crafting_entry(
                         &mut write,
-                        display_id,
+                        id,
                         version,
                         group_id,
                         flags,
@@ -746,12 +901,14 @@ impl<'a> CRecipeBookAdd<'a> {
                         }
                     };
 
-                    let group_id =
-                        resolve_group_id_owned(&mut group_ids, &mut next_group_id, group);
+                    let group_id = assigned.map_or_else(
+                        || resolve_group_id_owned(&mut group_ids, &mut next_group_id, group),
+                        |ids| ids.group,
+                    );
                     let flags = entry_flags(self.replace, true, highlight);
                     write_dynamic_cooking_entry(
                         &mut write,
-                        display_id,
+                        id,
                         version,
                         group_id,
                         flags,
@@ -928,7 +1085,7 @@ fn write_dynamic_crafting_entry(
             ..
         } => {
             let height = pattern.len() as i32;
-            let width = pattern.first().map_or(0, String::len) as i32;
+            let width = pattern.first().map_or(0, |row| row.chars().count()) as i32;
 
             write.write_var_int(&VarInt(display_id))?;
             write.write_var_int(&VarInt(RECIPE_DISPLAY_SHAPED))?;
@@ -1072,18 +1229,241 @@ mod tests {
     }
 
     #[test]
+    fn a_dynamic_shape_counts_symbols_and_skips_uneven_rows() -> Result<(), WritingError> {
+        use crate::codec::recipe::{OwnedCraftingRecipe, OwnedRecipeIngredient, OwnedRecipeResult};
+        let recipe = |pattern| {
+            DynamicRecipe::Crafting(OwnedCraftingRecipe::Shaped {
+                recipe_id: None,
+                category: RecipeCategoryTypes::Misc,
+                group: None,
+                show_notification: true,
+                key: vec![(
+                    '별',
+                    OwnedRecipeIngredient::Simple("minecraft:nether_star".into()),
+                )],
+                pattern,
+                result: OwnedRecipeResult::from(&ItemStack::new(2, &Item::DIAMOND)),
+            })
+        };
+        let recipes = [
+            recipe(vec!["별".into(), "별별".into()]),
+            recipe(vec!["별".into()]),
+        ];
+        let ids = [2000, 2001].map(|id| RecipeDisplayIds {
+            display: VarInt(id),
+            group: None,
+        });
+        for version in [
+            JavaMinecraftVersion::V_26_3,
+            JavaMinecraftVersion::V_26_4,
+            JavaMinecraftVersion::V_26_4_1,
+        ] {
+            let mut data = Vec::new();
+            CRecipeBookAdd::new(false, &recipes)
+                .with_display_ids(|_| true, &ids, false)
+                .write_packet_data(&mut data, &version)?;
+            let mut packet = data.as_slice();
+            // Count, retained display ID, shaped, width, height, ingredient count, slot kind.
+            for n in [
+                1,
+                2001,
+                RECIPE_DISPLAY_SHAPED,
+                1,
+                1,
+                1,
+                SLOT_DISPLAY_ITEM as i32,
+            ] {
+                assert_eq!(VarInt::decode(&mut packet).ok(), Some(VarInt(n)));
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn a_partial_unlock_uses_the_id_from_the_active_book() -> Result<(), WritingError> {
+        use crate::codec::recipe::{OwnedCraftingRecipe, OwnedRecipeIngredient, OwnedRecipeResult};
+        let recipes = [DynamicRecipe::Crafting(OwnedCraftingRecipe::Shapeless {
+            recipe_id: Some("festival:token".into()),
+            category: RecipeCategoryTypes::Misc,
+            group: Some("festival".into()),
+            ingredients: vec![OwnedRecipeIngredient::Simple(
+                "minecraft:nether_star".into(),
+            )],
+            result: OwnedRecipeResult::from(&ItemStack::new(2, &Item::DIAMOND)),
+        })];
+        let first = CRecipeBookAdd::first_dynamic_id();
+        let ids = [RecipeDisplayIds {
+            display: VarInt(first + 35),
+            group: Some(first + 7),
+        }];
+        for version in [
+            JavaMinecraftVersion::V_26_3,
+            JavaMinecraftVersion::V_26_4,
+            JavaMinecraftVersion::V_26_4_1,
+        ] {
+            let mut data = Vec::new();
+            CRecipeBookAdd::new(false, &recipes)
+                .with_display_ids(|_| true, &ids, false)
+                .write_packet_data(&mut data, &version)?;
+            let mut packet = data.as_slice();
+            assert_eq!(VarInt::decode(&mut packet).ok(), Some(VarInt(1)));
+            assert_eq!(VarInt::decode(&mut packet).ok(), Some(ids[0].display));
+            // Shapeless, single ingredient, output template, station, OptionalVarInt group.
+            for value in [
+                RECIPE_DISPLAY_SHAPELESS,
+                1,
+                SLOT_DISPLAY_ITEM as i32,
+                i32::from(Item::NETHER_STAR.java_id(version)),
+                SLOT_DISPLAY_ITEM_STACK as i32,
+                i32::from(Item::DIAMOND.java_id(version)),
+                2,
+                0,
+                0,
+                SLOT_DISPLAY_ITEM as i32,
+                i32::from(Item::CRAFTING_TABLE.java_id(version)),
+                first + 8,
+            ] {
+                assert_eq!(VarInt::decode(&mut packet).ok(), Some(VarInt(value)));
+            }
+            assert_eq!(data.last(), Some(&0));
+            assert!(
+                CRecipeBookAdd::new(false, &recipes)
+                    .with_display_ids(|_| true, &[], false)
+                    .write_packet_data(&mut Vec::new(), &version)
+                    .is_err()
+            );
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn selected_builtins_keep_full_wire_rows_with_a_dynamic_grant() -> Result<(), WritingError> {
+        use crate::codec::recipe::{OwnedCraftingRecipe, OwnedRecipeIngredient, OwnedRecipeResult};
+        let rows = [DynamicRecipe::Crafting(OwnedCraftingRecipe::Shapeless {
+            recipe_id: Some("festival:token".into()),
+            category: RecipeCategoryTypes::Misc,
+            group: None,
+            ingredients: vec![OwnedRecipeIngredient::Simple(
+                "minecraft:nether_star".into(),
+            )],
+            result: OwnedRecipeResult::from(&ItemStack::new(2, &Item::DIAMOND)),
+        })];
+        let ids = [RecipeDisplayIds {
+            display: VarInt(CRecipeBookAdd::first_dynamic_id() + 7),
+            group: None,
+        }];
+        for version in [
+            JavaMinecraftVersion::V_26_3,
+            JavaMinecraftVersion::V_26_4,
+            JavaMinecraftVersion::V_26_4_1,
+        ] {
+            let visible: Vec<_> = CRecipeBookAdd::builtin_recipes(version, |_| true).collect();
+            let find = |name: &str| {
+                visible
+                    .iter()
+                    .find_map(|&(id, key)| (key == name).then_some(id))
+                    .ok_or_else(|| WritingError::Message(format!("Missing recipe {name}")))
+            };
+            let craft = find("minecraft:birch_planks")?;
+            let cook = find("minecraft:baked_potato")?;
+            assert_eq!(cook.0 as usize, CRecipeBookAdd::crafting_display_count());
+            assert!(craft.0 < cook.0);
+
+            let mut full = Vec::new();
+            CRecipeBookAdd::new(false, &rows)
+                .with_display_ids(|_| true, &ids, true)
+                .write_packet_data(&mut full, &version)?;
+            let mut header = full.as_slice();
+            assert_eq!(
+                VarInt::decode(&mut header).ok(),
+                Some(VarInt(visible.len() as i32 + 1))
+            );
+            let all: Vec<_> = visible.iter().map(|&(id, _)| id).collect();
+            let mut all_bytes = Vec::new();
+            CRecipeBookAdd::new(false, &rows)
+                .with_selected_ids(|_| true, &ids, &all)
+                .write_packet_data(&mut all_bytes, &version)?;
+            assert!(all_bytes == full);
+
+            // A single-row grant must include the exact group and flags from
+            // the unfiltered packet, including for a non-first crafting group.
+            let mut expected = vec![3];
+            for (id, kind) in [
+                (craft, RECIPE_DISPLAY_SHAPELESS),
+                (cook, RECIPE_DISPLAY_FURNACE),
+            ] {
+                let mut one = Vec::new();
+                CRecipeBookAdd::new(false, &[])
+                    .with_selected_ids(|_| true, &[], &[id])
+                    .write_packet_data(&mut one, &version)?;
+                assert_eq!(one[0], 1);
+                let entry = &one[1..one.len() - 1];
+                let mut cursor = entry;
+                assert_eq!(VarInt::decode(&mut cursor).ok(), Some(id));
+                assert_eq!(VarInt::decode(&mut cursor).ok(), Some(VarInt(kind)));
+                assert!(full.windows(entry.len()).any(|window| window == entry));
+                expected.extend_from_slice(entry);
+            }
+            let mut dynamic = Vec::new();
+            CRecipeBookAdd::new(false, &rows)
+                .with_display_ids(|_| true, &ids, false)
+                .write_packet_data(&mut dynamic, &version)?;
+            expected.extend_from_slice(&dynamic[1..]);
+            let mut actual = Vec::new();
+            CRecipeBookAdd::new(false, &rows)
+                .with_selected_ids(|_| true, &ids, &[craft, cook])
+                .write_packet_data(&mut actual, &version)?;
+            assert_eq!(actual, expected);
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn invalid_selections_do_not_write_a_count() {
+        let hidden = VarInt(CRecipeBookAdd::crafting_display_count() as i32 - 1);
+        let invalid: &[&[VarInt]] = &[
+            &[VarInt(-1)],
+            &[VarInt(1), VarInt(1)],
+            &[VarInt(2), VarInt(0)],
+            &[VarInt(CRecipeBookAdd::first_dynamic_id())],
+            &[hidden],
+        ];
+        for &ids in invalid {
+            let mut bytes = Vec::new();
+            assert!(
+                CRecipeBookAdd::new(false, &[])
+                    .with_selected_ids(|_| true, &[], ids)
+                    .write_packet_data(&mut bytes, &JavaMinecraftVersion::V_26_3)
+                    .is_err()
+            );
+            assert!(bytes.is_empty());
+        }
+        assert!(
+            CRecipeBookAdd::new(false, &[])
+                .with_selected_ids(|_| false, &[], &[hidden])
+                .write_packet_data(Vec::new(), &JavaMinecraftVersion::V_26_4_1)
+                .is_err()
+        );
+    }
+
+    #[test]
     fn winter_book_requires_the_current_client_and_both_items() -> Result<(), WritingError> {
         fn count(
             version: JavaMinecraftVersion,
             enabled: impl Fn(&Item) -> bool,
         ) -> Result<usize, WritingError> {
+            let ids: Vec<_> = CRecipeBookAdd::builtin_display_ids(version, &enabled).collect();
             let packet = CRecipeBookAdd::new(true, &[]).with_items(enabled);
             let mut bytes = Vec::new();
             packet.write_packet_data(&mut bytes, &version)?;
             let value = VarInt::decode(&mut bytes.as_slice())
                 .map_err(|_| WritingError::Message("invalid recipe count".into()))?;
-            usize::try_from(value.0)
-                .map_err(|_| WritingError::Message("negative recipe count".into()))
+            assert_eq!(ids.len() as i32, value.0);
+            assert_eq!(
+                ids.last(),
+                Some(&VarInt(CRecipeBookAdd::first_dynamic_id() - 1))
+            );
+            Ok(ids.len())
         }
         use JavaMinecraftVersion::{V_26_3, V_26_4};
         let base = count(V_26_3, |_| true)?;

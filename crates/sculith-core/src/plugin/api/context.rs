@@ -15,12 +15,19 @@ use tracing::Level;
 use crate::{
     entity::player::Player,
     plugin::{EventHandler, HandlerMap, PluginManager, TypedEventHandler},
-    server::Server,
+    server::{Server, recipe::DynamicRecipe},
 };
 
 use tracing_subscriber::{fmt, layer::SubscriberExt, util::SubscriberInitExt};
 
 use super::{EventPriority, Payload};
+
+#[derive(Default)]
+struct Registrations {
+    permission_nodes: Vec<String>,
+    active: bool,
+    pending: Vec<DynamicRecipe>,
+}
 
 /// The `Context` struct represents the context of a plugin, containing metadata,
 /// a server reference, and event handlers.
@@ -37,8 +44,8 @@ pub struct Context {
     pub plugin_manager: Arc<PluginManager>,
     pub permission_manager: Arc<PermissionManager>,
     pub logger: Arc<OnceLock<LoggerOption>>,
-    /// Only nodes registered by this context. None after unloading begins.
-    permission_nodes: Mutex<Option<Vec<String>>>,
+    /// A late registration cannot race cleanup or enter a replacement instance.
+    registrations: Mutex<Option<Registrations>>,
 }
 impl Context {
     /// Creates a new instance of `Context`.
@@ -66,7 +73,7 @@ impl Context {
             plugin_manager,
             permission_manager,
             logger,
-            permission_nodes: Mutex::new(Some(Vec::new())),
+            registrations: Mutex::new(Some(Registrations::default())),
         }
     }
 
@@ -292,38 +299,81 @@ impl Context {
             ));
         }
 
-        let mut nodes = self
-            .permission_nodes
+        let mut registrations = self
+            .registrations
             .lock()
             .unwrap_or_else(PoisonError::into_inner);
-        let Some(nodes) = nodes.as_mut() else {
+        let Some(current) = registrations.as_mut() else {
             return Err("Plugin is unloading".to_owned());
         };
         let node = permission.node.clone();
         self.permission_manager.register_permission(permission)?;
-        nodes.push(node);
+        current.permission_nodes.push(node);
         Ok(())
     }
 
+    /// Register a recipe for this instance. It survives data pack reloads and
+    /// is removed even when the load hook fails partway through.
+    pub fn register_recipe(&self, recipe: DynamicRecipe) -> Result<(), String> {
+        let mut registrations = self
+            .registrations
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        let Some(current) = registrations.as_mut() else {
+            return Err("Plugin is unloading".to_owned());
+        };
+        if current.active {
+            self.server
+                .recipe_manager
+                .register_plugin_recipes(&self.metadata.name, [recipe]);
+        } else {
+            current.pending.push(recipe);
+        }
+        Ok(())
+    }
+
+    /// Commit recipes as a batch only once the load hook has succeeded.
+    pub(in crate::plugin) fn activate_recipes(&self) {
+        let mut guard = self
+            .registrations
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        if let Some(registrations) = guard.as_mut() {
+            if !registrations.pending.is_empty() {
+                self.server.recipe_manager.register_plugin_recipes(
+                    &self.metadata.name,
+                    std::mem::take(&mut registrations.pending),
+                );
+            }
+            registrations.active = true;
+        }
+    }
+
     pub(in crate::plugin) fn is_closing(&self) -> bool {
-        self.permission_nodes
+        self.registrations
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .is_none()
     }
 
-    pub(crate) fn unregister_permissions(&self) {
-        let nodes = self
-            .permission_nodes
+    pub(in crate::plugin) fn unregister_resources(&self) {
+        let Some(current) = self
+            .registrations
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
-            .take();
-        if let Some(nodes) = nodes {
-            for node in nodes {
-                self.permission_manager
-                    .registry
-                    .unregister_permission(&node);
-            }
+            .take()
+        else {
+            return;
+        };
+        if current.active {
+            self.server
+                .recipe_manager
+                .remove_plugin_recipes(&self.metadata.name);
+        }
+        for node in current.permission_nodes {
+            self.permission_manager
+                .registry
+                .unregister_permission(&node);
         }
     }
 

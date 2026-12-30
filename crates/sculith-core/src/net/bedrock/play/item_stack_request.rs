@@ -1,6 +1,7 @@
 #[allow(clippy::wildcard_imports)]
 use super::*;
 use crate::block::entities::beacon::BeaconBlockEntity;
+use crate::net::bedrock::recipe;
 use sculith_data::screen::WindowType;
 use sculith_inventory::mount_screen_handler::MountScreenHandler;
 use sculith_inventory::{
@@ -779,6 +780,29 @@ impl BedrockClient {
                             screen_handler.update_to_client();
                             let output_slot = screen_handler.get_behaviour().slots[0].clone();
                             let output_stack = output_slot.get_cloned_stack();
+                            // Recipes returning containers bypass the staged inventory plan.
+                            if recipe_id.0 >= recipe::FIRST_DYNAMIC {
+                                let Some(server) = player.world().server.upgrade() else {
+                                    result = 1;
+                                    break;
+                                };
+                                let inputs: Vec<_> = screen_handler.get_behaviour().slots
+                                    [1..=grid_size]
+                                    .iter()
+                                    .map(|slot| slot.get_cloned_stack())
+                                    .collect();
+                                if !recipe::matches_dynamic_grid(
+                                    &server.recipe_manager,
+                                    recipe_id.0,
+                                    !self.uses_26_70_layout(),
+                                    &inputs,
+                                    &output_stack,
+                                    1,
+                                ) {
+                                    result = 1;
+                                    break;
+                                }
+                            }
                             let Some(total) =
                                 super::player_inventory::craft_count(&output_stack, repetitions)
                                     .filter(|_| repetitions <= output_slot.get_max_item_count())

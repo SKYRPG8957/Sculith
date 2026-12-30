@@ -47,7 +47,8 @@ pub type BoxFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
 /// Version 85 tracks pending explorer maps and item decoration data.
 /// Version 86 tracks vibration sources and passes the old state to block entity removal.
 /// Version 87 keeps the terrain generation step in `ChunkSections`.
-pub const PLUGIN_API_VERSION: u32 = 87;
+/// Version 88 scopes recipe registrations to plugin instances and tracks crafting revisions.
+pub const PLUGIN_API_VERSION: u32 = 88;
 
 pub(crate) const PLUGIN_DIR: &str = "./plugins";
 
@@ -842,6 +843,7 @@ impl PluginManager {
                         .write()
                         .await
                         .retain(|queued| !hot_reload::same_plugin_path(queued, &loaded_path));
+                    context.activate_recipes();
                     // Keep the same lock order as the load reservation. Once the
                     // instance is visible, unloading may immediately remove it.
                     {
@@ -1692,7 +1694,7 @@ impl PluginManager {
     /// Removes what a plugin has registered through its context.
     async fn unregister_plugin(&self, context: &Context) {
         let name = &context.get_metadata().name;
-        context.unregister_permissions();
+        context.unregister_resources();
         // Only registrations provided by this instance disappear. Host loaders
         // and loader handles used to unload an existing child remain valid.
         let loaders: Vec<_> = self

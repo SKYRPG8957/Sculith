@@ -904,6 +904,96 @@ mod tests {
     }
 
     #[test]
+    fn filtering_table_keys_preserves_other_stations_and_tail() -> std::io::Result<()> {
+        use super::{BedrockMultiRecipe, BedrockPotionRecipe, RecipeSelection};
+        use std::{collections::HashSet, sync::Arc};
+
+        fn encode(packet: &CCraftingData) -> std::io::Result<(Vec<u8>, CCraftingDataPayload)> {
+            let mut bytes = Vec::new();
+            packet.write(&mut bytes)?;
+            let mut src = bytes.as_slice();
+            let decoded = CCraftingDataPayload::read(&mut src)?;
+            assert!(src.is_empty() && decoded.clean_recipes);
+            Ok((bytes, decoded))
+        }
+
+        fn tail(mut src: &[u8]) -> std::io::Result<&[u8]> {
+            Vec::<BedrockShapedRecipe>::read(&mut src)?;
+            Vec::<BedrockShapelessRecipe>::read(&mut src)?;
+            Vec::<BedrockMultiRecipe>::read(&mut src)?;
+            Vec::<BedrockShapelessRecipe>::read(&mut src)?;
+            Ok(src)
+        }
+
+        fn keys(data: &CCraftingDataPayload) -> HashSet<&str> {
+            data.shaped
+                .iter()
+                .map(|r| (&r.block, &r.recipe_id))
+                .chain(
+                    data.shapeless
+                        .iter()
+                        .chain(&data.user_data_shapeless)
+                        .map(|r| (&r.block, &r.recipe_id)),
+                )
+                .filter_map(|(block, key)| (block == "crafting_table").then_some(key.as_str()))
+                .collect()
+        }
+
+        for (legacy, partial) in [(false, false), (true, false), (false, true), (true, true)] {
+            let start = sculith_data::bedrock_recipe::NEXT_RECIPE_NETWORK_ID;
+            let mut recipes = sample_dynamic_recipes(start);
+            let BedrockRecipe::Shapeless(variant) = &mut recipes[1] else {
+                return Err(std::io::Error::other("missing second variant"));
+            };
+            variant.recipe_id = "sculith:test_shaped".into();
+            let mut furnace = variant.clone();
+            furnace.block = "furnace".into();
+            furnace.recipe_network_id = VarUInt(start + 2);
+            recipes.push(BedrockRecipe::Shapeless(furnace));
+            let selection = RecipeSelection::for_items(legacy, |item| {
+                !partial || item.registry_key != "diamond"
+            })?;
+            assert_eq!(selection.is_some(), partial);
+            let mut packet = CCraftingData {
+                selection: selection.map(Arc::new),
+                legacy,
+                recipes,
+                potion_mixes: vec![BedrockPotionRecipe {
+                    input_potion_id: VarInt(430),
+                    input_potion_metadata: VarInt(4),
+                    reagent_item_id: VarInt(885),
+                    reagent_item_metadata: VarInt(0),
+                    output_potion_id: VarInt(430),
+                    output_potion_metadata: VarInt(47),
+                }],
+                clean_recipes: true,
+            };
+            let (before, original) = encode(&packet)?;
+            let count = keys(&original).len();
+            assert!(count > 1 && !original.user_data_shapeless.is_empty());
+            assert_eq!(
+                packet.filter_table(|key| key != "sculith:test_shaped")?,
+                (count - 1, 1)
+            );
+            let (_, selected) = encode(&packet)?;
+            assert_eq!(keys(&selected).len(), count - 1);
+            assert!(!keys(&selected).contains("sculith:test_shaped"));
+            assert_eq!(packet.filter_table(|_| false)?, (0, count - 1));
+            let (after, empty) = encode(&packet)?;
+            assert!(keys(&empty).is_empty());
+            assert!(
+                empty
+                    .shapeless
+                    .iter()
+                    .any(|r| { r.block == "furnace" && r.recipe_network_id.0 == start + 2 })
+            );
+            assert_eq!(original.multi.len(), empty.multi.len());
+            assert_eq!(tail(&before)?, tail(&after)?);
+        }
+        Ok(())
+    }
+
+    #[test]
     fn full_bedrock_crafting_data_wire_payload_decodes_cleanly() {
         let dynamic_net_id = sculith_data::bedrock_recipe::NEXT_RECIPE_NETWORK_ID;
         let packet = CCraftingData {

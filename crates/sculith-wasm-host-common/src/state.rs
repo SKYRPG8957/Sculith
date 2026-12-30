@@ -10,7 +10,12 @@ use wasmtime_wasi_http::{
 };
 
 use crate::plugin::WasmPlugin;
-use sculith_core::{entity::player::Player, server::Server, world::World};
+use sculith_core::{
+    entity::player::Player,
+    plugin::Context,
+    server::{Server, recipe::DynamicRecipe},
+    world::World,
+};
 
 pub struct WasmCommand {
     pub names: Vec<String>,
@@ -130,6 +135,7 @@ pub struct PluginHostState {
     pub resource_table: ResourceTable,
     pub limits: wasmtime::StoreLimits,
     pub plugin: Option<Weak<WasmPlugin>>,
+    pub context: Weak<Context>,
     pub server: Option<Arc<Server>>,
     pub permissions: Vec<String>,
     pub name: Option<String>,
@@ -143,6 +149,14 @@ impl Default for PluginHostState {
 }
 
 impl PluginHostState {
+    pub fn register_recipe(&self, recipe: DynamicRecipe) -> wasmtime::Result<()> {
+        self.context
+            .upgrade()
+            .ok_or_else(|| wasmtime::Error::msg("Plugin context unavailable"))?
+            .register_recipe(recipe)
+            .map_err(wasmtime::Error::msg)
+    }
+
     #[must_use]
     pub fn new() -> Self {
         let resource_table = ResourceTable::new();
@@ -156,6 +170,7 @@ impl PluginHostState {
             resource_table,
             limits: wasmtime::StoreLimitsBuilder::new().build(),
             plugin: None,
+            context: Weak::new(),
             server: None,
             permissions: Vec::new(),
             name: None,

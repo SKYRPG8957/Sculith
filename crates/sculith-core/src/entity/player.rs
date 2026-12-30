@@ -31,7 +31,9 @@ use std::f64::consts::TAU;
 use std::num::NonZero;
 use std::path::{Path, PathBuf};
 use std::str::FromStr;
-use std::sync::atomic::{AtomicBool, AtomicI8, AtomicI32, AtomicU8, AtomicU32, Ordering};
+use std::sync::atomic::{
+    AtomicBool, AtomicI8, AtomicI32, AtomicU8, AtomicU32, AtomicU64, Ordering,
+};
 use std::sync::{Arc, Mutex, Weak};
 use std::time::{Duration, Instant};
 
@@ -869,6 +871,8 @@ pub struct Player {
     pub last_food_saturation: AtomicBool,
     /// The player's permission level.
     pub permission_lvl: AtomicCell<PermissionLvl>,
+    pub(crate) recipe_revision: AtomicU64,
+    pub(crate) recipe_view: crate::server::recipe::RecipeView,
     pub(crate) command_catalog_refresh: AtomicCell<CommandCatalogRefresh>,
     pub subscribed_debug_sample: AtomicBool,
     /// Whether the client has reported that it has loaded.
@@ -1257,6 +1261,8 @@ impl Player {
                     AtomicCell::new(server.advanced_config.commands.default_op_level),
                     |op| AtomicCell::new(op.level),
                 ),
+            recipe_revision: AtomicU64::new(u64::MAX),
+            recipe_view: crate::server::recipe::RecipeView::default(),
             command_catalog_refresh: AtomicCell::new(CommandCatalogRefresh::Idle),
             inventory,
             ender_chest_inventory,
@@ -7832,7 +7838,9 @@ impl Player {
 
     #[allow(clippy::too_many_lines)]
     pub fn on_slot_click(self: &Arc<Self>, packet: SClickSlot, server: &Arc<Server>) {
+        use sculith_inventory::crafting::recipe_provider::RecipeProvider;
         self.update_last_action_time();
+        let recipe_revision = server.recipe_manager.recipe_revision();
 
         let clicked_screen = self
             .current_screen_handler
@@ -8198,6 +8206,23 @@ impl Player {
         let mut screen_handler = screen_handler_arc
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
+
+        // A click listener may have reloaded the recipe registry or opened
+        // a new grid with a different result in the same slot.
+        if slot == 0
+            && (matches!(window_type, None | Some(WindowType::Crafting))
+                || matches!(
+                    screen_handler.window_type(),
+                    None | Some(WindowType::Crafting)
+                ))
+            && (!Arc::ptr_eq(&clicked_screen, &screen_handler_arc)
+                || recipe_revision != server.recipe_manager.recipe_revision()
+                || i32::from(screen_handler.sync_id()) != packet.sync_id.0
+                || !self.can_use_screen(&*screen_handler))
+        {
+            screen_handler.sync_state();
+            return;
+        }
 
         // Reopening a beacon or merchant replaces the payment screen. A click
         // callback must not redirect a previously unrelated click to a trade.
@@ -10531,6 +10556,16 @@ impl InventoryPlayer for Player {
                 levels,
             },
         );
+    }
+
+    fn can_cook(
+        &self,
+        stack: &sculith_data::item_stack::ItemStack,
+        kind: sculith_data::recipes::CookingRecipeKind,
+    ) -> bool {
+        use crate::block::entities::furnace_like_block_entity::CookingPlan;
+
+        CookingPlan::select(&self.world(), &kind, stack).is_some()
     }
 
     fn on_recipe_crafted(&self, item: &sculith_data::item_stack::ItemStack) {

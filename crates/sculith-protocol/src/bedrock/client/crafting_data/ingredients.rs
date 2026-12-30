@@ -8,7 +8,7 @@ use sculith_data::{
 };
 use std::collections::{HashMap, HashSet};
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub(super) struct Ingredients {
     java: HashSet<u16>,
     names: HashMap<&'static str, Vec<u32>>,

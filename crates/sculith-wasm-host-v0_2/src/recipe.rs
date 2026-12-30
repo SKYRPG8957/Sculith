@@ -51,11 +51,10 @@ impl HostRecipeManagerWithStore<PluginHostState> for HasSelf<PluginHostState> {
             result,
         };
 
-        let server = accessor.server()?;
-        server
-            .recipe_manager
-            .add_recipe(DynamicRecipe::Crafting(owned_recipe));
-        Ok(())
+        accessor.with(|mut host| {
+            host.get()
+                .register_recipe(DynamicRecipe::Crafting(owned_recipe))
+        })
     }
 
     async fn register_shapeless(
@@ -83,11 +82,10 @@ impl HostRecipeManagerWithStore<PluginHostState> for HasSelf<PluginHostState> {
             result,
         };
 
-        let server = accessor.server()?;
-        server
-            .recipe_manager
-            .add_recipe(DynamicRecipe::Crafting(owned_recipe));
-        Ok(())
+        accessor.with(|mut host| {
+            host.get()
+                .register_recipe(DynamicRecipe::Crafting(owned_recipe))
+        })
     }
 
     async fn register_cooking(
@@ -129,9 +127,7 @@ impl HostRecipeManagerWithStore<PluginHostState> for HasSelf<PluginHostState> {
             }
         };
 
-        let server = accessor.server()?;
-        server.recipe_manager.add_recipe(dynamic_recipe);
-        Ok(())
+        accessor.with(|mut host| host.get().register_recipe(dynamic_recipe))
     }
 }
 

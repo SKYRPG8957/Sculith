@@ -1008,25 +1008,8 @@ impl Server {
             .datapack_manager
             .execute_function(server, &source, "#minecraft:load");
 
-        let dynamic_recipes = self.recipe_manager.get_dynamic_recipes_internal();
-        for player in self.get_all_players() {
-            match player.client.as_ref() {
-                crate::net::ClientPlatform::Java(java_client) => {
-                    let add_packet = sculith_protocol::java::client::play::CRecipeBookAdd::new(
-                        true,
-                        &dynamic_recipes,
-                    )
-                    .with_items(|item| self.content.item(item));
-                    if let Ok(data) = java_client.serialize_packet(&add_packet) {
-                        java_client.try_enqueue_packet(data);
-                    }
-                }
-                // Bedrock snapshots the names of pack resources in its command catalog.
-                crate::net::ClientPlatform::Bedrock(_) => {
-                    server.schedule_player_command_refresh(&player);
-                }
-            }
-        }
+        // load_all always replaces the base recipes. The next tick coalesces
+        // the Bedrock command refresh with recipe changes from load functions.
     }
 
     pub fn send_player_commands(self: &Arc<Self>, player: &Arc<Player>) {
@@ -1944,6 +1927,7 @@ impl Server {
         rates: Option<&WorldTickRates>,
         autosave: impl FnOnce(&Self) + Send,
     ) {
+        self.publish_recipe_changes();
         self.for_each_ready_world_operation(|change, reservation| {
             change.apply(self, reservation);
         });

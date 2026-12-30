@@ -1,14 +1,13 @@
 use std::any::Any;
 
-use crate::entity::player::Player;
+use crate::entity::player::{ItemUseSnapshot, Player};
 use crate::item::{ItemBehaviour, ItemMetadata};
+use crate::server::recipe::BookUpdate;
 use sculith_data::data_component_impl::{CustomDataImpl, RecipesImpl};
 use sculith_data::item::Item;
 use sculith_data::statistic::StatisticCategory;
 use sculith_inventory::player::player_inventory::PlayerInventory;
 use sculith_nbt::tag::NbtTag;
-use sculith_protocol::codec::recipe::DynamicRecipe;
-use sculith_protocol::java::client::play::CRecipeBookAdd;
 use sculith_util::Hand;
 
 pub struct KnowledgeBookItem;
@@ -18,16 +17,6 @@ impl ItemMetadata for KnowledgeBookItem {
     fn ids() -> Box<[u16]> {
         Box::new([Item::KNOWLEDGE_BOOK.id])
     }
-}
-
-fn dynamic_recipe_id(recipe: &DynamicRecipe) -> &str {
-    recipe.recipe_id().unwrap_or_else(|| match recipe {
-        DynamicRecipe::Crafting(
-            sculith_protocol::codec::recipe::OwnedCraftingRecipe::Shaped { result, .. }
-            | sculith_protocol::codec::recipe::OwnedCraftingRecipe::Shapeless { result, .. },
-        ) => &result.item_id,
-        _ => "",
-    })
 }
 
 impl ItemBehaviour for KnowledgeBookItem {
@@ -44,7 +33,12 @@ impl ItemBehaviour for KnowledgeBookItem {
         _pitch: f32,
         hand: Hand,
     ) {
-        let mut held = player.inventory().get_stack_in_hand(hand);
+        let snapshot = ItemUseSnapshot::new(player, hand);
+        let held = &snapshot.stack;
+        let slot_index = match hand {
+            Hand::Right => usize::from(player.inventory().get_selected_slot()),
+            Hand::Left => PlayerInventory::OFF_HAND_SLOT,
+        };
         if held.is_empty() || held.item.id != Item::KNOWLEDGE_BOOK.id {
             return;
         }
@@ -68,14 +62,6 @@ impl ItemBehaviour for KnowledgeBookItem {
             }
         }
 
-        held.decrement_unless_creative(player.gamemode.load(), 1);
-        player.inventory().set_stack_in_hand(hand, held.clone());
-        let slot_index = match hand {
-            Hand::Right => player.inventory().get_selected_slot() as usize,
-            Hand::Left => PlayerInventory::OFF_HAND_SLOT,
-        };
-        player.sync_hand_slot(slot_index, held);
-
         if recipe_ids.is_empty() {
             return;
         }
@@ -83,25 +69,22 @@ impl ItemBehaviour for KnowledgeBookItem {
         let Some(server) = player.world().server.upgrade() else {
             return;
         };
-        let all_recipes = server.recipe_manager.get_dynamic_recipes_internal();
-        let mut matching_recipes = Vec::with_capacity(recipe_ids.len());
-
-        for recipe_id in &recipe_ids {
-            let stripped_target = recipe_id.strip_prefix("minecraft:").unwrap_or(recipe_id);
-            if let Some(found) = all_recipes.iter().find(|r| {
-                let id = dynamic_recipe_id(r);
-                id == recipe_id || id.strip_prefix("minecraft:").unwrap_or(id) == stripped_target
-            }) {
-                matching_recipes.push(found.clone());
-            } else {
-                tracing::error!("Invalid recipe: {recipe_id}");
-                return;
-            }
+        let mut update = BookUpdate::keys(true, recipe_ids.iter().map(String::as_str));
+        if update.send(&server, player).is_none() || !snapshot.unchanged(player) {
+            snapshot.correct(player);
+            return;
         }
+        let mut remaining = held.clone();
+        remaining.decrement_unless_creative(player.gamemode.load(), 1);
+        if !player
+            .inventory()
+            .replace_slot_if_unchanged(slot_index, held, remaining.clone())
+        {
+            snapshot.correct(player);
+            return;
+        }
+        player.sync_hand_slot(slot_index, remaining);
 
-        let packet = CRecipeBookAdd::new(false, &matching_recipes)
-            .with_items(|item| server.content.item(item));
-        player.try_send_client_packet(&packet);
         player.increment_stat(
             StatisticCategory::Used,
             i32::from(Item::KNOWLEDGE_BOOK.id),

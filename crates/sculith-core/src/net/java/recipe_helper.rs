@@ -1,6 +1,8 @@
 use sculith_data::item::Item;
 use sculith_data::item_stack::ItemStack;
 use sculith_data::recipes::RecipeIngredientTypes;
+use sculith_inventory::crafting::crafting_inventory::CraftingInventory;
+use sculith_inventory::crafting::recipes::RecipeMatcher;
 use sculith_inventory::player::player_inventory::PlayerInventory;
 use sculith_protocol::codec::recipe::OwnedRecipeIngredient;
 
@@ -67,36 +69,309 @@ pub fn compute_biggest_craftable(
     ingredients: &[GenericIngredient<'_>],
     inventory: &PlayerInventory,
 ) -> u8 {
-    let mut available: Vec<(&'static Item, u8, u32)> = Vec::new();
-    let main_inventory = inventory
+    let main = inventory
         .main_inventory
         .read()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
-    for stack in main_inventory.iter() {
-        if !stack.is_empty() {
-            let max_stack = stack.get_max_stack_size();
-            if let Some(e) = available
-                .iter_mut()
-                .find(|(i, ms, _)| i.id == stack.item.id && *ms == max_stack)
-            {
-                e.2 += u32::from(stack.item_count);
-            } else {
-                available.push((stack.item, max_stack, u32::from(stack.item_count)));
+    plan(ingredients, main.as_slice(), 64).map_or(0, |(count, _)| count)
+}
+
+const SOURCES: usize = PlayerInventory::MAIN_SIZE + 9;
+
+// Only stacks with equal components may supply the same grid cell. Each
+// representative slot can supply several cells when enough items are present.
+fn plan(
+    ingredients: &[GenericIngredient<'_>],
+    main: &[ItemStack],
+    limit: u8,
+) -> Option<(u8, [usize; 9])> {
+    let mut masks = [0u64; 9];
+    let choices = masks.get_mut(..ingredients.len())?;
+    let mut totals = [0u16; SOURCES];
+    let totals = totals.get_mut(..main.len())?;
+    for (i, stack) in main.iter().enumerate().filter(|(_, s)| !s.is_empty()) {
+        if let Some(other) =
+            (0..i).find(|&j| totals[j] != 0 && stack.are_items_and_components_equal(&main[j]))
+        {
+            totals[other] += u16::from(stack.item_count);
+            continue;
+        }
+        totals[i] = u16::from(stack.item_count);
+        for (mask, ingredient) in choices.iter_mut().zip(ingredients) {
+            if ingredient.match_item(stack.item) {
+                *mask |= 1 << i;
             }
         }
     }
-
-    'outer: for amount in (1u32..=64).rev() {
-        let mut budget = available.clone();
-        for ing in ingredients {
-            let Some(idx) = budget.iter().position(|(item, max_stack, count)| {
-                *count >= amount && u32::from(*max_stack) >= amount && ing.match_item(item)
-            }) else {
-                continue 'outer;
-            };
-            budget[idx].2 -= amount;
-        }
-        return amount as u8;
+    if choices.contains(&0) {
+        return None;
     }
-    0
+    let mut best = None;
+    let (mut low, mut high) = (1u8, limit.min(99));
+    while low <= high {
+        let count = low.midpoint(high);
+        let mut capacity = [0u8; SOURCES];
+        for (i, &total) in totals.iter().enumerate() {
+            if total >= u16::from(count) && main[i].get_max_stack_size() >= count {
+                capacity[i] = (total / u16::from(count)).min(9) as u8;
+            }
+        }
+        if let Some(sources) = RecipeMatcher::assign(choices, &capacity) {
+            best = Some((count, sources));
+            low = count + 1;
+        } else {
+            high = count - 1;
+        }
+    }
+    best
+}
+
+/// Plan and remove under one inventory lock. Never take only part of a recipe.
+fn take_for_grid(
+    ingredients: &[GenericIngredient<'_>],
+    main: &mut [ItemStack],
+    limit: u8,
+) -> Vec<ItemStack> {
+    let Some((count, sources)) = plan(ingredients, main, limit) else {
+        return Vec::new();
+    };
+    let output: Vec<_> = sources[..ingredients.len()]
+        .iter()
+        .map(|&i| main[i].copy_with_count(count))
+        .collect();
+    for target in &output {
+        let mut left = count;
+        for stack in main.iter_mut() {
+            if !stack.is_empty() && stack.are_items_and_components_equal(target) {
+                let n = stack.item_count.min(left);
+                stack.decrement(n);
+                left -= n;
+                if left == 0 {
+                    break;
+                }
+            }
+        }
+    }
+    output
+}
+
+fn return_inputs(leftovers: &mut [ItemStack], storage: &mut [ItemStack]) -> bool {
+    for stack in leftovers.iter_mut().filter(|s| !s.is_empty()) {
+        if stack.item_count > stack.get_max_stack_size() {
+            return false;
+        }
+        for target in storage.iter_mut() {
+            if !target.is_empty() && target.are_items_and_components_equal(stack) {
+                let room = target
+                    .get_max_stack_size()
+                    .saturating_sub(target.item_count);
+                let n = stack.item_count.min(room);
+                target.increment(n);
+                stack.decrement(n);
+                if stack.is_empty() {
+                    break;
+                }
+            }
+        }
+        if !stack.is_empty() {
+            let Some(empty) = storage.iter_mut().find(|s| s.is_empty()) else {
+                return false;
+            };
+            std::mem::swap(stack, empty);
+        }
+    }
+    true
+}
+
+// Take ingredients from the existing grid first. An input that no longer
+// belongs there must fit back into storage after the new recipe has been paid.
+pub(super) fn place_grid(
+    inventory: &PlayerInventory,
+    crafting: &CraftingInventory,
+    ingredient_slots: &[Option<GenericIngredient<'_>>],
+    shapeless: bool,
+    use_max: bool,
+) -> bool {
+    // Same order as player saves. A busy grid is never partially cleared.
+    let Ok(mut grid) = crafting.items.try_write() else {
+        return false;
+    };
+    let Ok(mut main) = inventory.main_inventory.try_write() else {
+        return false;
+    };
+    if grid.len() != ingredient_slots.len() || !matches!(grid.len(), 4 | 9) {
+        return false;
+    }
+    let active: Vec<_> = ingredient_slots.iter().flatten().copied().collect();
+    let limit = if use_max {
+        64
+    } else {
+        let matches = if shapeless {
+            RecipeMatcher::shapeless(&active, grid.iter(), |ingredient, stack| {
+                ingredient.match_item(stack.item)
+            })
+        } else {
+            ingredient_slots
+                .iter()
+                .zip(grid.iter())
+                .all(|(ingredient, stack)| {
+                    ingredient.map_or_else(
+                        || stack.is_empty(),
+                        |required| !stack.is_empty() && required.match_item(stack.item),
+                    )
+                })
+        };
+        if matches {
+            grid.iter()
+                .filter(|stack| !stack.is_empty())
+                .map(|stack| stack.item_count)
+                .min()
+                .unwrap_or(0)
+                .saturating_add(1)
+        } else {
+            1
+        }
+    };
+
+    let placed = if grid.iter().all(ItemStack::is_empty) {
+        let placed = take_for_grid(&active, main.as_mut_slice(), limit);
+        if placed.is_empty() {
+            return false;
+        }
+        placed
+    } else {
+        let mut order: [usize; PlayerInventory::MAIN_SIZE] = std::array::from_fn(|i| i);
+        if main.iter().all(|stack| !stack.is_empty()) {
+            // Prefer consuming a last item over splitting another stack.
+            order.sort_unstable_by_key(|&i| (main[i].item_count, i));
+        }
+        let mut staged: Vec<_> = grid
+            .iter()
+            .chain(order.iter().map(|&i| &main[i]))
+            .cloned()
+            .collect();
+        let placed = take_for_grid(&active, &mut staged, limit);
+        if placed.is_empty() {
+            return false;
+        }
+        let (leftovers, storage) = staged.split_at_mut(grid.len());
+        if !return_inputs(leftovers, storage) {
+            return false;
+        }
+        for (i, item) in order.into_iter().zip(storage) {
+            std::mem::swap(&mut main[i], item);
+        }
+        placed
+    };
+    grid.fill_with(|| ItemStack::EMPTY.clone());
+    let destinations = ingredient_slots
+        .iter()
+        .enumerate()
+        .filter(|(_, ing)| ing.is_some());
+    for ((idx, _), stack) in destinations.zip(placed) {
+        grid[idx] = stack;
+    }
+    true
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn book_grid_returns_inputs_only_when_the_whole_exchange_fits() {
+        use sculith_inventory::Inventory;
+        let ingredient = OwnedRecipeIngredient::Simple("minecraft:diamond".into());
+        let named = |count| {
+            let mut stack = ItemStack::new(count, &Item::EMERALD);
+            stack.set_custom_name("Reserve".into());
+            stack
+        };
+        for side in [2, 3] {
+            let inventory =
+                PlayerInventory::new(std::sync::Arc::default(), std::sync::Arc::default());
+            let grid = CraftingInventory::new(side, side);
+            let mut slots = vec![None; grid.size()];
+            slots[0] = Some(GenericIngredient::Dynamic(&ingredient));
+            let click = || place_grid(&inventory, &grid, &slots, true, false);
+            assert!(!click());
+            inventory.set_slot(0, ItemStack::new(2, &Item::DIAMOND));
+            assert!(click());
+            assert_eq!(grid.get_stack(0).item_count, 1);
+            assert!(click());
+            assert_eq!(grid.get_stack(0).item_count, 2);
+            assert!(inventory.get_slot(0).is_empty());
+
+            for i in 0..PlayerInventory::MAIN_SIZE {
+                inventory.set_slot(i, ItemStack::new(64, &Item::DIRT));
+            }
+            let old = named(3);
+            grid.set_stack(0, old.clone());
+            inventory.set_slot(0, ItemStack::new(2, &Item::DIAMOND));
+            inventory.set_slot(1, named(62));
+            inventory.set_slot(2, ItemStack::new(1, &Item::EMERALD));
+            let before = inventory.get_slot(0);
+            assert!(!click());
+            assert_eq!(grid.get_stack(0).uid, old.uid);
+            assert!(grid.get_stack(0).are_equal(&old));
+            assert!(inventory.get_slot(1).are_equal(&named(62)));
+            assert_eq!(inventory.get_slot(0).uid, before.uid);
+            assert!(inventory.get_slot(0).are_equal(&before));
+
+            // One free slot after consumption plus two units of merge room.
+            inventory.set_slot(3, ItemStack::new(1, &Item::DIAMOND));
+            assert!(click());
+            assert!(
+                grid.get_stack(0)
+                    .are_equal(&ItemStack::new(1, &Item::DIAMOND))
+            );
+            assert!(inventory.get_slot(0).are_equal(&before));
+            assert!(inventory.get_slot(1).are_equal(&named(64)));
+            assert!(inventory.get_slot(3).are_equal(&named(1)));
+            assert_eq!(inventory.get_slot(3).uid, old.uid);
+            assert!(
+                inventory
+                    .get_slot(2)
+                    .are_equal(&ItemStack::new(1, &Item::EMERALD))
+            );
+        }
+    }
+
+    #[test]
+    fn book_reserves_specific_inputs_for_single_and_max_placement() {
+        let either = OwnedRecipeIngredient::OneOf(vec![
+            "minecraft:emerald".into(),
+            "minecraft:diamond".into(),
+        ]);
+        let emerald = OwnedRecipeIngredient::Simple("minecraft:emerald".into());
+        let ingredients = [
+            GenericIngredient::Dynamic(&either),
+            GenericIngredient::Dynamic(&emerald),
+        ];
+        for (limit, count) in [(1, 1), (64, 3)] {
+            let mut main: [ItemStack; PlayerInventory::MAIN_SIZE] =
+                std::array::from_fn(|_| ItemStack::EMPTY.clone());
+            main[0] = ItemStack::new(count, &Item::EMERALD);
+            main[1] = ItemStack::new(1, &Item::DIAMOND);
+            main[2] = ItemStack::new(2, &Item::DIAMOND);
+            main[3] = ItemStack::new(1, &Item::DIAMOND);
+            main[3].set_custom_name("Reserve".into());
+            let placed = take_for_grid(&ingredients, &mut main, limit);
+            assert_eq!(placed.len(), 2);
+            assert!(placed[0].are_equal(&ItemStack::new(count, &Item::DIAMOND)));
+            assert!(placed[1].are_equal(&ItemStack::new(count, &Item::EMERALD)));
+            assert_eq!(main[3].item_count, 1);
+            assert_eq!(
+                main[..3].iter().map(|s| s.item_count).sum::<u8>(),
+                3 - count
+            );
+            let before = main.clone();
+            assert!(take_for_grid(&ingredients, &mut main, limit).is_empty());
+            assert!(
+                main.iter()
+                    .zip(&before)
+                    .all(|(a, b)| a.uid == b.uid && a.are_equal(b))
+            );
+        }
+    }
 }

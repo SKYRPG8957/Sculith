@@ -2180,6 +2180,22 @@ impl BedrockClient {
         self.try_enqueue_packet_data_inner(packet_data, true)
     }
 
+    /// Ordinary packets allow observers to cancel the original and send
+    /// unrelated extras. Updating a player's book requires the book itself.
+    pub(crate) fn try_enqueue_recipe_book(&self, data: Bytes) -> bool {
+        if self.is_closed() {
+            return false;
+        }
+        let (primary, extras) = self.translate_outgoing(data, true);
+        let Some(frame) = primary else {
+            self.queue_extra_packets(extras);
+            return false;
+        };
+        let is_book = split_raw_packet(&frame)
+            .is_some_and(|(id, _)| i32::from(id) == sculith_data::bedrock_packet::CRAFTING_DATA);
+        self.queue_translated_packet(frame, extras) && is_book
+    }
+
     pub(crate) fn try_enqueue_command_catalog(
         &self,
         packet_data: Bytes,
@@ -3864,6 +3880,50 @@ mod tests {
             assert!(!ordinary_pose(&packet, Some(300)));
             assert!(!ordinary_pose(&packet, None));
         }
+        Ok(())
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn cancelled_book_still_queues_the_observers_extra_packet()
+    -> Result<(), Box<dyn std::error::Error>> {
+        use crate::plugin::{BoxFuture, EventHandler, EventPriority};
+        use sculith_data::bedrock_packet::{CRAFTING_DATA, SET_TIME};
+
+        struct CancelBook;
+        impl EventHandler<PacketSentEvent> for CancelBook {
+            fn handle_blocking<'a>(
+                &'a self,
+                _: &'a Arc<Server>,
+                event: &'a mut PacketSentEvent,
+            ) -> BoxFuture<'a, ()> {
+                Box::pin(async move {
+                    if event.packet_id == CRAFTING_DATA {
+                        event.cancelled = true;
+                        event.extra_packets.push((SET_TIME, vec![0].into()));
+                    }
+                })
+            }
+        }
+        let root = tempfile::tempdir()?;
+        let (server, world, player, client) = play_input_session(&root).await;
+        server
+            .plugin_manager
+            .register(Arc::new(CancelBook), EventPriority::Normal, true);
+        let mut receiver = client
+            .outgoing_packet_queue_recv
+            .lock()
+            .await
+            .take()
+            .ok_or("missing Bedrock queue")?;
+        while receiver.try_recv().is_ok() {}
+        client.set_player(player);
+        let raw = frame_raw_packet(CRAFTING_DATA, &[]).ok_or("book frame")?;
+        assert!(!client.try_enqueue_recipe_book(raw));
+        let extra = receiver.try_recv()?;
+        assert_eq!(Some(extra.data), frame_raw_packet(SET_TIME, &[0]));
+        assert!(receiver.try_recv().is_err());
+        client.clear_player();
+        world.level.shutdown().await;
         Ok(())
     }
 

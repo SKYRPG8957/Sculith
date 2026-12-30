@@ -1,6 +1,11 @@
-use sculith_data::{item_stack::ItemStack, recipes::CookingRecipe};
+mod cooking;
+
+pub(crate) use cooking::CookingIndex;
+#[doc(hidden)]
+pub use cooking::{CookingPlan, DynamicCooking, RegisteredCooking, checked_cooking_output};
 
 use crate::block::entities::{BlockEntity, PropertyDelegate};
+use sculith_data::{item_stack::ItemStack, recipes::CookingRecipe};
 pub use sculith_inventory::ExperienceContainer;
 use sculith_inventory::{Clearable, Inventory};
 
@@ -32,33 +37,6 @@ pub trait CookingBlockEntityBase:
     fn is_burning(&self) -> bool;
     fn can_accept_recipe_output(&self, recipe: Option<&CookingRecipe>, max_count: u8) -> bool;
     fn craft_recipe(&self, recipe: Option<&CookingRecipe>) -> bool;
-}
-
-/// A preview never acquires a Bedrock stack ID. Only a successful insertion
-/// creates an inventory stack with a fresh ID.
-#[doc(hidden)]
-#[must_use]
-pub fn checked_cooking_output(
-    recipe: &CookingRecipe,
-    output: &ItemStack,
-    max_count: u8,
-) -> Option<ItemStack> {
-    let item = sculith_data::item::Item::from_registry_key(recipe.result.id)?;
-    let mut result = ItemStack::static_new_java(recipe.result.count, item);
-    for (component, value) in recipe.result.components {
-        result.patch.push((*component, Some(value.clone_dyn())));
-    }
-    if result.is_empty() || (!output.is_empty() && !output.are_items_and_components_equal(&result))
-    {
-        return None;
-    }
-    let used = if output.is_empty() {
-        0
-    } else {
-        output.item_count
-    };
-    let capacity = max_count.min(result.get_max_stack_size());
-    (result.item_count <= capacity.saturating_sub(used)).then_some(result)
 }
 
 #[macro_export]
@@ -142,7 +120,11 @@ macro_rules! impl_cooking_block_entity_base {
                     .recipes_used
                     .lock()
                     .unwrap_or_else(std::sync::PoisonError::into_inner);
-                let mut total_xp: f32 = 0.0;
+                let mut total_xp = self
+                    .dynamic_cooking
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .take_xp();
                 for (recipe_id, count) in recipes.iter() {
                     // Look up the recipe's XP value
                     if let Some(xp) = sculith_data::recipes::get_recipe_experience(recipe_id) {
@@ -274,6 +256,48 @@ macro_rules! impl_experience_container_for_cooking {
 #[macro_export]
 macro_rules! impl_inventory_for_cooking {
     ($struct_name:ty, $recipe_kind:expr) => {
+        impl $struct_name {
+            pub(crate) fn try_replace_recipe_input(
+                &self,
+                expected: &ItemStack,
+                stack: ItemStack,
+            ) -> bool {
+                let Ok(mut items) = self.items.try_write() else {
+                    return false;
+                };
+                if items[0].uid != expected.uid || !items[0].are_equal(expected) {
+                    return false;
+                }
+                self.set_stack_locked(&mut items[0], 0, stack);
+                true
+            }
+
+            fn set_stack_locked(&self, target: &mut ItemStack, slot: usize, stack: ItemStack) {
+                let is_same_item =
+                    !stack.is_empty() && target.are_items_and_components_equal(&stack);
+
+                *target = stack;
+
+                if slot == 0 && !is_same_item {
+                    if let Some(recipe) = sculith_data::recipes::get_cooking_recipe_with_ingredient(
+                        target.item,
+                        $recipe_kind,
+                    ) {
+                        self.set_cooking_total_time(sculith_world::cooking::recipe_ticks(
+                            recipe,
+                            &$recipe_kind,
+                        ) as u16);
+                    } else {
+                        self.set_cooking_total_time(0);
+                    }
+                    self.set_cooking_time_spent(0);
+                }
+
+                // Always consider the inventory changed when setting a stack
+                self.mark_dirty();
+            }
+        }
+
         impl sculith_inventory::Inventory for $struct_name {
             fn size(&self) -> usize {
                 Self::INVENTORY_SIZE
@@ -324,28 +348,7 @@ macro_rules! impl_inventory_for_cooking {
                     .items
                     .write()
                     .unwrap_or_else(std::sync::PoisonError::into_inner);
-                let is_same_item = !stack.is_empty()
-                    && ItemStack::are_items_and_components_equal(&items[slot], &stack);
-
-                items[slot] = stack.clone();
-
-                if slot == 0 && !is_same_item {
-                    if let Some(recipe) = sculith_data::recipes::get_cooking_recipe_with_ingredient(
-                        stack.item,
-                        $recipe_kind,
-                    ) {
-                        self.set_cooking_total_time(sculith_world::cooking::recipe_ticks(
-                            recipe,
-                            &$recipe_kind,
-                        ) as u16);
-                    } else {
-                        self.set_cooking_total_time(0);
-                    }
-                    self.set_cooking_time_spent(0);
-                }
-
-                // Always consider the inventory changed when setting a stack
-                self.mark_dirty();
+                self.set_stack_locked(&mut items[slot], slot, stack);
             }
 
             fn mark_dirty(&self) {
@@ -412,6 +415,7 @@ macro_rules! impl_block_entity_for_cooking {
                 &self,
                 world: &Arc<$crate::world::World>,
             ) {
+                use $crate::block::entities::furnace_like_block_entity::CookingPlan;
                 let is_burning = self.is_burning();
                 let mut is_dirty = false;
                 if self.is_burning() {
@@ -424,132 +428,124 @@ macro_rules! impl_block_entity_for_cooking {
                     return;
                 };
 
-                let is_top_items_empty = top_item.is_empty();
+                let furnace_recipe = CookingPlan::select(world, &$recipe_kind, &top_item);
+                let changed = self.dynamic_cooking.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .changed(furnace_recipe.as_ref());
+                if changed || (self.get_cooking_time_spent() != 0
+                    && self.get_cooking_time_spent() >= self.get_cooking_total_time()) {
+                    self.set_cooking_time_spent(0);
+                    self.set_cooking_total_time(furnace_recipe.as_ref().map_or(0, |recipe| recipe.ticks(&$recipe_kind)));
+                    is_dirty = true;
+                }
 
-                let furnace_recipe = sculith_data::recipes::get_cooking_recipe_with_ingredient(
-                    top_item.item,
-                    $recipe_kind,
-                ).filter(|recipe| world.server.upgrade().is_none_or(|server| {
-                    server.content.item(top_item.item)
-                        && sculith_data::item::Item::from_registry_key(recipe.result.id)
-                            .is_some_and(|result| server.content.item(result))
-                }));
-
-                let can_accept_output = self
-                    .can_accept_recipe_output(furnace_recipe, self.get_max_count_per_stack());
-
-                let bottom_items_is_empty = bottom_item.is_empty();
-                if self.is_burning() || !bottom_items_is_empty && !is_top_items_empty {
-                    if !self.is_burning() && can_accept_output {
-                        let is_fast = matches!(
-                            $recipe_kind,
-                            CookingRecipeKind::Blasting | CookingRecipeKind::Smoking
-                        );
-                        let fuel_component = bottom_item
-                            .get_data_component::<sculith_data::data_component_impl::CookingFuelImpl>();
-                        let adjusted_fuel_ticks = fuel_component
-                            .map_or(0, |fuel| fuel.get_burn_ticks(is_fast));
-
-                        let mut burn_ticks = adjusted_fuel_ticks;
-                        let mut burn_cancelled = false;
-                        if let Some(server) = world.server.upgrade() {
-                            let mut burn_event = $crate::plugin::api::events::inventory::furnace_burn::FurnaceBurnEvent::new(
-                                self.position,
-                                bottom_item.item.registry_key.to_string(),
-                                adjusted_fuel_ticks as u32,
+                let limit = self.get_max_count_per_stack();
+                let accepts = |recipe: &CookingPlan| self.items.try_read().is_ok_and(|items|
+                    recipe.accepts(&items, &top_item, limit, &self.dynamic_cooking)
+                );
+                if self.is_burning() || !bottom_item.is_empty() && !top_item.is_empty() {
+                    if let Some(recipe) = furnace_recipe.as_ref().filter(|recipe| accepts(recipe)) {
+                        if !self.is_burning()
+                            && world.server.upgrade().is_none_or(|server| server.content.item(bottom_item.item))
+                        {
+                            let is_fast = matches!(
+                                $recipe_kind,
+                                CookingRecipeKind::Blasting | CookingRecipeKind::Smoking
                             );
-                            server.plugin_manager.fire_blocking(&server, &mut burn_event);
-                            if burn_event.cancelled {
-                                burn_cancelled = true;
-                            } else {
-                                burn_ticks = burn_event.burn_time as u16;
-                            }
-                        }
-                        if !burn_cancelled {
-                            self.set_lit_time_remaining(burn_ticks);
-                            self.set_lit_total_time(burn_ticks);
+                            let mut burn_ticks = bottom_item
+                                .get_data_component::<sculith_data::data_component_impl::CookingFuelImpl>()
+                                .map_or(0, |fuel| fuel.get_burn_ticks(is_fast));
 
-                            if self.is_burning() {
+                            if let Some(server) = world.server.upgrade() {
+                                let mut burn_event = $crate::plugin::api::events::inventory::furnace_burn::FurnaceBurnEvent::new(
+                                    self.position,
+                                    bottom_item.item.registry_key.to_string(),
+                                    u32::from(burn_ticks),
+                                );
+                                server.plugin_manager.fire_blocking(&server, &mut burn_event);
+                                burn_ticks = if burn_event.cancelled {
+                                    0
+                                } else {
+                                    u16::try_from(burn_event.burn_time).unwrap_or(0)
+                                };
+                            }
+                            if burn_ticks > 0
+                                && recipe.current(world, &$recipe_kind, &top_item)
+                                && let Ok(mut items) = self.items.try_write()
+                                && items[1].are_equal(&bottom_item)
+                                && recipe.accepts(&items, &top_item, limit, &self.dynamic_cooking)
+                            {
+                                let remainder = items[1].item.crafting_remainder;
+                                items[1].decrement(1);
+                                self.set_lit_time_remaining(burn_ticks);
+                                self.set_lit_total_time(burn_ticks);
                                 is_dirty = true;
-                                if let Ok(mut items_guard) = self.items.try_write() {
-                                    if !items_guard[1].is_empty() {
-                                        let remainder = items_guard[1].item.crafting_remainder;
-                                        items_guard[1].decrement(1);
-                                        if let Some(remainder_item) = remainder
-                                        {
-                                            let remainder_stack = ItemStack::new(1, remainder_item);
-                                            if items_guard[1].is_empty() {
-                                                items_guard[1] = remainder_stack;
-                                            } else {
-                                                let pos = self.position.to_centered_f64();
-                                                let entity = $crate::entity::Entity::new(
-                                                    world.clone(),
-                                                    pos,
-                                                    &sculith_data::entity::EntityType::ITEM,
-                                                );
-                                                world.spawn_entity(std::sync::Arc::new(
-                                                    $crate::entity::item::ItemEntity::new(
-                                                        entity,
-                                                        remainder_stack,
-                                                    ),
-                                                ));
-                                            }
-                                        }
+                                if let Some(remainder_item) = remainder {
+                                    let remainder_stack = ItemStack::new(1, remainder_item);
+                                    if items[1].is_empty() {
+                                        items[1] = remainder_stack;
+                                    } else {
+                                        drop(items);
+                                        let entity = $crate::entity::Entity::new(
+                                            world.clone(),
+                                            self.position.to_centered_f64(),
+                                            &sculith_data::entity::EntityType::ITEM,
+                                        );
+                                        world.spawn_entity(std::sync::Arc::new(
+                                            $crate::entity::item::ItemEntity::new(entity, remainder_stack),
+                                        ));
                                     }
                                 }
                             }
                         }
-                    }
-
-                    if self.is_burning() && can_accept_output {
-                        let mut start_cancelled = false;
-                        if self.get_cooking_time_spent() == 0 {
-                            if self.get_cooking_total_time() == 0 && let Some(recipe) = furnace_recipe {
-                                self.set_cooking_total_time(
-                                    sculith_world::cooking::recipe_ticks(recipe, &$recipe_kind) as u16
-                                );
+                        let mut advance = self.is_burning();
+                        if !advance {
+                            self.set_cooking_time_spent(0);
+                        } else if self.get_cooking_time_spent() == 0 {
+                            if self.get_cooking_total_time() == 0 {
+                                self.set_cooking_total_time(recipe.ticks(&$recipe_kind));
                             }
                             if let Some(server) = world.server.upgrade() {
                                 let mut start_event = $crate::plugin::api::events::inventory::furnace_start_smelt::FurnaceStartSmeltEvent::new(
                                     self.position,
                                     top_item.item.registry_key.to_string(),
-                                    self.get_cooking_total_time() as u32,
+                                    u32::from(self.get_cooking_total_time()),
                                 );
                                 server.plugin_manager.fire_blocking(&server, &mut start_event);
-                                if start_event.cancelled {
-                                    start_cancelled = true;
+                                if !start_event.cancelled
+                                    && let Ok(ticks) = u16::try_from(start_event.cooking_time)
+                                    && ticks > 0
+                                    && recipe.current(world, &$recipe_kind, &top_item)
+                                    && accepts(recipe)
+                                {
+                                    self.set_cooking_total_time(ticks);
                                 } else {
-                                    self.set_cooking_total_time(start_event.cooking_time as u16);
+                                    advance = false;
                                 }
                             }
                         }
-                        if !start_cancelled {
+                        if advance {
                             self.cooking_time_spent.fetch_add(1, Ordering::Relaxed);
-
-                            if self.get_cooking_time_spent() == self.get_cooking_total_time() {
+                            if self.get_cooking_time_spent() >= self.get_cooking_total_time() {
                                 self.set_cooking_time_spent(0);
-                                if let Some(cooking_recipe) = furnace_recipe {
-                                    let cooking_total_time = sculith_world::cooking::recipe_ticks(
-                                        cooking_recipe, &$recipe_kind
+                                self.set_cooking_total_time(recipe.ticks(&$recipe_kind));
+                                let cancelled = if let Some(server) = world.server.upgrade() {
+                                    let mut event = $crate::plugin::api::events::inventory::furnace_smelt::FurnaceSmeltEvent::new(
+                                        self.position,
+                                        top_item.item.registry_key.to_string(),
+                                        recipe.result_id(),
                                     );
-                                    self.set_cooking_total_time(cooking_total_time as u16);
-
-                                    let mut smelt_cancelled = false;
-                                    if let Some(server) = world.server.upgrade() {
-                                        let mut smelt_event = $crate::plugin::api::events::inventory::furnace_smelt::FurnaceSmeltEvent::new(
-                                            self.position,
-                                            top_item.item.registry_key.to_string(),
-                                            cooking_recipe.result.id.to_string(),
-                                        );
-                                        server.plugin_manager.fire_blocking(&server, &mut smelt_event);
-                                        if smelt_event.cancelled {
-                                            smelt_cancelled = true;
-                                        }
-                                    }
-                                    if !smelt_cancelled {
-                                        self.craft_recipe(Some(cooking_recipe));
-                                        is_dirty = true;
-                                    }
+                                    server.plugin_manager.fire_blocking(&server, &mut event);
+                                    event.cancelled
+                                } else {
+                                    false
+                                };
+                                if !cancelled && recipe.current(world, &$recipe_kind, &top_item) {
+                                    is_dirty |= match recipe {
+                                        CookingPlan::Builtin(recipe) => self.craft_recipe(Some(*recipe)),
+                                        CookingPlan::Dynamic(recipe) => recipe.complete(
+                                            &self.items, &top_item, limit, &self.dynamic_cooking,
+                                        ),
+                                    };
                                 }
                             }
                         }
@@ -605,10 +601,9 @@ macro_rules! impl_block_entity_for_cooking {
                     nbt.get_short("cooking_total_time")
                         .map_or(0, |cooking_total_time| cooking_total_time as u16),
                 );
-                let cooking_time_spent = AtomicU16::new(
-                    nbt.get_short("cooking_time_spent")
-                        .map_or(0, |cooking_time_spent| cooking_time_spent as u16),
-                );
+                let mut spent = nbt.get_short("cooking_time_spent").unwrap_or_default() as u16;
+                let dynamic_cooking = $crate::block::entities::furnace_like_block_entity::DynamicCooking::read(nbt, &mut spent);
+                let cooking_time_spent = AtomicU16::new(spent);
                 let lit_total_time = AtomicU16::new(
                     nbt.get_short("lit_total_time")
                         .map_or(0, |lit_total_time| lit_total_time as u16),
@@ -637,6 +632,7 @@ macro_rules! impl_block_entity_for_cooking {
                     lit_total_time,
                     lit_time_remaining,
                     recipes_used: std::sync::Mutex::new(recipes_used_map),
+                    dynamic_cooking: std::sync::Mutex::new(dynamic_cooking),
                     metadata: $crate::block::entities::ContainerMetadata::from_nbt(nbt),
                 };
                 sculith_inventory::sync_read_items_from_nbt(nbt, furnace.items.get_mut().unwrap_or_else(std::sync::PoisonError::into_inner));
@@ -649,6 +645,10 @@ macro_rules! impl_block_entity_for_cooking {
                 nbt.put_short("cooking_time_spent", self.get_cooking_time_spent() as i16);
                 nbt.put_short("lit_total_time", self.get_lit_total_time() as i16);
                 nbt.put_short("lit_time_remaining", self.get_lit_time_remaining() as i16);
+
+                self.dynamic_cooking.lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .write(nbt, self.get_cooking_time_spent());
 
                 // Save RecipesUsed in vanilla format (map of recipe ID -> craft count)
                 {

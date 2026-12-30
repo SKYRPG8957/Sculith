@@ -117,7 +117,12 @@ impl Catalog {
                 };
             }
             Self::Recipe => server.map_or_else(Vec::new, |server| {
-                server.recipe_manager.command_recipe_ids()
+                let player = source.as_player();
+                let legacy = player
+                    .as_ref()
+                    .and_then(|p| p.client.bedrock())
+                    .is_some_and(|client| !client.uses_26_70_layout());
+                server.recipe_manager.bedrock_choices(legacy)
             }),
             Self::LootTable => {
                 return SoftEnumData {

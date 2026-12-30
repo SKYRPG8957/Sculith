@@ -13,6 +13,17 @@ pub enum OwnedRecipeIngredient {
 }
 
 impl OwnedRecipeIngredient {
+    /// Treat short tag names just like the item registry does during matching.
+    #[must_use]
+    pub fn item_tag(tag: &str) -> std::borrow::Cow<'_, str> {
+        let tag = tag.strip_prefix('#').unwrap_or(tag);
+        if tag.contains(':') {
+            std::borrow::Cow::Borrowed(tag)
+        } else {
+            std::borrow::Cow::Owned(format!("minecraft:{tag}"))
+        }
+    }
+
     #[must_use]
     pub fn match_item(&self, item: &Item) -> bool {
         match self {
@@ -105,6 +116,30 @@ pub enum OwnedCraftingRecipe {
     },
 }
 
+impl OwnedCraftingRecipe {
+    /// Recipe symbols occupy grid cells, independent of their UTF-8 byte count.
+    #[must_use]
+    pub fn fits_grid(&self, side: usize) -> bool {
+        match self {
+            Self::Shapeless { ingredients, .. } => {
+                (1..=side.saturating_mul(side)).contains(&ingredients.len())
+            }
+            Self::Shaped { pattern, key, .. } => {
+                let width = pattern.first().map_or(0, |row| row.chars().count());
+                (1..=side).contains(&width)
+                    && (1..=side).contains(&pattern.len())
+                    && pattern.iter().any(|row| row.chars().any(|c| c != ' '))
+                    && pattern.iter().all(|row| {
+                        row.chars().count() == width
+                            && row
+                                .chars()
+                                .all(|c| c == ' ' || key.iter().any(|(k, _)| *k == c))
+                    })
+            }
+        }
+    }
+}
+
 #[derive(Clone, Debug)]
 pub struct OwnedCookingRecipe {
     pub recipe_id: String,
@@ -178,6 +213,15 @@ pub enum DynamicRecipe {
 }
 
 impl DynamicRecipe {
+    #[must_use]
+    pub fn has_java_display(&self) -> bool {
+        match self {
+            Self::Crafting(crafting) => crafting.fits_grid(3),
+            Self::Cooking(_) => true,
+            _ => false,
+        }
+    }
+
     #[must_use]
     pub fn recipe_id(&self) -> Option<&str> {
         match self {

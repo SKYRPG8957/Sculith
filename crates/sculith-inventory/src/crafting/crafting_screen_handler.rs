@@ -17,11 +17,11 @@
 use sculith_data::data_component::DataComponent;
 use sculith_data::data_component_impl::DataComponentImpl;
 use std::any::Any;
-use std::sync::atomic::{AtomicU8, Ordering};
+use std::sync::atomic::{AtomicU8, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
 use super::recipe_provider::{GenericRecipe, RecipeProvider};
-use super::recipes::{RecipeFinderScreenHandler, RecipeInputInventory};
+use super::recipes::{RecipeFinderScreenHandler, RecipeInputInventory, RecipeMatcher};
 use crate::crafting::crafting_inventory::CraftingInventory;
 use crate::player::player_inventory::PlayerInventory;
 use crate::screen_handler::{
@@ -56,6 +56,7 @@ pub struct ResultSlot {
     pub id: AtomicU8,
     /// The cached result item stack.
     pub result: Arc<Mutex<ItemStack>>,
+    recipe_revision: AtomicU64,
     /// Provider for dynamic recipes.
     pub recipe_provider: Option<Arc<dyn RecipeProvider>>,
 }
@@ -814,21 +815,13 @@ fn recipe_matches(
             result,
             ..
         }) => {
-            if count != ingredients.len() {
-                return None;
-            }
-            let mut ingredient_used = vec![false; ingredients.len()];
-            'next_slot: for i in 0..inventory.size() {
-                let slot = inventory.get_stack(i);
-                if slot.is_empty() {
-                    continue 'next_slot;
-                }
-                for i in 0..ingredients.len() {
-                    if !ingredient_used[i] && ingredients[i].match_item(slot.item) {
-                        ingredient_used[i] = true;
-                        continue 'next_slot;
-                    }
-                }
+            if count != ingredients.len()
+                || !RecipeMatcher::shapeless(
+                    ingredients,
+                    (0..inventory.size()).map(|i| inventory.get_stack(i)),
+                    |ingredient, stack| ingredient.match_item(stack.item),
+                )
+            {
                 return None;
             }
             Some(RecipeResult::simple(
@@ -925,9 +918,8 @@ fn recipe_matches(
             result,
             ..
         }) => {
-            #[allow(clippy::redundant_closure_for_method_calls)]
             if pattern.len() != input_height
-                || pattern.first().map_or(0, |f| f.len()) != input_width
+                || pattern.iter().any(|row| row.chars().count() != input_width)
             {
                 return None;
             }
@@ -975,21 +967,13 @@ fn recipe_matches(
             result,
             ..
         }) => {
-            if count != ingredients.len() {
-                return None;
-            }
-            let mut ingredient_used = vec![false; ingredients.len()];
-            'next_slot: for i in 0..inventory.size() {
-                let slot = inventory.get_stack(i);
-                if slot.is_empty() {
-                    continue 'next_slot;
-                }
-                for i in 0..ingredients.len() {
-                    if !ingredient_used[i] && ingredients[i].match_item(slot.item) {
-                        ingredient_used[i] = true;
-                        continue 'next_slot;
-                    }
-                }
+            if count != ingredients.len()
+                || !RecipeMatcher::shapeless(
+                    ingredients,
+                    (0..inventory.size()).map(|i| inventory.get_stack(i)),
+                    |ingredient, stack| ingredient.match_item(stack.item),
+                )
+            {
                 return None;
             }
             Some(RecipeResult::from_stack(result.to_item_stack()?, None))
@@ -1086,6 +1070,7 @@ impl ResultSlot {
             inventory,
             id: AtomicU8::new(0),
             result: Arc::new(Mutex::new(ItemStack::EMPTY.clone())),
+            recipe_revision: AtomicU64::new(0),
             recipe_provider: provider,
         }
     }
@@ -1094,15 +1079,32 @@ impl ResultSlot {
         match_crafting_recipe(&*self.inventory, self.recipe_provider.as_deref())
     }
 
+    fn revision(&self) -> u64 {
+        self.recipe_provider
+            .as_ref()
+            .map_or(0, |provider| provider.recipe_revision())
+    }
+
+    fn refresh_if_stale(&self) {
+        if self.recipe_revision.load(Ordering::Acquire) != self.revision() {
+            self.refill_output();
+        }
+    }
+
     fn refill_output(&self) -> ItemStack {
+        // Take the revision first. A registry change during matching must
+        // invalidate this preview on its next read, including a shift-click.
+        let revision = self.revision();
         let result = self.match_recipe().map_or_else(
             || ItemStack::EMPTY.clone(),
             |matched| matched.to_item_stack(),
         );
-        *self
+        let mut cached = self
             .result
             .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner) = result.clone();
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        *cached = result.clone();
+        self.recipe_revision.store(revision, Ordering::Release);
         result
     }
 }
@@ -1162,18 +1164,17 @@ impl Slot for ResultSlot {
         false
     }
     fn get_stack(&self) -> ItemStack {
+        self.refresh_if_stale();
         self.result
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .clone()
     }
     fn get_cloned_stack(&self) -> ItemStack {
-        self.result
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .clone()
+        self.get_stack()
     }
     fn has_stack(&self) -> bool {
+        self.refresh_if_stale();
         !self
             .result
             .lock()
@@ -1200,14 +1201,7 @@ impl Slot for ResultSlot {
         count
     }
     fn take_stack(&self, _amount: u8) -> ItemStack {
-        if self.has_stack() {
-            self.result
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
-                .clone()
-        } else {
-            ItemStack::EMPTY.clone()
-        }
+        self.get_stack()
     }
 }
 
@@ -1491,26 +1485,75 @@ mod tests {
         match_crafting_recipe(&inventory, None).map(|result| result.item_id)
     }
 
+    struct SingleRecipe {
+        recipe: DynamicRecipe,
+        allow_output: bool,
+        revision: AtomicU64,
+    }
+
+    impl RecipeProvider for SingleRecipe {
+        fn recipe_revision(&self) -> u64 {
+            self.revision.load(Ordering::Acquire)
+        }
+
+        fn item_enabled(&self, item: &Item) -> bool {
+            self.allow_output || item.id != Item::DIAMOND.id
+        }
+
+        fn get_dynamic_recipes(&self) -> Vec<DynamicRecipe> {
+            if self.recipe_revision() == 1 {
+                return Vec::new();
+            }
+            vec![self.recipe.clone()]
+        }
+    }
+
+    #[test]
+    fn overlapping_shapeless_ingredients_match_in_either_grid_order() {
+        use sculith_data::recipes::RecipeCategoryTypes;
+        use sculith_protocol::codec::recipe::{OwnedRecipeIngredient, OwnedRecipeResult};
+
+        let provider = SingleRecipe {
+            recipe: DynamicRecipe::Crafting(OwnedCraftingRecipe::Shapeless {
+                recipe_id: Some("festival:exchange".into()),
+                category: RecipeCategoryTypes::Misc,
+                group: None,
+                ingredients: vec![
+                    OwnedRecipeIngredient::OneOf(vec![
+                        "minecraft:emerald".into(),
+                        "minecraft:diamond".into(),
+                    ]),
+                    OwnedRecipeIngredient::Simple("minecraft:emerald".into()),
+                ],
+                result: OwnedRecipeResult::from(&ItemStack::new(1, &Item::NETHER_STAR)),
+            }),
+            allow_output: true,
+            revision: AtomicU64::new(0),
+        };
+        for side in [2, 3] {
+            let grid = CraftingInventory::new(side, side);
+            let result = |a, b| {
+                grid.set_stack(0, ItemStack::new(1, a));
+                grid.set_stack(grid.size() - 1, ItemStack::new(1, b));
+                match_crafting_recipe(&grid, Some(&provider)).map(|r| r.to_item_stack().item.id)
+            };
+            assert_eq!(
+                result(&Item::EMERALD, &Item::DIAMOND),
+                Some(Item::NETHER_STAR.id)
+            );
+            assert_eq!(
+                result(&Item::DIAMOND, &Item::EMERALD),
+                Some(Item::NETHER_STAR.id)
+            );
+            assert_eq!(result(&Item::DIAMOND, &Item::DIAMOND), None);
+        }
+    }
+
     #[test]
     fn plugin_recipe_preview_and_pickup_share_components_without_reusing_stack_ids() {
         use sculith_data::recipes::RecipeCategoryTypes;
         use sculith_protocol::codec::recipe::{OwnedRecipeIngredient, OwnedRecipeResult};
         use sculith_util::text::TextComponent;
-
-        struct SingleRecipe {
-            recipe: DynamicRecipe,
-            allow_output: bool,
-        }
-
-        impl RecipeProvider for SingleRecipe {
-            fn item_enabled(&self, item: &Item) -> bool {
-                self.allow_output || item.id != Item::DIAMOND.id
-            }
-
-            fn get_dynamic_recipes(&self) -> Vec<DynamicRecipe> {
-                vec![self.recipe.clone()]
-            }
-        }
 
         let mut token = ItemStack::new(2, &Item::DIAMOND);
         token.set_custom_name("Festival token".to_owned());
@@ -1539,18 +1582,36 @@ mod tests {
             let mut provider = SingleRecipe {
                 recipe: DynamicRecipe::Crafting(recipe),
                 allow_output: false,
+                revision: AtomicU64::new(0),
             };
             let personal = CraftingInventory::new(2, 2);
             personal.set_stack(0, ItemStack::new(1, &Item::NETHER_STAR));
             assert!(match_crafting_recipe(&personal, Some(&provider)).is_none());
             provider.allow_output = true;
+            let provider = Arc::new(provider);
             let mut handler =
-                CraftingTableScreenHandler::new(1, &inventory, Some(Arc::new(provider)));
+                CraftingTableScreenHandler::new(1, &inventory, Some(provider.clone()));
             set_slot(&handler, 5, ItemStack::new(2, &Item::NETHER_STAR));
             refresh_result(&handler);
             let preview = grid_stack(&handler, 0);
             assert!(preview.are_equal(&token));
             assert_ne!(preview.uid, token.uid);
+            provider.revision.store(1, Ordering::Release);
+            for action in [SlotActionType::Pickup, SlotActionType::QuickMove] {
+                handler.on_slot_click(0, 0, action, &player);
+                assert_eq!(grid_stack(&handler, 5).item_count, 2);
+                assert!(grid_stack(&handler, 0).is_empty());
+                assert!(
+                    handler
+                        .get_behaviour()
+                        .cursor_stack
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner)
+                        .is_empty()
+                );
+            }
+            provider.revision.store(2, Ordering::Release);
+            assert!(grid_stack(&handler, 0).are_equal(&token));
             handler.on_slot_click(0, 0, SlotActionType::Pickup, &player);
             assert_eq!(grid_stack(&handler, 5).item_count, 1);
             let cursor = handler.get_behaviour().cursor_stack.clone();

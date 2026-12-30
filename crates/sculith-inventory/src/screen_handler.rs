@@ -271,6 +271,11 @@ pub trait InventoryPlayer: Send + Sync {
     /// Called when the player successfully enchants an item in an enchanting table.
     fn on_enchanted_item(&self, _levels: i32) {}
 
+    /// Queries the live catalogue on each quick move, including in already open screens.
+    fn can_cook(&self, stack: &ItemStack, kind: sculith_data::recipes::CookingRecipeKind) -> bool {
+        sculith_data::recipes::get_cooking_recipe_with_ingredient(stack.item, kind).is_some()
+    }
+
     /// Called when the player takes a crafted item from a crafting result slot.
     fn on_recipe_crafted(&self, _item: &ItemStack) {}
 
