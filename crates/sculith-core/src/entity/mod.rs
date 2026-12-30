@@ -4034,12 +4034,16 @@ impl Entity {
 
     /// Vanilla `gameEvent(event)`: at the entity, with itself as the source.
     pub(crate) fn emit_own_game_event(&self, caller: &dyn EntityBase, event: GameEvent) {
-        self.world.load().emit_game_event_with_context(
-            event.name(),
+        self.emit_game_event_from(Some(caller), event);
+    }
+
+    // The source of a decoration hit can outlive the object. Keep its vibration
+    // at the object's position even when the player is several blocks away.
+    fn emit_game_event_from(&self, source_entity: Option<&dyn EntityBase>, event: GameEvent) {
+        self.world.load().emit_known_game_event_with_context(
+            event,
             self.pos.load(),
-            &crate::world::game_event::GameEventContext {
-                source_entity: Some(caller),
-            },
+            &crate::world::game_event::GameEventContext { source_entity },
         );
     }
 

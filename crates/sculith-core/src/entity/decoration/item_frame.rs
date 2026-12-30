@@ -9,6 +9,7 @@ use crate::entity::{Entity, EntityBase, living::LivingEntity};
 use sculith_data::BlockDirection;
 use sculith_data::damage::DamageType;
 use sculith_data::entity::EntityType;
+use sculith_data::game_event::GameEvent;
 use sculith_data::item::Item;
 use sculith_data::item_stack::ItemStack;
 use sculith_data::sound::Sound;
@@ -539,7 +540,7 @@ impl EntityBase for ItemFrameEntity {
         damage_type: DamageType,
         _position: Option<Vector3<f64>>,
         source: Option<&dyn EntityBase>,
-        _cause: Option<&dyn EntityBase>,
+        cause: Option<&dyn EntityBase>,
     ) -> bool {
         if self.entity.is_removed()
             || source
@@ -554,6 +555,7 @@ impl EntityBase for ItemFrameEntity {
         {
             return false;
         }
+        let attacker = cause.or(source);
         let fixed = self.is_fixed();
         let is_creative_player = source.is_some_and(|s| {
             s.cast_any()
@@ -569,6 +571,8 @@ impl EntityBase for ItemFrameEntity {
             }
             self.drop_item(source, true);
             self.entity.remove();
+            self.entity
+                .emit_game_event_from(attacker, GameEvent::EntityDie);
             return true;
         }
 
@@ -581,10 +585,14 @@ impl EntityBase for ItemFrameEntity {
                 return false;
             }
             self.entity.play_sound(self.get_remove_item_sound());
+            self.entity
+                .emit_game_event_from(attacker, GameEvent::BlockChange);
         } else {
             self.drop_item(source, true);
             self.entity.play_sound(self.get_break_sound());
             self.entity.remove();
+            self.entity
+                .emit_game_event_from(attacker, GameEvent::EntityDie);
         }
         true
     }

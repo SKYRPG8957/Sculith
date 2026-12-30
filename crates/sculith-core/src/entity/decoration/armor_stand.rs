@@ -12,6 +12,7 @@ use sculith_data::{
     damage::DamageType,
     data_component_impl::{EquipmentSlot, EquipmentType, EquippableImpl},
     entity::{EntityStatus, EntityType},
+    game_event::GameEvent,
     item::Item,
     sound::{Sound, SoundCategory},
     tag::{self, Taggable},
@@ -291,6 +292,12 @@ impl ArmorStandEntity {
         Some((index, slot, equipped))
     }
 
+    fn remove_broken(&self, attacker: Option<&dyn EntityBase>) {
+        let entity = self.get_entity();
+        entity.remove();
+        entity.emit_game_event_from(attacker, GameEvent::EntityDie);
+    }
+
     fn break_and_drop_items(&self) {
         let entity = self.get_entity();
         //let name = entity.custom_name.unwrap_or(entity.get_name());
@@ -445,8 +452,9 @@ impl EntityBase for ArmorStandEntity {
     }
 
     fn kill(&self, _caller: &dyn EntityBase) {
-        self.get_entity().remove();
-        // TODO: emit GameEvent::ENTITY_DIE
+        if !self.get_entity().is_removed() && !self.breaking.swap(true, Ordering::AcqRel) {
+            self.remove_broken(None);
+        }
     }
 
     fn damage_with_context(
@@ -475,8 +483,11 @@ impl EntityBase for ArmorStandEntity {
             return false;
         }
 
+        let attacker = cause.or(source);
         if damage_type.has_tag(&tag::DamageType::MINECRAFT_BYPASSES_INVULNERABILITY) {
-            entity.remove();
+            if !self.breaking.swap(true, Ordering::AcqRel) {
+                self.remove_broken(attacker);
+            }
             return false;
         }
 
@@ -490,7 +501,7 @@ impl EntityBase for ArmorStandEntity {
                 return false;
             }
             self.on_break();
-            entity.remove();
+            self.remove_broken(attacker);
             return false;
         }
 
@@ -505,7 +516,6 @@ impl EntityBase for ArmorStandEntity {
             return false;
         }
 
-        let attacker = cause.or(source);
         if let Some(attacker) = attacker
             && let Some(player) = attacker.get_player()
         {
@@ -520,7 +530,7 @@ impl EntityBase for ArmorStandEntity {
                     return false;
                 }
                 Self::spawn_break_particles(entity);
-                entity.remove();
+                self.remove_broken(Some(attacker));
                 return true;
             }
         }
@@ -539,6 +549,9 @@ impl EntityBase for ArmorStandEntity {
                 &entity.block_pos.load().to_f64(),
             );
             self.last_hit_time.store(time, Ordering::Relaxed);
+            self.living_entity
+                .record_damage_source(damage_type, attacker, world.get_world_age());
+            entity.emit_game_event_from(attacker, GameEvent::EntityDamage);
         } else {
             if self.breaking.swap(true, Ordering::AcqRel) {
                 return false;
@@ -550,7 +563,7 @@ impl EntityBase for ArmorStandEntity {
                 &entity.block_pos.load().to_f64(),
             );
             self.break_and_drop_items();
-            entity.remove();
+            self.remove_broken(attacker);
         }
 
         true

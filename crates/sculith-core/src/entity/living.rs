@@ -3255,6 +3255,10 @@ impl LivingEntity {
             .compare_exchange(false, true, Relaxed, Relaxed)
             .is_ok()
         {
+            self.entity.emit_own_game_event(
+                dyn_self.as_ref(),
+                sculith_data::game_event::GameEvent::EntityDie,
+            );
             if let Some(mob) = dyn_self.get_mob() {
                 if let Some(raider) = mob.as_raider() {
                     world.raider_died(raider, cause);
@@ -4319,6 +4323,24 @@ impl LivingEntity {
             .unwrap_or_else(|| ItemStack::EMPTY.clone())
     }
 
+    pub(super) fn record_damage_source(
+        &self,
+        damage_type: DamageType,
+        attacker: Option<&dyn EntityBase>,
+        tick: i64,
+    ) {
+        let mut last = self
+            .last_damage_type
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        self.last_damage_attacker.store(
+            attacker.map_or(0, |actor| actor.get_entity().entity_id),
+            Relaxed,
+        );
+        self.last_damage_stamp.store(tick, Relaxed);
+        *last = Some(damage_type);
+    }
+
     /// Forgotten after 40 ticks.
     pub fn get_last_damage_type(&self) -> Option<DamageType> {
         self.get_last_damage_source()
@@ -4328,11 +4350,11 @@ impl LivingEntity {
     /// Vanilla `getLastDamageSource`: the last damage type and the entity id of its causing
     /// entity (0 when none), forgotten after 40 ticks.
     pub fn get_last_damage_source(&self) -> Option<(DamageType, i32)> {
-        let stamp = self.last_damage_stamp.load(Ordering::Relaxed);
         let mut last = self
             .last_damage_type
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let stamp = self.last_damage_stamp.load(Relaxed);
         if self.entity.world.load().get_world_age() - stamp > 40 {
             *last = None;
         }
@@ -5010,18 +5032,7 @@ impl LivingEntity {
         let play_sound = took_full_damage && self.health.load() > effective_amount;
         let damage_amount = effective_amount.max(0.0);
 
-        // Record the source once the hit is confirmed.
-        *self
-            .last_damage_type
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(damage_type);
-        self.last_damage_attacker.store(
-            cause
-                .or(source)
-                .map_or(0, |attacker| attacker.get_entity().entity_id),
-            Relaxed,
-        );
-        self.last_damage_stamp.store(world.get_world_age(), Relaxed);
+        self.record_damage_source(damage_type, cause.or(source), world.get_world_age());
 
         let Some(server) = world.server.upgrade() else {
             return false;
@@ -5141,6 +5152,9 @@ impl LivingEntity {
                 // Totem rescue sends `1.0` directly without a spurious `0.0` death packet.
                 self.health.store(0.0);
             }
+
+            self.entity
+                .emit_own_game_event(caller, sculith_data::game_event::GameEvent::EntityDamage);
 
             if let Some(attacker_player) = cause.or(source).and_then(|c| c.get_player()) {
                 attacker_player.increment_stat(

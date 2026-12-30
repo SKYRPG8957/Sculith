@@ -207,6 +207,7 @@ impl PaintingEntity {
         }
 
         entity.remove();
+        entity.emit_game_event_from(caused_by, sculith_data::game_event::GameEvent::EntityDie);
     }
 }
 
@@ -282,14 +283,17 @@ impl EntityBase for PaintingEntity {
 
     fn damage_with_context(
         &self,
-        caller: &dyn EntityBase,
+        _caller: &dyn EntityBase,
         _amount: f32,
         _damage_type: DamageType,
         _position: Option<Vector3<f64>>,
-        _source: Option<&dyn EntityBase>,
-        _cause: Option<&dyn EntityBase>,
+        source: Option<&dyn EntityBase>,
+        cause: Option<&dyn EntityBase>,
     ) -> bool {
-        self.drop_and_remove(Some(caller));
+        if self.entity.is_removed() {
+            return false;
+        }
+        self.drop_and_remove(cause.or(source));
         true
     }
 
