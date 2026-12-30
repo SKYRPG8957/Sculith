@@ -371,6 +371,25 @@ class MixedSeriesTests(unittest.TestCase):
             self.assertEqual(read_cleanup(log, wave, removal=legacy), total)
             self.assertFalse(legacy)
 
+    def test_cleanup_separates_actor_lookup_claim_and_links_before_notification(self):
+        with tempfile.TemporaryDirectory() as folder:
+            log = Path(folder) / "server.log"
+            wave = dict(cleanup={"log_offset": 0}, live_arrow_count=2048)
+            prefix = (b"TRACE SCULITH_BENCH_KILL_TARGETS actors=2048 select_ns=1 remove_ns=71000000"
+                      b" removed=2048 tracker_ns=48000000 registry_ns=15000000 java_ns=8000000 bedrock_ns=35000000")
+            detail = b" lookup_ns=1000000 claim_ns=2000000 links_ns=3000000"
+            done = b"\nTRACE SCULITH_BENCH_CONSOLE_KILL wait_ns=0 execute_ns=71000001\n"
+            log.write_bytes(prefix + detail + done)
+            removal = {}
+            read_cleanup(log, wave, removal=removal)
+            self.assertEqual(removal, dict(java=8, bedrock=35, tracker_other=5, registry=15,
+                                           lookup=1, claim=2, links=3, other=2))
+            self.assertEqual(sum(removal.values()), 71)
+            for bad in (detail + detail, detail.split(b" links")[0], detail.replace(b"3000000", b"5000001")):
+                with self.subTest(bad=bad), self.assertRaises(ValueError):
+                    log.write_bytes(prefix + bad + done)
+                    read_cleanup(log, wave)
+
     def test_order_is_balanced_between_profiles(self):
         trials = list(schedule(6, 3))
         self.assertEqual(len(trials), 27)

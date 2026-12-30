@@ -462,6 +462,9 @@ pub(super) fn profile() -> Option<&'static Profile> {
 #[derive(Clone, Copy, Default)]
 pub struct RemovalPhases {
     pub actors: usize,
+    pub lookup: Duration,
+    pub claim: Duration,
+    pub links: Duration,
     pub tracker: Duration,
     pub registry: Duration,
     pub java: Duration,
@@ -489,6 +492,15 @@ impl RemovalPhases {
     pub(super) fn start() -> Option<Instant> {
         profile()?;
         REMOVALS.get().is_some().then(Instant::now)
+    }
+
+    /// Keep adjacent intervals disjoint. No clock read when the probe is off.
+    pub(super) fn lap(previous: &mut Option<Instant>) -> Duration {
+        let Some(previous) = previous else {
+            return Duration::ZERO;
+        };
+        let now = Instant::now();
+        now.duration_since(std::mem::replace(previous, now))
     }
 
     pub(super) fn record(
@@ -539,6 +551,19 @@ mod tests {
     use std::fmt::Write as _;
 
     use super::*;
+
+    #[test]
+    fn removal_laps_advance_one_shared_boundary() {
+        let mut off = None;
+        assert_eq!(RemovalPhases::lap(&mut off), Duration::ZERO);
+        assert_eq!(off, None);
+        let first = Instant::now();
+        let mut clock = Some(first);
+        let lookup = RemovalPhases::lap(&mut clock);
+        assert_eq!(clock, Some(first + lookup));
+        let claim = RemovalPhases::lap(&mut clock);
+        assert_eq!(clock, Some(first + lookup + claim));
+    }
 
     #[test]
     fn nested_removal_traces_keep_distinct_totals() {

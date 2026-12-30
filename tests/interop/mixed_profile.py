@@ -90,14 +90,21 @@ def read_arrow_groups(log, wave):
 
 def removal_phases(suffix, expected, duration):
     # Tracker time includes both client queues. Subtract in nanoseconds before rounding.
-    row = re.fullmatch(rb"removed=(\d+) tracker_ns=(\d+) registry_ns=(\d+) java_ns=(\d+) bedrock_ns=(\d+)", suffix)
+    row = re.fullmatch(
+        rb"removed=(\d+) tracker_ns=(\d+) registry_ns=(\d+) java_ns=(\d+) bedrock_ns=(\d+)"
+        rb"(?: lookup_ns=(\d+) claim_ns=(\d+) links_ns=(\d+))?", suffix)
     if not row:
         raise ValueError("malformed entity removal detail")
-    actors, tracker, registry, java, bedrock = map(int, row.groups())
-    if actors != expected or java + bedrock > tracker or tracker + registry > duration:
+    actors, tracker, registry, java, bedrock = map(int, row.groups()[:5])
+    if actors != expected or java + bedrock > tracker:
         raise ValueError("inconsistent entity removal detail")
-    costs = dict(java=java, bedrock=bedrock, tracker_other=tracker - java - bedrock,
-                 registry=registry, other=duration - tracker - registry)
+    costs = dict(java=java, bedrock=bedrock, tracker_other=tracker - java - bedrock, registry=registry)
+    if row[6] is not None:
+        costs.update(lookup=int(row[6]), claim=int(row[7]), links=int(row[8]))
+    rest = duration - sum(costs.values())
+    if rest < 0:
+        raise ValueError("inconsistent entity removal detail")
+    costs["other"] = rest
     return {key: round(ns / 1e6, 4) for key, ns in costs.items()}
 
 

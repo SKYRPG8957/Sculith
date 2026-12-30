@@ -53,13 +53,16 @@ impl CommandExecutor for TargetsExecutor {
             let remove_ns = removal.elapsed().as_nanos();
             tracing::trace!(
                 target: "sculith::benchmark",
-                "SCULITH_BENCH_KILL_TARGETS actors={target_count} select_ns={} remove_ns={remove_ns} removed={} tracker_ns={} registry_ns={} java_ns={} bedrock_ns={}",
+                "SCULITH_BENCH_KILL_TARGETS actors={target_count} select_ns={} remove_ns={remove_ns} removed={} tracker_ns={} registry_ns={} java_ns={} bedrock_ns={} lookup_ns={} claim_ns={} links_ns={}",
                 removal.duration_since(start).as_nanos(),
                 parts.actors,
                 parts.tracker.as_nanos(),
                 parts.registry.as_nanos(),
                 parts.java.as_nanos(),
                 parts.bedrock.as_nanos(),
+                parts.lookup.as_nanos(),
+                parts.claim.as_nanos(),
+                parts.links.as_nanos(),
             );
         } else {
             run();

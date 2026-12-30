@@ -719,5 +719,9 @@ python3 tests/interop/tick_costs.py --ticks ticks.tsv --log server.log \
   `actors`는 묶음으로 처리한 개수다. 나머지 명령 처리 비용은 `remaining_dispatch_ms`에 포함된다.
 - `cleanup_ms`는 콘솔 명령을 꺼낸 뒤의 월드 대기, 대상 선택, 제거, 나머지 명령 처리를 나눠 기록한다.
   명령 입력부터 응답까지 걸린 시간이나 두 틱 사이의 간격과는 측정 범위가 다르다.
+- `removal_ms`는 `cleanup_ms.remove`의 세부 내역이다. 등록된 엔티티 검색(`lookup`),
+  제거 확정과 태그 정리(`claim`), 탑승 관계와 스폰 수 정리(`links`), 추적 해제와 에디션별 전송
+  (`tracker_other`, `java`, `bedrock`), 월드 목록 반영(`registry`), 남은 시간(`other`)을 구분한다.
+  이전 형식의 로그는 따로 측정하지 않은 앞 세 구간을 `other`에 포함한다.
 
 기록이 없는 항목은 `null`로 표시한다. 0ms로 해석하지 않는다. 진단 회차는 TPS와 P95 합격 횟수에서 제외한다.

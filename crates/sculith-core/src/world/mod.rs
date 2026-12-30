@@ -6415,6 +6415,7 @@ impl World {
         transfer: impl FnOnce(&mut dyn FnMut() -> bool),
         notify: impl FnOnce(&entity_tracker::TrackedEntity),
     ) -> bool {
+        let mut start = tick_phases::RemovalPhases::start();
         // Entity::remove passes its base projection; retain the registered living owner.
         let id = entity.get_entity().entity_id;
         let registered = self
@@ -6425,6 +6426,7 @@ impl World {
                 self.get_player_by_id(id)
                     .map(|player| player as Arc<dyn EntityBase>)
             });
+        let lookup = tick_phases::RemovalPhases::lap(&mut start);
         let entity = registered.as_deref().unwrap_or(entity);
         let base_entity = entity.get_entity();
         let _motion = base_entity.hold_actor_motion();
@@ -6446,6 +6448,7 @@ impl World {
             }
         }
 
+        let claim = tick_phases::RemovalPhases::lap(&mut start);
         if let Some(vehicle) = base_entity.get_vehicle() {
             vehicle
                 .get_entity()
@@ -6461,12 +6464,15 @@ impl World {
         }
 
         self.spawn_state.load().remove_entity(self, entity);
-        let start = tick_phases::RemovalPhases::start();
+        let links = tick_phases::RemovalPhases::lap(&mut start);
         self.entity_tracker.remove_and_notify(entity, self, notify);
         let split = start.map(|_| std::time::Instant::now());
         entity_index::remove_from_registry(self, base_entity.entity_uuid);
         tick_phases::RemovalPhases::record(start, split, |totals, tracker, registry| {
             totals.actors += 1;
+            totals.lookup += lookup;
+            totals.claim += claim;
+            totals.links += links;
             totals.tracker += tracker;
             totals.registry += registry;
         });
