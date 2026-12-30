@@ -14,8 +14,16 @@ from prepare_flat import command, running, wait
 from shared_resources import ROOT, write_engine_settings
 
 
-PREVIOUS = "f4b158491629c33d03d365d5d6240ee8ed9c545b"
-PREVIOUS_SHA256 = "509e4fe96ffe9f9aecff56ef8de40f791e7a59b3764bcf3e9c1f93efde78657b"
+PUBLISHED = {
+    "0.2.5": (
+        "f4b158491629c33d03d365d5d6240ee8ed9c545b",
+        "509e4fe96ffe9f9aecff56ef8de40f791e7a59b3764bcf3e9c1f93efde78657b",
+    ),
+    "0.2.6": (
+        "24ec73b39817c6912ee99b75348fdf9b3df089c0",
+        "d895750bfd15916e5fb0fac85051af9437315920f69aafcf0aecbca12f6c7518",
+    ),
+}
 
 
 def digest(path):
@@ -56,9 +64,10 @@ def boot(root, revision, expected, replacement=None):
     print(f"WINDOWS_WORLD revision={revision} opened={expected} saved={replacement or expected}", flush=True)
 
 
-def verify(previous, archive, revision, work):
-    if digest(previous) != PREVIOUS_SHA256:
-        raise RuntimeError("Unexpected v0.2.5 archive")
+def verify(previous, archive, revision, work, version):
+    previous_revision, checksum = PUBLISHED[version]
+    if digest(previous) != checksum:
+        raise RuntimeError(f"Unexpected v{version} archive")
     root = work / "server with spaces"
     with zipfile.ZipFile(previous) as source:
         source.extractall(root)
@@ -70,7 +79,7 @@ def verify(previous, archive, revision, work):
         ("world", "generator"): '"flat"', ("world", "spawn_mobs"): "false",
         ("update_checker", "enabled"): "false", ("logging", "color"): "false",
     })
-    boot(root, PREVIOUS, "air", "gold_block")
+    boot(root, previous_revision, "air", "gold_block")
     data = root / "plugins/data/upgrade"
     data.mkdir(parents=True)
     (data / "settings.toml").write_text("enabled = true\n", encoding="ascii")
@@ -97,8 +106,8 @@ def verify(previous, archive, revision, work):
     # Restore the matching stopped world as well as the executable. Never let the
     # previous server open data written by a newer build.
     shutil.copyfile(backups[0], stopped / "sculith.exe")
-    boot(stopped, PREVIOUS, "gold_block")
-    print(f"PASS Windows v0.2.5 upgrade, restart and backup restore revision={revision}")
+    boot(stopped, previous_revision, "gold_block")
+    print(f"PASS Windows v{version} upgrade, restart and backup restore revision={revision}")
 
 
 if __name__ == "__main__":
@@ -106,6 +115,8 @@ if __name__ == "__main__":
     parser.add_argument("previous", type=Path)
     parser.add_argument("archive", type=Path)
     parser.add_argument("revision")
+    parser.add_argument("--from-version", choices=PUBLISHED, default="0.2.5")
     args = parser.parse_args()
     with tempfile.TemporaryDirectory(prefix="sculith-upgrade-") as folder:
-        verify(args.previous.resolve(strict=True), args.archive.resolve(strict=True), args.revision, Path(folder))
+        verify(args.previous.resolve(strict=True), args.archive.resolve(strict=True),
+               args.revision, Path(folder), args.from_version)

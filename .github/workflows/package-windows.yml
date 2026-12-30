@@ -107,15 +107,20 @@ jobs:
               }
             }
           }
-      - name: Upgrade a stopped v0.2.5 world and restore its backup
+      - name: Upgrade stopped v0.2.5 and v0.2.6 worlds and restore both backups
         shell: pwsh
         timeout-minutes: 10
         run: |
-          $previous = 'sculith-windows-x64-f4b158491629.zip'
-          $source = Join-Path $env:RUNNER_TEMP $previous
           $archive = Join-Path $env:RUNNER_TEMP "sculith-package/sculith-windows-x64-$($env:GITHUB_SHA.Substring(0, 12)).zip"
-          Invoke-WebRequest "https://github.com/SKYRPG8957/Sculith/releases/download/v0.2.5/$previous" -OutFile $source -MaximumRetryCount 3
-          python -B tests/interop/windows_upgrade.py $source $archive $env:GITHUB_SHA
+          $releases = [ordered]@{ '0.2.5' = 'f4b158491629'; '0.2.6' = '24ec73b39817' }
+          foreach ($release in $releases.GetEnumerator()) {
+            $version = $release.Key
+            $previous = "sculith-windows-x64-$($release.Value).zip"
+            $source = Join-Path $env:RUNNER_TEMP $previous
+            Invoke-WebRequest "https://github.com/SKYRPG8957/Sculith/releases/download/v$version/$previous" -OutFile $source -MaximumRetryCount 3
+            python -B tests/interop/windows_upgrade.py $source $archive $env:GITHUB_SHA --from-version $version
+            if ($LASTEXITCODE -ne 0) { throw "Upgrade from v$version failed." }
+          }
       - name: Check that draft verification preserves both artifacts
         if: ${{ inputs.verify_only }}
         shell: pwsh
