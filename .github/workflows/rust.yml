@@ -293,7 +293,7 @@ jobs:
         run: python3 -u tests/interop/sulfur_order.py target/release/sculith --repeat 2
       - name: Check native world saves, reconnection and the shared resource pack
         if: ${{ !cancelled() && steps.fixture.outcome == 'success' }}
-        timeout-minutes: 16
+        timeout-minutes: 22
         run: |
           server=target/release/sculith
           native=target/release/libsculith_interop_connections.so
@@ -347,8 +347,11 @@ jobs:
                 --revision "$GITHUB_SHA" --world "$world" --sha256 "$(sha256sum "$server" | cut -d ' ' -f1)" \
                 --connections-sha256 "$(sha256sum "$native" | cut -d ' ' -f1)" || failure=1
             done
-            python3 tests/interop/shared_resources.py "$server" "$probe" --world "$world" \
-              --dialog-replies --forms --packet-edits --plugin "$wasm" || failure=1
+            for java in 779 778 777; do
+              python3 tests/interop/shared_resources.py "$server" "$probe" --world "$world" \
+                --bedrock-protocol "$protocol" --java-protocol "$java" \
+                --dialog-replies --forms --packet-edits --plugin "$wasm" || failure=1
+            done
           done
           exit "$failure"
       - name: Grant OP during play, reconnect and restore after a restart
@@ -380,7 +383,7 @@ jobs:
 
       - name: Check inventory, tracking and chunk delivery with both plugin formats
         if: ${{ !cancelled() && steps.fixture.outcome == 'success' }}
-        timeout-minutes: 20
+        timeout-minutes: 24
         run: |
           server=target/release/sculith
           native=target/release/libsculith_interop_connections.so
@@ -388,12 +391,15 @@ jobs:
           world="$RUNNER_TEMP/flat/world"
           failure=0
           verify_clients() {
-            echo "Bedrock $protocol and Java 777 using $*"
+            echo "Bedrock $protocol using $*"
             python3 tests/interop/shared_resources.py "$server" "$RUNNER_TEMP/probe-$protocol" \
               --world "$world" "$@" || failure=1
           }
           for protocol in 2225 2259; do
-            verify_clients --plugin "$wasm" --particles --models
+            for java in 779 777; do
+              verify_clients --bedrock-protocol "$protocol" --java-protocol "$java" \
+                --plugin "$wasm" --particles --models
+            done
             verify_clients --connections-plugin "$native" --teleport-chunks --tracking-events --pick-events
             verify_clients --connections-plugin "$native" --creative-inventory --inventory-requests --inventory-events \
               --item-use-events --close-events --drag-events --craft-events
