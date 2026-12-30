@@ -118,7 +118,7 @@ class CatalogJava(NativeJava):
             time.sleep(interval)
 
 
-def check_recipe(process, client):
+def check_recipe(process, client, *, unload=None, inactive=False):
     # Exercise the real survival grid and decode the server's authoritative slot
     # changes. These are the only two component types in this probe's recipe.
     protocol = client.protocol
@@ -190,7 +190,22 @@ def check_recipe(process, client):
         barrier()
     click(36)
     click(1)
-    assert contents.get(0) == token(2), (protocol, "recipe preview", contents)
+    if not inactive:
+        assert contents.get(0) == token(2), (protocol, "recipe preview", contents)
+    if unload is not None:
+        unload()
+        deadline = time.monotonic() + 8
+        while contents.get(0):
+            assert time.monotonic() < deadline, (protocol, "stale preview", contents)
+            time.sleep(.05)
+            barrier()
+    if inactive or unload is not None:
+        click(0)
+        click(36)
+        assert not contents.get(0) and not contents.get(36), (protocol, "unloaded output", contents)
+        assert contents.get(1) == ("nether_star", 2, None, []), (protocol, "lost input", contents)
+        print(f"WASM_RECIPE_REMOVED protocol={protocol} open_grid={unload is not None}", flush=True)
+        return
     for count in (2, 4):
         click(0)
         click(36)
@@ -236,10 +251,20 @@ def java_check(process, root, stack, port, args):
         holder = 623 if client.protocol == 777 else 451
         assert client.sounds == [holder, "stop"], (client.protocol, "orb pickup", client.sounds)
         print(f"WASM_SOUND_PASS protocol={client.protocol} holder={holder} stopped=true", flush=True)
+    check_recipe(process, member)
+    # The console processes /reload before the subsequent /give commands.
+    command(process, "reload")
+    check_recipe(process, actor)
+
+    def unload():
+        actor.send(actor.sb["chat_command"], string("plugin unload " + PLUGIN))
+        actor.expect(AVAILABLE, previous=ACTIVE, seconds=25)
+
     for client in (actor, member):
-        check_recipe(process, client)
-    actor.send(actor.sb["chat_command"], string("plugin unload " + PLUGIN))
-    actor.expect(AVAILABLE, member, previous=ACTIVE, seconds=25)
+        command(process, f"clear {client.name}")
+    check_recipe(process, member, unload=unload)
+    check_recipe(process, actor, inactive=True)
+    actor.expect(AVAILABLE, member)
     actor.role(process, False)
     actor.expect(EMPTY, member)
     witness_rename(process, member, target)
