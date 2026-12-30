@@ -87,6 +87,12 @@ impl GenerationOrder {
         self.arrivals.front().copied() != first
     }
 
+    fn single_center(&self) -> Option<ChunkPos> {
+        let mut requests = self.forced.iter().chain(&self.arrivals);
+        let &center = requests.next()?;
+        requests.all(|p| *p == center).then_some(center)
+    }
+
     /// Break ties within a single request's dependency rings. A diagonal
     /// feature can sample an adjacent column's water before that column
     /// generates, so apply the same ordering to its prerequisites.
@@ -160,7 +166,7 @@ pub struct GenerationSchedule {
     proto_custom_data: HashMapType<ChunkPos, Box<NbtCompound>>,
     unload_chunks: HashSetType<ChunkPos>,
 
-    /// Graph-ready tasks awaiting chunk data or an earlier slice of a shared wreck.
+    /// Graph-ready tasks awaiting chunk data or an earlier overlapping feature.
     /// Parked here and re-queued by `check_waiting_tasks()` as chunk data arrives.
     waiting_for_chunks: HashSetType<NodeKey>,
     // The occupied node keeps the dependency chain intact until a later disk retry.
@@ -629,34 +635,107 @@ impl GenerationSchedule {
     }
 
     fn is_task_ready(&self, pos: ChunkPos, stage: StagedChunkEnum) -> bool {
-        let read_radius = stage.get_read_radius();
-        (-read_radius..=read_radius).all(|dx| {
-            (-read_radius..=read_radius).all(|dy| {
-                self.chunk_map
-                    .get(&pos.add_raw(dx, dy))
-                    .is_some_and(|h| h.chunk.is_some())
-            })
-        }) && (stage != StagedChunkEnum::Features || !self.waiting_for_feature_origin(pos))
+        use sculith_data::chunk::Biome;
+        let radius = stage.get_read_radius();
+        let mut sulfur = false;
+        for dx in -radius..=radius {
+            for dz in -radius..=radius {
+                let Some(chunk) = self
+                    .chunk_map
+                    .get(&pos.add_raw(dx, dz))
+                    .and_then(|h| h.chunk.as_ref())
+                else {
+                    return false;
+                };
+                if stage == StagedChunkEnum::Features
+                    && !sulfur
+                    && let Chunk::Proto(proto) = chunk
+                {
+                    // Feature selection includes the whole biome neighborhood.
+                    sulfur = proto.flat_biome_map.contains(&Biome::SULFUR_CAVES.id);
+                }
+            }
+        }
+        if stage != StagedChunkEnum::Features {
+            return true;
+        }
+        let center = self.order.single_center();
+        if self.failed_reads.is_empty()
+            && let Some(origin) = center
+            && self.waiting_for_feature_origin(pos, origin)
+        {
+            return false;
+        }
+        !sulfur || !self.waiting_for_sulfur_neighbor(pos, center)
+    }
+
+    // A pool can make a neighboring pool's rim invalid. Exclusive cache
+    // ownership prevents simultaneous writes, but the first Carvers worker
+    // to finish must not choose which pool survives. Rank overlapping writers
+    // before borrowing any chunks. No new tickets or dependency edges.
+    fn waiting_for_sulfur_neighbor(&self, pos: ChunkPos, center: Option<ChunkPos>) -> bool {
+        use StagedChunkEnum::Features;
+        let rank = |p: ChunkPos| {
+            // Keep the existing center -> side -> corner wreck order even if
+            // a force ticket and the distance field disagree.
+            let first = center.map_or(3, |c| {
+                let (dx, dz) = (p.x.abs_diff(c.x), p.y.abs_diff(c.y));
+                if dx <= 1 && dz <= 1 { dx + dz } else { 3 }
+            });
+            let level = self
+                .last_level
+                .get(&p)
+                .copied()
+                .unwrap_or(ChunkLoading::MAX_LEVEL);
+            (first, level, p.x, p.y)
+        };
+        let own = rank(pos);
+        let overlap = 2 * Features.get_write_radius();
+        for dx in -overlap..=overlap {
+            for dz in -overlap..=overlap {
+                let other = pos.add_raw(dx, dz);
+                let Some(holder) = self.chunk_map.get(&other) else {
+                    continue;
+                };
+                if holder.current_stage >= Features
+                    || holder.target_stage.max(holder.dependency_stage) < Features
+                    || rank(other) >= own
+                {
+                    continue;
+                }
+                let task = holder.tasks[Features as usize];
+                if self.graph.nodes.get(task).is_some_and(|node| {
+                    node.in_queue || node.in_degree != 0 || self.waiting_for_chunks.contains(&task)
+                }) && !self.feature_waits_for_failed_read(other)
+                {
+                    return true;
+                }
+            }
+        }
+        false
+    }
+
+    fn feature_waits_for_failed_read(&self, origin: ChunkPos) -> bool {
+        use StagedChunkEnum::{Features, Surface};
+
+        if self.failed_reads.is_empty() {
+            return false;
+        }
+        // Only the Carvers neighborhood and its Surface biome halo can
+        // block this writer. An unrelated IO retry must not reorder pools.
+        let radius = Features.get_direct_radius() + Surface.get_direct_radius();
+        (-radius..=radius)
+            .any(|x| (-radius..=radius).any(|z| self.failed_reads.contains(&origin.add_raw(x, z))))
     }
 
     // The first slice can determine a shared feature origin for every slice.
     // A heap tie-break cannot help when a side is ready before the requested
     // center. Park it before taking any chunks. Center Features needs only
     // Carvers from its neighbors and can never wait on itself.
-    fn waiting_for_feature_origin(&self, pos: ChunkPos) -> bool {
+    fn waiting_for_feature_origin(&self, pos: ChunkPos, center: ChunkPos) -> bool {
         use StagedChunkEnum::{Carvers, Features, Full};
 
-        let mut requests = self.order.forced.iter().chain(&self.order.arrivals);
-        let Some(&center) = requests.next() else {
-            return false;
-        };
-        // This preference must never hold the last runnable work or wait for
-        // a failed disk read. Multiple distinct requests have no single owner.
-        if pos == center
-            || (self.running_task_count == 0 && self.queue.is_empty())
-            || !self.failed_reads.is_empty()
-            || requests.any(|other| *other != center)
-        {
+        if pos == center || (self.running_task_count == 0 && self.queue.is_empty()) {
             return false;
         }
         let Some(owner) = self.chunk_map.get(&center) else {

@@ -436,3 +436,141 @@ fn delayed_wreck_side_preserves_wet_and_dry_approaches() -> Result<(), &'static 
     }
     Ok(())
 }
+
+// Each owner is ready to decorate except for an earlier origin which still
+// needs terrain outside the other owner's cache. The shared column can be
+// the only one containing a sulfur cave.
+fn feature_pair(a: ChunkPos, b: ChunkPos) -> GenerationSchedule {
+    use crate::generation::get_world_gen;
+    use StagedChunkEnum::{Carvers, Features};
+    use sculith_data::{chunk::Biome, dimension::Dimension};
+    use sculith_util::world_seed::Seed;
+
+    let world = get_world_gen(
+        Seed(0),
+        Dimension::OVERWORLD,
+        false,
+        Vec::new(),
+        String::new(),
+    );
+    let mut schedule = idle_schedule();
+    schedule.running_task_count = 1;
+    for pos in [a, b] {
+        for x in -1..=1 {
+            for z in -1..=1 {
+                let p = pos.add_raw(x, z);
+                schedule.chunk_map.entry(p).or_insert_with(|| {
+                    let mut proto = Box::new(crate::ProtoChunk::new(p.x, p.y, &world));
+                    proto.stage = Carvers;
+                    proto.flat_biome_map.fill(Biome::PLAINS.id);
+                    ChunkHolder {
+                        current_stage: Carvers,
+                        target_stage: Carvers,
+                        chunk: Some(Chunk::Proto(proto)),
+                        ..ChunkHolder::default()
+                    }
+                });
+            }
+        }
+        let mut node = Node::new(pos, Features);
+        node.in_queue = true;
+        let task = schedule.graph.nodes.insert(node);
+        if let Some(holder) = schedule.chunk_map.get_mut(&pos) {
+            holder.target_stage = Features;
+            holder.tasks[Features as usize] = task;
+        }
+        schedule.last_level.insert(pos, 46);
+    }
+    schedule
+}
+
+#[test]
+fn competing_sulfur_pools_follow_the_view_even_when_the_farther_origin_is_ready_first()
+-> Result<(), &'static str> {
+    use StagedChunkEnum::{Carvers, Features};
+    use sculith_data::chunk::Biome;
+
+    // In seed 0 the water at (-1762, 7, -479) and cave air at
+    // (-1761, 7, -479) would invalidate the opposite pool's rim.
+    let a = ChunkPos::new(-111, -30);
+    let b = ChunkPos::new(-110, -31);
+    let mut schedule = feature_pair(a, b);
+    let outside = a.add_raw(-1, 0);
+    let held = schedule
+        .chunk_map
+        .remove(&outside)
+        .ok_or("missing outer column")?;
+    assert!(schedule.is_task_ready(b, Features));
+    let Some(Chunk::Proto(shared)) = schedule
+        .chunk_map
+        .get_mut(&a.add_raw(1, 0))
+        .and_then(|h| h.chunk.as_mut())
+    else {
+        return Err("missing shared terrain");
+    };
+    shared.flat_biome_map[0] = Biome::SULFUR_CAVES.id;
+    assert!(schedule.is_task_ready(b, Carvers));
+    assert!(!schedule.is_task_ready(a, Features));
+    assert!(!schedule.is_task_ready(b, Features));
+
+    let far = a.add_raw(-100, 0);
+    schedule.failed_reads.insert(far);
+    assert!(!schedule.is_task_ready(b, Features));
+    schedule.failed_reads.insert(outside);
+    assert!(schedule.is_task_ready(b, Features));
+    schedule.failed_reads.remove(&outside);
+    assert!(!schedule.is_task_ready(b, Features));
+    schedule.failed_reads.clear();
+
+    schedule.chunk_map.insert(outside, held);
+    assert!(schedule.is_task_ready(a, Features));
+    // An approach from the east ranks B ahead of A. Neither order can
+    // wait on itself or depend on which worker completed Carvers first.
+    schedule.last_level.insert(b, 45);
+    assert!(!schedule.is_task_ready(a, Features));
+    assert!(schedule.is_task_ready(b, Features));
+    let task = schedule.chunk_map[&a].tasks[Features as usize];
+    schedule.graph.nodes[task].in_queue = false;
+    schedule.waiting_for_chunks.insert(task);
+    schedule.check_waiting_tasks();
+    assert!(schedule.waiting_for_chunks.contains(&task));
+    let owner = schedule.chunk_map.get_mut(&b).ok_or("missing owner")?;
+    owner.current_stage = Features;
+    schedule.check_waiting_tasks();
+    assert!(!schedule.waiting_for_chunks.contains(&task));
+    assert_eq!(schedule.queue.pop().map(|entry| entry.1), Some(task));
+    Ok(())
+}
+
+#[test]
+fn only_live_sulfur_writers_with_overlapping_caches_can_park_features() -> Result<(), &'static str>
+{
+    use StagedChunkEnum::{Carvers, Features};
+    use sculith_data::chunk::Biome;
+
+    let a = ChunkPos::new(-10, 9);
+    for distance in [2, 3] {
+        let b = a.add_raw(distance, 0);
+        let mut schedule = feature_pair(a, b);
+        let Some(Chunk::Proto(cave)) = schedule
+            .chunk_map
+            .get_mut(&b.add_raw(-1, 0))
+            .and_then(|h| h.chunk.as_mut())
+        else {
+            return Err("missing cave");
+        };
+        cave.flat_biome_map[0] = Biome::SULFUR_CAVES.id;
+        assert!(schedule.is_task_ready(a, Features));
+        assert_eq!(schedule.is_task_ready(b, Features), distance == 3);
+        let owner = schedule.chunk_map.get_mut(&a).ok_or("missing owner")?;
+        owner.target_stage = Carvers;
+        let task = owner.tasks[Features as usize];
+        assert!(schedule.is_task_ready(b, Features));
+        let owner = schedule.chunk_map.get_mut(&a).ok_or("missing dependency")?;
+        owner.dependency_stage = Features;
+        assert_eq!(schedule.is_task_ready(b, Features), distance == 3);
+        schedule.graph.fast_drop_node(task);
+        assert!(schedule.is_task_ready(b, Features));
+    }
+    Ok(())
+}
