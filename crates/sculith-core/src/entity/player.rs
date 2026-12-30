@@ -19,6 +19,7 @@ pub(crate) use respawn::bedrock_dimension_id;
 mod shoulders;
 mod smithing;
 pub mod statistics;
+mod storage_click;
 pub(crate) mod world_transfer;
 
 pub(crate) use client_move::PlayerInput;
@@ -947,6 +948,7 @@ pub struct Player {
     pub(crate) save_id: uuid::Uuid,
     beacon_payment: beacon_payment::BeaconPayment,
     merchant_inputs: merchant_inputs::MerchantInputs,
+    java_storage: storage_click::Queue,
 }
 
 // Packet listeners run synchronously before the open or close reaches the
@@ -1317,6 +1319,7 @@ impl Player {
             tps_action_bar: AtomicBool::new(false),
             beacon_payment: beacon_payment::BeaconPayment::default(),
             merchant_inputs: merchant_inputs::MerchantInputs::default(),
+            java_storage: storage_click::Queue::default(),
         }
     }
 
@@ -3610,17 +3613,28 @@ impl Player {
             client.try_send_packet(&CAcknowledgeBlockChange::new(seq.into()));
         }
 
-        if self.inbound_packets.is_empty() {
+        if self.inbound_packets.is_empty() && !self.java_storage.waiting() {
             return;
         }
 
-        let Some(player_arc) = self.world().get_player_by_uuid(self.gameprofile.id) else {
+        let world = self.world();
+        let Some(player_arc) = world.get_player_by_uuid(self.gameprofile.id) else {
             return;
         };
-        let Some(server_arc) = self.world().server.upgrade() else {
+        let Some(server_arc) = world.server.upgrade() else {
             return;
         };
-
+        if !std::ptr::eq(self, player_arc.as_ref())
+            || world_owner.is_some_and(|owner| !Arc::ptr_eq(owner, &world))
+            || client.is_closed()
+        {
+            return;
+        }
+        // An already authorized click owns the head of the stream, including
+        // when the client sent no more packets while awaiting the slot update.
+        if self.java_storage.waiting() && !player_arc.resume_storage_click(&server_arc) {
+            return;
+        }
         for _ in 0..MAX_PACKETS_PER_TICK {
             let Some(packet) = self.inbound_packets.pop() else {
                 break;
@@ -3647,6 +3661,9 @@ impl Player {
                     packet.payload.len(),
                     e
                 );
+            }
+            if self.java_storage.waiting() {
+                break;
             }
         }
     }
@@ -7858,6 +7875,7 @@ impl Player {
             smithing_click,
             table_click,
             merchant_drop,
+            storage_click,
         ) = {
             let screen_handler = clicked_screen
                 .lock()
@@ -7904,6 +7922,13 @@ impl Player {
                 } else {
                     None
                 },
+                storage_click::Snapshot::before_hooks(
+                    self,
+                    server,
+                    &clicked_screen,
+                    &*screen_handler,
+                    &packet,
+                ),
             )
         };
 
@@ -8207,6 +8232,18 @@ impl Player {
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
 
+        if (!Arc::ptr_eq(&clicked_screen, &screen_handler_arc)
+            && screen_handler
+                .as_any()
+                .is::<GenericContainerScreenHandler>())
+            || storage_click.as_ref().is_some_and(|before| {
+                !before.current(self, server, &screen_handler_arc, &*screen_handler, &packet)
+            })
+        {
+            screen_handler.sync_state();
+            return;
+        }
+
         // A click listener may have reloaded the recipe registry or opened
         // a new grid with a different result in the same slot.
         if slot == 0
@@ -8290,6 +8327,16 @@ impl Player {
                 Err(StorageTransferError::Busy) => {
                     if packet.mode == SlotActionType::QuickCraft {
                         screen_handler.get_behaviour_mut().drag_slots.clear();
+                    } else if !not_in_sync
+                        && self.defer_storage_click(
+                            server,
+                            &screen_handler_arc,
+                            &*screen_handler,
+                            packet,
+                            storage_click,
+                        )
+                    {
+                        return;
                     }
                     screen_handler.sync_state();
                     return;
@@ -8308,31 +8355,13 @@ impl Player {
             None
         };
 
-        screen_handler.disable_sync();
-        screen_handler.on_slot_click(
-            i32::from(slot),
-            i32::from(packet.button),
-            packet.mode.clone(),
-            self.as_ref(),
-        );
-        if let Some((transfer, target, before)) = transfer
-            && !before.are_equal(&target.stack())
-        {
-            transfer.record();
-        }
-
-        for (key, value) in packet.array_of_changed_slots {
-            screen_handler.set_received_hash(key as usize, value);
-        }
-
-        screen_handler.set_received_cursor_hash(packet.carried_item);
-        screen_handler.enable_sync();
-
-        if not_in_sync {
-            screen_handler.update_to_client();
-        } else {
-            screen_handler.send_content_updates();
-        }
+        self.apply_slot_click(&mut *screen_handler, packet, not_in_sync, || {
+            if let Some((transfer, target, before)) = transfer
+                && !before.are_equal(&target.stack())
+            {
+                transfer.record();
+            }
+        });
         let rewards = TradeRewards::take_from(&mut *screen_handler);
         drop(screen_handler);
         rewards.grant();

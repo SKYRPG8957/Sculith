@@ -48,7 +48,8 @@ pub type BoxFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
 /// Version 86 tracks vibration sources and passes the old state to block entity removal.
 /// Version 87 keeps the terrain generation step in `ChunkSections`.
 /// Version 88 scopes recipe registrations to plugin instances and tracks crafting revisions.
-pub const PLUGIN_API_VERSION: u32 = 88;
+/// Version 89 keeps one pending storage click on the player during a checkpoint.
+pub const PLUGIN_API_VERSION: u32 = 89;
 
 pub(crate) const PLUGIN_DIR: &str = "./plugins";
 
