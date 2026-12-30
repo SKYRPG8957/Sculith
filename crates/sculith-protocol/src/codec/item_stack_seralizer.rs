@@ -1,6 +1,7 @@
 use crate::VarInt;
 use crate::codec::data_component::{
-    DataComponentCodec, deserialize_for_version, read_jukebox_holder, serialize_for_version,
+    ComponentContext, DataComponentCodec, deserialize_for_version, read_component,
+    read_jukebox_holder, serialize_for_version, write_component,
 };
 use crate::ser::{NetworkReadExt, NetworkWriteExt, ReadingError, WritingError};
 use sculith_data::data_component::DataComponent;
@@ -433,9 +434,16 @@ impl ItemStackSerializer<'_> {
         read: &mut impl NetworkReadExt,
         version: &JavaMinecraftVersion,
     ) -> Result<ItemStackSerializer<'static>, ReadingError> {
+        Self::read_template_in(read, ComponentContext::java(*version))
+    }
+
+    pub(super) fn read_template_in(
+        read: &mut impl NetworkReadExt,
+        context: ComponentContext,
+    ) -> Result<ItemStackSerializer<'static>, ReadingError> {
         const MAX_COMPONENTS: i32 = 256;
 
-        let version = *version;
+        let version = context.registry();
         let raw_item_id = read.get_var_int()?;
         let item_count = read.get_var_int()?;
 
@@ -443,7 +451,13 @@ impl ItemStackSerializer<'_> {
             .0
             .try_into()
             .map_err(|_| ReadingError::Message("Invalid item id!".into()))?;
-        let item = Item::from_java_id(item_id_u16, version).unwrap_or(&Item::AIR);
+        let item = context
+            .version
+            .map_or_else(
+                || Item::from_id(item_id_u16),
+                |client| Item::from_java_id(item_id_u16, client),
+            )
+            .ok_or_else(|| ReadingError::Message("Unknown template item ID".into()))?;
 
         let num_to_add = read.get_var_int()?.0;
         let num_to_remove = read.get_var_int()?.0;
@@ -467,11 +481,7 @@ impl ItemStackSerializer<'_> {
         for _ in 0..num_to_add {
             let id = read_component_id(read, version)?;
 
-            let component_impl = if id == DataComponent::CustomData {
-                CustomDataImpl::deserialize(read)?.to_dyn()
-            } else {
-                deserialize_for_version(id, read, version)?
-            };
+            let component_impl = read_component(id, read, context)?;
             patch.push((id, Some(component_impl)));
         }
 
@@ -666,27 +676,50 @@ impl ItemStackSerializer<'_> {
         write: &mut impl NetworkWriteExt,
         version: &JavaMinecraftVersion,
     ) -> Result<(), WritingError> {
+        self.write_template_in(write, ComponentContext::java(*version))
+    }
+
+    pub(super) fn write_template_in(
+        &self,
+        write: &mut impl NetworkWriteExt,
+        context: ComponentContext,
+    ) -> Result<(), WritingError> {
         if self.0.is_empty() {
             return Err(WritingError::Message(
                 "Can't write empty item stack template".into(),
             ));
         }
-        let (to_add, to_remove) = item_component_counts(self.0.as_ref());
-        write.put_var_int(&VarInt::from(self.0.item.java_id(*version)))?;
+        if self.0.patch.len() > 256 {
+            return Err(WritingError::Message(
+                "Too many components in ItemStack template".into(),
+            ));
+        }
+        let to_add = self
+            .0
+            .patch
+            .iter()
+            .filter(|(_, data)| data.is_some())
+            .count();
+        let to_remove = self.0.patch.len() - to_add;
+        let version = context.registry();
+        let item_id = context
+            .version
+            .map_or(self.0.item.id, |client| self.0.item.java_id(client));
+        write.put_var_int(&VarInt::from(item_id))?;
         write.put_var_int(&VarInt::from(self.0.item_count))?;
-        write.put_var_int(&VarInt::from(to_add))?;
-        write.put_var_int(&VarInt::from(to_remove))?;
+        write.put_var_int(&VarInt(to_add as i32))?;
+        write.put_var_int(&VarInt(to_remove as i32))?;
 
         for (id, data) in &self.0.patch {
             if let Some(data) = data {
-                write.put_var_int(&VarInt(i32::from(id.java_id(*version))))?;
-                serialize_for_version(*id, data.as_ref(), write, *version)?;
+                write.put_var_int(&VarInt(i32::from(id.java_id(version))))?;
+                write_component(*id, data.as_ref(), write, context)?;
             }
         }
 
         for (id, data) in &self.0.patch {
             if data.is_none() {
-                write.put_var_int(&VarInt(i32::from(id.java_id(*version))))?;
+                write.put_var_int(&VarInt(i32::from(id.java_id(version))))?;
             }
         }
 
