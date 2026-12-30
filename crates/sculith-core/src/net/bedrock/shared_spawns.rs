@@ -7,6 +7,7 @@ use super::{
     is_actor_spawn, outgoing_timing,
 };
 use bytes::Bytes;
+use std::borrow::Cow;
 use std::sync::{Arc, OnceLock};
 
 pub(super) struct Spawns<A> {
@@ -35,11 +36,13 @@ impl Spawns<Bytes> {
         }))
     }
 
-    fn payload(&self, encoder: BedrockBatchEncoder) -> Result<Bytes, String> {
+    // The writer holds the group until send completes, so a cache hit needs
+    // no extra shared reference to the encoded bytes.
+    fn payload(&self, encoder: BedrockBatchEncoder) -> Result<Cow<'_, Bytes>, String> {
         if let Some((used, encoded)) = self.encoded.get()
             && *used == encoder
         {
-            return Ok(encoded.clone());
+            return Ok(Cow::Borrowed(encoded));
         }
         let mut buf = Vec::new();
         if !encoder
@@ -54,7 +57,7 @@ impl Spawns<Bytes> {
         if self.encoded.get().is_none() {
             let _ = self.encoded.set((encoder, payload.clone()));
         }
-        Ok(payload)
+        Ok(Cow::Owned(payload))
     }
 }
 
@@ -184,7 +187,11 @@ mod tests {
             let actual = group.payload(writer)?;
             assert_eq!(&actual[..], &reference[1..]);
             if (threshold, level, prefixed) == (256, 4, true) {
-                assert_eq!(actual.as_ptr(), group.payload(writer)?.as_ptr());
+                let cached = group.payload(writer)?;
+                assert!(matches!(cached, Cow::Borrowed(_)));
+                assert_eq!(actual.as_ptr(), cached.as_ptr());
+            } else {
+                assert!(matches!(actual, Cow::Owned(_)));
             }
         }
         Ok(())

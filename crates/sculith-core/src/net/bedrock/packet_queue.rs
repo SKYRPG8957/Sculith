@@ -302,11 +302,12 @@ impl<T: From<A>, A: Clone> PacketReceiver<T, A> {
                 return Poll::Pending;
             }
             if let Read::Writer(active) = &mut read
-                && let Some(Entry::Spawns(batch)) = state.frames.front()
+                && let Some(Entry::Spawns(batch)) = state
+                    .frames
+                    .pop_front_if(|entry| matches!(entry, Entry::Spawns(_)))
             {
                 let mut count = batch.frames.len();
-                **active = Some(Arc::clone(batch));
-                state.frames.pop_front();
+                **active = Some(batch);
                 // Keep an already visible motion tail in this drain. Leave the
                 // next actor group intact so it can reuse its own encoding.
                 while count < limit

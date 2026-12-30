@@ -78,9 +78,24 @@ pub enum OutgoingPacket {
     Flush,
 }
 
-struct FramePacket {
-    data: Bytes,
-    completion: Option<Completion>,
+enum FramePacket {
+    Data {
+        data: Bytes,
+        completion: Option<Completion>,
+    },
+    Shared {
+        frames: Arc<[Bytes]>,
+        range: std::ops::Range<usize>,
+    },
+}
+
+impl FramePacket {
+    fn frames(&self) -> &[Bytes] {
+        match self {
+            Self::Data { data, .. } => std::slice::from_ref(data),
+            Self::Shared { frames, range } => &frames[range.clone()],
+        }
+    }
 }
 
 impl OutgoingPacket {
@@ -110,10 +125,12 @@ impl OutgoingPacket {
             Self::Flush => *flush_request = flush_request.merge(FlushRequest::Always),
             Self::Shared(batch) => {
                 *flush_request = flush_request.merge(FlushRequest::IfNotSuspended);
-                packets.extend(batch.iter().cloned().map(|data| FramePacket {
-                    data,
-                    completion: None,
-                }));
+                if !batch.is_empty() {
+                    packets.push_back(FramePacket::Shared {
+                        range: 0..batch.len(),
+                        frames: batch,
+                    });
+                }
             }
             Self::Data { data, completion } => {
                 *flush_request = flush_request.merge(match completion {
@@ -121,7 +138,7 @@ impl OutgoingPacket {
                     // off-tick sends flush at once -> mid-tick ones wait for `Flush`.
                     Some(Completion::Framed(_)) | None => FlushRequest::IfNotSuspended,
                 });
-                packets.push_back(FramePacket { data, completion });
+                packets.push_back(FramePacket::Data { data, completion });
             }
         }
     }
@@ -129,20 +146,43 @@ impl OutgoingPacket {
 
 /// A single oversized packet is framed alone.
 fn take_frame_batch(packets: &mut VecDeque<FramePacket>) -> Vec<FramePacket> {
-    let mut batch = Vec::new();
-    let mut data_len = 0usize;
-
-    while let Some(packet) = packets.pop_front() {
-        let next_len = data_len.saturating_add(packet.data.len());
-        if !batch.is_empty() && next_len > MAX_FRAME_BATCH_DATA_SIZE {
-            packets.push_front(packet);
-            break;
+    let mut room = MAX_FRAME_BATCH_DATA_SIZE;
+    for (index, packet) in packets.iter().enumerate() {
+        for (slot, data) in packet.frames().iter().enumerate() {
+            let Some(left) = room.checked_sub(data.len()) else {
+                return split_frame_batch(packets, index, slot);
+            };
+            room = left;
         }
-
-        data_len = next_len;
-        batch.push(packet);
     }
 
+    // A complete drain already owns all the storage needed by the writer.
+    std::mem::take(packets).into()
+}
+
+fn split_frame_batch(
+    packets: &mut VecDeque<FramePacket>,
+    complete: usize,
+    partial: usize,
+) -> Vec<FramePacket> {
+    let mut batch: Vec<_> = packets.drain(..complete).collect();
+    if (complete == 0 || partial != 0)
+        && let Some(mut packet) = packets.pop_front()
+    {
+        // Include one oversized frame when even the first frame cannot fit.
+        let accepted = partial.max(1);
+        if let FramePacket::Shared { frames, range } = &mut packet
+            && accepted < range.len()
+        {
+            let split = range.start + accepted;
+            packets.push_front(FramePacket::Shared {
+                frames: frames.clone(),
+                range: split..range.end,
+            });
+            range.end = split;
+        }
+        batch.push(packet);
+    }
     batch
 }
 
@@ -159,11 +199,11 @@ fn frame_packet_batch<W: AsyncWrite + Unpin>(
         None
     };
     let mut frame_err = None;
-    for packet in batch {
+    for data in batch.iter().flat_map(FramePacket::frames) {
         let result = if let Some(compression) = terrain_compression {
-            chunk_frame_cache::frame_packet(&mut writer, &packet.data, &mut frame, compression)
+            chunk_frame_cache::frame_packet(&mut writer, data, &mut frame, compression)
         } else {
-            writer.frame_packet(&packet.data, &mut frame)
+            writer.frame_packet(data, &mut frame)
         };
         if let Err(err) = result {
             frame_err = Some(err);
@@ -190,7 +230,8 @@ async fn frame_batch_maybe_offload<W: AsyncWrite + Unpin + Send + 'static>(
 > {
     let needs_offload = packet_batch
         .iter()
-        .any(|packet| writer.is_compressing_packet(&packet.data));
+        .flat_map(FramePacket::frames)
+        .any(|data| writer.is_compressing_packet(data));
 
     if needs_offload {
         tokio::task::spawn_blocking(move || {
@@ -413,19 +454,29 @@ async fn write_queued_frames<W: AsyncWrite + Unpin + Send + 'static>(
             state.frame_buffer = frame;
         }
 
-        let written_bytes: usize = returned_batch.iter().map(|packet| packet.data.len()).sum();
+        let written_bytes = returned_batch
+            .iter()
+            .flat_map(FramePacket::frames)
+            .map(Bytes::len)
+            .sum();
         decrement_pending_bytes(&ctx.pending_bytes, written_bytes);
 
         // The frame is in the `BufWriter`
         // `Framed` releases now
         // `Flushed` waits for the TCP flush
         for packet in returned_batch {
-            match packet.completion {
-                Some(Completion::Framed(completion)) => {
+            let FramePacket::Data {
+                completion: Some(completion),
+                ..
+            } = packet
+            else {
+                continue;
+            };
+            match completion {
+                Completion::Framed(completion) => {
                     let _ = completion.send(());
                 }
-                Some(Completion::Flushed(completion)) => state.on_flush.push(completion),
-                None => {}
+                Completion::Flushed(completion) => state.on_flush.push(completion),
             }
         }
     }
@@ -770,7 +821,7 @@ mod tests {
         };
         let mut state = FlushState::new();
         let batch = |data| {
-            VecDeque::from([FramePacket {
+            VecDeque::from([FramePacket::Data {
                 data,
                 completion: None,
             }])
@@ -807,6 +858,39 @@ mod tests {
         assert_eq!(state.frame_buffer.capacity(), 0);
         assert_eq!(ctx.pending_bytes.load(Ordering::Relaxed), 0);
         Ok(())
+    }
+
+    #[test]
+    fn shared_frames_split_at_the_individual_packet_limit() {
+        let mut pending = VecDeque::new();
+        let mut flush = FlushRequest::None;
+        let limit = MAX_FRAME_BATCH_DATA_SIZE;
+        let frames: Arc<[Bytes]> = Arc::from([
+            Bytes::from(vec![0; limit - 1]),
+            Bytes::from_static(&[1]),
+            Bytes::from(vec![2; limit + 1]),
+            Bytes::from_static(&[3]),
+        ]);
+        packet(4).ingest(&mut flush, &mut pending);
+        OutgoingPacket::Shared(frames.clone()).ingest(&mut flush, &mut pending);
+        packet(5).ingest(&mut flush, &mut pending);
+        assert_eq!(pending.len(), 3);
+        let mut next = || {
+            let batch = take_frame_batch(&mut pending);
+            assert!(batch.iter().any(|packet| {
+                matches!(packet, FramePacket::Shared { frames: g, .. } if Arc::ptr_eq(g, &frames))
+            }));
+            batch
+                .iter()
+                .flat_map(FramePacket::frames)
+                .map(Bytes::len)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(next(), [1, limit - 1]);
+        assert_eq!(next(), [1]);
+        assert_eq!(next(), [limit + 1]);
+        assert_eq!(next(), [1, 1]);
+        assert!(pending.is_empty());
     }
 
     #[tokio::test]
