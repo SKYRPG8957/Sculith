@@ -183,6 +183,44 @@ fn return_inputs(leftovers: &mut [ItemStack], storage: &mut [ItemStack]) -> bool
     true
 }
 
+// After a failed return, prefer ingredient groups that can empty more
+// storage slots. Identical items with different components cannot be merged.
+fn retry_order(
+    order: &mut [usize; PlayerInventory::MAIN_SIZE],
+    main: &[ItemStack],
+    ingredients: &[GenericIngredient<'_>],
+    count: u8,
+) {
+    order.sort_unstable_by_key(|&i| (main[i].item_count, i));
+    if ingredients.len() == 1 && count == 1 {
+        return;
+    }
+    // This only ranks the bounded second attempt. The matcher still checks
+    // which cells each group can actually supply, including alternatives.
+    let mut freed = [0u8; PlayerInventory::MAIN_SIZE];
+    for (pos, &i) in order.iter().enumerate() {
+        if main[i].is_empty() {
+            continue;
+        }
+        let cells = ingredients
+            .iter()
+            .filter(|ing| ing.match_item(main[i].item))
+            .count();
+        let mut remaining = cells * usize::from(count);
+        for &j in &order[pos..] {
+            let size = usize::from(main[j].item_count);
+            if size > remaining {
+                break;
+            }
+            if main[j].are_items_and_components_equal(&main[i]) {
+                freed[i] += 1;
+                remaining -= size;
+            }
+        }
+    }
+    order.sort_unstable_by_key(|&i| (std::cmp::Reverse(freed[i]), main[i].item_count, i));
+}
+
 // Take ingredients from the existing grid first. An input that no longer
 // belongs there must fit back into storage after the new recipe has been paid.
 pub(super) fn place_grid(
@@ -241,26 +279,33 @@ pub(super) fn place_grid(
         placed
     } else {
         let mut order: [usize; PlayerInventory::MAIN_SIZE] = std::array::from_fn(|i| i);
-        let returning = grid.iter().filter(|s| !s.is_empty()).count();
-        if main.iter().filter(|s| s.is_empty()).count() < returning {
-            // Consuming a whole stack can free the extra slot an old input needs.
-            // Keep normal slot order when every grid stack already has a home.
+        if main.iter().all(|stack| !stack.is_empty()) {
             order.sort_unstable_by_key(|&i| (main[i].item_count, i));
         }
-        let mut staged: Vec<_> = grid
-            .iter()
-            .chain(order.iter().map(|&i| &main[i]))
-            .cloned()
-            .collect();
-        let placed = take_for_grid(&active, &mut staged, limit);
-        if placed.is_empty() {
-            return false;
-        }
-        let (leftovers, storage) = staged.split_at_mut(grid.len());
-        if !return_inputs(leftovers, storage) {
-            return false;
-        }
-        for (i, item) in order.into_iter().zip(storage) {
+        let mut staged = Vec::with_capacity(grid.len() + main.len());
+        let mut retried = false;
+        let placed = loop {
+            staged.clear();
+            staged.extend(grid.iter().chain(order.iter().map(|&i| &main[i])).cloned());
+            let placed = take_for_grid(&active, &mut staged, limit);
+            if placed.is_empty() {
+                return false;
+            }
+            let (leftovers, storage) = staged.split_at_mut(grid.len());
+            if return_inputs(leftovers, storage) {
+                break placed;
+            }
+            if retried {
+                return false;
+            }
+            let previous = order;
+            retry_order(&mut order, main.as_slice(), &active, placed[0].item_count);
+            if order == previous {
+                return false;
+            }
+            retried = true;
+        };
+        for (i, item) in order.into_iter().zip(&mut staged[grid.len()..]) {
             std::mem::swap(&mut main[i], item);
         }
         placed
@@ -379,6 +424,82 @@ mod tests {
                 for slot in 2..last {
                     assert_eq!(inventory.get_slot(slot).item, &Item::DIRT);
                     assert_eq!(inventory.get_slot(slot).item_count, 64);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn displaced_inputs_need_space_for_each_distinct_stack() {
+        use sculith_inventory::Inventory;
+
+        let shard = OwnedRecipeIngredient::Simple("minecraft:echo_shard".into());
+        let old = [
+            &Item::COAL,
+            &Item::NETHER_STAR,
+            &Item::FLINT,
+            &Item::GOLD_INGOT,
+        ];
+        let last = PlayerInventory::MAIN_SIZE - 1;
+        for side in [2, 3] {
+            for (cells, count, plain_slots) in [(1, 6, 3), (4, 1, 2)] {
+                for named_first in [false, true] {
+                    let grid = CraftingInventory::new(side, side);
+                    let inventory =
+                        PlayerInventory::new(std::sync::Arc::default(), std::sync::Arc::default());
+                    let mut slots = vec![None; grid.size()];
+                    slots[..cells].fill(Some(GenericIngredient::Dynamic(&shard)));
+                    for (i, item) in old.iter().take(plain_slots + 1).enumerate() {
+                        grid.set_stack(i, ItemStack::new(1, item));
+                    }
+                    // Both groups can pay. Only the plain shards empty enough
+                    // slots for the old grid when one storage slot is free.
+                    let mut named =
+                        ItemStack::new(if cells == 1 { 5 } else { 4 }, &Item::ECHO_SHARD);
+                    named.set_custom_name("Reserve".into());
+                    let first = if named_first { 2 } else { 0 };
+                    let reserved = if named_first { 0 } else { plain_slots };
+                    for i in first..first + plain_slots {
+                        inventory.set_slot(i, ItemStack::new(2, &Item::ECHO_SHARD));
+                    }
+                    inventory.set_slot(reserved, named.copy_with_count(1));
+                    inventory.set_slot(reserved + 1, named);
+                    for i in plain_slots + 2..=last {
+                        inventory.set_slot(i, ItemStack::new(64, &Item::DIRT));
+                    }
+                    let place = || place_grid(&inventory, &grid, &slots, true, cells == 1);
+                    let before = inventory
+                        .main_inventory
+                        .read()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner)
+                        .clone();
+                    let displaced: Vec<_> = (0..grid.size()).map(|i| grid.get_stack(i)).collect();
+                    let same = |a: &ItemStack, b: &ItemStack| a.are_equal(b) && a.uid == b.uid;
+                    assert!(!place());
+                    for (i, stack) in before.iter().enumerate() {
+                        assert!(same(&inventory.get_slot(i), stack));
+                    }
+                    for (i, stack) in displaced.iter().enumerate() {
+                        assert!(same(&grid.get_stack(i), stack));
+                    }
+                    inventory.set_slot(last, ItemStack::EMPTY.clone());
+                    assert!(
+                        place(),
+                        "side={side}, cells={cells}, named_first={named_first}"
+                    );
+                    let expected = ItemStack::new(count, &Item::ECHO_SHARD);
+                    assert!((0..cells).all(|i| grid.get_stack(i).are_equal(&expected)));
+                    assert!((cells..grid.size()).all(|i| grid.get_stack(i).is_empty()));
+                    for i in [reserved, reserved + 1] {
+                        assert!(same(&inventory.get_slot(i), &before[i]));
+                    }
+                    for stack in displaced.iter().take(plain_slots + 1) {
+                        assert!(
+                            (first..first + plain_slots)
+                                .chain([last])
+                                .any(|i| same(&inventory.get_slot(i), stack))
+                        );
+                    }
                 }
             }
         }
