@@ -370,7 +370,12 @@ async fn terrain_cache_and_fillbiome_resends_follow_each_login() -> TestResult {
         (V_26_3, negotiated(V_26_3, 0, None, true)?),
         (V_1_21_11, negotiated(V_1_21_11, 0, None, true)?),
         (V_26_4, negotiated(V_26_4, 0, None, true)?),
+        (V_26_4_1, negotiated(V_26_4_1, 62, Some(2), false)?),
     ];
+    assert_eq!(cases[2].1.ice_caves_id, cases[3].1.ice_caves_id);
+    assert_ne!(cases[2].1.direct_bits, cases[3].1.direct_bits);
+    assert_ne!(cases[3].1.ice_caves_id, cases[7].1.ice_caves_id);
+    assert_eq!(cases[3].1.direct_bits, cases[7].1.direct_bits);
     let mut clients = cases.map(|(version, registry)| session(version, registry));
     resend_to(clients.iter(), chunk, &content);
     let mut frames = Vec::new();
@@ -413,9 +418,12 @@ async fn terrain_cache_and_fillbiome_resends_follow_each_login() -> TestResult {
     assert!(std::ptr::eq(frames[4].0.as_ptr(), frames[5].0.as_ptr()));
     assert_ne!(frames[4].1, frames[5].1);
     assert_ne!(frames[1].1, frames[2].1);
-    assert_ne!(frames[2].1, frames[3].1);
     assert_ne!(frames[1].0, frames[2].0);
-    assert_ne!(frames[2].0, frames[3].0);
+    // The nine entries use an indirect palette on 26.4.1. Only a different
+    // mapped ID changes the column and the resend, not the global bit width.
+    assert_eq!(frames[2], frames[3]);
+    assert_ne!(frames[3].1, frames[7].1);
+    assert_ne!(frames[3].0, frames[7].0);
     Ok(())
 }
 

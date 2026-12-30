@@ -127,6 +127,7 @@ fn stacks(player: &Player, chest: &ChestBlockEntity) -> [ItemStack; 3] {
 
 async fn check(case: Case) -> TestResult {
     let directory = tempfile::tempdir()?;
+    crate::content::install_for_test(&directory)?;
     let (server, world, [_, player], bedrock) = mixed_content_session(&directory, "all").await;
     let client = player.client.java().ok_or("missing Java client")?;
     client.connection_state.store(ConnectionState::Play);
