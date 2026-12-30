@@ -18,7 +18,7 @@ use sculith_protocol::{
     ser::WritingError,
 };
 use sculith_util::{
-    math::{position::BlockPos, vector2::Vector2, vector3::Vector3},
+    math::{position::BlockPos, vector3::Vector3},
     version::JavaMinecraftVersion::{self, V_26_3, V_26_4, V_26_4_1},
 };
 use sculith_world::{cylindrical_chunk_iterator::Cylindrical, world::BlockFlags};
@@ -163,8 +163,11 @@ fn observe<'a>(
     connection.version.store(version);
     connection.connection_state.store(ConnectionState::Play);
     connection.set_player(java.clone());
-    java.watched_section
-        .store(Cylindrical::new(Vector2::new(0, 0), NonZeroU8::MIN));
+    // A radius of one represents an empty view, even at its center.
+    let chunk = FEET.chunk_position();
+    let view = Cylindrical::new(chunk, NonZeroU8::new(2).ok_or("invalid view distance")?);
+    assert!(view.is_within_distance(chunk.x, chunk.y));
+    java.watched_section.store(view);
     let events = Arc::new(LevelEvents::default());
     server.plugin_manager.register::<PacketSentEvent, _>(
         events.clone(),
