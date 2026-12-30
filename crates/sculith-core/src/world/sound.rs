@@ -1,4 +1,5 @@
 use super::World;
+use crate::entity::player::Player;
 use sculith_data::sound::{Sound, SoundCategory};
 use sculith_protocol::{
     ClientPacket, IdOr, MultiVersionJavaPacket, SoundEvent, java::client::play::CSoundEffect,
@@ -78,6 +79,17 @@ impl World {
         current: SoundVariant<&'static str>,
         previous: Option<SoundVariant<Sound>>,
     ) {
+        self.play_versioned_sound_except(position, volume, current, previous, None);
+    }
+
+    pub(crate) fn play_versioned_sound_except(
+        &self,
+        position: &Vector3<f64>,
+        volume: f32,
+        current: SoundVariant<&'static str>,
+        previous: Option<SoundVariant<Sound>>,
+        except: Option<&Player>,
+    ) {
         let packet = VersionedSound {
             current,
             previous,
@@ -85,6 +97,6 @@ impl World {
             volume,
             seed: rand::random(),
         };
-        self.broadcast_nearby_sound(&packet, position, volume);
+        self.broadcast_nearby_sound(&packet, position, volume, except);
     }
 }

@@ -2185,7 +2185,7 @@ impl World {
         let seed = rand::rng().random::<i64>();
         let packet = CSoundEffect::new(IdOr::Id(sound_id), category, position, volume, pitch, seed);
 
-        self.broadcast_nearby_sound(&packet, position, volume);
+        self.broadcast_nearby_sound(&packet, position, volume, None);
     }
 
     fn broadcast_nearby_sound(
@@ -2193,6 +2193,7 @@ impl World {
         packet: &impl ClientPacket,
         position: &Vector3<f64>,
         volume: f32,
+        except: Option<&Player>,
     ) {
         // Calculate the number of chunks the sound can be heard from based on its volume.
         let audible_chunks = f64::from(volume.max(1.0)).ceil() as i32;
@@ -2200,7 +2201,14 @@ impl World {
 
         let players = self.players.load();
         let recipients = self.sound_audience(&players, chunk_pos, audible_chunks);
-        Self::broadcast_java_players(packet, recipients);
+        if let Some(player) = except {
+            Self::broadcast_java_players(
+                packet,
+                recipients.filter(|p| p.gameprofile.id != player.gameprofile.id),
+            );
+        } else {
+            Self::broadcast_java_players(packet, recipients);
+        }
     }
 
     pub fn play_sound_raw_expect(
@@ -2215,14 +2223,7 @@ impl World {
         let seed = rand::rng().random::<i64>();
         let packet = CSoundEffect::new(IdOr::Id(sound_id), category, position, volume, pitch, seed);
 
-        let audible_chunks = f64::from(volume.max(1.0)).ceil() as i32;
-        let chunk_pos = BlockPos::floored_v(*position).chunk_position();
-
-        let players = self.players.load();
-        let recipients = self
-            .sound_audience(&players, chunk_pos, audible_chunks)
-            .filter(|p| p.gameprofile.id != player.gameprofile.id);
-        Self::broadcast_java_players(&packet, recipients);
+        self.broadcast_nearby_sound(&packet, position, volume, Some(player));
     }
 
     pub fn play_block_sound(&self, sound: Sound, category: SoundCategory, position: BlockPos) {

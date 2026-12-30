@@ -3203,12 +3203,7 @@ impl LivingEntity {
         );
         let state = self.entity.world.load().get_block_state(&block_pos);
         if !state.is_air() {
-            let sound_type = state.get_sound_type();
-            caller.play_entity_sound(
-                sound_type.fall_sound,
-                sound_type.volume * 0.5,
-                sound_type.pitch * 0.75,
-            );
+            super::block_sound::land(caller, state);
         }
     }
 
