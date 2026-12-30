@@ -156,3 +156,33 @@ async fn simultaneous_receivers_claim_only_one_warning() -> Check {
     world.level.shutdown().await;
     Ok(())
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn shrieker_ignores_the_cooldown_of_a_dying_player() -> Check {
+    use crate::entity::EntityBase;
+
+    let root = tempfile::tempdir()?;
+    crate::content::install_for_test(&root)?;
+    let (_server, world, [bedrock, java], client) = mixed_content_session(&root, "all").await;
+    let pos = BlockPos::new(7, 100, 7);
+    java.get_entity().set_pos(pos.to_centered_f64());
+    bedrock
+        .get_entity()
+        .set_pos(pos.add(24, 0, 0).to_centered_f64());
+    assert_eq!(WardenSpawnTracker::try_warn(&world, &pos, &java), Some(1));
+
+    bedrock.get_entity().set_pos(pos.to_centered_f64());
+    assert_eq!(WardenSpawnTracker::try_warn(&world, &pos, &bedrock), None);
+    java.living_entity.set_health(0.0);
+    assert!(!java.get_entity().is_removed());
+    assert_eq!(
+        WardenSpawnTracker::try_warn(&world, &pos, &bedrock),
+        Some(1)
+    );
+
+    world.players.store(Arc::default());
+    java.client.java().ok_or("missing Java session")?.close();
+    client.close().await;
+    world.level.shutdown().await;
+    Ok(())
+}
