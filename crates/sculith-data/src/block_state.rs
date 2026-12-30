@@ -441,6 +441,64 @@ mod tests {
     }
 
     #[test]
+    fn winter_block_materials_match_the_shared_palette() {
+        use super::{NoteblockInstrument, PistonBehavior};
+
+        for block in [&Block::CHISELED_PACKED_ICE, &Block::PACKED_ICE_BRICKS] {
+            assert!(block.default_state.tool_required());
+            assert_eq!(block.hardness, 0.5);
+            assert_eq!(block.blast_resistance, 0.5);
+            assert_eq!(block.default_state.instrument, NoteblockInstrument::Chime);
+        }
+        assert!(!Block::CHISELED_SOULSHALE.default_state.tool_required());
+        for state in Block::BRITTLE_ICE.states {
+            assert_eq!(state.piston_behavior, PistonBehavior::Destroy);
+        }
+        for state in Block::ICE_CRYSTAL.states {
+            assert!(!state.is_solid());
+            assert_eq!(state.luminance, 4);
+        }
+        for (block, sound) in [
+            (&Block::CALCITE_WALL, "CALCITE"),
+            (&Block::SNOW_BRICK_STAIRS, "SNOW"),
+        ] {
+            for state in block.states {
+                assert_eq!(state.get_sound_type().name, sound);
+            }
+        }
+    }
+
+    #[test]
+    fn icicles_are_centered_regardless_of_position_or_attachment() {
+        assert_eq!(Block::ICICLE.states.len(), 40);
+        for state in Block::ICICLE.states {
+            assert_eq!(state.hardness, 0.5);
+            assert_eq!(state.collision_shapes, state.outline_shapes);
+            for pos in [BlockPos::new(0, 64, 0), BlockPos::new(-18, 64, -7)] {
+                let mut shapes = state.get_block_collision_shapes_at(&pos);
+                let bounds = shapes.next();
+                assert!(shapes.next().is_none());
+                assert!(bounds.is_some_and(|shape| {
+                    shape.min.x + shape.max.x == 1.0
+                        && shape.min.z + shape.max.z == 1.0
+                        && shape.min.x == shape.min.z
+                        && shape.max.x == shape.max.z
+                }));
+            }
+        }
+        let tip = Block::ICICLE
+            .default_state
+            .get_block_outline_shapes()
+            .next();
+        assert!(tip.is_some_and(|shape| {
+            shape.min.x == 5.0 / 16.0
+                && shape.max.x == 11.0 / 16.0
+                && shape.min.y == 0.0
+                && shape.max.y == 11.0 / 16.0
+        }));
+    }
+
+    #[test]
     fn waterlogged_flag_matches_properties() {
         for raw in 0..BlockStateId::STATE_COUNT {
             let id = BlockStateId::new(raw).unwrap();
