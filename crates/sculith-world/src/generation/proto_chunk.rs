@@ -402,34 +402,27 @@ impl ProtoChunk {
         drop(block_sections_guard);
         drop(biome_sections_guard);
 
+        // Partial Java columns may have only generation heightmaps. Keep the
+        // per-column heights computed from blocks for every missing disk map.
         for z in 0..16 {
             for x in 0..16 {
                 let index = Self::local_position_to_height_map_index(x, z);
-
-                proto_chunk.flat_motion_blocking_height_map[index] = heightmap_data.get(
-                    ChunkHeightmapType::MotionBlocking,
-                    x,
-                    z,
-                    section_data.min_y,
-                ) as i16;
-
-                proto_chunk.flat_motion_blocking_no_leaves_height_map[index] = heightmap_data.get(
-                    ChunkHeightmapType::MotionBlockingNoLeaves,
-                    x,
-                    z,
-                    section_data.min_y,
-                )
-                    as i16;
-
-                let surface_height =
-                    heightmap_data.get(ChunkHeightmapType::WorldSurface, x, z, section_data.min_y)
-                        as i16;
-                proto_chunk.flat_surface_height_map[index] = surface_height;
-                proto_chunk.flat_surface_wg_height_map[index] = surface_height;
-                proto_chunk.flat_ocean_floor_wg_height_map[index] =
-                    proto_chunk.flat_ocean_floor_height_map[index];
+                let height = |kind| heightmap_data.get(kind, x, z, section_data.min_y) as i16;
+                if heightmap_data.motion_blocking.is_some() {
+                    proto_chunk.flat_motion_blocking_height_map[index] =
+                        height(ChunkHeightmapType::MotionBlocking);
+                }
+                if heightmap_data.motion_blocking_no_leaves.is_some() {
+                    proto_chunk.flat_motion_blocking_no_leaves_height_map[index] =
+                        height(ChunkHeightmapType::MotionBlockingNoLeaves);
+                }
+                if heightmap_data.world_surface.is_some() {
+                    proto_chunk.flat_surface_height_map[index] =
+                        height(ChunkHeightmapType::WorldSurface);
+                }
             }
         }
+        proto_chunk.snapshot_wg_heightmaps();
 
         let saved_stage = chunk_data.saved_stage();
         proto_chunk.stage = saved_stage;

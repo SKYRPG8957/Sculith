@@ -1952,12 +1952,22 @@ mod tests {
         ] {
             for field in ["status", "Status"] {
                 let mut saved = test_chunk(vec![test_section(-1, "minecraft:stone", true)]);
+                saved.root_tag.put_int("yPos", -4);
                 saved
                     .root_tag
                     .put_string(field, format!("minecraft:{name}"));
                 let data = ChunkData::internal_from_bytes(&saved.write(), Vector2::new(0, 0))?;
                 let resumed = ProtoChunk::from_chunk_data(&data, &world);
                 assert_eq!(resumed.stage, expected, "{field}={name}");
+                // Stone reaches Y=-1 at x=0. At x=1 the entire column is air.
+                assert_eq!(resumed.top_block_height_exclusive(0, 0), 0);
+                assert_eq!(resumed.top_block_wg_height_exclusive(0, 0), 0);
+                assert_eq!(resumed.top_motion_blocking_block_height_exclusive(0, 0), 0);
+                assert_eq!(
+                    resumed.top_motion_blocking_block_no_leaves_height_exclusive(0, 0),
+                    0
+                );
+                assert_eq!(resumed.top_block_wg_height_exclusive(1, 0), -64);
             }
         }
         Ok(())
