@@ -100,13 +100,14 @@ mod tests {
         recipes.finish_initial_sync(&player, recipes.recipe_revision());
         recipes.clear();
         let revision = recipes.recipe_revision();
-        {
+        let retained = {
             let _transfer = server.player_admission_state();
             scheduler.maintain(&server);
             assert!(recipes.changed.load(Ordering::Acquire));
             assert!(!recipes.publishing.load(Ordering::Acquire));
-            assert_ne!(player.recipe_revision.load(Ordering::Acquire), revision);
-        }
+            player.recipe_revision.load(Ordering::Acquire)
+        };
+        assert_ne!(retained, revision);
         scheduler.maintain(&server);
         assert!(!recipes.changed.load(Ordering::Acquire));
         tokio::time::timeout(Duration::from_secs(10), async {
