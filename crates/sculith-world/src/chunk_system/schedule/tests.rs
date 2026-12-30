@@ -304,3 +304,135 @@ fn wreck_preference_releases_on_cancel_or_stall_and_never_crosses_starts()
     assert!(schedule.is_task_ready(side, Features));
     Ok(())
 }
+
+// Reproduce a corner whose read area is ready while a worker still holds
+// the outer neighbor of the requested side. Return the actual dispatch order.
+fn delayed_wreck_side(cx: i32) -> Result<[ChunkPos; 2], &'static str> {
+    use StagedChunkEnum::{Carvers, Features};
+
+    let mut schedule = wreck_schedule()?;
+    let center = ChunkPos::new(cx, 8);
+    let across = ChunkPos::new(if cx == 14 { 13 } else { 14 }, 8);
+    let side = center.add_raw(0, 1);
+    let corner = across.add_raw(0, 1);
+    schedule.order.arrivals.push_back(center);
+    for pos in [center, across] {
+        let holder = schedule.chunk_map.get_mut(&pos).ok_or("placed slice")?;
+        holder.current_stage = Features;
+        let key = holder.tasks[Features as usize];
+        schedule.drop_node(key);
+    }
+
+    let outer = side.add_raw(side.x - corner.x, 0);
+    let column = schedule.chunk_map.remove(&outer).ok_or("outer column")?;
+    let worker = schedule.graph.nodes.insert(Node::new(outer, Carvers));
+    let pending = schedule.chunk_map[&side].tasks[Features as usize];
+    let parked = schedule.chunk_map[&corner].tasks[Features as usize];
+    schedule.graph.add_edge(worker, pending);
+    assert!(!schedule.is_task_ready(side, Features));
+    assert!(schedule.is_task_ready(corner, Carvers));
+    assert!(!schedule.is_task_ready(corner, Features));
+    schedule.running_task_count = 0;
+    assert!(schedule.is_task_ready(corner, Features));
+    schedule.running_task_count = 1;
+    schedule.order.forced.push(across);
+    assert!(schedule.is_task_ready(corner, Features));
+    schedule.order.forced.clear();
+
+    // A different collector on the delayed side cannot hold this corner.
+    let mut refs = Vec::new();
+    let mut swap_refs = |schedule: &mut GenerationSchedule| -> Result<(), &'static str> {
+        let holder = schedule.chunk_map.get_mut(&side).ok_or("side")?;
+        let Some(Chunk::Proto(proto)) = holder.chunk.as_mut() else {
+            return Err("side proto");
+        };
+        swap(&mut proto.structure_references, &mut refs);
+        Ok(())
+    };
+    swap_refs(&mut schedule)?;
+    assert!(schedule.is_task_ready(corner, Features));
+    swap_refs(&mut schedule)?;
+    schedule.waiting_for_chunks.insert(parked);
+    schedule.chunk_map.insert(outer, column);
+    schedule.drop_node(worker);
+    schedule.running_task_count = 0;
+    schedule.check_waiting_tasks();
+    assert!(schedule.waiting_for_chunks.contains(&parked));
+    let first = schedule.queue.pop().ok_or("side not released")?.1;
+    assert_eq!(first, pending);
+    assert!(schedule.is_task_ready(side, Features));
+    let first_pos = schedule.graph.nodes[first].pos;
+    schedule
+        .chunk_map
+        .get_mut(&first_pos)
+        .ok_or("side")?
+        .current_stage = Features;
+    schedule.running_task_count = 1;
+    schedule.drop_node(first);
+    schedule.check_waiting_tasks();
+    let second = schedule.queue.pop().ok_or("corner still parked")?.1;
+    assert_eq!(second, parked);
+    Ok([first_pos, schedule.graph.nodes[second].pos])
+}
+
+#[test]
+fn delayed_wreck_side_preserves_wet_and_dry_approaches() -> Result<(), &'static str> {
+    use crate::generation::{
+        get_world_gen,
+        proto_chunk::{GenerationCache, ProtoChunk},
+        proto_chunk_test::stage_parity::{TestBlockRegistry, TestGridCache},
+        structure::{
+            structures::{StructurePieceBase, shipwreck::ShipwreckPiece},
+            template::get_template,
+        },
+    };
+    use sculith_data::{Block, BlockId, Rotation, dimension::Dimension};
+    use sculith_util::{
+        math::{block_box::BlockBox, vector3::Vector3},
+        random::{RandomGenerator, worldgen_random::WorldgenRandom},
+        world_seed::Seed,
+    };
+
+    let world = get_world_gen(
+        Seed(0),
+        Dimension::OVERWORLD,
+        true,
+        Vec::new(),
+        String::new(),
+    );
+    let template = get_template("shipwreck/sideways_full").ok_or("shipwreck template")?;
+    for cx in [13, 14] {
+        let slices = delayed_wreck_side(cx)?;
+        // Isolate access to a single source from the first slice's height roll.
+        for y in [58, 59] {
+            let mut wreck = ShipwreckPiece::new(
+                Arc::clone(&template),
+                Vector3::new(224, y, 128),
+                Rotation::Clockwise90,
+                true,
+            );
+            wreck.adjust_position_height(y);
+            let mut east = ProtoChunk::new(14, 9, &world);
+            east.set_block_state(225, y + 2, 145, Block::WATER.default_state);
+            let mut grid = TestGridCache {
+                center_pos: (13, 9),
+                chunks: HashMap::from([((13, 9), ProtoChunk::new(13, 9, &world)), ((14, 9), east)]),
+            };
+            for pos in slices {
+                grid.center_pos = (pos.x, pos.y);
+                let x = 16 * pos.x;
+                let bounds = BlockBox::new(x, -63, 144, x + 15, 319, 159);
+                let mut random = RandomGenerator::Worldgen(WorldgenRandom::from_seed(0));
+                wreck.place_in_region(&mut grid, &TestBlockRegistry, &mut random, 0, &bounds);
+            }
+            for (dy, z) in [(1, 145), (2, 146)] {
+                let stair =
+                    |x| GenerationCache::get_block_state(&grid, &Vector3::new(x, y + dy, z));
+                assert!(stair(224).is_waterlogged());
+                assert_eq!(stair(223).to_block_id(), BlockId::SPRUCE_STAIRS);
+                assert_eq!(stair(223).is_waterlogged(), cx == 14);
+            }
+        }
+    }
+    Ok(())
+}

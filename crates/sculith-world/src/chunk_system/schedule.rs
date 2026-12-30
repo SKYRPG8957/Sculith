@@ -160,7 +160,7 @@ pub struct GenerationSchedule {
     proto_custom_data: HashMapType<ChunkPos, Box<NbtCompound>>,
     unload_chunks: HashSetType<ChunkPos>,
 
-    /// Graph-ready tasks awaiting chunk data or the first slice of a shared wreck.
+    /// Graph-ready tasks awaiting chunk data or an earlier slice of a shared wreck.
     /// Parked here and re-queued by `check_waiting_tasks()` as chunk data arrives.
     waiting_for_chunks: HashSetType<NodeKey>,
     // The occupied node keeps the dependency chain intact until a later disk retry.
@@ -644,6 +644,8 @@ impl GenerationSchedule {
     // center. Park it before taking any chunks. Center Features needs only
     // Carvers from its neighbors and can never wait on itself.
     fn waiting_for_feature_origin(&self, pos: ChunkPos) -> bool {
+        use StagedChunkEnum::{Carvers, Features, Full};
+
         let mut requests = self.order.forced.iter().chain(&self.order.arrivals);
         let Some(&center) = requests.next() else {
             return false;
@@ -660,13 +662,11 @@ impl GenerationSchedule {
         let Some(owner) = self.chunk_map.get(&center) else {
             return false;
         };
-        if owner.target_stage != StagedChunkEnum::Full
-            || owner.current_stage >= StagedChunkEnum::Features
-            || !self
-                .graph
-                .nodes
-                .contains_key(owner.tasks[StagedChunkEnum::Features as usize])
-        {
+        if owner.target_stage != Full || owner.current_stage > Features {
+            return false;
+        }
+        let diagonal = center.x.abs_diff(pos.x) == 1 && center.y.abs_diff(pos.y) == 1;
+        if owner.current_stage == Features && !diagonal {
             return false;
         }
 
@@ -679,7 +679,39 @@ impl GenerationSchedule {
         ) else {
             return false;
         };
-        slice.shares_feature_origin(anchor)
+        if owner.current_stage < Features {
+            return self
+                .graph
+                .nodes
+                .contains_key(owner.tasks[Features as usize])
+                && slice.shares_feature_origin(anchor, None);
+        }
+
+        // Water can flow into a corner from either adjacent side. Both are
+        // already in this corner's read area. Only yield to an existing side
+        // task: it needs Carvers here, never Features, and cannot itself be
+        // a corner of this request. No extra chunk, lock or edge is acquired.
+        [
+            ChunkPos::new(center.x, pos.y),
+            ChunkPos::new(pos.x, center.y),
+        ]
+        .into_iter()
+        .any(|side| {
+            let Some(holder) = self.chunk_map.get(&side) else {
+                return false;
+            };
+            let task = holder.tasks[Features as usize];
+            holder.current_stage == Carvers
+                && holder.target_stage.max(holder.dependency_stage) >= Features
+                && self.graph.nodes.get(task).is_some_and(|node| {
+                    !node.in_flight
+                        && (node.in_queue
+                            || node.in_degree != 0
+                            || self.waiting_for_chunks.contains(&task))
+                })
+                && matches!(&holder.chunk, Some(Chunk::Proto(via))
+                        if slice.shares_feature_origin(anchor, Some(via)))
+        })
     }
 
     /// Re-queue parked tasks as soon as their data and request order allow.

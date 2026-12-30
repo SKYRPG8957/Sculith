@@ -209,11 +209,15 @@ impl ProtoChunk {
 
     // A beached ship chooses its height and advances the loot RNG in the
     // first decorated chunk. Its other slices reuse that exact collector.
-    pub(crate) fn shares_feature_origin(&self, anchor: &Self) -> bool {
+    // All involved slices must reference one and the same wreck. Pairwise
+    // matches could otherwise join two distinct starts in an overlap.
+    pub(crate) fn shares_feature_origin(&self, anchor: &Self, via: Option<&Self>) -> bool {
         self.structure_references.iter().any(|(key, start)| {
             *key == StructureKeys::ShipwreckBeached
-                && anchor.structure_references.iter().any(|(kind, other)| {
-                    *kind == StructureKeys::ShipwreckBeached && Arc::ptr_eq(start, other)
+                && std::iter::once(anchor).chain(via).all(|chunk| {
+                    chunk.structure_references.iter().any(|(kind, other)| {
+                        *kind == StructureKeys::ShipwreckBeached && Arc::ptr_eq(start, other)
+                    })
                 })
         })
     }
