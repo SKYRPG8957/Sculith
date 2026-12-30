@@ -88,9 +88,13 @@ java -cp "$CP3" tools/sculith-codegen/NetworkRegistries.java "$OUT3"
 java -cp "$CP4" tools/sculith-codegen/NetworkRegistries.java "$OUT4"
 python3 tools/sculith-codegen/java_reports.py "$REPORTS4"
 python3 tools/sculith-codegen/java_network.py "$OUT3" "$OUT4"
-(cd tools/sculith-codegen && cargo run --locked -- packet java_ids)
+java -cp "$CP4" tools/sculith-codegen/BlockMaterials.java assets "$OUT4/materials.json"
+cp "$OUT4/materials.json" assets/blocks.json
+(cd tools/sculith-codegen && cargo run --locked -- packet java_ids block tracked_data world_event)
 cargo fmt --all
 python3 tests/interop/java_native.py target/release/sculith
 ```
+
+The material importer reads the 25 blocks appended for 26.4. It checks the wire IDs, state counts and default states before writing. It retains existing collision indices, the 26.3 sound fallbacks for new sound sets and local fluid flags. Repeat the import with 26.4.1 and compare the files with `cmp` before committing. The generator reads the metadata shifts in `assets/java/26_4_tracked_changes.json`. Run `tests/interop/java_item_wire.py` and `tests/interop/java_zombie_wire.py` with the same server binary to check item components, zombie conversion and villager metadata on all three protocols.
 
 The loopback probe starts an isolated flat world, tests both responses to the known-pack offer and verifies the command tree and chunk delivery. It does not exercise an authenticated session or draw the game screen.

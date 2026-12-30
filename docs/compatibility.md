@@ -28,6 +28,10 @@ Java 26.4 and 26.4.1 receive the playlist block property and the Flurry registry
 
 Frostbite has zombie movement, ranged ice ball attacks and a three-second Freezing effect on melee hits. Ice ball damage depends on impact speed. A 1.26.63 observer sees a zombie and snowballs. Held and dropped items use the receiving player's registry, including when the player starts tracking an existing entity.
 
+In powder snow, unprotected zombies can turn into Frostbites. Husks and drowned can turn back into zombies. Submerging a Frostbite's eyes in water also turns it back into a zombie. Conversion progress is saved with the mob. Both the source and destination must be enabled in the pack. The shared clock starts the conversion after 140 consecutive ticks in powder snow or 600 ticks underwater. Bedrock sees the same transformation, with the source mob's shaking animation and age-specific sound position. Bedrock 2225 skips unknown sound names.
+
+Hanging icicles, pointed dripstone and sulfur spikes fall two ticks after losing their support. A falling tip can hurt an entity beneath it. An upward tip breaks in place when it loses support. A waterlogged tip leaves water behind. Bedrock 2225 and Java 777 use pointed dripstone for a moving icicle, just as they do for a placed icicle. On Bedrock, each broken section emits particles followed by a landing sound at the impact block.
+
 Block placement and mining use the 26.4 tags for walls, stairs, slabs and tools. The server keeps a separate 26.3 tag list for older Java clients.
 
 The full pack adds 21 crafting patterns and 31 stonecutter choices. Bedrock clients on protocol 2259 also receive six Freezing mixes. A partial pack must enable both the ingredient and the result for a new recipe to appear. Older clients keep their existing crafting catalogue. Double slabs drop two items and brittle ice needs Silk Touch. World datapacks can override the built-in loot tables for the new blocks and Frostbite.

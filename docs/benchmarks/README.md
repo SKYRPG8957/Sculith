@@ -22,8 +22,31 @@ Each run used 75 Bedrock and 25 Java protocol clients with up to 2,048 arrows. A
 | [`e18c32e42`](https://github.com/SKYRPG8957/Sculith/actions/runs/52586105518/job/162715372076) | 11/27 | 2/9 | 16/36 | 36/36 | 9/27 |
 | [`575c8991b`](https://github.com/SKYRPG8957/Sculith/actions/runs/52709906307/job/163129309559) | 9/27 | 2/9 | 15/36 | 36/36 | 8/27 |
 | [`369c193e4`](https://github.com/SKYRPG8957/Sculith/actions/runs/52727084529/job/163186975249) | 9/27 | 1/9 | 15/36 | 36/36 | 4/27 |
+| [`24ec73b39`](https://github.com/SKYRPG8957/Sculith/actions/runs/52750053114/job/163264709047) | 5/27 | 0/9 | 11/36 | 36/36 | 1/27 |
+| [`ee47f9a82`](https://github.com/SKYRPG8957/Sculith/actions/runs/52779642296/job/163364955832) | 11/27 | 3/9 | 17/36 | 36/36 | 9/27 |
 
 [`18d3ba94d`](https://github.com/SKYRPG8957/Sculith/actions/runs/52557046376/job/162614152855) did not reach the mixed test because the earlier Java check failed.
+
+#### Candidate `ee47f9a82`
+
+The worst rolling 100-tick P95 was 22.00 ms. In 19 of 36 windows the time between the first and last completed ticks exceeded the 20 TPS budget by 0.125–2.444 ms. Those windows failed. The arrow spawn tick took over 50 ms in six of 27 trials. In the first full-pack burst, the longest gap between matching movement updates was 252.95 ms.
+
+| Profile | Both tick targets | All checks | Lowest TPS | Worst P95 ms | Peak spawn tick ms | CPU cores | Peak RSS MiB |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Base | 3/9 | 3/9 | 19.999185 | 22.00 | 56.76 | 0.693 | 294.6 |
+| Full vanilla pack | 6/9 | 4/9 | 19.999275 | 19.16 | 75.76 | 0.678 | 315.0 |
+| Base + Wasm RPG | 2/9 | 2/9 | 19.999361 | 21.01 | 50.78 | 0.692 | 399.1 |
+
+The same run compared 100 Bedrock clients moving on Sculith and Dragonfly in three pairs. Both servers met the tick targets in all three trials. Sculith delivered inputs sooner. Dragonfly recorded shorter tick times and intervals between updates at P95. These protocol clients cannot measure frame rate.
+
+| Server | Tick P95 ms | Input delivery P95 ms | Receive interval P95 ms | CPU cores | Peak RSS MiB |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Sculith | 10.48 | 21.63 | 59.64 | 0.610 | 227.1 |
+| Dragonfly | 7.46 | 45.73 | 55.04 | 0.863 | 298.5 |
+
+The lowest TPS includes hold windows. Movement percentiles and CPU figures are medians across trials. Peak RSS is the maximum for the server process. Runner hardware can differ between builds.
+
+#### Earlier candidate `369c193e4`
 
 The next two tables cover `369c193e4`. The arrow spawn tick exceeded 50 ms in 9 of 27 trials. The longest interval between movement updates overlapped that tick in 26 trials. The longest gap with the full pack was 222.25 ms. The last column of the results above also requires passing the spawn and packet checks. We use unrounded TPS for each verdict. Runner hardware can vary across builds.
 
