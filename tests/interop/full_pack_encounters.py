@@ -540,6 +540,51 @@ def footsteps(viewer):
         viewer.query(f"setblock {sensor} minecraft:air", "Changed the block")
 
 
+def impact_vibrations(viewer):
+    # Paper 26.4.1, survival. A hit on a mob is audible but does not make
+    # its attacker the source of a warning. Decorations credit the player.
+    viewer.teleport("overworld", 14.5, 160, 5.5)
+    viewer.fill("overworld", (10, 159, 3), (28, 159, 13), "stone")
+    command(viewer.process, "gamerule minecraft:spawn_wardens true")
+    viewer.query("tick freeze", "The game is frozen")
+    warning = 0
+    for kind, amount, twice, frequency, warns in (
+        ("cow", 1, False, 7, False),
+        ("cow", 40, False, 15, False),
+        ("armor_stand", 1, False, 7, True),
+        ("armor_stand", 1, True, 15, True),
+        ("item_frame", 1, False, 11, True),
+    ):
+        selector = f"@e[type=minecraft:{kind},limit=1]"
+        nbt = {"cow": "{NoAI:1b,NoGravity:1b,PersistenceRequired:1b}",
+               "armor_stand": "{NoGravity:1b}",
+               "item_frame": '{Facing:1b,block_pos:[I;14,160,8],Item:{id:"minecraft:stone",count:1}}'}[kind]
+        command(viewer.process, f"summon minecraft:{kind} 14.5 160 8.5 {nbt}")
+        assert viewer.count("overworld", (14.5, 160, 8.5), f"@e[type=minecraft:{kind},distance=..1.5]") == 1
+        hit = f"damage {selector} {amount} minecraft:player_attack by {NAME}"
+        if twice:
+            viewer.query(hit, "Applied .* damage")
+            viewer.sprint(1)
+        command(viewer.process, "setblock 21 160 8 minecraft:sculk_shrieker[can_summon=true]")
+        command(viewer.process, "setblock 17 160 8 minecraft:sculk_sensor")
+        viewer.query(hit, "Applied .* damage")
+        viewer.sprint(12)
+        actual = int(viewer.query("data get block 17 160 8", r"last_vibration_frequency: (\d+)")[1])
+        active = viewer.query("execute if block 21 160 8 minecraft:sculk_shrieker[shrieking=true]",
+                              "Test passed|Test failed")[0] == "Test passed"
+        level = int(viewer.query(f"data get entity {NAME} warden_spawn_tracker.warning_level 1",
+                                 r"after scale factor of 1\.00 is (\d+)")[1])
+        warning += int(warns)
+        print(f"IMPACT_RESULT type={kind} frequency={actual} shrieking={active} warning={level}", flush=True)
+        assert (actual, active, level) == (frequency, warns, warning)
+        viewer.fill("overworld", (10, 160, 3), (28, 164, 13), "air")
+        command(viewer.process, f"kill @e[type=minecraft:{kind}]")
+        command(viewer.process, "kill @e[type=minecraft:item]")
+        # Let dropped entities finish removal and the 200-tick warning cooldown expire.
+        viewer.sprint(205 if warns else 25)
+    viewer.query("tick unfreeze", "game is running normally")
+
+
 def cramming(viewer):
     viewer.teleport("overworld", 9.5, 179, 5.5)
     viewer.ready("overworld", 8, 179, 8)
@@ -643,6 +688,7 @@ def run(server, case, distance, rounds, pairs):
                 livestock(viewer, rounds)
             elif case == "interactions":
                 footsteps(viewer)
+                impact_vibrations(viewer)
                 cramming(viewer)
             elif case == "shared":
                 shared_exits(viewer)
