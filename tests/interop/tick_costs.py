@@ -45,7 +45,10 @@ def records(path, kind, world, numbers, anchor, width):
     return result
 
 
-def log_times(path, world, selected):
+GAPS = re.compile(r"player_setup_ns=(\d+) entity_setup_ns=(\d+) velocity_ns=(\d+) finish_ns=(\d+)")
+
+
+def log_times(path, world, selected, *, gaps=None):
     result = {}
     with Path(path).open(encoding="utf-8", errors="replace") as stream:
         for line in stream:
@@ -61,6 +64,14 @@ def log_times(path, world, selected):
                     != (tick.work_ns, tick.players, tick.entities, tick.coordinated)):
                 raise ValueError(f"duplicate or unmatched server log tick {number}")
             result[number] = (chunk, player, entity, block)
+            if gaps is not None:
+                suffix = line[row.end():].strip()
+                if suffix.startswith("player_setup_ns="):
+                    detail = GAPS.fullmatch(suffix)
+                    if not detail:
+                        raise ValueError(f"invalid world phase gaps at tick {number}")
+                    gaps[number] = dict(zip(("player_setup", "entity_setup", "velocity", "finish"),
+                                            map(int, detail.groups()), strict=True))
     if result.keys() != selected.keys():
         raise ValueError("missing server log ticks")
     return result

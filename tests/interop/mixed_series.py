@@ -133,13 +133,15 @@ def motion_timeline(ticks, record):
     return result
 
 
-def endpoint_costs(log, world, ticks, phases):
+def endpoint_costs(log, world, ticks, phases, *, gaps=None):
     """Match world phase logs to the exact completion-rate endpoints once per run."""
     endpoints = {metrics[edge] for metrics in phases.values() for edge in ("first_tick", "last_tick")}
     selected = {tick.number: tick for tick in ticks if tick.number in endpoints}
     if selected.keys() != endpoints:
         raise ValueError("missing completion endpoint")
-    times = log_times(log, world, selected)
+    times = log_times(log, world, selected, gaps=gaps)
+    if gaps and gaps.keys() != endpoints:
+        raise ValueError("incomplete endpoint gap timings")
     costs = {}
     for number, tick in selected.items():
         parts = dict(zip(("chunk", "player", "entity", "block_entity"), times[number], strict=True))
@@ -150,6 +152,13 @@ def endpoint_costs(log, world, ticks, phases):
         parts["other"] = tick.body_ns - sum(parts.values())
         if min(parts.values()) < 0:
             raise ValueError(f"overlapping endpoint phase timings at tick {number}")
+        if gaps:
+            # Preserve the original body totals. The residual includes handoff to
+            # the tracker and collection of block entities after tracking.
+            gap = gaps[number]
+            gap["tracker_handoff"] = parts["other"] - sum(gap.values())
+            if gap["tracker_handoff"] < 0:
+                raise ValueError(f"overlapping endpoint gap timings at tick {number}")
         costs[number] = parts
     return costs
 
@@ -334,13 +343,17 @@ def main():
             profile = read_world(path.with_suffix(".ticks.tsv"), wave["world"])
             details = {key: timing_breakdown(profile, metrics, wave["command_block_tick"])
                        for key, metrics in phases.items()}
-            endpoints = endpoint_costs(path.with_suffix(".server.log"), wave["world"], profile, phases)
+            gaps = {}
+            endpoints = endpoint_costs(path.with_suffix(".server.log"), wave["world"], profile, phases, gaps=gaps)
             seen.add(record["ticks_sha256"])
             for phase, metrics in phases.items():
                 row = result_row(name, record, phase, metrics)
                 row["timing"] = details[phase]
                 row["timing"]["first_body_ns"] = endpoints[metrics["first_tick"]]
                 row["timing"]["last_body_ns"] = endpoints[metrics["last_tick"]]
+                if gaps:
+                    row["timing"]["first_other_ns"] = gaps[metrics["first_tick"]]
+                    row["timing"]["last_other_ns"] = gaps[metrics["last_tick"]]
                 if phase == "play":
                     # A hold and its enclosing play interval share one set of
                     # workload checks. A failed budget is still a valid trial.

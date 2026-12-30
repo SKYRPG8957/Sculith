@@ -2543,6 +2543,9 @@ impl World {
         for player in players.iter() {
             player.send_velocity_changes();
         }
+        let velocity_elapsed =
+            tracing::enabled!(target: "sculith::benchmark", tracing::Level::TRACE)
+                .then(|| entity_done.elapsed());
         let tracker_phases = self.entity_tracker.update_all_profiled(self, profile);
 
         let mut block_entities: Vec<Arc<dyn BlockEntity>> = Vec::new();
@@ -2595,9 +2598,9 @@ impl World {
             dragon_fight::DragonFight::tick(fight_mutex, self);
         }
 
-        let total_elapsed = start.elapsed();
+        let body_elapsed = start.elapsed();
         let movement_ns = self.movement_wake.finish_tick(
-            total_elapsed,
+            body_elapsed,
             server.tick_rate_manager.nanoseconds_per_tick(),
         );
         if let (Some(profile), Some(tracker)) = (profile, tracker_phases) {
@@ -2656,7 +2659,7 @@ impl World {
                 tick: self.command_block_tick(),
                 movement_ns,
                 start,
-                end: start + total_elapsed,
+                end: start + body_elapsed,
                 prelude: t_chunks.duration_since(start),
                 prelude_phases,
                 tracker,
@@ -2668,14 +2671,18 @@ impl World {
             });
         }
         let total_elapsed =
-            total_elapsed.saturating_add(std::time::Duration::from_nanos(movement_ns));
-        if tracing::enabled!(target: "sculith::benchmark", tracing::Level::TRACE) {
+            body_elapsed.saturating_add(std::time::Duration::from_nanos(movement_ns));
+        if let Some(velocity_elapsed) = velocity_elapsed {
+            // The movement charged above ran before the tick, outside these intervals.
+            let finish = body_elapsed
+                .saturating_sub(t_be.duration_since(start))
+                .saturating_sub(block_entity_elapsed);
             let nanos = |duration: std::time::Duration| {
                 u64::try_from(duration.as_nanos()).unwrap_or(u64::MAX)
             };
             tracing::trace!(
                 target: "sculith::benchmark",
-                "SCULITH_BENCH_WORLD_TICK world={} command_block_tick={} elapsed_ns={} chunk_ns={} player_ns={} entity_ns={} block_entity_ns={} players={} entities={} coordinated={}",
+                "SCULITH_BENCH_WORLD_TICK world={} command_block_tick={} elapsed_ns={} chunk_ns={} player_ns={} entity_ns={} block_entity_ns={} players={} entities={} coordinated={} player_setup_ns={} entity_setup_ns={} velocity_ns={} finish_ns={}",
                 self.uuid,
                 self.command_block_tick(),
                 nanos(total_elapsed),
@@ -2686,6 +2693,10 @@ impl World {
                 player_count,
                 entity_count,
                 coordinated,
+                nanos(t_players.duration_since(t_chunks).saturating_sub(chunk_elapsed)),
+                nanos(t_entities.duration_since(player_done)),
+                nanos(velocity_elapsed),
+                nanos(finish),
             );
         }
         if total_elapsed.as_millis() > 50 {

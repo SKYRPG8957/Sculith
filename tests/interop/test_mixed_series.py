@@ -47,6 +47,31 @@ class MixedSeriesTests(unittest.TestCase):
                     log.write_text("".join(altered))
                     endpoint_costs(log, "w", ticks, phases)
 
+    def test_endpoint_gaps_partition_only_the_unattributed_body_time(self):
+        ticks = [WorldTick(n, n * 100, n * 100 + 45, 100, 1024, False, (1, 2, 3, 4), 9)
+                 for n in (10, 11)]
+        phases = {"play": {"first_tick": 10, "last_tick": 11}}
+        with tempfile.TemporaryDirectory() as folder:
+            log = Path(folder) / "server.log"
+            raw = ("SCULITH_BENCH_WORLD_TICK world=w command_block_tick={} elapsed_ns=54 "
+                   "chunk_ns=1 player_ns=2 entity_ns=3 block_entity_ns=4 players=100 "
+                   "entities=1024 coordinated=false")
+            detail = " player_setup_ns=2 entity_setup_ns=3 velocity_ns=5 finish_ns=7"
+            lines = [raw.format(tick.number) + detail for tick in ticks]
+            log.write_text("\n".join([lines[1].replace("world=w", "world=q"), *lines]))
+            gaps = {}
+            costs = endpoint_costs(log, "w", ticks, phases, gaps=gaps)
+            for tick in ticks:
+                self.assertEqual(gaps[tick.number], dict(
+                    player_setup=2, entity_setup=3, velocity=5, finish=7, tracker_handoff=8))
+                self.assertEqual(sum(gaps[tick.number].values()), costs[tick.number]["other"])
+                self.assertEqual(sum(costs[tick.number].values()), tick.body_ns)
+            for broken in (raw.format(11), lines[1].replace("velocity_ns=5", "velocity_ns=14"),
+                           lines[1].replace("finish_ns=7", "finish_ns=-1")):
+                log.write_text(lines[0] + "\n" + broken)
+                with self.subTest(last=broken), self.assertRaises(ValueError):
+                    endpoint_costs(log, "w", ticks, phases, gaps={})
+
     def test_motion_timeline_keeps_boundaries_and_uses_the_command_world_clock(self):
         origin = 1_800_000_000_000_000_000
         ticks = [WorldTick(i, origin + i * 1_000_000, origin + i * 1_000_000 + 501, 100, 2048, False)
@@ -146,7 +171,7 @@ class MixedSeriesTests(unittest.TestCase):
                   patch("mixed_series.run_once", return_value=status),
                   patch("mixed_series.validate", return_value=(record, phases)),
                   patch("mixed_series.read_world", return_value=ticks),
-                  patch("mixed_series.log_times", side_effect=lambda path, world, ids: dict.fromkeys(ids, (0,) * 4))):
+                  patch("mixed_series.log_times", side_effect=lambda path, world, ids, *, gaps: dict.fromkeys(ids, (0,) * 4))):
                 code = main()
             lines = output.getvalue().splitlines()
             rows = [json.loads(s.removeprefix("MIXED_RESULT ")) for s in lines if s.startswith("MIXED_RESULT ")]
