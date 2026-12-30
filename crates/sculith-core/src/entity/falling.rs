@@ -333,7 +333,8 @@ impl FallingEntity {
         ]
         .map(|event| CLevelEvent {
             event_id: VarInt(event as i32),
-            position: pos.to_f64().to_f32_lossy(),
+            // BDS uses integer block coordinates for both impact events.
+            position: pos.0.to_f64().to_f32_lossy(),
             data: VarInt(hash),
         })
     }
