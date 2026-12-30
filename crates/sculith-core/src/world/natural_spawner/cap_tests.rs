@@ -253,7 +253,7 @@ async fn fortress_cluster_rechecks_the_last_local_and_global_slots() -> TestResu
     let monsters = &MobCategory::MONSTER;
     let west = Vector2::new(-93, 1);
     let east = Vector2::new(-83, 1);
-    let chunks = crate::world::natural_spawn_chunk_count([west, east].into_iter());
+    let chunks = crate::world::natural_spawn_chunk_count(&[west, east]);
     let limit = monsters.max * chunks / MAGIC_NUMBER;
     // First exhaust only the west player's allowance, then only the world limit.
     let full = monsters.max - 1;
