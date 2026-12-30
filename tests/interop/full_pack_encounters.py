@@ -585,6 +585,41 @@ def impact_vibrations(viewer):
     viewer.query("tick unfreeze", "game is running normally")
 
 
+def cooking(viewer):
+    # One named stack and one plain control per appliance. Equal item IDs alone
+    # do not make two stacks mergeable.
+    viewer.teleport("overworld", 9.5, 179, 5.5)
+    viewer.ready("overworld", 8, 179, 8)
+    viewer.query("tick freeze", "The game is frozen")
+    pairs = [
+        ("furnace", "raw_iron", "iron_ingot", 1),
+        ("blast_furnace", "raw_iron", "iron_ingot", 2),
+        ("smoker", "beef", "cooked_beef", 2),
+    ]
+    blocked = {}
+    for i, (block, feed, result, _) in enumerate(pairs):
+        for named in (True, False):
+            pos = f"{3 + 2 * i + int(not named)} 179 3"
+            viewer.query(f"setblock {pos} minecraft:{block}", "Changed the block")
+            suffix = "[minecraft:custom_name='Festival token']" if named else ""
+            for slot, item, n in ((2, result + suffix, 1), (0, feed, 2), (1, "coal", 1)):
+                viewer.query(f"item replace block {pos} container.{slot} with minecraft:{item} {n}",
+                             "Replaced a slot")
+            state = trap_data(viewer, pos)
+            assert ("Festival token" in state) == named and "minecraft:coal" in state, (block, state)
+            assert "minecraft:" + feed in state and "minecraft:" + result in state, (block, state)
+            if named:
+                blocked[block] = state
+    viewer.sprint(221)
+    for i, (block, _, result, cooked) in enumerate(pairs):
+        named = trap_data(viewer, f"{3 + 2 * i} 179 3")
+        plain = trap_data(viewer, f"{4 + 2 * i} 179 3")
+        assert named == blocked[block], (block, "incompatible output", blocked[block], named)
+        assert f'count: {1 + cooked}, id: "minecraft:{result}"' in plain, (block, plain)
+        assert "RecipesUsed" in plain and "minecraft:coal" not in plain, (block, plain)
+        print(f"COOKING_RESULT block={block} protected=true plain={1 + cooked}", flush=True)
+
+
 def cramming(viewer):
     viewer.teleport("overworld", 9.5, 179, 5.5)
     viewer.ready("overworld", 8, 179, 8)
@@ -690,6 +725,7 @@ def run(server, case, distance, rounds, pairs):
                 footsteps(viewer)
                 impact_vibrations(viewer)
                 cramming(viewer)
+                cooking(viewer)
             elif case == "shared":
                 shared_exits(viewer)
             elif case == "portals":

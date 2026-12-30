@@ -34,6 +34,33 @@ pub trait CookingBlockEntityBase:
     fn craft_recipe(&self, recipe: Option<&CookingRecipe>) -> bool;
 }
 
+/// A preview never acquires a Bedrock stack ID. Only a successful insertion
+/// creates an inventory stack with a fresh ID.
+#[doc(hidden)]
+#[must_use]
+pub fn checked_cooking_output(
+    recipe: &CookingRecipe,
+    output: &ItemStack,
+    max_count: u8,
+) -> Option<ItemStack> {
+    let item = sculith_data::item::Item::from_registry_key(recipe.result.id)?;
+    let mut result = ItemStack::static_new_java(recipe.result.count, item);
+    for (component, value) in recipe.result.components {
+        result.patch.push((*component, Some(value.clone_dyn())));
+    }
+    if result.is_empty() || (!output.is_empty() && !output.are_items_and_components_equal(&result))
+    {
+        return None;
+    }
+    let used = if output.is_empty() {
+        0
+    } else {
+        output.item_count
+    };
+    let capacity = max_count.min(result.get_max_stack_size());
+    (result.item_count <= capacity.saturating_sub(used)).then_some(result)
+}
+
 #[macro_export]
 macro_rules! impl_cooking_block_entity_base {
     ($struct_name:ty) => {
@@ -136,69 +163,47 @@ macro_rules! impl_cooking_block_entity_base {
                     return false;
                 };
 
-                let is_top_items_empty = items[0].is_empty();
-                let side_item_stack = &items[2];
-
-                if side_item_stack.is_empty() {
-                    return !is_top_items_empty;
-                }
-
-                if let Some(recipe_output_item) = sculith_data::item::Item::from_registry_key(
-                    recipe
-                        .result
-                        .id
-                        .strip_prefix("minecraft:")
-                        .unwrap_or(&recipe.result.id),
-                ) && !is_top_items_empty
-                    && recipe_output_item.id == side_item_stack.item.id
-                    && side_item_stack.item_count < max_count
-                    && side_item_stack.item_count < side_item_stack.get_max_stack_size()
-                {
-                    return true;
-                }
-                false
+                !items[0].is_empty()
+                    && $crate::block::entities::furnace_like_block_entity::checked_cooking_output(
+                        recipe, &items[2], max_count,
+                    )
+                    .is_some()
             }
+
             fn craft_recipe(&self, recipe: Option<&sculith_data::recipes::CookingRecipe>) -> bool {
-                let can_accept_output =
-                    self.can_accept_recipe_output(recipe, self.get_max_count_per_stack());
-                if let Some(recipe) = recipe {
-                    if can_accept_output {
-                        let Ok(mut items) = self.items.try_write() else {
-                            return false;
-                        };
-                        let Some(output_item) = sculith_data::item::Item::from_registry_key(
-                            recipe
-                                .result
-                                .id
-                                .strip_prefix("minecraft:")
-                                .unwrap_or(&recipe.result.id),
-                        ) else {
-                            return false;
-                        };
-                        let output_item_stack = ItemStack::new(recipe.result.count, output_item);
-
-                        if items[2].are_equal(ItemStack::EMPTY) {
-                            items[2] = output_item_stack;
-                        } else if items[2].are_items_and_components_equal(&output_item_stack) {
-                            items[2].increment(1);
-                        }
-
-                        // Track recipe usage for XP calculation (vanilla RecipesUsed format)
-                        self.add_recipe_used(recipe);
-
-                        if items[0].item.id == sculith_data::item::Item::WET_SPONGE.id
-                            && !items[1].is_empty()
-                            && items[1].item.id == sculith_data::item::Item::BUCKET.id
-                        {
-                            items[1] = ItemStack::new(1, &sculith_data::item::Item::WATER_BUCKET);
-                        }
-
-                        items[0].decrement(1);
-                        return true;
-                    }
+                let Some(recipe) = recipe else { return false };
+                let max_count = self.get_max_count_per_stack();
+                let Ok(mut items) = self.items.try_write() else {
+                    return false;
+                };
+                // Plugins may edit either slot in FurnaceSmeltEvent.
+                if items[0].is_empty() || !recipe.ingredient.match_item(items[0].item) {
+                    return false;
+                }
+                let Some(result) =
+                    $crate::block::entities::furnace_like_block_entity::checked_cooking_output(
+                        recipe, &items[2], max_count,
+                    )
+                else {
+                    return false;
+                };
+                if items[2].is_empty() {
+                    items[2] =
+                        ItemStack::new_with_component(result.item_count, result.item, result.patch);
+                } else {
+                    items[2].increment(result.item_count);
                 }
 
-                false
+                self.add_recipe_used(recipe);
+                if items[0].item.id == sculith_data::item::Item::WET_SPONGE.id
+                    && !items[1].is_empty()
+                    && items[1].item.id == sculith_data::item::Item::BUCKET.id
+                {
+                    items[1] = ItemStack::new(1, &sculith_data::item::Item::WATER_BUCKET);
+                }
+
+                items[0].decrement(1);
+                true
             }
         }
     };
@@ -815,6 +820,54 @@ pub fn build_furnace_actor(
 mod tests {
     use super::*;
     use sculith_util::math::position::BlockPos;
+
+    #[test]
+    fn smelting_checks_the_whole_result_before_consuming_input() -> Result<(), &'static str> {
+        use crate::block::entities::furnace::FurnaceBlockEntity;
+        use sculith_data::{
+            item::Item,
+            recipes::{CookingRecipeKind, get_cooking_recipe_with_ingredient},
+        };
+
+        let furnace = FurnaceBlockEntity::new(BlockPos::new(0, 64, 0));
+        let mut recipe =
+            get_cooking_recipe_with_ingredient(&Item::RAW_IRON, CookingRecipeKind::Smelting)
+                .ok_or("raw iron smelting recipe")?
+                .clone();
+        furnace.set_stack(0, ItemStack::new(2, &Item::RAW_IRON));
+        let mut named = ItemStack::new(1, &Item::IRON_INGOT);
+        named.set_custom_name("Festival token".to_owned());
+        furnace.set_stack(2, named.clone());
+        assert!(!furnace.can_accept_recipe_output(Some(&recipe), 64));
+        assert!(!furnace.craft_recipe(Some(&recipe)));
+        assert!(furnace.get_output_item().are_equal(&named));
+
+        recipe.result.count = 2;
+        furnace.set_stack(2, ItemStack::new(63, &Item::IRON_INGOT));
+        assert!(!furnace.can_accept_recipe_output(Some(&recipe), 64));
+        assert!(!furnace.craft_recipe(Some(&recipe)));
+        assert_eq!(furnace.get_input_item().item_count, 2);
+        assert_eq!(furnace.get_output_item().item_count, 63);
+        assert!(
+            furnace
+                .recipes_used
+                .lock()
+                .map_err(|_| "recipe lock")?
+                .is_empty()
+        );
+
+        furnace.set_stack(2, ItemStack::new(62, &Item::IRON_INGOT));
+        assert!(furnace.can_accept_recipe_output(Some(&recipe), 64));
+        assert!(furnace.craft_recipe(Some(&recipe)));
+        assert_eq!(furnace.get_input_item().item_count, 1);
+        assert_eq!(furnace.get_output_item().item_count, 64);
+        furnace.set_stack(2, ItemStack::EMPTY.clone());
+        furnace.set_stack(0, ItemStack::new(1, &Item::DIRT));
+        assert!(!furnace.craft_recipe(Some(&recipe)));
+        assert_eq!(furnace.get_input_item().item.id, Item::DIRT.id);
+        assert!(furnace.get_output_item().is_empty());
+        Ok(())
+    }
 
     #[test]
     fn furnace_actor_builder() {
