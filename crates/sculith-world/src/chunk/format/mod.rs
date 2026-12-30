@@ -194,6 +194,68 @@ fn lowest_biome_section_y(root_tag: &NbtCompound) -> Option<i32> {
         .map(|y| y.min(0))
 }
 
+// Java's MoveNoiseBiomesFix separated the 4³ noise samples from the 16³
+// block biomes. Only a uniform section can round-trip through either layout.
+const BLOCK_BIOMES_DATA_VERSION: i32 = 5116;
+
+fn check_biome_storage(section: &NbtCompound, block_biomes: bool) -> Result<(), ChunkParsingError> {
+    use sculith_nbt::tag::NbtTag;
+
+    let invalid = |reason: &str| {
+        ChunkParsingError::ErrorDeserializingChunk(format!(
+            "Unsupported biome storage at section Y={}: {reason}",
+            section_y(section)
+        ))
+    };
+    if section.has("noise_biomes") {
+        return Err(invalid("separate noise_biomes"));
+    }
+    let Some(biomes) = section.get_compound("biomes") else {
+        if section.has("biomes") || (block_biomes && section.has("block_states")) {
+            return Err(invalid("missing or invalid biome container"));
+        }
+        // Light-only sections have no biome data.
+        return Ok(());
+    };
+    let entries = match biomes.get("palette") {
+        Some(NbtTag::List(values)) => values.len(),
+        Some(NbtTag::ByteArray(values)) => values.len(),
+        Some(NbtTag::IntArray(values)) => values.len(),
+        _ => return Err(invalid("missing or invalid palette")),
+    };
+    if !(1..=BiomePalette::VOLUME).contains(&entries) {
+        return Err(invalid("palette does not fit a quart section"));
+    }
+    if block_biomes {
+        let Some([NbtTag::String(name)]) = biomes.get_list("palette") else {
+            return Err(invalid("block-resolution biome palette"));
+        };
+        if sculith_data::biome::Biome::from_name(name.strip_prefix("minecraft:").unwrap_or(name))
+            .is_none()
+        {
+            return Err(invalid("unknown biome"));
+        }
+    }
+
+    // A region may contain chunks with missing or stale DataVersion tags.
+    // The quart decoder would silently discard any remaining packed words.
+    let words = match biomes.get("data") {
+        None => 0,
+        Some(NbtTag::LongArray(data)) => data.len(),
+        _ => return Err(invalid("invalid packed biome data")),
+    };
+    let expected = if entries == 1 {
+        0
+    } else {
+        let bits = usize::from(sculith_util::encompassing_bits(entries));
+        BiomePalette::VOLUME.div_ceil(u64::BITS as usize / bits)
+    };
+    if words != expected {
+        return Err(invalid("packed data does not fit a quart section"));
+    }
+    Ok(())
+}
+
 fn extract_u16_array(tag: &sculith_nbt::tag::NbtTag) -> Option<Box<[BlockStateId]>> {
     match tag {
         sculith_nbt::tag::NbtTag::IntArray(arr) => Some(
@@ -357,10 +419,23 @@ impl ChunkData {
             )));
         };
 
+        if matches!(
+            status_name(&root_tag),
+            "minecraft:noise_biomes" | "noise_biomes"
+        ) {
+            return Err(ChunkParsingError::ErrorDeserializingChunk(
+                "Unsupported noise_biomes generation stage".into(),
+            ));
+        }
+        let block_biomes = root_tag
+            .get_int("DataVersion")
+            .is_some_and(|version| version >= BLOCK_BIOMES_DATA_VERSION);
         let mut max_y_section = min_y_section;
         if let Some(sections_list) = root_tag.get_list("sections") {
             for section_tag in sections_list {
                 if let sculith_nbt::tag::NbtTag::Compound(section_compound) = section_tag {
+                    // Check even sections the height filter below would discard.
+                    check_biome_storage(section_compound, block_biomes)?;
                     let y = section_y(section_compound) as i8;
                     if y > max_y_section {
                         max_y_section = y;
@@ -1874,6 +1949,151 @@ mod tests {
             NbtTag::List(sections.into_iter().map(NbtTag::Compound).collect()),
         );
         sculith_nbt::Nbt::new(String::new(), root)
+    }
+
+    fn biome_section(names: &[&str], words: Vec<i64>) -> NbtCompound {
+        let mut biomes = NbtCompound::new();
+        biomes.put_list(
+            "palette",
+            names
+                .iter()
+                .map(|name| NbtTag::String(format!("minecraft:{name}").into()))
+                .collect(),
+        );
+        if !words.is_empty() {
+            biomes.put("data", NbtTag::LongArray(words));
+        }
+        let mut section = test_section(0, "minecraft:stone", false);
+        section.put_compound("biomes", biomes);
+        section
+    }
+
+    fn assert_unreadable_biomes(source: sculith_nbt::Nbt) {
+        for bytes in [source.clone().write(), source.write_unnamed()] {
+            assert!(matches!(
+                ChunkData::from_bytes(&bytes, Vector2::new(0, 0)),
+                Err(ChunkReadingError::ParsingError(
+                    ChunkParsingError::ErrorDeserializingChunk(reason)
+                )) if reason.contains("biome")
+            ));
+        }
+    }
+
+    #[test]
+    fn block_biomes_never_load_as_the_first_64_samples() {
+        // Only block 4095 differs. The quart decoder used to lose it on save.
+        let mut words = vec![0; 64];
+        words[63] = i64::MIN;
+        let names = ["plains", "desert"];
+        let section = biome_section(&names, words);
+        for version in [Some(5136), Some(5141), Some(WORLD_DATA_VERSION), None] {
+            let mut source = test_chunk(vec![section.clone()]);
+            if let Some(version) = version {
+                source.root_tag.put_int("DataVersion", version);
+            } else {
+                source.root_tag.child_tags.remove("DataVersion");
+            }
+            assert_unreadable_biomes(source);
+        }
+
+        // A truncated block container can have exactly the quart array length.
+        let mut truncated = test_chunk(vec![biome_section(&names, vec![1])]);
+        truncated.root_tag.put_int("DataVersion", 5116);
+        assert_unreadable_biomes(truncated);
+        let mut unknown = test_chunk(vec![biome_section(&["unknown_biome"], Vec::new())]);
+        unknown.root_tag.put_int("DataVersion", 5141);
+        assert_unreadable_biomes(unknown);
+    }
+
+    #[test]
+    fn mixed_region_conversion_preserves_unsupported_biome_bytes()
+    -> Result<(), Box<dyn std::error::Error>> {
+        use crate::chunk::io::{
+            RegionFile,
+            converter::{RegionFormat, convert_region},
+        };
+        use anvil::AnvilRegion;
+        use pump::PumpFile;
+        use sculith_config::chunk::{AnvilChunkConfig, ChunkConfig};
+
+        let dir = tempfile::tempdir()?;
+        let pos = Vector2::new(0, 0);
+        let path = dir.path().join(AnvilRegion::file_name(pos));
+        let mut newer = test_chunk(vec![biome_section(&["plains", "desert"], vec![1; 64])]);
+        newer.root_tag.put_int("DataVersion", 5141);
+        let original = newer.write();
+        let mut supported = test_chunk(vec![test_section(0, "minecraft:stone", true)]);
+        supported.root_tag.put_int("xPos", 1);
+        let config = AnvilChunkConfig::default();
+        let mut region = AnvilRegion::open(&path, pos)?;
+        region.stage_chunk(0, AnvilRegion::encode_chunk(original.clone(), &config)?);
+        region.stage_chunk(1, AnvilRegion::encode_chunk(supported.write(), &config)?);
+        region.flush(true)?;
+        drop(region);
+
+        convert_region(&path, RegionFormat::Anvil, pos, &ChunkConfig::Pump, false)?;
+        let pump = PumpFile::open(&dir.path().join(PumpFile::file_name(pos)), pos)?;
+        let read = |index| {
+            let raw = pump
+                .read_chunk(index)?
+                .ok_or(ChunkReadingError::ChunkNotExist)?;
+            PumpFile::decode_chunk(raw)
+        };
+        let preserved = read(0)?;
+        assert_eq!(preserved, original);
+        assert!(matches!(
+            ChunkData::from_bytes(&preserved, pos),
+            Err(ChunkReadingError::ParsingError(_))
+        ));
+        let converted = read(1)?;
+        assert!(converted.starts_with(&pump::PUMP_CHUNK_MAGIC));
+        ChunkData::from_bytes(&converted, Vector2::new(1, 0))?;
+        Ok(())
+    }
+
+    #[test]
+    fn noise_biomes_never_fall_back_to_an_empty_chunk() {
+        let mut section = test_section(-1, "minecraft:stone", true);
+        let mut noise = NbtCompound::new();
+        noise.put_list("palette", vec![NbtTag::String("minecraft:desert".into())]);
+        section.put_compound("noise_biomes", noise);
+        let mut source = test_chunk(vec![section, test_section(0, "minecraft:air", true)]);
+        // A section below yPos would be skipped by the normal palette loop.
+        source.root_tag.put_int("yPos", 0);
+        assert_unreadable_biomes(source);
+
+        let mut partial = test_chunk(vec![test_section(0, "minecraft:air", true)]);
+        partial
+            .root_tag
+            .put_string("status", "minecraft:noise_biomes".into());
+        assert_unreadable_biomes(partial);
+    }
+
+    #[test]
+    fn quart_padding_and_uniform_block_biomes_survive_storage() -> Result<(), ChunkParsingError> {
+        use sculith_data::biome::Biome;
+
+        // Five entries need three bits. The last quart occupies a fourth word.
+        let names = ["plains", "desert", "forest", "ocean", "frozen_ocean"];
+        let quart = test_chunk(vec![biome_section(&names, vec![0, 0, 0, 4])]);
+        let mut uniform = test_chunk(vec![biome_section(&["frozen_ocean"], Vec::new())]);
+        uniform.root_tag.put_int("DataVersion", 5141);
+        let pos = Vector2::new(0, 0);
+        for (source, first) in [(quart, Biome::PLAINS.id), (uniform, Biome::FROZEN_OCEAN.id)] {
+            let chunk = ChunkData::internal_from_bytes(&source.write(), pos)?;
+            for bytes in [chunk.internal_to_bytes(), chunk.internal_to_pump_bytes()] {
+                let saved = ChunkData::internal_from_bytes(&bytes, pos)?;
+                assert_eq!(
+                    saved.section.get_rough_biome_absolute_y(0, 0, 0),
+                    Some(first)
+                );
+                assert_eq!(
+                    saved.section.get_rough_biome_absolute_y(15, 15, 15),
+                    Some(Biome::FROZEN_OCEAN.id)
+                );
+            }
+        }
+        Ok(())
     }
 
     #[test]

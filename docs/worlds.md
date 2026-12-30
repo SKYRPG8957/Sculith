@@ -2,6 +2,19 @@
 
 Sculith supports **Anvil**, **Linear**, and **Pump** world storage formats, plus importing existing Minecraft: Bedrock Edition worlds.
 
+### Java world versions
+
+Sculith can serve Java 26.4 and 26.4.1 clients while keeping a shared 4×4×4
+biome grid per section on disk. Each sample covers a 4×4×4 block region.
+The server expands this grid when sending chunks and biome updates to those
+clients. Biome edits still use the shared grid.
+
+Keep your original world and test a copy before migrating. Sculith rejects
+worlds with a newer `level.dat` than its supported data version (5023).
+Mixed region files may also contain newer chunks. Sections with separate
+`noise_biomes` or mixed block-resolution biome data cannot be loaded safely.
+The loader rejects these sections to prevent overwriting the original biomes.
+
 ## World Configuration
 
 Create a flat world in `server.properties`:
