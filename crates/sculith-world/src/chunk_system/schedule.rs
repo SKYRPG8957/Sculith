@@ -19,7 +19,7 @@ use sculith_nbt::NbtCompound;
 use sculith_util::math::vector2::Vector2;
 use sculith_util::shard_map::ShardMap;
 use slotmap::Key;
-use std::cmp::{Ordering, max};
+use std::cmp::{Ordering, Reverse, max};
 use std::collections::{BinaryHeap, HashMap, VecDeque};
 use std::mem::swap;
 use std::sync::atomic::Ordering::{Acquire, Relaxed};
@@ -38,10 +38,35 @@ enum Urgency {
     Normal,
 }
 
+// Capture the exposed edge before dispatch. Re-reading it after individual
+// workers finish would let timing decide which overlapping pool survives.
+#[derive(Clone, Copy)]
+struct FeatureView {
+    center: ChunkPos,
+    level: i8,
+    along_x: bool,
+}
+
+impl FeatureView {
+    fn side(self, pos: ChunkPos, level: i8) -> Option<(u32, bool, Reverse<i32>, Reverse<i32>)> {
+        let dx = pos.x.abs_diff(self.center.x);
+        let dz = pos.y.abs_diff(self.center.y);
+        // Only order ties in this view's distance field.
+        if level < self.level || u32::from(level.abs_diff(self.level)) != dx.max(dz) {
+            return None;
+        }
+        // Expand from each axis towards the corners, starting along the
+        // edge of existing terrain. A pool's rim may touch the next column.
+        let across = if self.along_x { dz > dx } else { dx > dz };
+        Some((dx.min(dz), across, Reverse(pos.y), Reverse(pos.x)))
+    }
+}
+
 #[derive(Default)]
 pub(crate) struct GenerationOrder {
     pub(super) forced: Vec<ChunkPos>,
     arrivals: VecDeque<ChunkPos>,
+    feature_view: Option<FeatureView>,
 }
 
 impl GenerationOrder {
@@ -49,20 +74,61 @@ impl GenerationOrder {
     // newly requested centers. Shifting a view by a column must not restart
     // work on its first visible chunk or put it behind the other arrivals.
     pub(super) fn consider(&mut self, levels: &ChunkLevel, pos: ChunkPos) {
-        let Some(&level) = levels.get(&pos) else {
-            return;
-        };
-        if level < ChunkLoading::FULL_CHUNK_LEVEL
+        if Self::view_level(levels, pos).is_some() {
+            self.arrivals.push_back(pos);
+        }
+    }
+
+    fn view_level(levels: &ChunkLevel, pos: ChunkPos) -> Option<i8> {
+        let level = *levels.get(&pos)?;
+        (level < ChunkLoading::FULL_CHUNK_LEVEL
             && sculith_data::chunk_view_lut::get_chebyshev_ring(1)
                 .iter()
                 .all(|&(x, z)| {
                     levels
                         .get(&pos.add_raw(i32::from(x), i32::from(z)))
                         .is_none_or(|&neighbor| neighbor >= level)
-                })
-        {
-            self.arrivals.push_back(pos);
+                }))
+        .then_some(level)
+    }
+
+    fn refresh_feature_view(
+        &mut self,
+        levels: &ChunkLevel,
+        holders: &HashMap<ChunkPos, ChunkHolder>,
+    ) {
+        // A completed center loses scheduling urgency, but its outer rings
+        // still need the same ordering until the ticket moves or expires.
+        let previous = self.feature_view.take();
+        let Some(center) = self
+            .arrivals
+            .front()
+            .copied()
+            .or_else(|| previous.map(|v| v.center))
+        else {
+            return;
+        };
+        let Some(level) = Self::view_level(levels, center) else {
+            return;
+        };
+        if self.arrivals.len() > 1 {
+            return;
         }
+        let along_x = previous.filter(|v| v.center == center).map_or_else(
+            || {
+                [-1, 1].into_iter().any(|z| {
+                    holders
+                        .get(&center.add_raw(0, z))
+                        .is_some_and(|h| h.current_stage >= StagedChunkEnum::Features)
+                })
+            },
+            |v| v.along_x,
+        );
+        self.feature_view = Some(FeatureView {
+            center,
+            level,
+            along_x,
+        });
     }
 
     pub(super) fn advance(
@@ -687,7 +753,8 @@ impl GenerationSchedule {
                 .get(&p)
                 .copied()
                 .unwrap_or(ChunkLoading::MAX_LEVEL);
-            (first, level, p.x, p.y)
+            let side = self.order.feature_view.and_then(|v| v.side(p, level));
+            (first, level, side, p.x, p.y)
         };
         let own = rank(pos);
         let overlap = 2 * Features.get_write_radius();
@@ -1702,6 +1769,8 @@ impl GenerationSchedule {
         if !self.queue_dirty {
             return started;
         }
+        self.order
+            .refresh_feature_view(&self.last_level, &self.chunk_map);
         // A force-ticket cancellation alone can release a parked slice.
         self.check_waiting_tasks();
         self.sort_queue();

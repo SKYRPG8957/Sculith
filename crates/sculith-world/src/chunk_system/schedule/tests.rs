@@ -574,3 +574,101 @@ fn only_live_sulfur_writers_with_overlapping_caches_can_park_features() -> Resul
     }
     Ok(())
 }
+
+#[test]
+fn outer_pools_keep_their_view_after_center_delivery_until_tickets_move() -> Result<(), &'static str>
+{
+    use super::super::channel::Distances;
+    use StagedChunkEnum::{Carvers, Features, Full};
+    use sculith_data::chunk::Biome;
+
+    let center = ChunkPos::new(-118, -32);
+    let axis = center.add_raw(5, 0);
+    let corner = center.add_raw(5, -1);
+    let mut schedule = feature_pair(axis, corner);
+    let Some(Chunk::Proto(cave)) = schedule
+        .chunk_map
+        .get_mut(&axis)
+        .and_then(|h| h.chunk.as_mut())
+    else {
+        return Err("missing common pool terrain");
+    };
+    cave.flat_biome_map[0] = Biome::SULFUR_CAVES.id;
+    let level = ChunkLoading::get_level_from_view_distance(2);
+    schedule.last_level.insert(center, level);
+    schedule.chunk_map.insert(
+        center,
+        ChunkHolder {
+            current_stage: Carvers,
+            target_stage: Full,
+            ..ChunkHolder::default()
+        },
+    );
+    schedule.order.consider(&schedule.last_level, center);
+    schedule.apply_ticket_changes((None, Some(Vec::new())));
+    assert!(schedule.is_task_ready(axis, Features));
+    assert!(!schedule.is_task_ready(corner, Features));
+
+    schedule
+        .chunk_map
+        .get_mut(&center)
+        .ok_or("missing center")?
+        .current_stage = Full;
+    schedule.apply_ticket_changes((None, None));
+    assert_eq!(schedule.order.single_center(), None);
+    assert!(schedule.is_task_ready(axis, Features));
+    assert!(!schedule.is_task_ready(corner, Features));
+
+    // A view can move without changing the desired generation stage.
+    let patch = [(center, level + 1), (center.add_raw(0, -1), level)]
+        .into_iter()
+        .collect();
+    schedule.apply_ticket_changes((
+        Some((HashMapType::default(), Distances::Patch(patch))),
+        None,
+    ));
+    assert!(!schedule.is_task_ready(axis, Features));
+    assert!(schedule.is_task_ready(corner, Features));
+    Ok(())
+}
+
+#[test]
+fn pool_ties_use_the_incoming_edge_before_a_neighbor_finishes() {
+    use StagedChunkEnum::{Carvers, Features, Full};
+
+    let center = ChunkPos::new(15, -16);
+    let x = center.add_raw(1, 0);
+    let z = center.add_raw(0, 1);
+    for along_x in [false, true] {
+        let mut schedule = feature_pair(x, z);
+        schedule.last_level.insert(center, 41);
+        schedule.last_level.insert(x, 42);
+        schedule.last_level.insert(z, 42);
+        schedule.chunk_map.insert(
+            center,
+            ChunkHolder {
+                current_stage: Carvers,
+                target_stage: Full,
+                ..ChunkHolder::default()
+            },
+        );
+        let edge = center.add_raw(0, -1);
+        if along_x {
+            schedule.chunk_map.entry(edge).or_default().current_stage = Features;
+        }
+        schedule.order.consider(&schedule.last_level, center);
+        schedule.apply_ticket_changes((None, Some(Vec::new())));
+        for _ in 0..2 {
+            assert_eq!(
+                schedule.waiting_for_sulfur_neighbor(x, Some(center)),
+                !along_x
+            );
+            assert_eq!(
+                schedule.waiting_for_sulfur_neighbor(z, Some(center)),
+                along_x
+            );
+            schedule.chunk_map.entry(edge).or_default().current_stage = Features;
+            schedule.apply_ticket_changes((None, Some(Vec::new())));
+        }
+    }
+}
