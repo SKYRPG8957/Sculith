@@ -3521,6 +3521,18 @@ impl sculith::plugin::player::HostJavaPlayer for PluginHostState {
         Ok(to_wasm_java_version(client.version.load()))
     }
 
+    fn get_protocol_version(
+        &mut self,
+        player: Resource<sculith::plugin::player::JavaPlayer>,
+    ) -> wasmtime::Result<u32> {
+        let player = self.get(&player)?;
+        let client = player
+            .client
+            .java()
+            .ok_or_else(|| wasmtime::Error::msg("Not a Java player"))?;
+        Ok(u32::try_from(client.version.load().protocol_version()).unwrap_or(0))
+    }
+
     fn get_brand(
         &mut self,
         player: Resource<sculith::plugin::player::JavaPlayer>,
@@ -3919,6 +3931,17 @@ impl sculith::plugin::player::HostBedrockPlayer for PluginHostState {
         } else {
             Ok(sculith::plugin::player::BedrockMinecraftVersion::Unknown)
         }
+    }
+
+    fn get_protocol_version(
+        &mut self,
+        player: Resource<sculith::plugin::player::BedrockPlayer>,
+    ) -> wasmtime::Result<u32> {
+        let player = self.get(&player)?;
+        Ok(player
+            .client
+            .bedrock()
+            .map_or(0, |client| client.protocol_version.load(Ordering::Relaxed)))
     }
 
     fn get_ability(

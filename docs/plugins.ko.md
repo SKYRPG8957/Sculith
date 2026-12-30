@@ -84,7 +84,7 @@ ABI 78에서 엔티티가 물약 효과의 남은 시간과 포털 이동에 필
 
 Rust 플러그인에서 조합 결과를 만들 때 기존 구조체 리터럴을 `OwnedRecipeResult::new(item_id, count)`로 바꾸세요. 이름이나 아이템 구성 요소까지 유지하려면 아이템 스택을 먼저 설정하고 `OwnedRecipeResult::from(&stack)`으로 등록하세요. 등록 뒤 원본을 바꿔도 이미 등록한 결과는 유지됩니다.
 
-Bedrock 1.26.70과 1.26.71은 프로토콜 2259를 공유하므로 Rust에서는 둘 다 `V_1_26_70`으로 식별됩니다. Wasm v0.2에서는 기존 버전 열거형에 없는 클라이언트를 구분할 때 `get-protocol-version`으로 번호를 확인하세요.
+Bedrock 1.26.70과 1.26.71은 프로토콜 2259를 공유하므로 Rust에서는 둘 다 `V_1_26_70`으로 식별됩니다. 네트워크 패킷 번호를 선택할 때는 아래의 프로토콜 번호를 사용하세요.
 
 이전 Windows 실행 파일은 업데이트할 때 이 안내를 표시하지 않을 수 있습니다. 서버의 [`PLUGIN_API_VERSION`](../crates/sculith-core/src/plugin/mod.rs)과 플러그인의 `SCULITH_API_VERSION`이 다르면 로더가 실행을 거부합니다. 숫자만 바꾸면 메모리 레이아웃이 달라 서버가 종료될 수 있습니다.
 
@@ -93,6 +93,15 @@ ABI 69부터 `BonemealArgs`에 행동 주체인 `player`가 들어갑니다. 디
 ### 패킷과 효과음
 
 Wasm의 Java `send_packet`은 받는 플레이어의 버전으로 패킷 번호와 내용을 인코딩합니다. 원시 바이트를 직접 보내는 `send_raw_packet`은 플러그인에서 접속 버전에 맞게 구성해야 합니다.
+
+`PacketSentEvent`의 ID와 본문은 수신자에게 전송할 형식입니다. Java 26.3에서 소리 재생과 중지 ID는 119와 121입니다. 26.4와 26.4.1에서는 120과 122입니다. 이벤트를 변경할 때는 에디션과 버전을 모두 확인하세요.
+
+Sculith 0.2.7에서 Wasm 0.1과 0.2 모두 `as_java()` 또는 `as_bedrock()`으로 얻은 플레이어의 `get_protocol_version()`을 쓸 수 있습니다. WIT에서는 `get-protocol-version`입니다. 기존 `get_version()` 열거형이 최신 버전을 `Unknown`으로 반환할 수 있어도 이 메서드는 접속에 사용한 번호를 반환합니다. 새 메서드를 가져오는 플러그인은 서버를 먼저 업데이트한 뒤 배포하세요.
+
+| 클라이언트 | 프로토콜 |
+| --- | --- |
+| Java 26.3 / 26.4 / 26.4.1 | 777 / 778 / 779 |
+| Bedrock 1.26.63 / 1.26.70·71 | 2225 / 2259 |
 
 효과음 이름은 `entity.experience_orb.pickup`처럼 단어 안의 밑줄을 그대로 씁니다. 공통 리소스팩의 소리 매핑이 [기본 매핑](../crates/sculith-core/src/resource_pack/sounds.rs)보다 우선합니다. Bedrock에 대응하는 기본음이 없으면 팩에 직접 연결하세요. Bedrock은 소리 중지 패킷에서 카테고리를 구분하지 못하므로 특정 소리를 멈추려면 이름을 지정하세요.
 

@@ -3893,6 +3893,18 @@ impl sculith::plugin::player::HostJavaPlayer for PluginHostState {
         Ok(to_wasm_java_version(client.version.load()))
     }
 
+    fn get_protocol_version(
+        &mut self,
+        player: Resource<sculith::plugin::player::JavaPlayer>,
+    ) -> wasmtime::Result<u32> {
+        let player = self.get(&player)?;
+        let client = player
+            .client
+            .java()
+            .ok_or_else(|| wasmtime::Error::msg("Not a Java player"))?;
+        Ok(u32::try_from(client.version.load().protocol_version()).unwrap_or(0))
+    }
+
     fn get_connection_id(
         &mut self,
         player: Resource<sculith::plugin::player::JavaPlayer>,

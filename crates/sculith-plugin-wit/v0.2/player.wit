@@ -1462,6 +1462,10 @@ interface player {
         /// Returns the Minecraft Java Edition version of the player.
         get-version: func() -> java-minecraft-version;
 
+        /// Negotiated Java protocol number, or zero if unknown. The version
+        /// enum predates some protocols that share the same packet layout.
+        get-protocol-version: func() -> u32;
+
         /// Returns the network connection ID assigned when the client connected.
         get-connection-id: func() -> u64;
 

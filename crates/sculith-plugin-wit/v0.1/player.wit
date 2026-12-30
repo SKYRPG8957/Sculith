@@ -1364,6 +1364,10 @@ interface player {
         /// Returns the Minecraft Java Edition version of the player.
         get-version: func() -> java-minecraft-version;
 
+        /// Negotiated Java protocol number, or zero if unknown. The version
+        /// enum predates some protocols that share the same packet layout.
+        get-protocol-version: func() -> u32;
+
         /// Returns the brand of the player's client (e.g., \"vanilla\", \"fabric\").
         get-brand: func() -> string;
 
@@ -1414,6 +1418,9 @@ interface player {
     resource bedrock-player {
         /// Returns the Minecraft Bedrock Edition version of the player.
         get-version: func() -> bedrock-minecraft-version;
+
+        /// Returns the raw Bedrock network protocol version spoken by the client.
+        get-protocol-version: func() -> u32;
 
         /// Returns the player's configuration settings.
         get-settings: func() -> bedrock-player-settings;
