@@ -41,6 +41,7 @@ use std::sync::{Arc, Weak};
 use uuid::Uuid;
 
 pub mod drowned;
+mod exposure;
 pub mod frostbite;
 pub mod husk;
 #[allow(clippy::module_inception)]
@@ -71,15 +72,14 @@ const BABY_CHANCE: f32 = 0.05;
 const CHICKEN_JOCKEY_CHANCE: f32 = 0.05;
 const HALLOWEEN_HEAD_CHANCE: f32 = 0.25;
 const JACK_O_LANTERN_CHANCE: f32 = 0.1;
-const DROWNING_AFFLICTION_TICKS: i32 = 600;
-const DROWNING_CONVERSION_TICKS: i32 = 300;
 
 /// Shared state and behaviour of every zombie-family mob.
 pub struct ZombieEntityBase {
     pub mob_entity: MobEntity,
     pub can_break_doors: AtomicBool,
     pub is_baby: AtomicBool,
-    drowning: ConversionTracker,
+    drowning: Option<ConversionTracker>,
+    freezing: Option<ConversionTracker>,
 }
 
 impl ZombieEntityBase {
@@ -112,18 +112,14 @@ impl ZombieEntityBase {
     }
 
     pub fn with_behaviour_goals(entity: Entity, add_behaviour_goals: fn(&MobEntity)) -> Arc<Self> {
+        let (drowning, freezing) = exposure::trackers(&entity);
         let mob_entity = MobEntity::new(entity);
         let zombie = Self {
             mob_entity,
             can_break_doors: AtomicBool::new(false),
             is_baby: AtomicBool::new(false),
-            drowning: ConversionTracker::new(
-                tracked_data::zombie::DATA_DROWNED_CONVERSION_ID,
-                "InWaterTime",
-                DROWNING_AFFLICTION_TICKS,
-                "DrownedConversionTime",
-                DROWNING_CONVERSION_TICKS,
-            ),
+            drowning,
+            freezing,
         };
         let mob_arc = Arc::new(zombie);
         let mob_weak: Weak<dyn Mob> = {
@@ -205,7 +201,9 @@ impl ZombieEntityBase {
 
     #[must_use]
     pub fn is_under_water_converting(&self) -> bool {
-        self.drowning.is_converting()
+        self.drowning
+            .as_ref()
+            .is_some_and(ConversionTracker::is_converting)
     }
 
     #[must_use]
@@ -390,38 +388,6 @@ impl ZombieEntityBase {
         }
     }
 
-    /// Converts to `converts_to` after enough time with its eyes under water.
-    pub fn tick_drowning(
-        &self,
-        mob: &dyn Mob,
-        converts_to: &'static EntityType,
-        conversion_sound: WorldEvent,
-    ) {
-        let afflicted = self.mob_entity.living_entity.entity.is_submerged_in_water();
-        self.drowning.tick(mob, afflicted, || {
-            let world = mob.get_entity().world.load_full();
-            convert_to(
-                mob,
-                converts_to,
-                ConversionParams::single(true, true),
-                |converted| {
-                    if let Some(zombie) = converted.as_zombie() {
-                        let difficulty_modifier = zombie.difficulty_here(&world).special_multiplier;
-                        zombie.handle_attributes(
-                            converted,
-                            difficulty_modifier,
-                            EntitySpawnReason::Conversion,
-                        );
-                    }
-                    let converted = converted.get_entity();
-                    if !converted.is_silent() {
-                        world.sync_world_event(conversion_sound, converted.block_pos.load(), 0);
-                    }
-                },
-            );
-        });
-    }
-
     /// Hard difficulty can call reinforcements from up to 40 blocks away when hurt.
     #[must_use]
     pub fn has_global_tick_reach(&self) -> bool {
@@ -592,17 +558,22 @@ impl ZombieEntityBase {
     pub fn write_nbt(&self, nbt: &mut NbtCompound) {
         nbt.put_bool("IsBaby", self.is_baby());
         nbt.put_bool("CanBreakDoors", self.can_break_doors());
-        self.drowning.write_nbt(
-            nbt,
-            self.mob_entity.living_entity.entity.is_submerged_in_water(),
-        );
+        let entity = &self.mob_entity.living_entity.entity;
+        if let Some(tracker) = &self.drowning {
+            tracker.write_nbt(nbt, entity.is_submerged_in_water());
+        }
+        if let Some(tracker) = &self.freezing {
+            tracker.write_nbt(nbt, self.exposed_to_snow().unwrap_or(true));
+        }
     }
 
     pub fn read_nbt(&self, mob: &dyn Mob, nbt: &NbtCompound) {
         self.set_baby(nbt.get_bool("IsBaby").unwrap_or(false));
         self.set_can_break_doors(nbt.get_bool("CanBreakDoors").unwrap_or(false), mob);
-        self.drowning
-            .read_nbt(&self.mob_entity.living_entity.entity, nbt);
+        for tracker in [&self.drowning, &self.freezing].into_iter().flatten() {
+            tracker.read_nbt(&self.mob_entity.living_entity.entity, nbt);
+        }
+        self.sync_conversion_flags();
     }
 }
 

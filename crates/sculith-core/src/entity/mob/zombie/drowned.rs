@@ -12,6 +12,7 @@ use sculith_data::item::Item;
 use sculith_data::item_stack::ItemStack;
 use sculith_data::sound::Sound;
 use sculith_data::tag::{self, Taggable};
+use sculith_data::world::WorldEvent;
 use sculith_nbt::compound::NbtCompound;
 use sculith_util::Hand;
 use sculith_util::math::position::BlockPos;
@@ -240,6 +241,11 @@ impl Mob for DrownedEntity {
 
     fn wants_to_pick_up(&self, stack: &ItemStack) -> bool {
         !stack.item.has_tag(&tag::Item::MINECRAFT_SPEARS) && super::wants_to_pick_up(self, stack)
+    }
+
+    fn post_tick(&self) {
+        self.entity
+            .tick_freezing(self, &EntityType::ZOMBIE, WorldEvent::SoundDrownedToZombie);
     }
 
     fn mob_play_step_sound(&self, _pos: &BlockPos, _state: &BlockState) {

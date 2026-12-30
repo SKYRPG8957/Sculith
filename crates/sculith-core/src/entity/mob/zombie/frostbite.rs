@@ -105,8 +105,11 @@ impl Mob for FrostbiteEntity {
     }
 
     fn post_tick(&self) {
-        self.entity
-            .tick_drowning(self, &EntityType::ZOMBIE, WorldEvent::SoundHuskToZombie);
+        self.entity.tick_drowning(
+            self,
+            &EntityType::ZOMBIE,
+            WorldEvent::SoundFrostbiteToZombie,
+        );
     }
 
     fn mob_write_nbt(&self, nbt: &mut NbtCompound) {

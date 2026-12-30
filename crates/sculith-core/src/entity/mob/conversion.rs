@@ -243,18 +243,35 @@ impl ConversionTracker {
         }
     }
 
+    fn reset(&self, entity: &Entity) {
+        if self.affliction_time.load(Relaxed) != NOT_CONVERTING {
+            self.affliction_time.store(NOT_CONVERTING, Relaxed);
+        }
+        if self.is_converting() {
+            self.set_converting(entity, false);
+        }
+    }
+
     /// Runs `convert` once the conversion time runs out.
     pub fn tick(&self, mob: &dyn Mob, afflicted: bool, convert: impl FnOnce()) {
         let entity = mob.get_entity();
-        if !entity.is_alive() || mob.get_mob_entity().is_no_ai() {
+        let base = mob.get_mob_entity();
+        if entity.is_removed() || base.living_entity.is_dead_or_dying() || base.is_no_ai() {
             return;
         }
         if !afflicted {
-            self.affliction_time.store(NOT_CONVERTING, Relaxed);
-            self.set_converting(entity, false);
+            self.reset(entity);
         } else if self.is_converting() {
-            if self.conversion_time.fetch_sub(1, Relaxed) - 1 < 0 {
+            // The tick after zero is the conversion tick. A spawn veto must not
+            // produce another event every tick while the actor stays exposed.
+            let previous = self
+                .conversion_time
+                .try_update(Relaxed, Relaxed, |time| (time >= 0).then_some(time - 1));
+            if previous == Ok(0) {
                 convert();
+                if !entity.is_removed() && self.awaiting_transfer() {
+                    self.reset(entity);
+                }
             }
         } else if self.affliction_time.fetch_add(1, Relaxed) + 1 >= self.total_affliction_time {
             self.start_conversion(entity, self.total_conversion_time);
@@ -266,6 +283,11 @@ impl ConversionTracker {
         self.converting.load(Relaxed)
     }
 
+    /// A plugin can reset or replace the countdown while the conversion hooks run.
+    pub(super) fn awaiting_transfer(&self) -> bool {
+        self.is_converting() && self.conversion_time.load(Relaxed) == NOT_CONVERTING
+    }
+
     fn set_converting(&self, entity: &Entity, converting: bool) {
         if self.converting.swap(converting, Relaxed) != converting {
             entity.set_synced_data(self.converting_data, converting);
@@ -273,7 +295,7 @@ impl ConversionTracker {
     }
 
     pub fn start_conversion(&self, entity: &Entity, time: i32) {
-        self.conversion_time.store(time, Relaxed);
+        self.conversion_time.store(time.max(0), Relaxed);
         self.set_converting(entity, true);
     }
 
@@ -281,7 +303,8 @@ impl ConversionTracker {
         nbt.put_int(
             self.conversion_time_tag,
             if self.is_converting() {
-                self.conversion_time.load(Relaxed)
+                // A snapshot taken by a hook can be restored on the final tick.
+                self.conversion_time.load(Relaxed).max(0)
             } else {
                 NOT_CONVERTING
             },
@@ -297,14 +320,16 @@ impl ConversionTracker {
     }
 
     pub fn read_nbt(&self, entity: &Entity, nbt: &NbtCompound) {
-        self.affliction_time
-            .store(nbt.get_int(self.affliction_time_tag).unwrap_or(0), Relaxed);
-        match nbt
-            .get_int(self.conversion_time_tag)
-            .unwrap_or(NOT_CONVERTING)
-        {
-            NOT_CONVERTING => self.set_converting(entity, false),
-            time => self.start_conversion(entity, time),
+        // Only elapsed exposure is incremented. Bound it even for imported
+        // NBT, while keeping custom positive countdown durations intact.
+        let elapsed = nbt.get_int(self.affliction_time_tag).unwrap_or(0);
+        self.affliction_time.store(
+            elapsed.clamp(NOT_CONVERTING, self.total_affliction_time),
+            Relaxed,
+        );
+        match nbt.get_int(self.conversion_time_tag) {
+            Some(time) if time >= 0 => self.start_conversion(entity, time),
+            _ => self.set_converting(entity, false),
         }
     }
 }

@@ -331,3 +331,138 @@ async fn frostbite_ice_ball_and_freezing_sounds_follow_the_listeners_version() -
     server.shutdown().await;
     Ok(())
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn bedrock_zombie_conversion_sounds_match_the_source_and_client_version() -> Result<()> {
+    use crate::entity::{EntityBase, r#type::from_type};
+    use sculith_data::{Block, bedrock_packet::LEVEL_SOUND_EVENT, entity::EntityType};
+    use sculith_nbt::compound::NbtCompound;
+    use sculith_util::math::position::BlockPos;
+    use sculith_world::world::BlockFlags;
+
+    let dir = tempfile::tempdir()?;
+    crate::content::install_for_test(&dir)?;
+    let (server, world, [bedrock, _], client) = mixed_block_session(&dir).await;
+    client.set_player(bedrock.clone());
+    let pos = Vector3::new(4.5, 200.0, 4.5);
+    let zombie = &EntityType::ZOMBIE;
+    let husk = &EntityType::HUSK;
+    let frostbite = &EntityType::FROSTBITE;
+    let drowned = &EntityType::DROWNED;
+    for (protocol, kind, wet, baby, silent, nearby, name) in [
+        (2225, zombie, false, false, false, true, ""),
+        (2225, drowned, false, true, false, true, ""),
+        (2259, zombie, false, false, true, true, ""),
+        (2259, zombie, false, false, false, false, ""),
+        (
+            2259,
+            zombie,
+            false,
+            false,
+            false,
+            true,
+            "convert_to_frostbite",
+        ),
+        (2259, drowned, false, true, false, true, "convert_to_zombie"),
+        (
+            2259,
+            husk,
+            false,
+            true,
+            false,
+            true,
+            "mob.husk.convert_to_zombie",
+        ),
+        (
+            2259,
+            frostbite,
+            true,
+            false,
+            false,
+            true,
+            "convert_to_zombie",
+        ),
+        (
+            2259,
+            husk,
+            true,
+            false,
+            false,
+            true,
+            "mob.husk.convert_to_zombie",
+        ),
+        (2259, zombie, true, true, false, true, "convert_to_drowned"),
+        (
+            2225,
+            husk,
+            true,
+            false,
+            false,
+            true,
+            "mob.husk.convert_to_zombie",
+        ),
+        (2225, zombie, true, false, false, true, "convert_to_drowned"),
+    ] {
+        client.protocol_version.store(protocol, Relaxed);
+        bedrock.get_entity().set_pos(if nearby {
+            pos
+        } else {
+            Vector3::new(120.0, 200.0, 4.5)
+        });
+        let actor = from_type(kind, pos, &world, uuid::Uuid::new_v4());
+        assert!(world.spawn_entity(actor.clone()));
+        let entity = actor.get_entity();
+        let mob = actor.get_mob().ok_or("zombie variant")?;
+        let mut nbt = NbtCompound::new();
+        if wet {
+            for y in [200, 201] {
+                world.set_block_state(
+                    &BlockPos::new(4, y, 4),
+                    Block::WATER.default_state.id,
+                    BlockFlags::empty(),
+                );
+            }
+            nbt.put_int("DrownedConversionTime", 0);
+        } else {
+            entity.is_in_powder_snow.store(true, Relaxed);
+            nbt.put_int("FrostbiteConversionTime", 0);
+        }
+        nbt.put_bool("IsBaby", baby);
+        mob.mob_read_nbt(&nbt);
+        entity.set_silent(silent);
+        mob.post_tick();
+        assert!(entity.is_removed());
+
+        let mut queue = client.outgoing_packet_queue_recv.try_lock()?;
+        let rx = queue.as_mut().ok_or("Bedrock receiver")?;
+        let mut sounds = Vec::new();
+        while let Ok(packet) = rx.try_recv() {
+            let (id, data) = split_raw_packet(&packet.data).ok_or("Bedrock frame")?;
+            if i32::from(id) == LEVEL_SOUND_EVENT {
+                sounds.push(data);
+            }
+        }
+        if name.is_empty() {
+            assert!(sounds.is_empty());
+            continue;
+        }
+        let actor_name = format!("minecraft:{}", kind.resource_name);
+        let mut expected = vec![u8::try_from(name.len())?];
+        expected.extend(name.as_bytes());
+        let coords = [4.5f32, if baby { 200.48999 } else { 200.95 }, 4.5]
+            .map(f32::to_le_bytes)
+            .concat();
+        expected.extend(coords);
+        expected.extend([1, u8::try_from(actor_name.len())?]);
+        expected.extend(actor_name.as_bytes());
+        expected.extend([u8::from(baby), 0]);
+        expected.extend(i64::from(entity.entity_id).to_le_bytes());
+        expected.push(0);
+        assert_eq!(sounds, [Bytes::from(expected)]);
+    }
+    client.clear_player();
+    world.players.store(Arc::default());
+    client.close().await;
+    server.shutdown().await;
+    Ok(())
+}

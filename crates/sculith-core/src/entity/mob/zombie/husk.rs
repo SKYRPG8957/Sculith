@@ -23,6 +23,9 @@ use sculith_data::data_component_impl::EquipmentSlot;
 use sculith_data::entity::EntityType;
 use sculith_data::item::Item;
 use sculith_nbt::compound::NbtCompound;
+use sculith_protocol::bedrock::client::set_actor_data::{
+    MetadataValue, SyncedActorDataList, entity_data_key,
+};
 use uuid::Uuid;
 
 pub struct HuskEntity {
@@ -42,6 +45,16 @@ const HUNGER_TICKS_PER_DIFFICULTY: i32 = 140;
 
 impl Mob for HuskEntity {
     crate::zombie_mob_hooks!(entity);
+
+    fn mob_bedrock_spawn_metadata(&self) -> Option<SyncedActorDataList> {
+        let mut data = self
+            .mob_metadata()
+            .map(|meta| meta.to_bedrock_actor_data())
+            .unwrap_or_default();
+        // BDS sends the husk variant for both ages, in addition to the actor identifier.
+        data.set(entity_data_key::VARIANT, MetadataValue::Int(2));
+        Some(data)
+    }
 
     fn finalize_spawn(
         &self,
@@ -133,6 +146,8 @@ impl Mob for HuskEntity {
     fn post_tick(&self) {
         self.entity
             .tick_drowning(self, &EntityType::ZOMBIE, WorldEvent::SoundHuskToZombie);
+        self.entity
+            .tick_freezing(self, &EntityType::ZOMBIE, WorldEvent::SoundHuskToZombie);
     }
 
     fn populate_default_equipment_slots(
