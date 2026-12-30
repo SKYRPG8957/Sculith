@@ -838,7 +838,9 @@ impl World {
         let mut newly_active = Vec::new();
         let mut migrations = Vec::new();
         let mut published_chunks = Vec::new();
-        let mut current_players = FxHashSet::default();
+        let mut current_players =
+            FxHashSet::with_capacity_and_hasher(players.len(), rustc_hash::FxBuildHasher);
+        let mut spawn_centers = Vec::with_capacity(players.len());
 
         let spectators_generate_chunks =
             self.level_info.load().game_rules.spectators_generate_chunks;
@@ -849,10 +851,13 @@ impl World {
             }
             let id = player.gameprofile.id;
             current_players.insert(id);
+            // Spawn limits and simulation areas must see the same side of a boundary crossing.
+            let center = player.get_entity().chunk_pos.load();
+            spawn_centers.push(center);
             tracker.update_player(
                 id,
                 ActivePlayerArea {
-                    center: player.get_entity().chunk_pos.load(),
+                    center,
                     simulation_distance: server.as_ref().map_or(10, |s| {
                         i32::from(chunker::simulation_distance(player, &s.advanced_config))
                     }),
@@ -861,14 +866,18 @@ impl World {
                 &mut newly_active,
             );
         }
-        let removed_players: Vec<_> = tracker
-            .players
-            .keys()
-            .filter(|id| !current_players.contains(id))
-            .copied()
-            .collect();
-        for id in removed_players {
-            tracker.remove_player(id, &mut active_chunks);
+        // update_player inserted every current UUID while the tracker was locked.
+        // Equal sizes now prove that no previous area needs to be removed.
+        if tracker.players.len() != current_players.len() {
+            let removed_players: Vec<_> = tracker
+                .players
+                .keys()
+                .filter(|id| !current_players.contains(id))
+                .copied()
+                .collect();
+            for id in removed_players {
+                tracker.remove_player(id, &mut active_chunks);
+            }
         }
         tracker.sync_forced_chunks(&forced_chunks, &mut active_chunks, &mut newly_active);
 
@@ -913,12 +922,11 @@ impl World {
         if !newly_inactive.is_empty() {
             self.queue_entity_chunk_changes(newly_inactive);
         }
-        let spawnable_chunks = self.count_natural_spawn_chunks(
-            players
-                .iter()
-                .filter(|player| spectators_generate_chunks || !player.is_spectator())
-                .map(|player| player.get_entity().chunk_pos.load()),
-        );
+        let spawnable_chunks = self
+            .natural_spawn_chunk_cache
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .count(spawn_centers);
         for pos in migrations {
             self.level.track_scheduled_chunk(&pos);
             self.migrate_pending_block_entities(pos);
@@ -952,13 +960,6 @@ impl World {
                 poi_scan::scan_chunk(&mut storage, &chunk);
             }
         }
-    }
-
-    fn count_natural_spawn_chunks(&self, player_chunks: impl Iterator<Item = Vector2<i32>>) -> i32 {
-        self.natural_spawn_chunk_cache
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .count(player_chunks.collect())
     }
 
     pub fn get_lighting_config(&self) -> LightingEngineConfig {
@@ -10437,6 +10438,69 @@ mod tests {
         data.iter()
             .filter_map(|record| record.get_string("id"))
             .collect()
+    }
+
+    #[tokio::test]
+    async fn active_areas_follow_same_size_player_replacements() -> std::io::Result<()> {
+        use crate::entity::EntityBase;
+        use sculith_util::GameMode;
+
+        let folder = tempfile::tempdir()?;
+        let (server, world, [bedrock, java], client) =
+            crate::net::bedrock::mixed_block_session(&folder).await;
+        world.level_info.rcu(|current| {
+            let mut updated = (**current).clone();
+            updated.game_rules.spectators_generate_chunks = false;
+            updated
+        });
+        let check = |expected: &[(Uuid, Vector2<i32>)], centers: &[Vector2<i32>]| {
+            world.update_active_chunks();
+            {
+                let tracker = world
+                    .active_chunk_tracker
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner);
+                assert_eq!(tracker.players.len(), expected.len());
+                for (id, center) in expected {
+                    assert_eq!(
+                        tracker.players.get(id).map(|area| area.center),
+                        Some(*center)
+                    );
+                }
+            }
+            let cache = world
+                .natural_spawn_chunk_cache
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner);
+            assert_eq!(cache.player_chunks, centers);
+            assert_eq!(
+                cache.count,
+                natural_spawn_chunk_count(centers.iter().copied())
+            );
+        };
+        let first = bedrock.gameprofile.id;
+        let next = java.gameprofile.id;
+        let origin = Vector2::new(0, 0);
+        let other = Vector2::new(-23, 19);
+        bedrock.gamemode.store(GameMode::Survival);
+        bedrock.get_entity().chunk_pos.store(origin);
+        java.get_entity().chunk_pos.store(other);
+        java.gamemode.store(GameMode::Spectator);
+        check(&[(first, origin)], &[origin]);
+        check(&[(first, origin)], &[origin]);
+        bedrock.gamemode.store(GameMode::Spectator);
+        java.gamemode.store(GameMode::Survival);
+        check(&[(next, other)], &[other]);
+        bedrock.gamemode.store(GameMode::Survival);
+        check(&[(first, origin), (next, other)], &[other, origin]);
+        java.get_entity().chunk_pos.store(origin);
+        check(&[(first, origin), (next, origin)], &[origin]);
+        world.players.store(Arc::default());
+        check(&[], &[]);
+        client.close().await;
+        world.level.shutdown().await;
+        server.stop();
+        Ok(())
     }
 
     #[tokio::test]
