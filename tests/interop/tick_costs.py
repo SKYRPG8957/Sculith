@@ -66,7 +66,7 @@ def log_times(path, world, selected, *, gaps=None):
             result[number] = (chunk, player, entity, block)
             if gaps is not None:
                 suffix = line[row.end():].strip()
-                if suffix.startswith("player_setup_ns="):
+                if suffix:
                     detail = GAPS.fullmatch(suffix)
                     if not detail:
                         raise ValueError(f"invalid world phase gaps at tick {number}")

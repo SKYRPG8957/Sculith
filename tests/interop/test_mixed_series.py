@@ -66,6 +66,10 @@ class MixedSeriesTests(unittest.TestCase):
                     player_setup=2, entity_setup=3, velocity=5, finish=7, tracker_handoff=8))
                 self.assertEqual(sum(gaps[tick.number].values()), costs[tick.number]["other"])
                 self.assertEqual(sum(costs[tick.number].values()), tick.body_ns)
+            # A partial suffix on both endpoints must not pass as an older server.
+            log.write_text("\n".join(line.replace("player_setup_ns=2 ", "") for line in lines))
+            with self.assertRaises(ValueError):
+                endpoint_costs(log, "w", ticks, phases, gaps={})
             for broken in (raw.format(11), lines[1].replace("velocity_ns=5", "velocity_ns=14"),
                            lines[1].replace("finish_ns=7", "finish_ns=-1")):
                 log.write_text(lines[0] + "\n" + broken)
