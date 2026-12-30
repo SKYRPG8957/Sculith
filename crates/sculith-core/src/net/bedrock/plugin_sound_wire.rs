@@ -8,7 +8,7 @@ use sculith_data::sound::{Sound, SoundCategory};
 use sculith_protocol::{
     ConnectionState, MultiVersionJavaPacket,
     java::client::play::{CSoundEffect, CStopSound},
-    ser::NetworkReadExt,
+    ser::{NetworkReadExt, NetworkReadSliceExt},
 };
 use sculith_util::{math::vector3::Vector3, version::JavaMinecraftVersion};
 use std::sync::{Arc, Mutex, PoisonError, atomic::Ordering::Relaxed};
@@ -153,6 +153,176 @@ async fn plugin_sounds_preserve_selectors_on_player_and_world_packets() -> Resul
         }
         java_frames(&observer, version)?;
         bedrock_frames(&client, protocol)?;
+    }
+    connection.clear_player();
+    client.clear_player();
+    world.players.store(Arc::default());
+    client.close().await;
+    server.shutdown().await;
+    Ok(())
+}
+
+fn trigger_ice_sounds(
+    world: &Arc<crate::world::World>,
+    player: &Arc<crate::entity::player::Player>,
+) -> Result<()> {
+    use crate::{
+        entity::{
+            Entity, EntityBase,
+            mob::{Mob, RangedAttackMob, zombie::frostbite::FrostbiteEntity},
+            projectile::{ProjectileHit, snowball::SnowballEntity},
+        },
+        item::{ItemBehaviour, items::snowball::SnowBallItem},
+    };
+    use sculith_data::{
+        Block, BlockDirection, effect::StatusEffect, entity::EntityType, item::Item,
+        item_stack::ItemStack, potion::Effect,
+    };
+    use sculith_util::math::position::BlockPos;
+
+    let origin = Vector3::new(11.0, 100.0, 10.5);
+    let mob = FrostbiteEntity::new(Entity::new(world.clone(), origin, &EntityType::FROSTBITE));
+    let target: Arc<dyn EntityBase> = player.clone();
+    mob.play_ambient_sound();
+    mob.make_sound(EntityType::FROSTBITE.hurt_sound.ok_or("hurt")?);
+    mob.make_sound(EntityType::FROSTBITE.death_sound.ok_or("death")?);
+    mob.mob_play_step_sound(&BlockPos::new(11, 99, 10), Block::STONE.default_state);
+    mob.perform_ranged_attack(&target, 1.0);
+    mob.get_entity().set_silent(true);
+    mob.play_ambient_sound();
+    mob.perform_ranged_attack(&target, 1.0);
+    mob.get_entity().set_silent(false);
+    mob.get_entity().set_pos(Vector3::new(200.0, 100.0, 10.5));
+    mob.play_ambient_sound();
+
+    player
+        .inventory
+        .set_held_item(ItemStack::new(1, &Item::ICE_BALL));
+    SnowBallItem.normal_use(&Item::ICE_BALL, player);
+    for (kind, silent) in [
+        (&EntityType::ICE_BALL, false),
+        (&EntityType::ICE_BALL, true),
+        (&EntityType::SNOWBALL, false),
+    ] {
+        let ball = SnowballEntity::new(Entity::new(world.clone(), origin, kind));
+        ball.get_entity().set_silent(silent);
+        ball.on_hit(ProjectileHit::Block {
+            pos: BlockPos::new(11, 99, 10),
+            face: BlockDirection::Up,
+            hit_pos: Vector3::new(11.25, 100.0, 10.625),
+            normal: Vector3::new(0.0, 1.0, 0.0),
+            world_border: false,
+        });
+    }
+
+    for duration in [60, 120] {
+        player.living_entity.add_effect(Effect {
+            effect_type: &StatusEffect::FREEZING,
+            duration,
+            amplifier: 0,
+            ambient: false,
+            show_particles: true,
+            show_icon: true,
+            blend: false,
+        });
+    }
+    assert!(player.living_entity.remove_effect(&StatusEffect::FREEZING));
+    Ok(())
+}
+
+fn ice_sound_frames(observer: &JavaSounds, version: JavaMinecraftVersion) -> Result<()> {
+    use Sound::{
+        EntitySnowballThrow, EntityZombieAmbient, EntityZombieDeath, EntityZombieHurt,
+        EntityZombieStep,
+    };
+    use SoundCategory::{Hostile, Neutral, Players};
+    let packets = std::mem::take(&mut *observer.0.lock().unwrap_or_else(PoisonError::into_inner));
+    let modern = version.uses_26_4_layout();
+    let mut packets = packets.into_iter();
+    let mob = [88, 800, 84];
+    let player = [100, 800, 84];
+    let impact = [90, 800, 85];
+    let throw = if modern { Players } else { Neutral };
+    let frost = |event, old, volume| (event, Some(old), Hostile, mob, volume);
+    let snowball = Some(EntitySnowballThrow);
+    for (event, previous, category, position, volume) in [
+        frost("entity.frostbite.ambient", EntityZombieAmbient, 1.0f32),
+        frost("entity.frostbite.hurt", EntityZombieHurt, 1.0),
+        frost("entity.frostbite.death", EntityZombieDeath, 1.0),
+        frost("entity.frostbite.step", EntityZombieStep, 0.15),
+        frost("entity.frostbite.throw", EntitySnowballThrow, 1.0),
+        ("entity.ice_ball.throw", snowball, throw, player, 0.5),
+        ("entity.ice_ball.break", None, Neutral, impact, 0.5),
+        ("event.mob_effect.freezing", None, Players, player, 1.0),
+    ] {
+        if !modern && previous.is_none() {
+            continue;
+        }
+        let (id, payload) = packets.next().ok_or(event)?;
+        assert_eq!(id, CSoundEffect::to_id(version));
+        let mut body = payload.as_ref();
+        let holder = body.get_var_int()?.0;
+        if modern {
+            assert_eq!(holder, 0);
+            assert_eq!(body.get_str_borrowed()?, format!("minecraft:{event}"));
+            assert!(!body.get_bool()?);
+        } else {
+            assert_eq!(holder, previous.ok_or(event)? as i32 + 1);
+        }
+        assert_eq!(body.get_var_int()?.0, category as i32);
+        assert_eq!(
+            [body.get_i32_be()?, body.get_i32_be()?, body.get_i32_be()?],
+            position
+        );
+        assert_eq!(body.get_f32_be()?.to_bits(), volume.to_bits());
+        let pitch = body.get_f32_be()?;
+        if event.starts_with("entity.ice_ball.") || (event == "entity.frostbite.throw" && modern) {
+            assert!((0.4 / 1.2..=0.5).contains(&pitch));
+        } else if matches!(
+            event,
+            "entity.frostbite.ambient" | "entity.frostbite.hurt" | "entity.frostbite.death"
+        ) {
+            assert!((0.8..=1.2).contains(&pitch));
+        } else {
+            assert_eq!(pitch.to_bits(), 1.0f32.to_bits());
+        }
+        let _seed = body.get_i64_be()?;
+        assert!(body.is_empty());
+    }
+    assert!(
+        packets.next().is_none(),
+        "duplicate, silent or distant sound"
+    );
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn frostbite_ice_ball_and_freezing_sounds_follow_the_listeners_version() -> Result<()> {
+    use JavaMinecraftVersion::{V_26_3, V_26_4, V_26_4_1};
+    let dir = tempfile::tempdir()?;
+    crate::content::install_for_test(&dir)?;
+    let (server, world, [bedrock, java], client) = mixed_block_session(&dir).await;
+    let connection = java.client.java().ok_or("Java client")?;
+    connection.connection_state.store(ConnectionState::Play);
+    connection.set_player(java.clone());
+    client.set_player(bedrock.clone());
+    let observer = Arc::new(JavaSounds::default());
+    server.plugin_manager.register::<PacketSentEvent, _>(
+        observer.clone(),
+        EventPriority::Normal,
+        true,
+    );
+    for (protocol, version) in [(2225, V_26_3), (2259, V_26_4), (2259, V_26_4_1)] {
+        connection.version.store(version);
+        client.protocol_version.store(protocol, Relaxed);
+        trigger_ice_sounds(&world, &java)?;
+        ice_sound_frames(&observer, version)?;
+        let mut queue = client.outgoing_packet_queue_recv.try_lock()?;
+        let rx = queue.as_mut().ok_or("Bedrock receiver")?;
+        while let Ok(packet) = rx.try_recv() {
+            let (id, _) = split_raw_packet(&packet.data).ok_or("Bedrock frame")?;
+            assert_ne!(i32::from(id), sculith_data::bedrock_packet::PLAY_SOUND);
+        }
     }
     connection.clear_player();
     client.clear_player();
