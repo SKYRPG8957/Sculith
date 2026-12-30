@@ -15,12 +15,30 @@ from shared_resources import Fields, ROOT, free_port, read_nbt
 from terrain_reference.check import state_ids
 
 CENTER = (-112, -32)
-ROUTES = {"direct": (), "west": ((-118, -32),), "east": ((-106, -32),)}
-# Paper 26.4.1-93. The two pools meet here. Water on the higher pool's
-# floor blocks the lower pool, whose air would in turn block the higher one.
-POINTS = ((-1762, 7, -479), (-1761, 7, -479), (-1765, 5, -474), (-1756, 4, -481))
+ROUTES = {
+    "direct": (),
+    "west": ((-118, -32),),
+    "east": ((-106, -32),),
+    "north": ((-112, -38),),
+    "south": ((-112, -26),),
+}
+# Paper 26.4.1-94, first full columns with seed 0. The first two pools
+# invalidate each other's rims. The last four cells also exercise ties in
+# the outer rings, where stable coordinate order alone misses entire pools.
+POINTS = (
+    (-1762, 7, -479), (-1761, 7, -479), (-1765, 5, -474), (-1756, 4, -481),
+    (-1803, -16, -470), (-1795, -46, -477), (-1812, 28, -522), (-1751, -23, -522),
+)
 HIGH = ("water", "sulfur", "potent_sulfur", "sulfur")
 LOW = ("cinnabar", "cave_air", "cinnabar", "potent_sulfur")
+RIM = ("potent_sulfur", "sulfur", "sulfur", "sulfur")
+EXPECTED = {
+    "direct": HIGH + RIM,
+    "west": HIGH + ("sulfur", "potent_sulfur", "potent_sulfur", "sulfur"),
+    "east": LOW + RIM,
+    "north": LOW + ("potent_sulfur", "sulfur", "sulfur", "cinnabar"),
+    "south": ("water", "water", "cinnabar", "sulfur") + RIM,
+}
 
 
 def square(x, z):
@@ -166,7 +184,7 @@ def main():
     names = block_names()
     failures = []
     for route in args.routes:
-        expected = LOW if route == "east" else HIGH
+        expected = EXPECTED[route]
         for run in range(1, args.repeat + 1):
             sample = capture(args.server, route, names)
             if run == 1:
