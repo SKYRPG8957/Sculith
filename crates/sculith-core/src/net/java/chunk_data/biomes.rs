@@ -61,6 +61,9 @@ impl BiomeRegistry {
         buf: &mut Vec<u8>,
         version: JavaMinecraftVersion,
     ) -> Result<usize, WritingError> {
+        if version.uses_26_4_layout() && matches!(palette, BiomePalette::Heterogeneous(_)) {
+            return self.write_block_biomes(palette, buf);
+        }
         // Standard connections and unaffected legacy sections keep the raw encoder.
         if self.direct_bits == BiomePalette::DIRECT_BITS
             && (self.ice_caves_id == i32::from(Biome::ICE_CAVES.id)
@@ -74,6 +77,96 @@ impl BiomeRegistry {
             version,
         )
     }
+
+    // Java 26.4 separates the 4³ noise grid from the 16³ displayed biome grid.
+    // Both terrain and biome-only updates carry the latter. A section projected
+    // from 64 cells always fits the new indirect palette (up to 256 entries).
+    fn write_block_biomes(
+        self,
+        palette: &BiomePalette,
+        buf: &mut Vec<u8>,
+    ) -> Result<usize, WritingError> {
+        let mut entries = [0; BiomePalette::VOLUME];
+        let mut indices = [0; BiomePalette::VOLUME];
+        let mut count = 0;
+        for (index, raw) in indices.iter_mut().zip(palette.iter()) {
+            let id = if raw == Biome::ICE_CAVES.id {
+                self.ice_caves_id
+            } else {
+                i32::from(raw)
+            };
+            let slot = entries[..count]
+                .iter()
+                .position(|&entry| entry == id)
+                .unwrap_or_else(|| {
+                    entries[count] = id;
+                    count += 1;
+                    count - 1
+                });
+            *index = slot as u8;
+        }
+        if count == 1 {
+            buf.write_u8(0)?;
+            buf.write_var_int(&VarInt(entries[0]))?;
+            return Ok(0);
+        }
+        let bits = encompassing_bits(count);
+        buf.write_u8(bits)?;
+        buf.write_var_int(&VarInt(count as i32))?;
+        for &id in &entries[..count] {
+            buf.write_var_int(&VarInt(id))?;
+        }
+        Ok(write_block_indices(&indices, usize::from(bits), buf))
+    }
+}
+
+fn write_block_indices(
+    indices: &[u8; BiomePalette::VOLUME],
+    bits: usize,
+    buf: &mut Vec<u8>,
+) -> usize {
+    const VOLUME: usize = 16 * 16 * 16;
+    let per_word = 64 / bits;
+    let words = VOLUME.div_ceil(per_word);
+    buf.reserve(words * 8);
+    if bits.is_power_of_two() {
+        // At 1, 2 or 4 bits, whole rows fit in a word. Each row repeats
+        // four times along Z, and each group of rows four times along Y.
+        let repeat = 1 | (1 << bits) | (1 << (bits * 2)) | (1 << (bits * 3));
+        for layer in indices.as_chunks::<16>().0 {
+            let begin = buf.len();
+            for row in layer.as_chunks::<4>().0 {
+                let mut word = row.iter().rev().fold(0u64, |word, &index| {
+                    (word << (bits * 4)) | (u64::from(index) * repeat)
+                });
+                let mut filled = 16 * bits;
+                while filled < 64 {
+                    word |= word << filled;
+                    filled *= 2;
+                }
+                for _ in 0..bits {
+                    buf.extend_from_slice(&word.to_be_bytes());
+                }
+            }
+            buf.extend_from_within(begin..);
+            buf.extend_from_within(begin..);
+        }
+    } else {
+        // Packed entries may not cross a long, even when a run of four
+        // identical blocks straddles the padding.
+        for start in (0..VOLUME).step_by(per_word) {
+            let mut word = 0u64;
+            for i in (start..(start + per_word).min(VOLUME)).rev() {
+                let x = i % 16;
+                let z = i / 16 % 16;
+                let y = i / 256;
+                let cell = (y / 4) * 16 + (z / 4) * 4 + x / 4;
+                word = (word << bits) | u64::from(indices[cell]);
+            }
+            buf.extend_from_slice(&word.to_be_bytes());
+        }
+    }
+    words
 }
 
 fn write_palette<T: Into<VarInt>>(

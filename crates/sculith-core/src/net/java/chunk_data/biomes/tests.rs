@@ -104,7 +104,7 @@ fn check_wire(
     let longs = registry.write(palette, &mut bytes, version)?;
     let mut data = bytes.as_slice();
     assert_eq!(
-        read_section(&mut data, palette, registry, expected_width)?,
+        read_section(&mut data, palette, registry, version, expected_width)?,
         longs
     );
     assert!(data.is_empty());
@@ -115,14 +115,16 @@ fn read_section(
     data: &mut &[u8],
     palette: &BiomePalette,
     registry: BiomeRegistry,
+    version: JavaMinecraftVersion,
     expected_width: u8,
 ) -> TestResult<usize> {
+    let per_block = matches!(version, V_26_4 | V_26_4_1);
     let width = data.get_u8()?;
     assert_eq!(width, expected_width);
     let mut entries = Vec::new();
     if width == 0 {
         entries.push(data.get_var_int()?.0);
-    } else if width <= 3 {
+    } else if width <= if per_block { 8 } else { 3 } {
         let count = data.get_var_int()?.0;
         assert!((2..=(1 << width)).contains(&count));
         for _ in 0..count {
@@ -132,12 +134,14 @@ fn read_section(
         }
     }
     let before_words = data.len();
-    let mut expected = palette.iter();
+    let side = if per_block { 16 } else { 4 };
+    let volume = side * side * side;
+    let scale = side / 4;
     let mask = (1u64 << width) - 1;
     let cells_per_long = 64 / usize::from(width.max(1));
-    for start in (0..64).step_by(cells_per_long) {
+    for start in (0..volume).step_by(cells_per_long) {
         let mut word = if width == 0 { 0 } else { data.get_u64_be()? };
-        for _ in start..(start + cells_per_long).min(64) {
+        for i in start..(start + cells_per_long).min(volume) {
             let value = word & mask;
             let actual = if entries.is_empty() {
                 i32::try_from(value)?
@@ -146,7 +150,10 @@ fn read_section(
                     .get(usize::try_from(value)?)
                     .ok_or("bad palette index")?
             };
-            let id = expected.next().ok_or("missing cell")?;
+            let x = i % side;
+            let z = (i / side) % side;
+            let y = i / (side * side);
+            let id = palette.get(x / scale, y / scale, z / scale);
             let wanted = if id == ICE {
                 registry.ice_caves_id
             } else {
@@ -157,7 +164,6 @@ fn read_section(
         }
         assert_eq!(word, 0);
     }
-    assert!(expected.next().is_none());
     Ok((before_words - data.len()) / 8)
 }
 
@@ -180,10 +186,10 @@ fn single_indirect_and_direct_use_the_same_negotiated_ids() -> TestResult {
     for (version, custom_count, width) in [
         (V_26_3, 0, 7),
         (V_26_3, 62, 8),
-        (V_26_4, 0, 7),
-        (V_26_4_1, 1, 7),
-        (V_26_4, 61, 8),
-        (V_26_4_1, 189, 9),
+        (V_26_4, 0, 4),
+        (V_26_4_1, 1, 4),
+        (V_26_4, 61, 4),
+        (V_26_4_1, 189, 4),
     ] {
         let registry = negotiated(version, custom_count, None, true)?;
         check_wire(&single, registry, version, 0)?;
@@ -196,18 +202,35 @@ fn single_indirect_and_direct_use_the_same_negotiated_ids() -> TestResult {
 }
 
 #[test]
+fn mixed_sections_encode_all_displayed_blocks_including_word_padding() -> TestResult {
+    for version in [V_26_4, V_26_4_1] {
+        let registry = negotiated(version, 189, None, true)?;
+        for (count, width) in [(2, 1), (3, 2), (7, 3), (9, 4), (29, 5), (64, 6)] {
+            let mut palette = BiomePalette::Homogeneous(ICE);
+            for i in 0..64usize {
+                let id = u8::try_from(i * 13 % count)?;
+                palette.set(i % 4, i / 16, (i / 4) % 4, if id == 0 { ICE } else { id });
+            }
+            check_wire(&palette, registry, version, width)?;
+        }
+    }
+    Ok(())
+}
+
+#[test]
 fn old_client_merges_frozen_ocean_without_mutating_the_world() -> TestResult {
     let mut mixed = BiomePalette::Homogeneous(ICE);
     mixed.set(2, 1, 0, FROZEN);
     let mut boundary = direct_palette(ICE);
     boundary.set(0, 0, 0, FROZEN);
-    for (version, mixed_width, boundary_width) in [(V_26_3, 0, 3), (V_26_4_1, 1, 7)] {
+    for (version, mixed_width, boundary_width) in [(V_26_3, 0, 3), (V_26_4_1, 1, 4)] {
         let registry = BiomeRegistry::vanilla(version);
         check_wire(&mixed, registry, version, mixed_width)?;
         check_wire(&boundary, registry, version, boundary_width)?;
     }
     assert_eq!(mixed.get(0, 0, 0), ICE);
     assert_eq!(mixed.get(2, 1, 0), FROZEN);
+    check_wire(&mixed, BiomeRegistry::vanilla(V_26_3), V_26_4_1, 0)?;
     Ok(())
 }
 
@@ -283,7 +306,14 @@ fn check_column(
         }
     }
     assert!(frame.get_var_int()?.0 > 0);
-    for bits in [0, registry.direct_bits] {
+    for bits in [
+        0,
+        if version.uses_26_4_layout() {
+            4
+        } else {
+            registry.direct_bits
+        },
+    ] {
         assert_eq!(frame.get_i16_be()?, 0);
         assert_eq!(frame.get_i16_be()?, 0);
         assert_eq!(frame.get_u8()?, 0);
@@ -315,11 +345,12 @@ fn check_biome_update(
         .map_err(|_| "biome lock")?;
     for (index, palette) in sections.iter().enumerate() {
         let width = match index {
+            1 if version.uses_26_4_layout() => 4,
             1 => registry.direct_bits,
             2 => u8::from(registry.ice_caves_id != i32::from(FROZEN)),
             _ => 0,
         };
-        read_section(&mut frame, palette, registry, width)?;
+        read_section(&mut frame, palette, registry, version, width)?;
     }
     assert!(frame.is_empty());
     Ok(())

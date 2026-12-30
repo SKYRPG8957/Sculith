@@ -79,11 +79,14 @@ def skip_blocks(fields):
     fields.take(8 * ((4096 + per_word - 1) // per_word))
 
 
-def biome_section(fields, names):
+def biome_section(fields, names, block_biomes):
+    # 26.4 stores the displayed biome for every block in a level section.
+    # The 4x4x4 noise grid remains the wire format on 26.3.
+    volume = 4096 if block_biomes else 64
     bits = fields.take(1)[0]
     if not bits:
         return 0, (names[fields.vi()],) * 64
-    if bits <= 3:
+    if bits <= (8 if block_biomes else 3):
         count = fields.vi()
         assert 2 <= count <= 1 << bits
         palette = [names[fields.vi()] for _ in range(count)]
@@ -93,16 +96,24 @@ def biome_section(fields, names):
         palette = names
     # Java packs low bits first within each big-endian long. Values never straddle words.
     cells = []
-    while len(cells) < 64:
+    while len(cells) < volume:
         word, = struct.unpack(">Q", fields.take(8))
-        for _ in range(min(64 // bits, 64 - len(cells))):
+        for _ in range(min(64 // bits, volume - len(cells))):
             cells.append(palette[word & ((1 << bits) - 1)])
             word >>= bits
         assert word == 0, ("nonzero biome padding", bits, word)
+    if block_biomes:
+        # Check every transmitted block before comparing the shared grid.
+        grid = tuple(cells[y * 256 + z * 16 + x]
+                     for y in range(0, 16, 4) for z in range(0, 16, 4) for x in range(0, 16, 4))
+        for i, name in enumerate(cells):
+            quart = (i // 1024) * 16 + ((i // 64) % 4) * 4 + (i % 16) // 4
+            assert name == grid[quart], ("biome projection", i, name, grid[quart])
+        return bits, grid
     return bits, tuple(cells)
 
 
-def column(fields, names, *, biomes_only=False):
+def column(fields, names, block_biomes, *, biomes_only=False):
     if not biomes_only:
         for _ in range(fields.vi()):
             fields.vi()  # heightmap type
@@ -116,7 +127,7 @@ def column(fields, names, *, biomes_only=False):
         if not biomes_only:
             sections.take(4)  # non-air and liquid block counts
             skip_blocks(sections)
-        result[y] = biome_section(sections, names)
+        result[y] = biome_section(sections, names, block_biomes)
     assert not sections.rest(), "wrong section length"
     return result
 
@@ -153,13 +164,13 @@ class IceViewer(NativeJava):
             assert fields.vi() == 1, ("biome column count", self.name)
             z, x = struct.unpack(">ii", fields.take(8))
             assert (x, z) == COLUMN, ("biome column", self.name, x, z)
-            self.updates.append(column(fields, self.biomes, biomes_only=True))
+            self.updates.append(column(fields, self.biomes, self.current, biomes_only=True))
             assert not fields.rest(), ("trailing biome data", self.name)
             return True
         if packet == cb["level_chunk_with_light"]:
             data = Fields(fields.data[fields.offset:])
             if struct.unpack(">ii", data.take(8)) == COLUMN:
-                self.samples.append(column(data, self.biomes))
+                self.samples.append(column(data, self.biomes, self.current))
         return super().handle_view(packet, fields)
 
 
@@ -198,7 +209,9 @@ def check_column(client, sample, expected):
             position = X + 4 * (i % 4), y + 4 * (i // 16), Z + 4 * ((i // 4) % 4)
             raise AssertionError((client.name, position, cells[i], wanted[i]))
         distinct = len(set(wanted))
-        width = (distinct - 1).bit_length() if distinct <= 8 else (len(client.biomes) - 1).bit_length()
+        threshold = 256 if client.current else 8
+        width = ((distinct - 1).bit_length() if distinct <= threshold
+                 else (len(client.biomes) - 1).bit_length())
         assert bits == width, (client.name, y, bits, width)
 
 
