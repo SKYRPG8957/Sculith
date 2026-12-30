@@ -87,20 +87,24 @@ impl GenerationOrder {
         self.arrivals.front().copied() != first
     }
 
-    fn urgency(&self, pos: ChunkPos, stage: StagedChunkEnum) -> Urgency {
-        let needs = |center: &ChunkPos| {
-            let radius = max(center.x.abs_diff(pos.x), center.y.abs_diff(pos.y)) as usize;
-            StagedChunkEnum::FULL_DEPENDENCIES
-                .get(radius)
-                .is_some_and(|&required| stage <= required)
+    /// Break ties within a single request's dependency rings. A diagonal
+    /// feature can sample an adjacent column's water before that column
+    /// generates, so apply the same ordering to its prerequisites.
+    fn dependency_priority(&self, pos: ChunkPos, stage: StagedChunkEnum) -> (Urgency, bool) {
+        let corner = |center: &ChunkPos| {
+            let dx = center.x.abs_diff(pos.x);
+            let dz = center.y.abs_diff(pos.y);
+            let required = StagedChunkEnum::FULL_DEPENDENCIES.get(max(dx, dz) as usize)?;
+            (stage <= *required).then_some(dx == dz && dx != 0)
         };
-        if self.forced.iter().any(needs) {
-            Urgency::Forced
-        } else if self.arrivals.front().is_some_and(needs) {
-            Urgency::Arrival
-        } else {
-            Urgency::Normal
+        if let Some(diagonal) = self.forced.iter().find_map(corner) {
+            // With overlapping forced loads there is no one preferred center.
+            return (Urgency::Forced, self.forced.len() == 1 && diagonal);
         }
+        if let Some(diagonal) = self.arrivals.front().and_then(corner) {
+            return (Urgency::Arrival, diagonal);
+        }
+        (Urgency::Normal, false)
     }
 }
 
@@ -109,6 +113,7 @@ pub(crate) struct TaskPriority {
     urgency: Urgency,
     eff_level: i8,
     rev_stage: u8,
+    ring_corner: bool,
     x: i32,
     z: i32,
 }
@@ -373,6 +378,7 @@ impl GenerationSchedule {
                 urgency: Urgency::Normal,
                 eff_level,
                 rev_stage,
+                ring_corner: false,
                 x: pos.x,
                 z: pos.y,
             };
@@ -380,10 +386,12 @@ impl GenerationSchedule {
         let eff_level = base_level.saturating_sub(stage_radius);
         // Finish one center and its prerequisite columns before spreading
         // the same generation stage over every disconnected player view.
+        let (urgency, ring_corner) = order.dependency_priority(pos, stage);
         TaskPriority {
-            urgency: order.urgency(pos, stage),
+            urgency,
             eff_level,
             rev_stage,
+            ring_corner,
             x: pos.x,
             z: pos.y,
         }

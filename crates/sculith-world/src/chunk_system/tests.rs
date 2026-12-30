@@ -563,6 +563,48 @@ fn a_new_view_finishes_one_column_before_scattering_work_across_views() {
 }
 
 #[test]
+fn equally_urgent_dependencies_finish_sides_before_corners() {
+    let center = ChunkPos::new(-7, 12);
+    let mut loading = ChunkLoading::new(std::sync::Arc::new(LevelChannel::new()));
+    loading.add_ticket(center, ChunkLoading::get_level_from_view_distance(6));
+    let levels = &loading.pos_level;
+    let mut order = GenerationOrder::default();
+    let rank = |order: &GenerationOrder, pos, stage| {
+        GenerationSchedule::calc_priority(levels, order, pos, stage)
+    };
+    let stage = StagedChunkEnum::Features;
+    let corner = center.add_raw(-1, -1);
+    let side = center.add_raw(0, 1);
+    // Without a pending arrival the established coordinate order still wins.
+    assert!(rank(&order, corner, stage) < rank(&order, side, stage));
+    order.consider(levels, center);
+    for radius in 1..=3 {
+        for offset in [-radius, radius] {
+            for edge in [center.add_raw(offset, 0), center.add_raw(0, offset)] {
+                for diagonal in [
+                    center.add_raw(-radius, radius),
+                    center.add_raw(radius, -radius),
+                ] {
+                    for phase in [StagedChunkEnum::Carvers, stage] {
+                        assert!(rank(&order, edge, phase) < rank(&order, diagonal, phase));
+                    }
+                }
+            }
+        }
+    }
+    // A nearer ring or a more advanced stage still takes priority.
+    assert!(rank(&order, corner, stage) < rank(&order, center.add_raw(0, 2), stage));
+    assert!(
+        rank(&order, corner, StagedChunkEnum::Carvers)
+            < rank(&order, side, StagedChunkEnum::Surface)
+    );
+    order.forced.push(center);
+    assert!(rank(&order, side, stage) < rank(&order, corner, stage));
+    order.forced.push(center.add_raw(2, 0));
+    assert!(rank(&order, corner, stage) < rank(&order, side, stage));
+}
+
+#[test]
 fn arrivals_advance_on_completion_and_drop_expired_views() {
     let mut order = GenerationOrder::default();
     let mut holders = HashMap::new();
