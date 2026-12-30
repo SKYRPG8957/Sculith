@@ -180,3 +180,127 @@ fn failed_read_keeps_generation_blocked_and_releases_only_dependent_waiters() {
     assert!(!schedule.graph.nodes[io].in_flight);
     assert_eq!(schedule.graph.nodes[full].in_degree, 1);
 }
+
+// Use the actual seed-zero wreck and the production start/reference cache.
+// Noise and surface blocks are irrelevant to scheduler readiness.
+fn wreck_schedule() -> Result<GenerationSchedule, &'static str> {
+    use crate::generation::{generator::WorldGenerator, get_world_gen_with_all_settings};
+    use sculith_data::dimension::Dimension;
+    use sculith_util::world_seed::Seed;
+
+    let world = get_world_gen_with_all_settings(
+        Seed(0),
+        Dimension::OVERWORLD,
+        false,
+        Vec::new(),
+        String::new(),
+        None,
+        None,
+        Some(&["shipwrecks".to_owned()]),
+    );
+    let WorldGenerator::Noise(generator) = world.as_ref() else {
+        return Err("expected a noise generator");
+    };
+    let mut schedule = idle_schedule();
+    schedule.running_task_count = 1;
+    for x in 12..=15 {
+        for z in 7..=10 {
+            let pos = ChunkPos::new(x, z);
+            let mut proto = Box::new(crate::ProtoChunk::new(x, z, &world));
+            proto.stage = StagedChunkEnum::Biomes;
+            proto.set_structure_starts(generator);
+            proto.set_structure_references(generator);
+            proto.stage = StagedChunkEnum::Carvers;
+            let mut holder = ChunkHolder {
+                target_stage: StagedChunkEnum::Full,
+                current_stage: StagedChunkEnum::Carvers,
+                chunk: Some(Chunk::Proto(proto)),
+                ..ChunkHolder::default()
+            };
+            holder.tasks[StagedChunkEnum::Features as usize] = schedule
+                .graph
+                .nodes
+                .insert(Node::new(pos, StagedChunkEnum::Features));
+            schedule.chunk_map.insert(pos, holder);
+        }
+    }
+    Ok(schedule)
+}
+
+#[test]
+fn beached_wreck_uses_the_requested_slice_even_when_a_side_is_ready_first()
+-> Result<(), &'static str> {
+    use StagedChunkEnum::{Carvers, Features};
+
+    let mut schedule = wreck_schedule()?;
+    let west = ChunkPos::new(13, 8);
+    let side = ChunkPos::new(13, 9);
+    // A worker still owns a column needed by west, outside the side's read area.
+    let missing = west.add_raw(0, -1);
+    let column = schedule.chunk_map.remove(&missing).ok_or("north column")?;
+    assert!(!schedule.is_task_ready(west, Features));
+    assert!(schedule.is_task_ready(side, Features));
+    schedule.order.arrivals.push_back(west);
+    assert!(schedule.is_task_ready(side, Carvers));
+    assert!(!schedule.is_task_ready(side, Features));
+    let task = schedule.chunk_map[&side].tasks[Features as usize];
+    schedule.waiting_for_chunks.insert(task);
+    schedule.chunk_map.insert(missing, column);
+    schedule.check_waiting_tasks();
+    assert!(schedule.is_task_ready(west, Features));
+    assert!(schedule.waiting_for_chunks.contains(&task));
+    assert!(schedule.chunk_map[&side].occupied.is_null());
+
+    schedule
+        .chunk_map
+        .get_mut(&west)
+        .ok_or("west")?
+        .current_stage = Features;
+    schedule.check_waiting_tasks();
+    assert!(!schedule.waiting_for_chunks.contains(&task));
+    assert_eq!(schedule.queue.pop().map(|entry| entry.1), Some(task));
+    Ok(())
+}
+
+#[test]
+fn wreck_preference_releases_on_cancel_or_stall_and_never_crosses_starts()
+-> Result<(), &'static str> {
+    use StagedChunkEnum::Features;
+
+    let mut schedule = wreck_schedule()?;
+    let east = ChunkPos::new(14, 8);
+    let side = ChunkPos::new(13, 8);
+    schedule.order.forced.push(east);
+    assert!(schedule.is_task_ready(east, Features));
+    assert!(!schedule.is_task_ready(side, Features));
+    schedule.order.arrivals.push_back(side);
+    assert!(schedule.is_task_ready(side, Features));
+    schedule.order.arrivals.clear();
+    schedule.failed_reads.insert(east.add_raw(1, 0));
+    assert!(schedule.is_task_ready(side, Features));
+    schedule.failed_reads.clear();
+    schedule.running_task_count = 0;
+    assert!(schedule.is_task_ready(side, Features));
+    schedule.running_task_count = 1;
+
+    let task = schedule.chunk_map[&side].tasks[Features as usize];
+    schedule.waiting_for_chunks.insert(task);
+    schedule.apply_ticket_changes((None, Some(Vec::new())));
+    assert!(!schedule.waiting_for_chunks.contains(&task));
+    assert_eq!(schedule.queue.pop().map(|entry| entry.1), Some(task));
+
+    schedule.order.forced.push(east);
+    assert!(!schedule.is_task_ready(side, Features));
+    let Some(Chunk::Proto(proto)) = schedule
+        .chunk_map
+        .get_mut(&side)
+        .and_then(|holder| holder.chunk.as_mut())
+    else {
+        return Err("west proto");
+    };
+    for (_, start) in &mut proto.structure_references {
+        *start = Arc::default();
+    }
+    assert!(schedule.is_task_ready(side, Features));
+    Ok(())
+}

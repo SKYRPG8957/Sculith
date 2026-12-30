@@ -207,6 +207,17 @@ impl ProtoChunk {
         self.sea_level
     }
 
+    // A beached ship chooses its height and advances the loot RNG in the
+    // first decorated chunk. Its other slices reuse that exact collector.
+    pub(crate) fn shares_feature_origin(&self, anchor: &Self) -> bool {
+        self.structure_references.iter().any(|(key, start)| {
+            *key == StructureKeys::ShipwreckBeached
+                && anchor.structure_references.iter().any(|(kind, other)| {
+                    *kind == StructureKeys::ShipwreckBeached && Arc::ptr_eq(start, other)
+                })
+        })
+    }
+
     #[cfg(test)]
     pub(crate) fn has_structure(&self, key: StructureKeys) -> bool {
         self.structure_starts.contains_key(&key)

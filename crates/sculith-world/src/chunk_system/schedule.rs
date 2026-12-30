@@ -160,8 +160,7 @@ pub struct GenerationSchedule {
     proto_custom_data: HashMapType<ChunkPos, Box<NbtCompound>>,
     unload_chunks: HashSetType<ChunkPos>,
 
-    /// Tasks that are graph-ready (`in_degree` == 0) but cannot yet run because
-    /// one or more of their required neighbor chunks haven't been delivered yet.
+    /// Graph-ready tasks awaiting chunk data or the first slice of a shared wreck.
     /// Parked here and re-queued by `check_waiting_tasks()` as chunk data arrives.
     waiting_for_chunks: HashSetType<NodeKey>,
     // The occupied node keeps the dependency chain intact until a later disk retry.
@@ -637,11 +636,53 @@ impl GenerationSchedule {
                     .get(&pos.add_raw(dx, dy))
                     .is_some_and(|h| h.chunk.is_some())
             })
-        })
+        }) && (stage != StagedChunkEnum::Features || !self.waiting_for_feature_origin(pos))
     }
 
-    /// Check if any tasks parked in `waiting_for_chunks` now have all their neighbor
-    /// chunk data available, and re-queue them if so.
+    // The first slice can determine a shared feature origin for every slice.
+    // A heap tie-break cannot help when a side is ready before the requested
+    // center. Park it before taking any chunks. Center Features needs only
+    // Carvers from its neighbors and can never wait on itself.
+    fn waiting_for_feature_origin(&self, pos: ChunkPos) -> bool {
+        let mut requests = self.order.forced.iter().chain(&self.order.arrivals);
+        let Some(&center) = requests.next() else {
+            return false;
+        };
+        // This preference must never hold the last runnable work or wait for
+        // a failed disk read. Multiple distinct requests have no single owner.
+        if pos == center
+            || (self.running_task_count == 0 && self.queue.is_empty())
+            || !self.failed_reads.is_empty()
+            || requests.any(|other| *other != center)
+        {
+            return false;
+        }
+        let Some(owner) = self.chunk_map.get(&center) else {
+            return false;
+        };
+        if owner.target_stage != StagedChunkEnum::Full
+            || owner.current_stage >= StagedChunkEnum::Features
+            || !self
+                .graph
+                .nodes
+                .contains_key(owner.tasks[StagedChunkEnum::Features as usize])
+        {
+            return false;
+        }
+
+        // A direct Features neighbor already has its Carvers data, including
+        // references rebuilt on load. For a more distant slice do nothing
+        // unless both references are actually present. Never lock a collector.
+        let (Some(Chunk::Proto(anchor)), Some(Chunk::Proto(slice))) = (
+            owner.chunk.as_ref(),
+            self.chunk_map.get(&pos).and_then(|h| h.chunk.as_ref()),
+        ) else {
+            return false;
+        };
+        slice.shares_feature_origin(anchor)
+    }
+
+    /// Re-queue parked tasks as soon as their data and request order allow.
     /// Must be called after every `receive_chunk` call.
     fn check_waiting_tasks(&mut self) {
         if self.waiting_for_chunks.is_empty() {
@@ -674,7 +715,7 @@ impl GenerationSchedule {
                 continue;
             }
 
-            if self.is_task_ready(node.pos, node.stage) && node.in_degree == 0 {
+            if node.in_degree == 0 && self.is_task_ready(node.pos, node.stage) {
                 self.waiting_for_chunks.remove(&node_key);
                 now_ready.push(node_key);
             }
@@ -1545,12 +1586,13 @@ impl GenerationSchedule {
         let started = Instant::now();
         if self.resort_work(changes) {
             self.garbage_collect_dependencies();
-            self.check_waiting_tasks();
         }
         self.queue_dirty |= self.order.advance(&self.chunk_map, self.queue_dirty);
         if !self.queue_dirty {
             return started;
         }
+        // A force-ticket cancellation alone can release a parked slice.
+        self.check_waiting_tasks();
         self.sort_queue();
         self.queue_dirty = false;
         let finished = Instant::now();
