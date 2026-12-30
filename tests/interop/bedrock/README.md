@@ -64,9 +64,16 @@ grids of 25 blocks against its own registry and the earlier block shapes.
 (cd tests/interop/bedrock && go build -mod=readonly -o /tmp/probe-2225 .)
 (cd tests/interop/bedrock/protocol-2259 && go build -mod=readonly -o /tmp/probe-2259 ..)
 python3 tests/interop/winter_views.py target/release/sculith /tmp/probe-2225 /tmp/probe-2259
+python3 tests/interop/winter_events.py target/release/sculith /tmp/probe-2225 /tmp/probe-2259
 ```
 
-The script requires four `WINTER_VIEW_PASS` records. A missing update or a
+`winter_events.py` runs a second flat world with two concurrent observers.
+Each one sees 18 falling blocks and 18 pairs of impact particles and sounds.
+The 2259 observer checks all 16 zombie conversion sounds. The 2225 observer
+checks the six supported sounds and the pointed dripstone fallback for icicles.
+The observer also checks the source actor ID, flags and age-dependent position.
+
+`winter_views.py` requires four `WINTER_VIEW_PASS` records. A missing update or a
 different actor ID fails the run. Check how those states render in the app
 separately.
 

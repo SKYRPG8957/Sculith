@@ -61,11 +61,7 @@ def check_drops(service, log, blocks):
     print(f"WINTER_DROPS_PASS blocks={len(blocks)} checks={len(found)}")
 
 
-def check(root, server, probes):
-    catalog = json.loads((ROOT / "assets/bedrock/26_70.json").read_text())
-    blocks = [(name, entry) for name, entry in catalog.items() if "legacy_block" in entry]
-    if len(blocks) != 25:
-        raise RuntimeError("update the two 5x5 winter grids with the block catalogue")
+def start_world(root):
     port = free_port()
     setup(root, port, {
         ("networking.java", "enabled"): "false",
@@ -73,26 +69,41 @@ def check(root, server, probes):
         ("networking.bedrock", "online_mode"): "false",
         ("networking.bedrock.authentication", "enabled"): "false",
         ("networking.bedrock.nethernet", "address"): json.dumps(f"127.0.0.1:{port}"),
+        ("networking.bedrock.nethernet", "external_ip"): '"127.0.0.1"',
+        ("networking.lan_broadcast", "enabled"): "false",
         ("networking.bedrock", "view_distance"): "2",
         ("networking.bedrock", "simulation_distance"): "2",
     })
+    return port
+
+
+def connect_pair(root, port, probes, stack, stage, logs):
+    clients = []
+    for protocol, probe in probes:
+        log = root / f"{stage}-{protocol}.log"
+        output = stack.enter_context(log.open("w"))
+        client = stack.enter_context(subprocess.Popen(
+            [str(probe.resolve()), f"http://127.0.0.1:{port}", f"--winter-{stage}"],
+            cwd=root, stdout=output, stderr=subprocess.STDOUT,
+        ))
+        stack.callback(client.terminate)
+        logs.append(log)
+        clients.append((client, log, protocol))
+    for client, log, _ in clients:
+        wait(client, log, "SPAWN ", seconds=20)
+    return clients
+
+
+def check(root, server, probes):
+    catalog = json.loads((ROOT / "assets/bedrock/26_70.json").read_text())
+    blocks = [(name, entry) for name, entry in catalog.items() if "legacy_block" in entry]
+    if len(blocks) != 25:
+        raise RuntimeError("update the two 5x5 winter grids with the block catalogue")
+    port = start_world(root)
     logs = []
     with running(server, root, root / "server.log") as service, ExitStack() as stack:
         def pair(stage):
-            clients = []
-            for protocol, probe in probes:
-                log = root / f"{stage}-{protocol}.log"
-                output = stack.enter_context(log.open("w"))
-                client = stack.enter_context(subprocess.Popen(
-                    [str(probe.resolve()), f"http://127.0.0.1:{port}", f"--winter-{stage}"],
-                    cwd=root, stdout=output, stderr=subprocess.STDOUT,
-                ))
-                stack.callback(client.terminate)
-                logs.append(log)
-                clients.append((client, log, protocol))
-            for client, log, _ in clients:
-                wait(client, log, "SPAWN ", seconds=20)
-            return clients
+            return connect_pair(root, port, probes, stack, stage, logs)
 
         def ready(clients):
             for client, log, protocol in clients:

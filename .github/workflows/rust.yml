@@ -312,6 +312,9 @@ jobs:
           python3 tests/interop/full_pack_encounters.py "$server" --case shared || failure=1
           python3 tests/interop/native_world.py "$server" "$native" || failure=1
           python3 tests/interop/player_links.py "$server" || failure=1
+          python3 tests/interop/java_item_wire.py "$server" || failure=1
+          python3 tests/interop/java_zombie_wire.py "$server" || failure=1
+          python3 tests/interop/java_falling_wire.py "$server" || failure=1
           python3 tests/interop/plugin_policy.py "$server" "$wasm" || failure=1
           for version in 779 778 777; do
             python3 tests/interop/plugin_catalog.py "$server" "$wasm" --protocol "$version" || failure=1
@@ -322,6 +325,8 @@ jobs:
             --protocol 779 --bedrock "$RUNNER_TEMP/catalog-2259" --bedrock-protocol 2259 --check-idle || failure=1
           python3 tests/interop/world_guard.py "$server" || failure=1
           python3 tests/interop/winter_views.py "$server" \
+            "$RUNNER_TEMP/probe-2225" "$RUNNER_TEMP/probe-2259" || failure=1
+          python3 tests/interop/winter_events.py "$server" \
             "$RUNNER_TEMP/probe-2225" "$RUNNER_TEMP/probe-2259" || failure=1
           for protocol in 2225 2259; do
             probe="$RUNNER_TEMP/probe-$protocol"
