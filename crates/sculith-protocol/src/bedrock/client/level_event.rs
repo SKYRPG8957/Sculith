@@ -22,10 +22,14 @@ pub struct CLevelEvent {
 #[repr(i32)]
 pub enum LevelEvent {
     // There are hundreds of these, adding only what we need for now
+    /// A falling spike broke on impact. The data field is the landing block hash.
+    SoundPointedDripstoneLand = 1064,
     /// Emits block break particles at the target position.
     ParticlesDestroyBlock = 2001,
     /// Emits splash potion particles tinted with the ARGB color in `data`.
     ParticlesPotionSplash = 2002,
+    /// Break particles with a separate impact sound.
+    ParticlesDestroyBlockNoSound = 2021,
     /// A vibration travelling toward a listener, sent in a generic level event.
     ParticlesVibrationSignal = 2027,
     /// Initiates a block cracking animation.

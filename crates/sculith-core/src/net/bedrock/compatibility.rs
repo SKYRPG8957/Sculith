@@ -3,10 +3,11 @@
 use super::BedrockClient;
 use bytes::Bytes;
 use sculith_data::bedrock_packet::{
-    ADD_ACTOR, NETWORK_SETTINGS, PLAY_SOUND, TEXT, TRANSFER, UPDATE_BLOCK,
+    ADD_ACTOR, LEVEL_EVENT, NETWORK_SETTINGS, PLAY_SOUND, TEXT, TRANSFER, UPDATE_BLOCK,
 };
 use sculith_protocol::{
-    codec::{var_long::VarLong, var_uint::VarUInt, var_ulong::VarULong},
+    bedrock::client::level_event::LevelEvent,
+    codec::{var_int::VarInt, var_long::VarLong, var_uint::VarUInt, var_ulong::VarULong},
     serial::{PacketRead, PacketWrite},
 };
 use sculith_world::{BEDROCK_26_63_PROTOCOL, BEDROCK_26_70_PROTOCOL, CURRENT_BEDROCK_MC_VERSION};
@@ -80,6 +81,7 @@ fn legacy_frame(packet: &[u8]) -> Option<Bytes> {
             let len = VarUInt::read(&mut body).ok()?.0 as usize;
             let (identifier, tail) = body.split_at_checked(len)?;
             let fallback = match identifier {
+                b"minecraft:falling_block" => return legacy_falling_block(packet, tail),
                 b"minecraft:frostbite" => "minecraft:zombie",
                 b"minecraft:ice_ball" => "minecraft:snowball",
                 _ => return None,
@@ -90,6 +92,19 @@ fn legacy_frame(packet: &[u8]) -> Option<Bytes> {
             result.extend_from_slice(fallback.as_bytes());
             result.extend_from_slice(tail);
             return Some(result.into());
+        }
+        LEVEL_EVENT => {
+            let event = VarInt::read(&mut body).ok()?.0;
+            if ![
+                LevelEvent::ParticlesDestroyBlock as i32,
+                LevelEvent::ParticlesDestroyBlockNoSound as i32,
+                LevelEvent::SoundPointedDripstoneLand as i32,
+            ]
+            .contains(&event)
+            {
+                return None;
+            }
+            return legacy_signed_hash(packet, body.get(3 * size_of::<f32>()..)?);
         }
         UPDATE_BLOCK => {}
         _ => return None,
@@ -108,6 +123,53 @@ fn legacy_frame(packet: &[u8]) -> Option<Bytes> {
     VarUInt(translated).write(&mut result).ok()?;
     result.extend_from_slice(body);
     Some(result.into())
+}
+
+// LevelEvent and AddActor store a signed zigzag hash, unlike UpdateBlock.
+fn legacy_signed_hash(packet: &[u8], mut body: &[u8]) -> Option<Bytes> {
+    let offset = packet.len() - body.len();
+    let hash = VarInt::read(&mut body).ok()?.0 as u32;
+    let translated = sculith_data::BlockState::legacy_bedrock_network_id(hash);
+    if hash == translated {
+        return None;
+    }
+    let mut result = Vec::with_capacity(packet.len() + 4);
+    result.extend_from_slice(&packet[..offset]);
+    VarInt(translated as i32).write(&mut result).ok()?;
+    result.extend_from_slice(body);
+    Some(result.into())
+}
+
+// AddActor stores a falling block's hash as a signed, zigzag-encoded VARIANT.
+// Leave other actors' variants and the rest of the shared metadata untouched.
+fn legacy_falling_block(packet: &[u8], tail: &[u8]) -> Option<Bytes> {
+    use sculith_protocol::bedrock::client::set_actor_data::entity_data_key;
+
+    // Position, velocity, rotation and two yaw angles. Falling blocks have no attributes.
+    let mut body = tail.get(10 * size_of::<f32>()..)?;
+    if VarUInt::read(&mut body).ok()?.0 != 0 {
+        return None;
+    }
+    // SyncedActorDataList writes keys in ascending order, with two copies of the type.
+    let count = VarUInt::read(&mut body).ok()?.0;
+    for _ in 0..count.min(entity_data_key::VARIANT + 1) {
+        let key = VarUInt::read(&mut body).ok()?.0;
+        let kind = VarUInt::read(&mut body).ok()?.0;
+        if u32::from(u8::read(&mut body).ok()?) != kind {
+            return None;
+        }
+        match (key, kind) {
+            (entity_data_key::FLAGS, 7) => {
+                VarLong::read(&mut body).ok()?;
+            }
+            (entity_data_key::STRUCTURAL_INTEGRITY, 2) => {
+                VarInt::read(&mut body).ok()?;
+            }
+            (entity_data_key::VARIANT, 2) => return legacy_signed_hash(packet, body),
+            _ => return None,
+        }
+    }
+    None
 }
 
 // Protocol 2259 adds Queue after the parameters, before XUID. Only text
@@ -190,6 +252,104 @@ mod tests {
                 assert!(legacy_frame(&current[..len]).is_none());
             }
         }
+        Ok(())
+    }
+
+    #[test]
+    fn legacy_level_events_translate_only_block_hashes() -> std::io::Result<()> {
+        use sculith_data::BlockState;
+        use sculith_protocol::bedrock::client::level_event::CLevelEvent;
+        use sculith_util::math::vector3::Vector3;
+
+        let frame = |event, hash| -> std::io::Result<Bytes> {
+            let mut data = Vec::new();
+            BedrockClient::write_raw_packet(
+                &CLevelEvent {
+                    event_id: VarInt(event),
+                    position: Vector3::new(-34.0, 200.0, 10.0),
+                    data: VarInt(hash),
+                },
+                &mut data,
+            )?;
+            Ok(data.into())
+        };
+        let tip = -1_905_243_028;
+        let older = BlockState::legacy_bedrock_network_id(tip as u32) as i32;
+        assert_ne!(older, tip);
+        for event in [2001, 2021, 1064] {
+            let shared = frame(event, tip)?;
+            let legacy = frame(event, older)?;
+            assert_eq!(legacy_frame(&shared).as_ref(), Some(&legacy));
+            assert_eq!(encode_26_70(shared.clone()), frame(event, tip)?);
+            assert!(legacy_frame(&legacy).is_none());
+            for len in 0..shared.len() {
+                assert!(legacy_frame(&shared[..len]).is_none());
+            }
+        }
+        for other in [2002, 3600, 3601, 3602] {
+            assert!(legacy_frame(&frame(other, tip)?).is_none());
+        }
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn falling_icicle_variant_matches_the_block_update_per_viewer() -> std::io::Result<()> {
+        use crate::entity::{
+            Entity, ai::test_support::world, bedrock_actor_spawn_packet, falling::FallingEntity,
+        };
+        use sculith_data::{Block, BlockState, entity::EntityType};
+        use sculith_protocol::bedrock::client::{
+            CUpdateBlock,
+            set_actor_data::{MetadataValue, entity_data_key::VARIANT},
+        };
+        use sculith_util::math::{position::BlockPos, vector3::Vector3};
+
+        let folder = tempfile::tempdir()?;
+        let world = world(&folder);
+        let pos = BlockPos::new(-3, 84, 2);
+        for state in Block::ICICLE.states {
+            let hash = BlockState::to_be_network_id(state.id);
+            let legacy = BlockState::legacy_bedrock_network_id(hash);
+            assert_ne!(hash, legacy);
+            let actor = FallingEntity::new(
+                Entity::new(
+                    world.clone(),
+                    Vector3::new(-2.5, 84.0, 2.5),
+                    &EntityType::FALLING_BLOCK,
+                ),
+                state.id,
+            );
+            let mut spawn = bedrock_actor_spawn_packet(&actor, true);
+            assert!(
+                matches!(spawn.actor_data.0.get(&VARIANT), Some(MetadataValue::Int(value)) if *value as u32 == hash)
+            );
+            let mut current = Vec::new();
+            let mut older = Vec::new();
+            BedrockClient::write_raw_packet(&spawn, &mut current)?;
+            spawn
+                .actor_data
+                .set(VARIANT, MetadataValue::Int(legacy as i32));
+            BedrockClient::write_raw_packet(&spawn, &mut older)?;
+            let shared = Bytes::from(current);
+            assert_eq!(legacy_frame(&shared).as_deref(), Some(older.as_slice()));
+            assert_eq!(encode_26_70(shared.clone()).as_ptr(), shared.as_ptr());
+            assert!(legacy_frame(&older).is_none());
+
+            current = Vec::new();
+            older.clear();
+            BedrockClient::write_raw_packet(&CUpdateBlock::new(pos, hash), &mut current)?;
+            BedrockClient::write_raw_packet(&CUpdateBlock::new(pos, legacy), &mut older)?;
+            assert_eq!(legacy_frame(&current).as_deref(), Some(older.as_slice()));
+
+            current.clear();
+            spawn.actor_type = "minecraft:slime".to_owned();
+            spawn
+                .actor_data
+                .set(VARIANT, MetadataValue::Int(hash as i32));
+            BedrockClient::write_raw_packet(&spawn, &mut current)?;
+            assert!(legacy_frame(&current).is_none());
+        }
+        world.level.shutdown().await;
         Ok(())
     }
 
