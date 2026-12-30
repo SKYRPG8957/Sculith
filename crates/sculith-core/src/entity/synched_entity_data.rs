@@ -15,7 +15,13 @@ use sculith_util::version::JavaMinecraftVersion;
 /// cannot translate registry references already serialized inside metadata (e.g. slots).
 pub(crate) struct PublishedMetadata {
     current: CSetEntityMetadata,
-    previous: Option<CSetEntityMetadata>,
+    previous: PreviousMetadata,
+}
+
+enum PreviousMetadata {
+    Same,
+    Different(CSetEntityMetadata),
+    Absent,
 }
 
 impl PublishedMetadata {
@@ -24,8 +30,13 @@ impl PublishedMetadata {
         encode: impl Fn(JavaMinecraftVersion) -> Option<Box<[u8]>>,
     ) -> Option<Self> {
         let current = encode(CURRENT_MC_VERSION)?;
-        let previous = encode(JavaMinecraftVersion::V_26_3)?;
-        let previous = (previous != current).then(|| CSetEntityMetadata::new(id.into(), previous));
+        // A publication can contain just one field introduced in 26.4.
+        // Never treat a missing 26.3 payload as "reuse the current bytes".
+        let previous = match encode(JavaMinecraftVersion::V_26_3) {
+            Some(data) if data == current => PreviousMetadata::Same,
+            Some(data) => PreviousMetadata::Different(CSetEntityMetadata::new(id.into(), data)),
+            None => PreviousMetadata::Absent,
+        };
         Some(Self {
             current: CSetEntityMetadata::new(id.into(), current),
             previous,
@@ -48,7 +59,11 @@ impl ClientPacket for PublishedMetadata {
         let packet = if version.uses_26_4_layout() {
             &self.current
         } else {
-            self.previous.as_ref().unwrap_or(&self.current)
+            match &self.previous {
+                PreviousMetadata::Same => &self.current,
+                PreviousMetadata::Different(packet) => packet,
+                PreviousMetadata::Absent => return Err(WritingError::UnsupportedVersion(*version)),
+            }
         };
         packet.write_packet_data(write, version)
     }
@@ -87,7 +102,8 @@ impl<T: MetadataSerializer + Clone + Send + Sync + 'static> ErasedSerializer
     fn write_canonical(&self, index: TrackedId, r#type: MetaDataType) -> Vec<u8> {
         let mut buf = Vec::new();
         let meta = Metadata::new_raw(index, r#type, &self.value);
-        let _ = meta.write(&mut buf, &JavaMinecraftVersion::V_26_3);
+        // Newly introduced fields have no legacy bytes to compare for dirty updates.
+        let _ = meta.write(&mut buf, &CURRENT_MC_VERSION);
         buf
     }
 }
@@ -415,6 +431,71 @@ mod test {
     use sculith_protocol::codec::var_int::VarInt;
 
     use super::*;
+
+    #[test]
+    fn zombie_villager_fields_follow_the_viewers_zombie_layout()
+    -> Result<(), Box<dyn std::error::Error>> {
+        use super::super::passive::villager::VillagerData;
+        use JavaMinecraftVersion::{V_26_3, V_26_4, V_26_4_1};
+        use sculith_data::tracked_data::zombie_villager::{
+            DATA_CONVERTING_ID, DATA_VILLAGER_DATA, DATA_VILLAGER_DATA_FINALIZED,
+        };
+
+        let check = |data: &SynchedEntityData,
+                     field: TrackedData,
+                     legacy: &[u8],
+                     current: &[u8]|
+         -> Result<(), Box<dyn std::error::Error>> {
+            let (published, touched) = data.take_dirty(42, field);
+            assert!(touched);
+            let published = published.ok_or("missing zombie villager update")?;
+            for (version, expected) in [(V_26_3, legacy), (V_26_4, current), (V_26_4_1, current)] {
+                let mut dirty = Vec::new();
+                published.write_packet_data(&mut dirty, &version)?;
+                assert_eq!(dirty.first(), Some(&42));
+                assert_eq!(dirty.get(1..), Some(expected));
+                assert_eq!(
+                    data.get_non_default_values_for_version(&version).as_deref(),
+                    Some(expected)
+                );
+            }
+            Ok(())
+        };
+
+        let curing = SynchedEntityData::new();
+        assert!(curing.set(DATA_CONVERTING_ID, true));
+        check(
+            &curing,
+            DATA_CONVERTING_ID,
+            &[19, 8, 1, 255],
+            &[20, 8, 1, 255],
+        )?;
+
+        let profession = SynchedEntityData::new();
+        assert!(profession.set(
+            DATA_VILLAGER_DATA,
+            VillagerData {
+                r#type: VarInt(1),
+                profession: VarInt(3),
+                level: VarInt(2),
+            }
+        ));
+        check(
+            &profession,
+            DATA_VILLAGER_DATA,
+            &[20, 18, 1, 3, 2, 255],
+            &[21, 18, 1, 3, 2, 255],
+        )?;
+
+        let finalized = SynchedEntityData::new();
+        assert!(finalized.set(DATA_VILLAGER_DATA_FINALIZED, true));
+        check(
+            &finalized,
+            DATA_VILLAGER_DATA_FINALIZED,
+            &[21, 8, 1, 255],
+            &[22, 8, 1, 255],
+        )
+    }
 
     #[test]
     fn published_frame_item_uses_the_viewers_registry() -> Result<(), Box<dyn std::error::Error>> {

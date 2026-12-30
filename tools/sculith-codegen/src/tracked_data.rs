@@ -1,7 +1,4 @@
-use std::{
-    collections::{BTreeMap, BTreeSet},
-    fs,
-};
+use std::collections::{BTreeMap, BTreeSet};
 
 use proc_macro2::TokenStream;
 use quote::{format_ident, quote};
@@ -9,37 +6,56 @@ use serde::Deserialize;
 
 use crate::version::JavaMinecraftVersion;
 
-/// The newest protocol version used as the fallback for unknown versions in `TrackedId::get`.
-const LATEST_VERSION: JavaMinecraftVersion = JavaMinecraftVersion::V_26_3;
+const LATEST_VERSION: JavaMinecraftVersion = JavaMinecraftVersion::V_26_4;
 
-#[derive(Deserialize)]
+#[derive(Clone, Deserialize)]
 struct RawTrackedField {
     id: u8,
     r#type: String,
-    #[allow(dead_code)]
     type_id: u8,
 }
 
-/// Generates the `TokenStream` for `TrackedId`, `TrackedData`, and all per-entity tracking modules.
-pub(crate) fn build() -> TokenStream {
-    let assets = [(JavaMinecraftVersion::V_26_3, "26_3_tracked_data.json")];
+type EntityFields = BTreeMap<String, BTreeMap<String, RawTrackedField>>;
 
-    let mut raw_versions = BTreeMap::new();
-    for (ver, file) in assets {
-        let path = crate::asset_path("tracked_data.json");
-        if let Ok(content) = fs::read_to_string(&path) {
-            if let Ok(parsed) = serde_json::from_str::<
-                BTreeMap<String, BTreeMap<String, RawTrackedField>>,
-            >(&content)
+// The extraction records inherited fields on each concrete type. A new
+// superclass field can shift indices only in descendants, never globally.
+fn versions() -> Option<BTreeMap<JavaMinecraftVersion, EntityFields>> {
+    let base: EntityFields =
+        serde_json::from_str(include_str!("../../../assets/tracked_data.json")).ok()?;
+    let changes: EntityFields = serde_json::from_str(include_str!(
+        "../../../assets/java/26_4_tracked_changes.json"
+    ))
+    .ok()?;
+    let mut current = base.clone();
+    for (entity, changed) in changes {
+        let fields = current.get_mut(&entity)?;
+        for (name, entry) in changed {
+            if let Some(old) = fields.get(&name)
+                && (entry.r#type != old.r#type || entry.type_id != old.type_id)
             {
-                raw_versions.insert(ver, parsed);
+                return None;
             }
+            fields.insert(name, entry);
+        }
+        let mut used = BTreeSet::new();
+        if fields
+            .values()
+            .any(|f| f.id == u8::MAX || !used.insert(f.id))
+        {
+            return None;
         }
     }
+    Some(BTreeMap::from([
+        (JavaMinecraftVersion::V_26_3, base),
+        (LATEST_VERSION, current),
+    ]))
+}
 
-    if raw_versions.is_empty() {
-        panic!("No tracked data asset files found in assets/tracked_data");
-    }
+/// Generates the indices and serializers used for initial and dirty entity metadata.
+pub(crate) fn build() -> TokenStream {
+    let Some(raw_versions) = versions() else {
+        return quote! { compile_error!("Invalid or conflicting Java tracked data"); };
+    };
 
     let mojang_names: BTreeSet<String> = raw_versions
         .get(&LATEST_VERSION)
@@ -67,10 +83,6 @@ pub(crate) fn build() -> TokenStream {
         versions.insert(ver, merged);
     }
 
-    if versions.is_empty() {
-        panic!("No tracked data asset files found in assets/tracked_data");
-    }
-
     let tracked_id_struct = generate_tracked_id_struct();
     let tracked_data_struct = generate_tracked_data_struct();
     let entity_modules = generate_entity_modules(&versions, &entity_aliases);
@@ -87,16 +99,21 @@ pub(crate) fn build() -> TokenStream {
     }
 }
 
-/// Generates the `TrackedId` struct definition for Minecraft 26.3.
+/// Missing indices use the protocol terminator, which Metadata::write omits.
 fn generate_tracked_id_struct() -> TokenStream {
     quote! {
         #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-        pub struct TrackedId(pub u8);
+        pub struct TrackedId(pub u8, u8);
 
         impl TrackedId {
             #[must_use]
-            pub const fn get(&self, _version: &JavaMinecraftVersion) -> u8 {
-                self.0
+            pub const fn new(index: u8) -> Self {
+                Self(index, index)
+            }
+
+            #[must_use]
+            pub const fn get(&self, version: &JavaMinecraftVersion) -> u8 {
+                if version.uses_26_4_layout() { self.1 } else { self.0 }
             }
         }
 
@@ -124,8 +141,8 @@ fn generate_tracked_data_struct() -> TokenStream {
             }
 
             #[must_use]
-            pub const fn get(&self, _version: &JavaMinecraftVersion) -> u8 {
-                self.id.0
+            pub const fn get(&self, version: &JavaMinecraftVersion) -> u8 {
+                self.id.get(version)
             }
         }
     }
@@ -167,7 +184,12 @@ fn generate_entity_modules(
                 .or_else(|| versions.values().next_back())
                 .and_then(|entities| entities.get(entity))
                 .and_then(|f| lookup_tracked_field(f, field));
-            let id = field_info.map_or(255u8, |info| info.id);
+            let current = field_info.map_or(u8::MAX, |info| info.id);
+            let legacy = versions
+                .get(&JavaMinecraftVersion::V_26_3)
+                .and_then(|entities| entities.get(entity))
+                .and_then(|fields| lookup_tracked_field(fields, field))
+                .map_or(u8::MAX, |info| info.id);
             let latest_type = field_info.map_or_else(
                 || "byte".to_string(),
                 |info| canonicalize_field_type(&info.r#type),
@@ -177,7 +199,7 @@ fn generate_entity_modules(
 
             field_consts.extend(quote! {
                 pub const #field_ident: TrackedData = TrackedData {
-                    id: TrackedId(#id),
+                    id: TrackedId(#legacy, #current),
                     r#type: MetaDataType::#type_const_ident,
                 };
             });
@@ -622,7 +644,7 @@ mod tests {
             .split("pub const")
             .next()
             .expect("constant body");
-        assert!(flags.contains("TrackedId (8u8)"));
+        assert!(flags.contains("TrackedId (8u8 , 8u8)"));
     }
 
     fn field_body(generated: &str, module: &str, field: &str) -> String {
@@ -644,10 +666,10 @@ mod tests {
     fn living_health_and_air_merge_yarn_names() {
         let generated = build().to_string();
         let health = field_body(&generated, "living_entity", "DATA_HEALTH_ID");
-        assert!(health.contains("TrackedId (9u8)"));
+        assert!(health.contains("TrackedId (9u8 , 9u8)"));
 
         let air = field_body(&generated, "entity", "DATA_AIR_SUPPLY_ID");
-        assert!(!air.contains("TrackedId (255u8)"));
+        assert!(!air.contains("TrackedId (255u8 , 255u8)"));
     }
 
     #[test]
@@ -655,13 +677,37 @@ mod tests {
         let generated = build().to_string();
 
         let boat_hurt = field_body(&generated, "boat", "DATA_ID_HURT");
-        assert!(boat_hurt.contains("TrackedId (8u8)"));
+        assert!(boat_hurt.contains("TrackedId (8u8 , 8u8)"));
 
         let baby = field_body(&generated, "ageable_mob", "DATA_BABY_ID");
-        assert!(!baby.contains("TrackedId (255u8)"));
+        assert!(!baby.contains("TrackedId (255u8 , 255u8)"));
 
         let item = field_body(&generated, "item", "DATA_ITEM");
-        assert!(!item.contains("TrackedId (255u8)"));
+        assert!(!item.contains("TrackedId (255u8 , 255u8)"));
+    }
+
+    #[test]
+    fn zombie_descendants_resolve_field_indices_for_each_layout() {
+        let generated = build().to_string();
+        for entity in [
+            "drowned",
+            "husk",
+            "zombie",
+            "zombie_villager",
+            "zombified_piglin",
+        ] {
+            let field = field_body(&generated, entity, "DATA_FROSTBITE_CONVERSION_ID");
+            assert!(field.contains("TrackedId (255u8 , 19u8)"));
+            assert!(field.contains("BOOLEAN"));
+        }
+        for (name, id) in [
+            ("DATA_CONVERTING_ID", "19u8 , 20u8"),
+            ("DATA_VILLAGER_DATA", "20u8 , 21u8"),
+            ("DATA_VILLAGER_DATA_FINALIZED", "21u8 , 22u8"),
+            ("DATA_DROWNED_CONVERSION_ID", "18u8 , 18u8"),
+        ] {
+            assert!(field_body(&generated, "zombie_villager", name).contains(id));
+        }
     }
 
     #[test]

@@ -1,0 +1,52 @@
+{
+  "drowned": {
+    "DATA_FROSTBITE_CONVERSION_ID": {
+      "id": 19,
+      "type": "boolean",
+      "type_id": 8
+    }
+  },
+  "husk": {
+    "DATA_FROSTBITE_CONVERSION_ID": {
+      "id": 19,
+      "type": "boolean",
+      "type_id": 8
+    }
+  },
+  "zombie": {
+    "DATA_FROSTBITE_CONVERSION_ID": {
+      "id": 19,
+      "type": "boolean",
+      "type_id": 8
+    }
+  },
+  "zombie_villager": {
+    "DATA_FROSTBITE_CONVERSION_ID": {
+      "id": 19,
+      "type": "boolean",
+      "type_id": 8
+    },
+    "DATA_CONVERTING_ID": {
+      "id": 20,
+      "type": "boolean",
+      "type_id": 8
+    },
+    "DATA_VILLAGER_DATA": {
+      "id": 21,
+      "type": "villager_data",
+      "type_id": 18
+    },
+    "DATA_VILLAGER_DATA_FINALIZED": {
+      "id": 22,
+      "type": "boolean",
+      "type_id": 8
+    }
+  },
+  "zombified_piglin": {
+    "DATA_FROSTBITE_CONVERSION_ID": {
+      "id": 19,
+      "type": "boolean",
+      "type_id": 8
+    }
+  }
+}
