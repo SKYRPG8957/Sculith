@@ -5462,6 +5462,12 @@ impl Player {
             }
         }
 
+        self.commit_teleport_position(position, yaw, pitch);
+    }
+
+    /// Applies a server-side displacement without re-entering a plugin
+    /// teleport event after the supporting block has already changed.
+    pub(crate) fn commit_teleport_position(&self, position: Vector3<f64>, yaw: f32, pitch: f32) {
         let teleport_id = self.begin_teleport(position);
         self.chunk_send_epoch.fetch_add(1, Ordering::Relaxed);
         let entity = self.get_entity();
