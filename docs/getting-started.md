@@ -48,6 +48,12 @@ Keep the default authentication settings for ordinary play. Save the file and ch
 
 For crossplay, look for `Bedrock enabled=true` and `Java enabled=true`. If the check passes, start `.\sculith.exe`.
 
+### Flight checks
+
+With `allow-flight=false` (the default), Survival and Adventure players who remain unsupported in midair for over 80 ticks at normal gravity disconnect. The same check applies to Java and Bedrock. Gliding, riding, levitation and flight granted by plugins are exempt.
+
+If a plugin manages flight, set `allow-flight=true` in `server.properties` and restart. This disables the airborne timeout. Grant flight abilities separately through game mode or a plugin.
+
 ### Check startup
 
 If prompted to update, press Enter to keep the installed version or follow the [update guide](distribution.md#updates). Wait for `Server is now running` and keep the console open.

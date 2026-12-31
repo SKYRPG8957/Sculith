@@ -258,6 +258,9 @@ pub struct BasicConfiguration {
     /// Whether this server accepts incoming transfers from other servers.
     #[serde(alias = "accepts-transfers", alias = "accepts_transfers")]
     pub accepts_transfers: bool,
+    /// Suppress the unsupported flight timeout without granting flight abilities.
+    #[serde(alias = "allow-flight")]
+    pub allow_flight: bool,
     /// The radius of the spawn protection area around the world spawn point.
     /// Players without operator privileges cannot break or place blocks within this radius.
     /// Set to 0 to disable spawn protection.
@@ -286,6 +289,7 @@ impl Default for BasicConfiguration {
             white_list: false,
             enforce_whitelist: false,
             accepts_transfers: true,
+            allow_flight: false,
             spawn_protection: 16,
         }
     }

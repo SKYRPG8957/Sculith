@@ -7,6 +7,7 @@ pub mod client_push;
 mod creative;
 mod experience;
 mod experience_pickup;
+mod flight;
 pub mod forms;
 mod item_use;
 pub(crate) mod maps;
@@ -846,6 +847,7 @@ pub struct Player {
     pub tick_counter: AtomicI32,
     /// Bounds the distance which the client may report per tick.
     move_budget: Mutex<move_check::MoveBudget>,
+    flight_time: flight::FlightTime,
     map_views: maps::MapViews,
     pub mining_pos: Mutex<BlockPos>,
     /// Vanilla `hasDelayedDestroy`: a finish below the progress threshold continues in tick.
@@ -1216,6 +1218,7 @@ impl Player {
             entered_lava_pos: AtomicCell::new(None),
             tick_counter: AtomicI32::new(0),
             move_budget: Mutex::new(move_check::MoveBudget::new()),
+            flight_time: flight::FlightTime::new(),
             map_views: maps::MapViews::default(),
             start_mining_time: AtomicI32::new(0),
             last_input: AtomicI8::new(0),
@@ -3834,6 +3837,7 @@ impl Player {
 
         self.hunger_manager.tick_with_deadline(self, deadline);
 
+        self.tick_flight_time(server);
         self.tick_fall_flying();
         // Vanilla updates pose in PlayerEntity#tick after super.tick().
         self.update_player_pose();
@@ -5529,6 +5533,8 @@ impl Player {
     }
 
     fn begin_teleport(&self, position: Vector3<f64>) -> VarInt {
+        self.flight_time
+            .reset(self.tick_counter.load(Ordering::Relaxed));
         let teleport_id = VarInt(
             self.teleport_id_count
                 .fetch_add(1, Ordering::Relaxed)

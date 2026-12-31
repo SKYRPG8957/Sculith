@@ -53,7 +53,8 @@ pub type BoxFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
 /// Version 91 preserves insertion order in the world's per-chunk block entity index.
 /// Version 92 tracks hopper scheduling in the world and signed chat state per Java connection.
 /// Version 93 adds a brewing snapshot to the server recipe registry.
-pub const PLUGIN_API_VERSION: u32 = 93;
+/// Version 94 tracks flight time per player and exposes the server flight setting.
+pub const PLUGIN_API_VERSION: u32 = 94;
 
 pub(crate) const PLUGIN_DIR: &str = "./plugins";
 

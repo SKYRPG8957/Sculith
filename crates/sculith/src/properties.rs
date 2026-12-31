@@ -62,6 +62,7 @@ enum Property {
     AllowNether(bool),
     AllowEnd(bool),
     Pvp(bool),
+    AllowFlight(bool),
     SpawnProtection(u32),
     UpdateChecks(bool),
     JavaEnabled(bool),
@@ -188,6 +189,7 @@ impl Properties {
                 "allow-nether" => Property::AllowNether(entry.boolean()?),
                 "allow-end" => Property::AllowEnd(entry.boolean()?),
                 "pvp" => Property::Pvp(entry.boolean()?),
+                "allow-flight" => Property::AllowFlight(entry.boolean()?),
                 "spawn-protection" => {
                     Property::SpawnProtection(entry.parse("a nonnegative block radius")?)
                 }
@@ -267,6 +269,7 @@ impl Properties {
                 Property::AllowNether(value) => basic.allow_nether = value,
                 Property::AllowEnd(value) => basic.allow_end = value,
                 Property::Pvp(value) => config.advanced.pvp.enabled = value,
+                Property::AllowFlight(value) => basic.allow_flight = value,
                 Property::SpawnProtection(value) => basic.spawn_protection = value,
                 Property::UpdateChecks(value) => config.advanced.update_checker.enabled = value,
                 Property::JavaEnabled(value) => java.enabled = value,
@@ -519,7 +522,7 @@ fn template(config: &SculithConfig) -> String {
     let _ = writeln!(
         settings,
         "level-type={}\nlevel-seed={}\ngamemode={}\nforce-gamemode={}\ndifficulty={}\n\
-         allow-nether={}\nallow-end={}\npvp={}\nspawn-protection={}",
+         allow-nether={}\nallow-end={}\npvp={}\nallow-flight={}\nspawn-protection={}",
         level_type(config.advanced.world.generator),
         basic.seed.0 as i64,
         basic.default_gamemode.name(),
@@ -528,6 +531,7 @@ fn template(config: &SculithConfig) -> String {
         basic.allow_nether,
         basic.allow_end,
         config.advanced.pvp.enabled,
+        basic.allow_flight,
         basic.spawn_protection,
     );
     settings.push_str("\n# Optional world overrides applied at startup.\n");
@@ -854,7 +858,7 @@ mod tests {
                    java-online-mode=true\njava-max-players=30\njava-view-distance=18\n\
                    java-simulation-distance=7\nlevel-type=minecraft:flat\n\
                    white-list=true\nallow-list=false\nenforce-whitelist=true\n\
-                   allow-nether=false\nallow-end=false\npvp=false\nspawn-protection=7\n\
+                   allow-nether=false\nallow-end=false\npvp=false\nallow-flight=true\nspawn-protection=7\n\
                    op-permission-level=3\nbroadcast-console-to-ops=false\nupdate-checks=true\n";
         let mut config = SculithConfig::default();
         Properties::parse(path, raw)?.apply(&mut config);
@@ -878,6 +882,8 @@ mod tests {
         assert!(config.basic.enforce_whitelist);
         assert!(!config.basic.allow_nether && !config.basic.allow_end);
         assert!(!config.advanced.pvp.enabled);
+        assert!(config.basic.allow_flight);
+        assert!(!SculithConfig::default().basic.allow_flight);
         assert_eq!(config.basic.spawn_protection, 7);
         assert_eq!(config.basic.op_permission_level, PermissionLvl::Three);
         assert!(!config.advanced.commands.broadcast_console_to_ops);

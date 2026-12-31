@@ -565,6 +565,13 @@ impl Player {
         }) {
             entity.set_pos(pos);
         }
+        if requested.position != target {
+            self.flight_time
+                .reset(self.tick_counter.load(Ordering::Relaxed));
+        } else if requested.position.is_some() {
+            self.flight_time
+                .report(self.tick_counter.load(Ordering::Relaxed), pos != last_pos);
+        }
         self.finish_client_move(
             known_player,
             last_pos,
@@ -726,6 +733,8 @@ impl Player {
             stationary_action,
         )?;
         self.spend_step_budget(budget);
+        self.flight_time
+            .report(self.tick_counter.load(Ordering::Relaxed), from != to);
         // A partially completed move leaves its remaining effects on the same
         // input queue. Its accepted controls already apply to the player.
         self.last_input.store(input.bits(), Ordering::Relaxed);
