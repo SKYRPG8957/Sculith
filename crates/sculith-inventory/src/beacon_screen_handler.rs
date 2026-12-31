@@ -5,10 +5,7 @@ use sculith_data::{item_stack::ItemStack, screen::WindowType, tag::Taggable};
 use crate::{
     Inventory, PropertyDelegate, SimpleInventory,
     player::player_inventory::PlayerInventory,
-    screen_handler::{
-        InventoryPlayer, ScreenHandler, ScreenHandlerBehaviour, ScreenHandlerListener,
-        ScreenProperty,
-    },
+    screen_handler::{InventoryPlayer, ScreenHandler, ScreenHandlerBehaviour, ScreenProperty},
     slot::{NormalSlot, Slot},
 };
 
@@ -47,16 +44,6 @@ impl Slot for PaymentSlot {
     }
 }
 
-struct BeaconListener;
-
-impl ScreenHandlerListener for BeaconListener {
-    fn on_property_update(&self, screen: &ScreenHandlerBehaviour, property: u8, value: i32) {
-        if let Some(sync) = &screen.sync_handler {
-            sync.update_property(screen, i32::from(property), value);
-        }
-    }
-}
-
 #[must_use]
 pub fn create_beacon_handler(
     sync_id: u8,
@@ -70,7 +57,6 @@ pub fn create_beacon_handler(
     for index in 0..3 {
         handler.add_property(ScreenProperty::new(handler.beacon.clone(), index));
     }
-    handler.add_listener(Arc::new(BeaconListener));
 
     // Only the effects are shared. Each viewer owns a separate payment until confirmation.
     let payment = Arc::new(SimpleInventory::new(1));

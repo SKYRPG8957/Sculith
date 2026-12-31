@@ -419,6 +419,7 @@ mod tests {
         inventory: Arc<PlayerInventory>,
         creative: bool,
         equipment_changes: Mutex<Vec<(EquipmentSlot, ItemStack)>>,
+        property_packets: Mutex<Vec<(i16, i16)>>,
     }
 
     impl InventoryPlayer for TestPlayer {
@@ -446,7 +447,12 @@ mod tests {
         fn enqueue_inventory_packet(&self, _: &CSetContainerContent, _: Option<WindowType>) {}
         fn enqueue_slot_packet(&self, _: &CSetContainerSlot, _: Option<WindowType>, _: usize) {}
         fn enqueue_cursor_packet(&self, _: &CSetCursorItem) {}
-        fn enqueue_property_packet(&self, _: &CSetContainerProperty, _: Option<WindowType>) {}
+        fn enqueue_property_packet(&self, packet: &CSetContainerProperty, _: Option<WindowType>) {
+            self.property_packets
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .push((packet.property, packet.value));
+        }
         fn enqueue_slot_set_packet(&self, _: &CSetPlayerInventory) {}
         fn enqueue_set_held_item_packet(&self, _: &CSetSelectedSlot) {}
         fn enqueue_equipment_change(&self, slot: &EquipmentSlot, stack: &ItemStack) {
@@ -470,8 +476,101 @@ mod tests {
             inventory: inv,
             creative,
             equipment_changes: Mutex::new(Vec::new()),
+            property_packets: Mutex::default(),
         };
         (handler, player)
+    }
+
+    struct MenuProperties<const N: usize>([std::sync::atomic::AtomicI32; N]);
+
+    impl<const N: usize> crate::PropertyDelegate for MenuProperties<N> {
+        fn get_property(&self, index: i32) -> i32 {
+            self.0[index as usize].load(std::sync::atomic::Ordering::Relaxed)
+        }
+
+        fn set_property(&self, index: i32, value: i32) {
+            self.0[index as usize].store(value, std::sync::atomic::Ordering::Relaxed);
+        }
+
+        fn get_properties_size(&self) -> i32 {
+            N as i32
+        }
+    }
+
+    fn packets(player: &TestPlayer) -> Vec<(i16, i16)> {
+        player
+            .property_packets
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone()
+    }
+
+    #[test]
+    fn menu_property_packets_follow_each_viewer_even_without_slot_changes() {
+        use crate::{
+            PropertyDelegate, SimpleInventory,
+            generic_container_screen_handler::create_generic_9x3, screen_handler::ScreenProperty,
+            sync_handler::SyncHandler,
+        };
+        let chest = Arc::new(SimpleInventory::new(27));
+        let cursor = Arc::new(MenuProperties([(-1).into()]));
+        let mut viewers = [1, 2].map(|id| {
+            let (_, player) = make_handler(false);
+            let player = Arc::new(player);
+            let mut menu = create_generic_9x3(id, &player.inventory, chest.clone(), &*player);
+            menu.get_behaviour_mut().window_type = Some(WindowType::Jukebox);
+            menu.add_property(ScreenProperty::new(cursor.clone(), 0));
+            let sync = Arc::new(SyncHandler::new());
+            sync.store_player(player.clone());
+            menu.update_sync_handler(sync);
+            (menu, player)
+        });
+
+        // A jukebox can take a newly inserted disc before the next slot scan.
+        // Its cursor still has to advance on both menus.
+        viewers[1].0.disable_sync();
+        cursor.set_property(0, 6);
+        for (menu, _) in &mut viewers {
+            menu.send_content_updates();
+            menu.send_content_updates();
+        }
+        assert_eq!(packets(&viewers[0].1), [(0, -1), (0, 6)]);
+        assert_eq!(packets(&viewers[1].1), [(0, -1)]);
+        viewers[1].0.enable_sync();
+        viewers[1].0.send_content_updates();
+        cursor.set_property(0, 7);
+        for (menu, player) in &mut viewers {
+            menu.update_to_client();
+            menu.send_content_updates();
+            assert_eq!(packets(player), [(0, -1), (0, 6), (0, 7)]);
+            assert_eq!(menu.get_behaviour().tracked_property_values, [7]);
+        }
+    }
+
+    #[test]
+    fn beacon_sends_one_change_per_property_and_preserves_the_index() {
+        use crate::{
+            PropertyDelegate, beacon_screen_handler::create_beacon_handler,
+            sync_handler::SyncHandler,
+        };
+        let (_, player) = make_handler(false);
+        let player = Arc::new(player);
+        let state = Arc::new(MenuProperties([4, -1, -1].map(Into::into)));
+        let mut menu = create_beacon_handler(3, &player.inventory, state.clone());
+        let sync = Arc::new(SyncHandler::new());
+        sync.store_player(player.clone());
+        menu.update_sync_handler(sync);
+        state.set_property(1, 2);
+        state.set_property(2, 8);
+        menu.send_content_updates();
+        menu.send_content_updates();
+        state.set_property(1, 3);
+        menu.send_content_updates();
+        assert_eq!(
+            packets(&player),
+            [(0, 4), (1, -1), (2, -1), (1, 2), (2, 8), (1, 3)]
+        );
+        assert_eq!(menu.get_behaviour().tracked_property_values, [4, 3, 8]);
     }
 
     #[test]
@@ -557,6 +656,7 @@ mod tests {
             inventory: survival_player.inventory,
             creative: true,
             equipment_changes: Mutex::new(Vec::new()),
+            property_packets: Mutex::default(),
         };
         handler.on_slot_click(5, 0, SlotActionType::QuickMove, &creative_player);
         assert!(handler.get_slot(5).get_stack().is_empty());

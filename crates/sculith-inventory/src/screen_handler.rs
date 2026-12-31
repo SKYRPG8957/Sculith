@@ -137,10 +137,16 @@ impl ScreenProperty {
     ///
     /// Updates the old value to the current value.
     pub fn has_changed(&mut self) -> bool {
+        self.sample().1
+    }
+
+    /// Read once so a concurrent inventory change cannot advance the listener
+    /// baseline past the value actually reported to the menu.
+    fn sample(&mut self) -> (i32, bool) {
         let value = self.get();
-        let has_changed = !value.eq(&self.old_value);
+        let changed = self.old_value != value;
         self.old_value = value;
-        has_changed
+        (value, changed)
     }
 }
 
@@ -576,48 +582,34 @@ pub trait ScreenHandler: Send + Sync {
             self.update_tracked_slot(i, stack);
         }
 
-        let behaviour = self.get_behaviour_mut();
-        let mut prop_vec = vec![];
-        for (idx, prop) in behaviour.properties.iter_mut().enumerate() {
-            let value = prop.get();
-            if prop.has_changed() {
-                prop_vec.push((idx, value));
-            }
-        }
-
-        for (idx, value) in prop_vec {
-            self.update_tracked_properties(idx as i32, value);
-            self.check_property_updates(idx as i32, value);
-        }
-
+        // sync_state sends every property with the full inventory snapshot.
+        notify_screen_properties(self, false);
         self.sync_state();
     }
 
-    /// Updates a tracked property value.
+    /// Notify local listeners independently of the last value sent on the wire.
     fn update_tracked_properties(&mut self, idx: i32, value: i32) {
-        let behaviour = self.get_behaviour_mut();
-        if idx <= behaviour.tracked_property_values.len() as i32 {
-            behaviour.tracked_property_values[idx as usize] = value;
+        let behaviour = self.get_behaviour();
+        if let Ok(index) = u8::try_from(idx)
+            && usize::from(index) < behaviour.properties.len()
+        {
             for listener in &behaviour.listeners {
-                listener.on_property_update(behaviour, idx as u8, value);
+                listener.on_property_update(behaviour, index, value);
             }
         }
     }
 
-    /// Checks if a property needs to be synced to the client.
+    /// Check the per-viewer baseline, including changes made during a batch.
     fn check_property_updates(&mut self, idx: i32, value: i32) {
         let behaviour = self.get_behaviour_mut();
         if !behaviour.disable_sync
-            && let Some(old_value) = behaviour.tracked_property_values.get(idx as usize)
+            && let Ok(index) = usize::try_from(idx)
+            && let Some(previous) = behaviour.tracked_property_values.get_mut(index)
+            && *previous != value
         {
-            let old_value = *old_value;
-            if old_value != value {
-                behaviour
-                    .tracked_property_values
-                    .insert(idx as usize, value);
-                if let Some(ref sync_handler) = behaviour.sync_handler {
-                    sync_handler.update_property(behaviour, idx, value);
-                }
+            *previous = value;
+            if let Some(sync_handler) = &behaviour.sync_handler {
+                sync_handler.update_property(behaviour, idx, value);
             }
         }
     }
@@ -1490,19 +1482,20 @@ pub(crate) fn sync_slots(handler: &mut (impl ScreenHandler + ?Sized), slots: Ran
 
 pub(crate) fn sync_cursor_and_properties(handler: &mut (impl ScreenHandler + ?Sized)) {
     handler.check_cursor_stack_updates();
+    notify_screen_properties(handler, true);
+}
 
-    let behaviour = handler.get_behaviour_mut();
-    let mut changed = Vec::new();
-    for (idx, prop) in behaviour.properties.iter_mut().enumerate() {
-        let value = prop.get();
-        if prop.has_changed() {
-            changed.push((idx, value));
+fn notify_screen_properties(handler: &mut (impl ScreenHandler + ?Sized), incremental: bool) {
+    for index in 0..handler.get_behaviour().properties.len() {
+        let (value, changed) = handler.get_behaviour_mut().properties[index].sample();
+        if changed {
+            handler.update_tracked_properties(index as i32, value);
         }
-    }
-
-    for (idx, value) in changed {
-        handler.update_tracked_properties(idx as i32, value);
-        handler.check_property_updates(idx as i32, value);
+        // A disabled batch still notifies listeners. Once enabled, compare the
+        // value with this viewer's last packet even if it hasn't changed again.
+        if incremental {
+            handler.check_property_updates(index as i32, value);
+        }
     }
 }
 
@@ -1530,7 +1523,7 @@ pub struct ScreenHandlerBehaviour {
     pub disable_sync: bool,
     /// Container properties (furnace progress, enchantment levels, etc.).
     pub properties: Vec<ScreenProperty>,
-    /// Tracked property values for detecting changes.
+    /// Last property values synchronized to this viewer, in menu order.
     pub tracked_property_values: Vec<i32>,
     /// The window type for this container ( determines client UI).
     pub window_type: Option<WindowType>,

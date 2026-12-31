@@ -494,6 +494,10 @@ def playlist_window(client, position, *, restored=False):
                 for slot, encoded in dispenser_slots(client).items():
                     got = fields.take(len(encoded))
                     assert got == encoded, ("restored dispenser", client.name, slot, got.hex())
+            else:
+                # Slots 0 through 5 are empty. Slot 6 holds one unmodified stone.
+                assert fields.take(6) == bytes(6), ("playlist prefix", client.name)
+                assert fields.take(4) == bytes((1, 1, 0, 0)), ("playlist seed", client.name)
             contents = True
         elif packet == cb["container_set_data"] and fields.vi() == window:
             key, value = struct.unpack(">hh", fields.rest())
@@ -533,6 +537,9 @@ def check_playlist(process, log, clients, position):
     offset = log.stat().st_size
     command(process, f"setblock {x} {y} {z} minecraft:jukebox")
     command(process, f"setblock {x} {y+1} {z} minecraft:chest")
+    # An empty slot can go empty -> disc -> empty within one inventory sync.
+    # Start with a non-playable item so every viewer must receive the clear.
+    command(process, f"item replace block {x} {y+1} {z} container.6 with minecraft:stone")
     command(process, f"execute if block {x} {y} {z} minecraft:jukebox[playlist_mode=true] run time query gametime")
     wait(process, log, "The game time is ", offset, 10)
     flush_views(clients, b"playlist")
