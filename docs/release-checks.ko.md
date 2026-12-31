@@ -4,15 +4,30 @@
 `--build-revision` 결과와 SHA-256을 기록한다. 서버나 플러그인을 바꾸면
 새 회차로 분리한다. 운영 월드는 중지한 상태에서 복사해 사용한다.
 
-네이티브 Rust 플러그인 ABI는 89다. 플레이어별로 저장 대기 중인 상자 클릭을 한 건까지 보관한다. 생성 중인 청크에 마지막으로
+네이티브 Rust 플러그인 ABI는 90이다. 플레이어별로 저장 대기 중인 상자 클릭을 한 건까지 보관한다. 생성 중인 청크에 마지막으로
 마친 단계를 기록하며, 스컬크 센서와 비명체는 진동의 출처를 저장한다.
-기존 Rust 플러그인은 서버와 같은 커밋과 Rust 버전으로 다시 빌드한다.
+네이티브 플러그인은 서버와 한 번에 빌드한다. ABI 번호가 같아도 별도 빌드에서
+Tokio 의존성이 달라지면 런타임을 공유할 수 없다.
+
+```sh
+cargo build --release --locked -p sculith -p sculith-interop-connections
+python3 tests/interop/native_build.py target/release/sculith target/release/libsculith_interop_connections.so
+```
+
+Linux에서 `NATIVE_BUILD_PASS`는 같은 빌드의 플러그인 하나를 로드하고
+이전 ABI, 빌드 ID 누락, 빌드 ID 불일치 세 건을 구별해 거부한 뒤 정상 저장·종료했음을 뜻한다.
+이후 `player_reconnect.py`로 퇴장 처리 중 동일 UUID의 접속 거부와 다른 플레이어의 접속을 확인한다.
+
 Wasm은 0.1과 0.2 구성 요소로 각각 호환성을 확인한다.
 
 * 공통 리소스팩은 Java 779·778·777과 Bedrock 2259·2225를 조합한 여섯 접속에서 확인한다.
   `shared_resources.py`에 `--java-protocol`과 `--bedrock-protocol`을 지정한다.
   Wasm이 받은 양쪽 프로토콜 번호와 실제 전송된 소리의 변경·취소, 폼 응답을 대조한다.
   Java 779와 777에서는 각 Bedrock 버전과 함께 입자와 모델의 재접속·재시작도 검사한다.
+  `--particles`는 양쪽 접속자가 준비된 뒤 명령을 실행한다. 수신자 제한, 동결 효과의 구버전 대체,
+  용의 숨결 수량, 네이티브 불꽃과 `eyeblossom_open` 효과의 변환, 필수 속성이 누락된 입자의 처리까지 확인한다.
+  `falling_dust`와 `geyser_base`에 속성을 생략하면 Bedrock만 수신해야 한다.
+  마지막 거품 기둥을 양쪽에서 받아야 누락과 중복을 판정할 수 있다.
   이 검사는 패킷과 서버 상태만 다룬다. 앱의 화면과 소리는 실기에서 따로 확인한다.
 
 ## 조합법과 화로
@@ -576,7 +591,12 @@ Bedrock은 전체 팩에서 `operator_intro.py`의 대량 블록 검사 뒤에 �
 
 원본 JSON의 `arrow_receipts.arrivals`에는 관찰자별 첫·마지막 화살 수신 시각, 최대 공백과
 그 직전·직후 화살 ID가 남는다. 같은 호스트에서 전송 경로를 추적할 때는
-`sculith::bedrock_outgoing=trace`를 켠 별도 실행에서 `viewer_runtime_id`로 대조한다.
+`bedrock_burst.py`의 `--arrow-wave`와 `--trace-spawn-queue`를 함께 켠다.
+실행이 끝나면 `python3 tests/interop/spawn_timing.py trial.json`을 실행한다.
+JSON과 같은 폴더에 원본 `trial.server.log`가 있어야 한다. 연결 번호가 16의 배수인 세션에서
+엔티티 ID가 8의 배수인 표본만 기록한다. 연결과 화살 ID로 서버 대기 시간을 구하고
+`viewer_runtime_id`로 수신 기록을 찾는다. 표본 묶음과 클라이언트가 수신한 전체 화살의
+시작·끝은 서로 다를 수 있다. 추가 로깅 비용이 있어 이 실행은 출시 성능 집계에서 제외한다.
 `accepted_ns`는 서버가 전송 계층에 맡긴 시각이다. `outstanding_bytes`는 그 직후
 SCTP가 확인을 기다리는 바이트 수다. `pending_including_batch_bytes`는 현재 묶음까지
 포함한 서버 대기열 크기라 전송량과 더할 수 없다.
