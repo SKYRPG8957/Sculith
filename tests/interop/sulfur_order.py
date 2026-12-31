@@ -10,7 +10,7 @@ import time
 
 from ice_caves_java import skip_blocks
 from java_native import NativeJava, setup
-from prepare_flat import command, running
+from prepare_flat import command, running, wait
 from shared_resources import Fields, ROOT, free_port, read_nbt
 from terrain_reference.check import state_ids
 
@@ -145,7 +145,13 @@ def capture(server, route, names):
         })
         with (root / "server.properties").open("a", encoding="utf-8") as config:
             config.write("level-seed=0\nspawn-protection=0\ngenerate-structures=true\n")
-        with running(server, root, root / "server.log") as process:
+        log = root / "server.log"
+        with running(server, root, log) as process:
+            # A sulfur spike can grow between terrain generation and the
+            # first chunk packet. Compare terrain before random block ticks.
+            offset = log.stat().st_size
+            command(process, "gamerule minecraft:random_tick_speed 0")
+            wait(process, log, "Game rule random_tick_speed is now set to 0", offset, 10)
             viewer = Viewer(port, names)
             with closing(viewer.socket):
                 viewer.configure()
