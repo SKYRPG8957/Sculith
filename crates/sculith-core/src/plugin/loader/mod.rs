@@ -114,6 +114,16 @@ pub enum LoaderError {
         server_version: u32,
     },
 
+    #[error(
+        "Native plugin has no build ID. Build the server and plugin in the same Cargo command."
+    )]
+    NativeBuildMissing,
+
+    #[error(
+        "Native plugin build mismatch (plugin {plugin:016x}, server {server:016x}). Build the server and plugin together with cargo build --release --locked -p sculith -p <plugin>."
+    )]
+    NativeBuildMismatch { plugin: u64, server: u64 },
+
     #[error("Wasm plugin initialization error: {0}")]
     WasmInitializationError(Box<dyn std::error::Error + Send + Sync>),
 }

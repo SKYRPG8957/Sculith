@@ -1,5 +1,6 @@
 use std::{
-    any::Any,
+    any::{Any, TypeId},
+    hash::{DefaultHasher, Hash, Hasher},
     sync::{Arc, LazyLock},
 };
 
@@ -70,13 +71,54 @@ static HOST_STATE: HostState = &[
     &TRANSLATIONS,
 ];
 
+// Cargo may select different feature sets for the very same package and
+// compiler. In particular Tokio's runtime layout depends on its I/O features.
+// TypeId includes the crate identity. This is a compatibility check for trusted
+// libraries, not a stable Rust ABI or an authentication mechanism.
+fn build_id<T: 'static>(revision: &str, compiler: &str) -> u64 {
+    let mut hash = DefaultHasher::new();
+    (
+        revision,
+        compiler,
+        env!("CARGO_PKG_VERSION"),
+        cfg!(debug_assertions),
+        cfg!(panic = "abort"),
+        TypeId::of::<T>(),
+        size_of::<T>(),
+        align_of::<T>(),
+    )
+        .hash(&mut hash);
+    hash.finish().max(1)
+}
+
+/// The native loader queries only C-compatible values before sharing the host.
+#[unsafe(no_mangle)]
+pub extern "C" fn sculith_native_build_id() -> u64 {
+    build_id::<(
+        crate::server::Server,
+        crate::world::World,
+        crate::entity::player::Player,
+        sculith_data::item_stack::ItemStack,
+        tokio::runtime::Runtime,
+        tokio::runtime::Handle,
+    )>(crate::SOURCE_REVISION, env!("RUSTC_VERSION"))
+}
+
+fn require_matching_build(plugin: u64) -> Result<(), LoaderError> {
+    let server = sculith_native_build_id();
+    if plugin != server {
+        return Err(LoaderError::NativeBuildMismatch { plugin, server });
+    }
+    Ok(())
+}
+
 /// Connects a native plugin to the state of the server that loads it.
 ///
 /// Every plugin exports this through the copy of the engine it links.
 ///
 /// # Safety
-/// `host` must be the [`HOST_STATE`] of a copy of the engine that has the same API version, was
-/// built by the same compiler and stays loaded.
+/// `host` must be the [`HOST_STATE`] of a copy of the engine with the same API version and
+/// native build ID, built together with the plugin and kept loaded.
 #[unsafe(no_mangle)]
 pub unsafe extern "Rust" fn sculith_bind_host(host: HostState) {
     for (own, host) in HOST_STATE.iter().zip(host) {
@@ -115,16 +157,28 @@ impl PluginLoader for NativePluginLoader {
                 });
             }
 
+            // Do this before binding statics, reading LazyLock<PluginMetadata>
+            // or leaking the handle. The API version alone cannot validate
+            // the types compiled into a separately built native library.
+            // SAFETY: ABI 90 exports a no-argument C function returning a u64.
+            let plugin_build = unsafe {
+                let build = library
+                    .get::<unsafe extern "C" fn() -> u64>(b"sculith_native_build_id")
+                    .map_err(|_| LoaderError::NativeBuildMissing)?;
+                build()
+            };
+            require_matching_build(plugin_build)?;
+
             // Once code of the plugin runs, the server can get objects, callbacks and references
             // from it, and nothing tells when the last of them is gone. So the library stays in
             // memory from here on, even if the plugin is rejected or unloaded.
             let library: &'static Library = Box::leak(Box::new(library));
 
             // Connect the plugin to this copy of the engine before any of its code runs.
-            // SAFETY: with the same API version, the symbol is the function above.
+            // SAFETY: the API version and native build were checked above.
             let bind_host = unsafe { library.get::<unsafe fn(HostState)>(b"sculith_bind_host") }
                 .map_err(|_| LoaderError::ApiVersionMissing)?;
-            // SAFETY: the same version also means the same list, and this copy is never unloaded.
+            // SAFETY: both builds share the same list and this copy stays loaded.
             unsafe { bind_host(HOST_STATE) };
 
             // 2. Extract Metadata (METADATA)
@@ -182,5 +236,31 @@ impl PluginLoader for NativePluginLoader {
 
     fn binding_language(&self, _data: &(dyn Any + Send + Sync)) -> Option<String> {
         Some("native".to_string())
+    }
+}
+
+#[cfg(test)]
+mod build_tests {
+    use super::{LoaderError, build_id, require_matching_build, sculith_native_build_id};
+
+    #[test]
+    fn mismatched_native_builds_are_rejected_before_binding() {
+        let current = sculith_native_build_id();
+        assert_ne!(current, 0);
+        assert!(require_matching_build(current).is_ok());
+        assert!(matches!(
+            require_matching_build(current ^ 1),
+            Err(LoaderError::NativeBuildMismatch { plugin, server })
+                if server == current && plugin == current ^ 1
+        ));
+    }
+
+    #[test]
+    fn native_identity_tracks_revision_toolchain_and_types_of_equal_size() {
+        let a = build_id::<u64>("rev", "compiler");
+        assert_eq!(a, build_id::<u64>("rev", "compiler"));
+        assert_ne!(a, build_id::<u64>("other", "compiler"));
+        assert_ne!(a, build_id::<u64>("rev", "other"));
+        assert_ne!(a, build_id::<i64>("rev", "compiler"));
     }
 }

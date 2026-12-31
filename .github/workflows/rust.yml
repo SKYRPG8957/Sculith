@@ -240,6 +240,7 @@ jobs:
       - name: Build the server and test plugins from the same revision
         run: |
           cargo build --release --locked -p sculith -p sculith-interop-connections
+          python3 -u tests/interop/native_build.py target/release/sculith target/release/libsculith_interop_connections.so
           test "$(target/release/sculith --build-revision)" = "$GITHUB_SHA"
           cargo build --release --locked --target wasm32-wasip2 --manifest-path tests/interop/plugin/Cargo.toml
           cargo build --release --locked --target wasm32-wasip2 --manifest-path examples/sculith-rpg/Cargo.toml

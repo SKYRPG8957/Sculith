@@ -49,7 +49,8 @@ pub type BoxFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
 /// Version 87 keeps the terrain generation step in `ChunkSections`.
 /// Version 88 scopes recipe registrations to plugin instances and tracks crafting revisions.
 /// Version 89 keeps one pending storage click on the player during a checkpoint.
-pub const PLUGIN_API_VERSION: u32 = 89;
+/// Version 90 checks the native build before sharing Rust values with a library.
+pub const PLUGIN_API_VERSION: u32 = 90;
 
 pub(crate) const PLUGIN_DIR: &str = "./plugins";
 
