@@ -1171,6 +1171,9 @@ impl DispenserBlock {
 mod bucket_tests;
 
 #[cfg(test)]
+mod drop_tests;
+
+#[cfg(test)]
 pub(crate) mod tests {
     use super::*;
     use crate::entity::ai::test_support::world;
