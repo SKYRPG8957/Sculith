@@ -102,8 +102,12 @@ impl BlockBehaviour for DropperBlock {
             DispenserLikeProperties::from_state_id(args.world.get_block_state(args.position).id);
 
         if powered && !props.triggered {
-            args.world
-                .schedule_block_tick(args.block, *args.position, 4, TickPriority::Normal);
+            args.world.schedule_block_tick(
+                args.block,
+                *args.position,
+                super::tick_offset(4),
+                TickPriority::Normal,
+            );
             props.triggered = true;
             args.world.set_block_state(
                 args.position,

@@ -185,7 +185,7 @@ impl RedstoneGateBlock<ComparatorLikeProperties> for ComparatorBlock {
             world.schedule_block_tick(
                 block,
                 pos,
-                RedstoneGateBlock::get_update_delay_internal(self, state.id, block),
+                super::tick_offset(self.get_update_delay_internal(state.id, block)),
                 priority,
             );
         }

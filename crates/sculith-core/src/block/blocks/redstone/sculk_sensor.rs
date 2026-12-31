@@ -151,8 +151,12 @@ impl SculkSensorBlock {
         else {
             return;
         };
-        // Both callbacks run after the timer ring advances. Delay zero means next tick.
-        world.schedule_block_tick(block, *pos, duration - 1, TickPriority::Normal);
+        world.schedule_block_tick(
+            block,
+            *pos,
+            super::tick_offset(duration),
+            TickPriority::Normal,
+        );
         update_neighbors(world, pos);
         let context = GameEventContext {
             source_entity: source,
@@ -383,8 +387,12 @@ impl BlockBehaviour for SculkSensorBlock {
         };
         if next == SculkSensorPhase::Cooldown {
             update_neighbors(args.world, args.position);
-            args.world
-                .schedule_block_tick(block, *args.position, 10 - 1, TickPriority::Normal);
+            args.world.schedule_block_tick(
+                block,
+                *args.position,
+                super::tick_offset(10),
+                TickPriority::Normal,
+            );
         } else if !waterlogged {
             play_click(args.world, args.position, false);
         }

@@ -208,7 +208,7 @@ impl BlockBehaviour for RedstoneTorchBlock {
                     args.world.schedule_block_tick(
                         args.block,
                         *args.position,
-                        TOGGLE_DELAY,
+                        super::tick_offset(TOGGLE_DELAY),
                         TickPriority::Normal,
                     );
                 }
@@ -218,7 +218,7 @@ impl BlockBehaviour for RedstoneTorchBlock {
                     args.world.schedule_block_tick(
                         args.block,
                         *args.position,
-                        TOGGLE_DELAY,
+                        super::tick_offset(TOGGLE_DELAY),
                         TickPriority::Normal,
                     );
                 }
@@ -289,7 +289,7 @@ impl BlockBehaviour for RedstoneTorchBlock {
                         args.world.schedule_block_tick(
                             block,
                             *args.position,
-                            RESTART_DELAY,
+                            super::tick_offset(RESTART_DELAY),
                             TickPriority::Normal,
                         );
                     }
@@ -326,7 +326,7 @@ impl BlockBehaviour for RedstoneTorchBlock {
                         args.world.schedule_block_tick(
                             block,
                             *args.position,
-                            RESTART_DELAY,
+                            super::tick_offset(RESTART_DELAY),
                             TickPriority::Normal,
                         );
                     }

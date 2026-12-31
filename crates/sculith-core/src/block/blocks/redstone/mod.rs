@@ -37,6 +37,12 @@ pub const SIGNAL_MAX: u8 = 15;
 
 const POWER_SOUND_DATA: i32 = -1;
 
+/// The next scheduler step consumes offset zero. A two-tick signal therefore
+/// waits through one slot before firing, even when another callback queues it.
+const fn tick_offset(game_ticks: u8) -> u8 {
+    game_ticks.saturating_sub(1)
+}
+
 const fn power_sound(powered: bool) -> &'static str {
     if powered { "power.on" } else { "power.off" }
 }

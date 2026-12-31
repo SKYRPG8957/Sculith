@@ -158,8 +158,12 @@ pub trait RedstoneGateBlock<T: Send + Sync + BlockProperties + RedstoneGateBlock
             BlockState::from_id(args.state_id),
             args.block,
         ) {
-            args.world
-                .schedule_block_tick(args.block, *args.position, 1, TickPriority::Normal);
+            args.world.schedule_block_tick(
+                args.block,
+                *args.position,
+                super::tick_offset(1),
+                TickPriority::Normal,
+            );
         }
     }
 

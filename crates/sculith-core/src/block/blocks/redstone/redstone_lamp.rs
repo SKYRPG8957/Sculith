@@ -83,7 +83,7 @@ impl BlockBehaviour for RedstoneLamp {
                     args.world.schedule_block_tick(
                         args.block,
                         *args.position,
-                        4,
+                        super::tick_offset(4),
                         TickPriority::Normal,
                     );
                 } else {

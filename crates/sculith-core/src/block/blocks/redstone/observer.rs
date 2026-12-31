@@ -40,8 +40,7 @@ impl BlockBehaviour for ObserverBlock {
                 props.to_state_id(args.block),
                 BlockFlags::NOTIFY_LISTENERS,
             );
-            args.world
-                .schedule_block_tick(args.block, *args.position, 2, TickPriority::Normal);
+            Self::schedule_tick(args.world, args.position);
         }
         Self::update_neighbors(args.world, args.block, args.position, props);
     }
@@ -127,6 +126,11 @@ impl ObserverBlock {
     }
 
     fn schedule_tick(world: &World, block_pos: &BlockPos) {
-        world.schedule_block_tick(&Block::OBSERVER, *block_pos, 2, TickPriority::Normal);
+        world.schedule_block_tick(
+            &Block::OBSERVER,
+            *block_pos,
+            super::tick_offset(2),
+            TickPriority::Normal,
+        );
     }
 }
