@@ -12,9 +12,10 @@ use crate::entity::{
     ai::behavior::fleeing::{self, Flee},
     ai::behavior::hunting::{self, Hunt},
     ai::goal::{
-        bow_attack::BowAttackGoal, look_around::RandomLookAroundGoal,
-        look_at_entity::LookAtEntityGoal, melee_attack::MeleeAttackGoal, revenge::RevengeGoal,
-        swim::SwimGoal, wander_around::WanderAroundGoal,
+        bow_attack::BowAttackGoal, flee_sun::FleeSunGoal, look_around::RandomLookAroundGoal,
+        look_at_entity::LookAtEntityGoal, melee_attack::MeleeAttackGoal,
+        restrict_sun::RestrictSunGoal, revenge::RevengeGoal, swim::SwimGoal,
+        wander_around::WanderAroundGoal,
     },
     ai::target_match::TargetMatch,
     mob::{Mob, MobEntity, equipment::RegionalDifficulty},
@@ -65,7 +66,8 @@ impl SkeletonEntityBase {
             let target_selector = &mob_arc.mob_entity.target_selector;
 
             goal_selector.add_goal(0, Box::new(SwimGoal::default()));
-            // TODO: RestrictSunGoal(2) and FleeSunGoal(3), once both match vanilla.
+            goal_selector.add_goal(2, Box::new(RestrictSunGoal::new()));
+            goal_selector.add_goal(3, Box::new(FleeSunGoal::new(1.0)));
             fleeing::apply(goal_selector, SKELETON_FLEES);
             // Vanilla `reassessWeaponGoal`: the bow or the melee goal at 4, by the held weapon.
             goal_selector.add_goal(4, Box::new(BowAttackGoal::skeleton()));
