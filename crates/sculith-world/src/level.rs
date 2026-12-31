@@ -242,6 +242,23 @@ pub struct TickData {
     pub random_ticks: Vec<RandomTickSample>,
 }
 
+impl TickData {
+    /// Execute the world's sorted callbacks without splitting a redstone or fluid
+    /// dependency at an arbitrary worker batch boundary. Block callbacks run first.
+    pub fn run_scheduled(
+        &self,
+        mut block: impl FnMut(&OrderedTick<&'static Block>),
+        mut fluid: impl FnMut(&OrderedTick<&'static Fluid>),
+    ) {
+        for tick in &self.block_ticks {
+            block(tick);
+        }
+        for tick in &self.fluid_ticks {
+            fluid(tick);
+        }
+    }
+}
+
 /// Keeps a set of columns published across a multi-chunk read or edit.
 /// This is independent of player views, simulation distance and saved force loads.
 #[must_use]
@@ -2299,6 +2316,56 @@ mod tests {
                 }
             }
         }
+        level.loaded_chunks.clear();
+        level.shutdown().await;
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn scheduled_callbacks_keep_priority_and_fifo_across_worker_batches()
+    -> std::io::Result<()> {
+        let folder = TempDir::new()?;
+        let level = Level::from_root_folder(
+            &LevelConfig::default(),
+            folder.path().to_path_buf(),
+            0,
+            Dimension::OVERWORLD,
+        );
+        let mut active = FxHashSet::default();
+        for x in [-1, 0] {
+            let pos = Vector2::new(x, 0);
+            active.insert(pos);
+            level.loaded_chunks.insert(pos, ChunkData::empty_sync(x, 0));
+        }
+        let mut expected = Vec::new();
+        for i in 0..96 {
+            let pos = BlockPos::new(if i % 2 == 0 { -1 } else { 0 }, i, 0);
+            let priority = if i % 3 == 0 {
+                TickPriority::High
+            } else {
+                TickPriority::Normal
+            };
+            level.schedule_block_tick(&Block::REPEATER, pos, 0, priority);
+            level.schedule_fluid_tick(&Fluid::WATER, pos, 0, priority);
+            expected.push((priority, pos));
+        }
+        expected.sort_by_key(|&(priority, _)| priority);
+        let ticks = level.get_tick_data(&active, 0);
+        let mut blocks = Vec::new();
+        let mut fluids = Vec::new();
+        let count = Cell::new(0);
+        ticks.run_scheduled(
+            |tick| {
+                blocks.push((tick.priority, tick.position));
+                count.set(count.get() + 1);
+            },
+            |tick| {
+                assert_eq!(count.get(), 96);
+                fluids.push((tick.priority, tick.position));
+            },
+        );
+        assert_eq!(blocks, expected);
+        assert_eq!(fluids, expected);
         level.loaded_chunks.clear();
         level.shutdown().await;
         Ok(())

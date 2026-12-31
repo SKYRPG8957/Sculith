@@ -64,6 +64,7 @@ async fn vertical_hopper_transfer_depends_on_which_end_is_installed_first()
             .ok_or("missing hopper chunk")?;
         snapshot.add_chunk(&entries);
         drop(entries);
+        let snapshot = snapshot.plan(|pos| level.get_block_state_id_if_loaded(pos));
         for tick in 1..=256 {
             level
                 .level_time
@@ -84,6 +85,87 @@ async fn vertical_hopper_transfer_depends_on_which_end_is_installed_first()
                     + i64::from(sink.get_stack(0).item_count),
                 31
             );
+        }
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn horizontal_transfer_preserves_cooldown_and_items_at_the_chunk_edge()
+-> Result<(), Box<dyn std::error::Error>> {
+    use sculith_data::block_properties::HopperLikeProperties;
+    let folder = tempfile::tempdir()?;
+    let level = world(&folder);
+    let start = BlockPos::new(-1, 72, 0);
+    let end = start.east();
+    let output = end.east();
+    let left = start.chunk_position();
+    let right = end.chunk_position();
+    for chunk in [left, right] {
+        level
+            .level
+            .loaded_chunks
+            .insert(chunk, ChunkData::empty_sync(chunk.x, chunk.y));
+    }
+    let east = HopperLikeProperties {
+        facing: FacingHopper::East,
+        enabled: true,
+    }
+    .to_state_id(&Block::HOPPER);
+    level.set_block_state(
+        &output,
+        Block::CHEST.default_state.id,
+        BlockFlags::NOTIFY_ALL,
+    );
+    for pos in [start, end] {
+        level.set_block_state(&pos, east, BlockFlags::NOTIFY_ALL);
+    }
+    for (trial, source_first) in [false, true, true, false].into_iter().enumerate() {
+        for pos in [start, end] {
+            level.remove_block_entity(&pos);
+        }
+        let chest = Arc::new(ChestBlockEntity::new(output));
+        level.add_block_entity(chest.clone());
+        // Deliberately construct both with the old facing, then use the live block states.
+        let source = Arc::new(HopperBlockEntity::new(start, FacingHopper::Down));
+        let sink = Arc::new(HopperBlockEntity::new(end, FacingHopper::Down));
+        source.set_stack(0, ItemStack::new(12, &Item::STONE));
+        let actors = if source_first {
+            [&source, &sink]
+        } else {
+            [&sink, &source]
+        };
+        for actor in actors {
+            level.add_block_entity(actor.clone());
+        }
+        let mut ticks = BlockEntityTicks::default();
+        for key in if trial % 2 == 0 {
+            [left, right]
+        } else {
+            [right, left]
+        } {
+            let entries = level
+                .block_entities
+                .get(&key)
+                .ok_or("missing horizontal hopper chunk")?;
+            ticks.add_chunk(&entries);
+        }
+        let planned = ticks.plan(|pos| level.get_block_state_id_if_loaded(pos));
+        for tick in 1i64..=104 {
+            level
+                .level_time
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .world_age = i64::try_from(trial)? * 128 + tick;
+            planned.for_each(|actor| actor.tick(&level));
+            let received = i64::from(chest.get_stack(0).item_count);
+            assert_eq!(
+                received
+                    + i64::from(source.get_stack(0).item_count)
+                    + i64::from(sink.get_stack(0).item_count),
+                12
+            );
+            assert_eq!(received, (tick / 8).min(12), "trial {trial}, tick {tick}");
         }
     }
     Ok(())

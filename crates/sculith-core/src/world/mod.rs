@@ -379,6 +379,7 @@ pub struct World {
     pub block_entities: ShardMap<Vector2<i32>, ChunkBlockEntities>,
     /// Counts live sensor slots, independent of outstanding references to old actors.
     live_sensor_count: std::sync::atomic::AtomicUsize,
+    hopper_order: std::sync::atomic::AtomicU64,
     command_block_tick: std::sync::atomic::AtomicU64,
     /// Orders hopper mutations whose source or destination inventories can overlap.
     pub(crate) hopper_moves: std::sync::Mutex<()>,
@@ -718,6 +719,7 @@ impl World {
             full_vanilla,
             block_entities: ShardMap::new(),
             live_sensor_count: std::sync::atomic::AtomicUsize::new(0),
+            hopper_order: std::sync::atomic::AtomicU64::new(1),
             command_block_tick: std::sync::atomic::AtomicU64::new(0),
             hopper_moves: std::sync::Mutex::default(),
             player_admission: std::sync::Mutex::new(open),
@@ -2604,6 +2606,8 @@ impl World {
                 }
             }
         }
+        // Resolve inventory links only after releasing every chunk's actor guard.
+        let block_entities = block_entities.plan(|pos| self.get_block_state_id_if_loaded(pos));
         let block_entity_count = block_entities.actors().len();
 
         let t_be = std::time::Instant::now();
@@ -3019,54 +3023,39 @@ impl World {
                     plan
                 });
 
-        // 1. Parallel Block Ticks via Rayon
-        let world = self.clone();
-        tick_data
-            .block_ticks
-            .par_chunks(CHUNK_TICK_BATCH_SIZE)
-            .for_each(|batch| {
-                let world = world.clone();
-                for scheduled_tick in batch {
-                    let pos = scheduled_tick.position;
-                    let block = world.get_block(&pos);
-                    let scheduled_kind = scheduled_tick.value.id;
-                    // Bubble column ticks also reconcile source water.
-                    let reconciles_water =
-                        scheduled_kind == Block::BUBBLE_COLUMN.id && block.id == Block::WATER.id;
-                    if block.id != scheduled_kind && !reconciles_water {
-                        continue;
-                    }
-                    if let Some(sculith_block) = world.block_registry.block_behaviour(block.id) {
-                        sculith_block.on_scheduled_tick(OnScheduledTickArgs {
-                            world: &world,
-                            block,
-                            position: &pos,
-                        });
-                    }
+        // A scheduled callback may update neighbours, execute commands or invoke a plugin.
+        // Only isolated region work can run in parallel before the ordered merge.
+        tick_data.run_scheduled(
+            |scheduled| {
+                let pos = scheduled.position;
+                let block = self.get_block(&pos);
+                let kind = scheduled.value.id;
+                // Bubble column ticks also reconcile source water.
+                let reconciles_water =
+                    kind == Block::BUBBLE_COLUMN.id && block.id == Block::WATER.id;
+                if (block.id == kind || reconciles_water)
+                    && let Some(behaviour) = self.block_registry.block_behaviour(block.id)
+                {
+                    behaviour.on_scheduled_tick(OnScheduledTickArgs {
+                        world: self,
+                        block,
+                        position: &pos,
+                    });
                 }
-            });
-
-        // 2. Parallel Fluid Ticks via Rayon
-        let world = self.clone();
-        tick_data
-            .fluid_ticks
-            .par_chunks(CHUNK_TICK_BATCH_SIZE)
-            .for_each(|batch| {
-                let world = world.clone();
-                for scheduled_tick in batch {
-                    let pos = scheduled_tick.position;
-                    let fluid = world.get_fluid(&pos);
-                    // A replaced liquid must wait for its own scheduled tick.
-                    if !fluid.matches_type(scheduled_tick.value) {
-                        continue;
-                    }
-                    if let Some(fluid_behaviour) = world.block_registry.fluid_behaviour(fluid.id) {
-                        fluid_behaviour.on_scheduled_tick(&world, fluid, &pos);
-                    }
+            },
+            |scheduled| {
+                let pos = scheduled.position;
+                let fluid = self.get_fluid(&pos);
+                // A replacement must wait for its own scheduled tick.
+                if fluid.matches_type(scheduled.value)
+                    && let Some(behaviour) = self.block_registry.fluid_behaviour(fluid.id)
+                {
+                    behaviour.on_scheduled_tick(self, fluid, &pos);
                 }
-            });
+            },
+        );
 
-        // 3. Parallel Random Ticks via Rayon
+        // Independent random samples remain parallel.
         let world = self.clone();
         tick_data
             .random_ticks
@@ -8728,7 +8717,22 @@ impl World {
         };
         let new_sensor = replacement.as_deref().and_then(sensor_listener).is_some();
         let previous = match replacement {
-            Some(actor) => entries.insert(pos, actor),
+            Some(actor) => {
+                // Capture registration (not construction) order, including across chunk edges.
+                if let Some(hopper) = actor
+                    .as_any()
+                    .downcast_ref::<crate::block::entities::hopper::HopperBlockEntity>(
+                ) && !entries
+                    .get(&pos)
+                    .is_some_and(|old| Arc::ptr_eq(old, &actor))
+                {
+                    hopper.tick_order.store(
+                        self.hopper_order.fetch_add(1, Ordering::Relaxed),
+                        Ordering::Relaxed,
+                    );
+                }
+                entries.insert(pos, actor)
+            }
             None => entries.shift_remove(&pos),
         };
         let old_sensor = previous.as_deref().and_then(sensor_listener).is_some();

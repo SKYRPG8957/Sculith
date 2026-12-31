@@ -32,6 +32,7 @@ pub struct HopperBlockEntity {
     pub facing: FacingHopper,
     pub cooldown_time: AtomicI32,
     pub ticked_game_time: AtomicI64,
+    pub(crate) tick_order: std::sync::atomic::AtomicU64,
     pub metadata: super::ContainerMetadata,
 }
 
@@ -95,6 +96,7 @@ impl BlockEntity for HopperBlockEntity {
             facing: FacingHopper::Down,
             cooldown_time: AtomicI32::from(nbt.get_int("TransferCooldown").unwrap_or(-1)),
             ticked_game_time: AtomicI64::new(0),
+            tick_order: std::sync::atomic::AtomicU64::new(0),
             metadata: super::ContainerMetadata::from_nbt(nbt),
         };
 
@@ -238,6 +240,7 @@ impl HopperBlockEntity {
             facing,
             cooldown_time: AtomicI32::new(-1),
             ticked_game_time: AtomicI64::new(0),
+            tick_order: std::sync::atomic::AtomicU64::new(0),
             metadata: super::ContainerMetadata::default(),
         }
     }
