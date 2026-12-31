@@ -15,7 +15,9 @@ pub fn build() -> String {
     let mut interface = Interface::new("particles");
 
     let mut particle_enum = Enum::empty();
-    for particle in particles {
+    // The v0.2 component interface is fixed. New server IDs follow its
+    // original 128 cases, which end with sulfur_cube_goo.
+    for particle in particles.into_iter().take(128) {
         // WIT uses kebab-case for variants usually, but let's see if we should keep them as is
         // Minecraft particles are already kebab-case or underscore.
         // WIT prefers kebab-case.

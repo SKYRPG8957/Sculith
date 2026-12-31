@@ -115,3 +115,25 @@ Java 26.3은 `sculith-companion-26.3.jar`를 사용합니다.
 해당 JAR 하나를 Java 클라이언트의 `mods/`에 넣습니다. 서버에서 보내는 팩을 수락하세요.
 
 [세부 매핑과 프록시 설정](resources.md) · [Companion 설치 및 빌드](../companion/README.md)
+
+## 입자 명령
+
+양쪽에서 같은 효과를 쓰려면 Java 입자 이름과 필요한 속성을 함께 지정하세요.
+다음 명령은 실행 위치 한 칸 위에 하트, 붉은 가루, 참나무 원목 조각을 표시합니다.
+
+```mcfunction
+particle minecraft:heart ~ ~1 ~
+particle minecraft:dust{color:[1.0,0.0,0.0],scale:1.0} ~ ~1 ~ 0.1 0.1 0.1 0 12
+particle minecraft:block{block_state:{id:"minecraft:oak_log",properties:{axis:"x"}}} ~ ~1 ~
+```
+
+Bedrock 채팅과 콘솔, 명령 블록에서는 [기본 효과 이름 194개](../crates/sculith-command/src/argument_types/particle/bedrock.rs)도 쓸 수 있습니다.
+`particle minecraft:basic_flame_particle ~ ~1 ~`는 Bedrock에 원래 효과를 보내고 Java에는 불꽃을 보냅니다.
+Java 앱에서 직접 입력할 때는 앱이 인식하는 이름인 `minecraft:flame`을 쓰세요.
+
+두 에디션에서 이름이 겹치면 속성 유무에 따라 동작이 달라집니다.
+`falling_dust`, `geyser_base`, `geyser_plume`, `geyser_poof`에 필요한 속성을
+생략하면 Bedrock에만 효과를 보냅니다. 동결 효과는 Bedrock 1.26.63과 Java 26.3에서 눈송이로 표시됩니다.
+
+Bedrock은 수량이 0이면 지정한 위치에서 한 번, 양수면 한 호출에 최대 64번 효과를 보냅니다.
+지원하는 입자와 색상, 크기, 속도는 에디션마다 다릅니다.

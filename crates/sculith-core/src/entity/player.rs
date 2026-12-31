@@ -39,7 +39,7 @@ use std::sync::{Arc, Mutex, Weak};
 use std::time::{Duration, Instant};
 
 use crate::entity::attributes::{Modifier, ModifierOperation};
-use crate::entity::particles::bedrock_point_particle;
+use crate::entity::particles::send_particle;
 use crate::entity::passive::abstract_horse::player_jump_pending_scale;
 use crate::net::bedrock::rejoin_respawn::{self, RejoinPhase};
 use crate::plugin::api::events::block::block_damage::BlockDamageEvent;
@@ -3205,12 +3205,7 @@ impl Player {
         particle_count: i32,
         particle: Particle,
     ) {
-        if let ClientPlatform::Bedrock(client) = self.client.as_ref() {
-            if let Some(packet) =
-                bedrock_point_particle(particle, position, offset, max_speed, particle_count)
-            {
-                client.try_enqueue_client_packet(&packet);
-            }
+        if !CParticle::supports_plain(particle) || particle_count < 0 {
             return;
         }
         let packet = CParticle::new(
@@ -3223,11 +3218,7 @@ impl Player {
             VarInt(particle as i32),
             &[],
         );
-        if let ClientPlatform::Java(client) = self.client.as_ref()
-            && let Ok(data) = client.serialize_packet(&packet)
-        {
-            client.try_enqueue_packet(data);
-        }
+        send_particle(self, particle, &packet);
     }
 
     pub fn play_sound(
@@ -3346,21 +3337,9 @@ impl Player {
         offset: Vector3<f32>,
         max_speed: f32,
     ) {
-        if matches!(self.client.as_ref(), ClientPlatform::Bedrock(_)) {
-            self.spawn_particle(pos, offset, max_speed, count as i32, particle);
-            return;
+        if let Ok(count) = i32::try_from(count) {
+            self.spawn_particle(pos, offset, max_speed, count, particle);
         }
-        let packet = CParticle::new(
-            false,
-            false,
-            pos,
-            offset,
-            max_speed,
-            count as i32,
-            (particle.to_id() as i32).into(),
-            &[],
-        );
-        self.try_send_client_packet(&packet);
     }
 
     pub fn send_block_change(&self, location: BlockPos, state_id: u16) {

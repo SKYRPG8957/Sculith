@@ -389,11 +389,12 @@ pub static ITEM: [u16; 1686usize] = expand(&[
     (1685u16, 1685u16, 425u16),
 ]);
 pub static MENU: [u16; 25usize] = expand(&[(0u16, 7u16, 0u16), (8u16, 24u16, 9u16)]);
-pub static PARTICLE_TYPE: [u16; 128usize] = expand(&[
+pub static PARTICLE_TYPE: [u16; 129usize] = expand(&[
     (0u16, 30u16, 0u16),
     (31u16, 63u16, 32u16),
     (64u16, 64u16, 104u16),
     (65u16, 127u16, 65u16),
+    (128u16, 128u16, 31u16),
 ]);
 pub static SOUND_EVENT_FROM_WIRE: [u16; 2049usize] = [
     0u16, 1u16, 2u16, 3u16, 4u16, 5u16, 6u16, 7u16, 8u16, 9u16, 10u16, 11u16, 12u16, 13u16, 14u16,

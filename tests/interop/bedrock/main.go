@@ -146,7 +146,7 @@ func run() error {
 			}
 		}
 	}
-	if len(os.Args) == 3 && os.Args[2] == "--particle-check" {
+	if len(os.Args) == 3 && (os.Args[2] == "--particle-check" || os.Args[2] == "--particle-command-check") {
 		d.IdentityData.DisplayName = "ParticleBedrock"
 	}
 	if len(os.Args) == 3 && os.Args[2] == "--creative-flow" {
@@ -355,6 +355,12 @@ func run() error {
 	}
 	if len(os.Args) == 3 && os.Args[2] == "--particle-check" {
 		return checkParticles(c)
+	}
+	if len(os.Args) == 3 && os.Args[2] == "--particle-command-check" {
+		if err := checkParticles(c); err != nil {
+			return err
+		}
+		return checkParticleCommands(c)
 	}
 
 	if len(os.Args) == 3 && os.Args[2] == "--sound-check" {

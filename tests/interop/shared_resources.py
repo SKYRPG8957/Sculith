@@ -338,6 +338,40 @@ class Java:
                     return
         raise AssertionError(("missing Java particles", sorted(pending)))
 
+    def check_particle_commands(self):
+        current = self.java_protocol in (778, 779)
+        # Independent values from Java's ParticleTypes.STREAM_CODEC.
+        expected = [
+            (56 if current else 55, b"", 1.25, 0, False),
+            (15, struct.pack(">f", 1.0), 2.25, 2, True),
+            (31 if current else 104, b"", 3.25, 0, False),
+            (56 if current else 55, b"", 4.25, 1, True),
+            (40 if current else 39, b"", 7.25, 0, False),
+            (60 if current else 59, struct.pack(">dddiB", 8.25, -59.5, 3.875, 16_545_810, 25), 8.25, 0, False),
+            (84, bytes(4) if current else b"", 6.25, 0, False),
+        ]
+        deadline = time.monotonic() + 20
+        for _ in range(1024):
+            remaining = deadline - time.monotonic()
+            assert remaining > 0, ("particle commands timed out", expected)
+            self.socket.settimeout(remaining)
+            id_, fields = self.receive()
+            if id_ == self.play_clientbound["keep_alive"]:
+                self.send(self.play_serverbound["keep_alive"], fields.take(8))
+            elif id_ == self.play_clientbound["disconnect"]:
+                raise AssertionError(("particle disconnect", fields.rest()))
+            elif id_ == self.play_clientbound["level_particles"]:
+                wire, options, x, count, force = expected.pop(0)
+                assert fields.vi() == wire, ("wrong particle ID", wire)
+                assert fields.take(len(options)) == options, ("wrong inline options", wire)
+                assert fields.take(2) == bytes([force, False]), ("wrong particle flags", wire)
+                assert struct.unpack(">ddd", fields.take(24)) == (x, -60.5, 3.875), wire
+                assert fields.take(24) == bytes(24)
+                assert (fields.vi(), fields.vi()) == (count, 0) and not fields.rest()
+                if not expected:
+                    return
+        raise AssertionError(("missing Java command particles", expected))
+
     def check_common_forms(self, output):
         previous = None
         for stage in range(4):
@@ -482,6 +516,43 @@ def run_tracking_probe(root, probe, port, option, name):
                 stages.append(fields[2])
     server = " ".join(stages) or "no offer recorded"
     raise AssertionError(f"{option} {failure} ({path.name})\n" + "\n".join(client) + f"\nNetherNet {server}")
+
+
+def check_particle_commands(server, root, probe, bedrock, java):
+    path = root / "particles.log"
+    argv = [str(probe.resolve()), f"http://127.0.0.1:{bedrock}", "--particle-command-check"]
+    with path.open("w") as output, subprocess.Popen(argv, stdout=output, stderr=subprocess.STDOUT) as client:
+        try:
+            deadline = time.monotonic() + 35
+            while "PARTICLE_OK flame lava" not in path.read_text().splitlines():
+                assert client.poll() is None and time.monotonic() < deadline, path.read_text()
+                time.sleep(.05)
+            java.check_plugin_particles("lava")
+            check_particle_observer(server, root / "server.log")
+            for command in [
+                "particle minecraft:heart 1.25 -60.5 3.875",
+                "particle minecraft:dragon_breath 2.25 -60.5 3.875 0 0 0 0 2 force",
+                "particle minecraft:freezing 3.25 -60.5 3.875",
+                "particle minecraft:heart 4.25 -60.5 3.875 0 0 0 0 1 force ParticleJava",
+                "particle minecraft:heart 5.25 -60.5 3.875 0 0 0 0 1 force ParticleBedrock",
+                # A missing block state must fail before writing an incomplete Java packet.
+                "particle minecraft:block 5.75 -60.5 3.875",
+                "particle minecraft:basic_flame_particle 7.25 -60.5 3.875",
+                "particle minecraft:eyeblossom_open 8.25 -60.5 3.875",
+                # Native names that require a payload in Java only reach Bedrock.
+                "particle minecraft:falling_dust 9.25 -60.5 3.875",
+                "particle minecraft:geyser_base 10.25 -60.5 3.875",
+                "particle minecraft:bubble_column_up 6.25 -60.5 3.875",
+            ]:
+                server.stdin.write(command + "\n")
+            server.stdin.flush()
+            java.check_particle_commands()
+            assert client.wait(timeout=22) == 0, path.read_text()
+            assert "PARTICLE_COMMANDS_OK" in path.read_text(), path.read_text()
+        finally:
+            if client.poll() is None:
+                client.kill()
+                client.wait(timeout=5)
 
 
 def check_particle_observer(server, log_path):
@@ -687,13 +758,8 @@ def main():
                     particle_client.join_with_resources(java, root, False)
                     particle_client.send(particle_client.play_serverbound["player_loaded"])
                     particle_client.check_plugin_particles("flame", "lava")
-                    result = subprocess.run([str(args.bedrock_probe.resolve()), f"http://127.0.0.1:{bedrock}", "--particle-check"],
-                                            capture_output=True, text=True, timeout=45)
-                    (root / "particles.log").write_text(result.stdout + result.stderr)
-                    assert result.returncode == 0, result.stdout + result.stderr
-                    assert "PARTICLE_OK flame lava" in result.stdout.splitlines(), result.stdout
-                    particle_client.check_plugin_particles("lava")
-                    check_particle_observer(server, root / "server.log")
+                    check_particle_commands(server, root, args.bedrock_probe, bedrock, particle_client)
+                    report["particle_commands"] = "heart alias, dragon breath, freezing, targeted viewers and bubble columns on both editions"
                     report["shared_particles"] = "player Flame and world Lava on both editions; Bedrock join broadcasts Lava to Java; Wasm packet observers verified"
                 finally:
                     particle_client.socket.close()

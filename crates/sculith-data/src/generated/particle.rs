@@ -129,6 +129,7 @@ pub enum Particle {
     BlockCrumble,
     Firefly,
     SulfurCubeGoo,
+    Freezing,
 }
 impl Particle {
     #[doc = r" Try to parse a `Particle` from a resource location string."]
@@ -264,6 +265,7 @@ impl Particle {
             "block_crumble" => Some(Self::BlockCrumble),
             "firefly" => Some(Self::Firefly),
             "sulfur_cube_goo" => Some(Self::SulfurCubeGoo),
+            "freezing" => Some(Self::Freezing),
             _ => None,
         }
     }
@@ -399,6 +401,7 @@ impl Particle {
             Self::BlockCrumble => "block_crumble",
             Self::Firefly => "firefly",
             Self::SulfurCubeGoo => "sulfur_cube_goo",
+            Self::Freezing => "freezing",
         }
     }
     #[doc = r" Try to parse a `Particle` from an ID."]
@@ -534,6 +537,7 @@ impl Particle {
             125u16 => Some(Self::BlockCrumble),
             126u16 => Some(Self::Firefly),
             127u16 => Some(Self::SulfurCubeGoo),
+            128u16 => Some(Self::Freezing),
             _ => None,
         }
     }

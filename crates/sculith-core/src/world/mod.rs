@@ -98,9 +98,12 @@ use crate::{
     },
     command::client_suggestions,
     entity::{
-        Entity, EntityBase, effect::bedrock_particles::BedrockEffectParticles,
-        particles::bedrock_point_particle, player::Player,
-        projectile::regional::regional_thrown_item, r#type::load_static_entity_from_nbt,
+        Entity, EntityBase,
+        effect::bedrock_particles::BedrockEffectParticles,
+        particles::{broadcast_bedrock, textured_points},
+        player::Player,
+        projectile::regional::regional_thrown_item,
+        r#type::load_static_entity_from_nbt,
     },
     error::SculithError,
     net::{
@@ -149,6 +152,9 @@ use sculith_nbt::compound::NbtCompound;
 use sculith_protocol::bedrock::client::set_actor_data::{CSetActorData, PropertySyncData};
 use sculith_protocol::bedrock::client::start_game::{CStartGame, ServerTelemetryData};
 use sculith_protocol::java::client::play::{
+    CBlockEvent, CParticle, CRemoveMobEffect, CUpdateMobEffect, ParticleTexture,
+};
+use sculith_protocol::java::client::play::{
     CBlockUpdate, CDisguisedChatMessage, CExplosion, CSetBlockDestroyStage, CWorldEvent,
     PlayerSpawnData,
 };
@@ -187,10 +193,6 @@ use sculith_protocol::{
         },
         server::play::SChatMessage,
     },
-};
-use sculith_protocol::{
-    codec::item_stack_seralizer::ItemStackSerializer,
-    java::client::play::{CBlockEvent, CParticle, CRemoveMobEffect, CUpdateMobEffect},
 };
 use sculith_util::arc_cell::ArcCell;
 use sculith_util::resource_location::ResourceLocation;
@@ -1910,9 +1912,35 @@ impl World {
         particle_count: i32,
         particle: Particle,
     ) {
-        for player in self.players.load().iter() {
-            player.spawn_particle(position, offset, max_speed, particle_count, particle);
+        if let Ok(count) = u32::try_from(particle_count) {
+            self.spawn_particles(particle, position, count, offset, max_speed);
         }
+    }
+
+    fn broadcast_texture<'a>(&self, packet: CParticle<'a>, texture: ParticleTexture<'a>) {
+        if packet.particle_count < 0 {
+            return;
+        }
+        let players = self.players.load();
+        // The two palettes may encode the same shared state differently.
+        // Group by protocol before serializing and reuse each point's bytes.
+        for legacy in [false, true] {
+            let mut viewers = players
+                .iter()
+                .filter_map(|p| p.client.bedrock())
+                .filter(|client| {
+                    let protocol = client.protocol_version.load(Ordering::Relaxed);
+                    (protocol == sculith_world::BEDROCK_26_63_PROTOCOL) == legacy
+                })
+                .peekable();
+            if viewers.peek().is_some() {
+                textured_points(&packet, &texture, legacy, |event| {
+                    Self::broadcast_bedrock_grouped(event, viewers.clone());
+                    true
+                });
+            }
+        }
+        Self::broadcast_java_players(&packet.with_texture(texture), players.iter());
     }
 
     /// Spawns `minecraft:block` particles textured like the given block state.
@@ -1924,10 +1952,9 @@ impl World {
         particle_count: i32,
         state_id: u16,
     ) {
-        let mut data = Vec::new();
-        if VarInt(i32::from(state_id)).encode(&mut data).is_err() {
+        let Some(state) = sculith_data::BlockStateId::new(state_id) else {
             return;
-        }
+        };
         let packet = CParticle::new(
             false,
             false,
@@ -1936,9 +1963,9 @@ impl World {
             max_speed,
             particle_count,
             (sculith_data::particle::Particle::Block.to_id() as i32).into(),
-            &data,
+            &[],
         );
-        self.broadcast_packet_all(&packet);
+        self.broadcast_texture(packet, ParticleTexture::Block(state));
     }
 
     /// Spawns `minecraft:item` particles textured like `stack`.
@@ -1950,11 +1977,7 @@ impl World {
         particle_count: i32,
         stack: &ItemStack,
     ) {
-        let mut data = Vec::new();
-        if ItemStackSerializer::from(stack.clone())
-            .write(&mut data)
-            .is_err()
-        {
+        if stack.is_empty() {
             return;
         }
         let packet = CParticle::new(
@@ -1965,9 +1988,9 @@ impl World {
             max_speed,
             particle_count,
             (sculith_data::particle::Particle::Item.to_id() as i32).into(),
-            &data,
+            &[],
         );
-        self.broadcast_packet_all(&packet);
+        self.broadcast_texture(packet, ParticleTexture::Item(stack));
     }
 
     pub fn play_sound(&self, sound: Sound, category: SoundCategory, position: &Vector3<f64>) {
@@ -2103,21 +2126,24 @@ impl World {
         offset: Vector3<f32>,
         max_speed: f32,
     ) {
+        if !CParticle::supports_plain(particle) {
+            return;
+        }
+        let Ok(count) = i32::try_from(count) else {
+            return;
+        };
         let packet = CParticle::new(
             false,
             false,
             pos,
             offset,
             max_speed,
-            count as i32,
+            count,
             (particle.to_id() as i32).into(),
             &[],
         );
         self.broadcast_packet_all(&packet);
-        if let Some(packet) = bedrock_point_particle(particle, pos, offset, max_speed, count as i32)
-        {
-            self.broadcast_bedrock_all(&packet);
-        }
+        broadcast_bedrock(self, particle, &packet);
     }
 
     /// Plays a Bedrock level sound for players close enough to hear it.

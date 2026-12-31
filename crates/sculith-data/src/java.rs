@@ -172,7 +172,56 @@ pub fn particle(id: i32, version: JavaMinecraftVersion) -> i32 {
         JavaMinecraftVersion::V_26_4 | JavaMinecraftVersion::V_26_4_1 => java_ids::PARTICLE_TYPE
             .get(id as usize)
             .map_or(id, |&value| i32::from(value)),
+        // Freezing is appended after the 26.3 registry. Snowflake has the
+        // same empty options and is available on older clients.
+        _ if id == 128 => 104,
         _ => id,
+    }
+}
+
+#[cfg(feature = "particle")]
+#[must_use]
+pub fn particle_from_java_id(
+    id: i32,
+    version: JavaMinecraftVersion,
+) -> Option<crate::particle::Particle> {
+    let wire = u16::try_from(id).ok()?;
+    let local = if version.uses_26_4_layout() {
+        // Prefer snowflake over the old item_snowball alias.
+        u16::try_from(
+            java_ids::PARTICLE_TYPE
+                .iter()
+                .rposition(|&entry| entry == wire)?,
+        )
+        .ok()?
+    } else if wire < 128 {
+        wire
+    } else {
+        return None;
+    };
+    crate::particle::Particle::from_id(local)
+}
+
+#[cfg(all(test, feature = "particle"))]
+#[test]
+fn freezing_uses_the_negotiated_registry_without_moving_plugin_ids() {
+    use crate::particle::Particle;
+    use JavaMinecraftVersion::{V_26_3, V_26_4, V_26_4_1};
+    assert_eq!(Particle::from_name("freezing"), Some(Particle::Freezing));
+    assert_eq!(Particle::SulfurCubeGoo.to_id(), 127);
+    assert_eq!(Particle::Freezing.to_id(), 128);
+    assert_eq!(
+        particle(Particle::Freezing as i32, V_26_3),
+        Particle::Snowflake as i32
+    );
+    for version in [V_26_4, V_26_4_1] {
+        assert_eq!(particle(Particle::Freezing as i32, version), 31);
+        assert_eq!(particle(Particle::ItemSnowball as i32, version), 104);
+        let mut present = [false; 128];
+        for local in 0..=128 {
+            present[particle(local, version) as usize] = true;
+        }
+        assert!(present.into_iter().all(|seen| seen));
     }
 }
 

@@ -14,14 +14,19 @@ use crate::command::argument_types::coordinates::vec3::Vec3ArgumentType;
 use crate::command::argument_types::core::float::FloatArgumentType;
 use crate::command::argument_types::core::integer::IntegerArgumentType;
 use crate::command::argument_types::entity::EntityArgumentType;
-use crate::command::argument_types::particle::ParticleArgumentType;
+use crate::command::argument_types::particle::{
+    ParticleArgumentType, ParticleInput, ParticleOptions,
+};
 use crate::command::context::command_context::CommandContext;
 use crate::command::context::command_source::CommandSource;
 use crate::command::errors::command_syntax_error::CommandSyntaxError;
 use crate::command::errors::error_types::CommandErrorType;
 use crate::command::node::dispatcher::CommandDispatcher;
 use crate::command::node::{CommandExecutor, CommandExecutorResult};
-use crate::entity::player::Player;
+use crate::entity::{
+    particles::{command_data, resolve_native, send_command_particle},
+    player::Player,
+};
 
 const DESCRIPTION: &str = "Creates particles in the world.";
 const PERMISSION: &str = "minecraft:command.particle";
@@ -34,7 +39,7 @@ const ERROR_FAILED: CommandErrorType<0> = CommandErrorType::new(
 #[allow(clippy::too_many_arguments)]
 fn send_particles(
     source: &CommandSource,
-    particle: Particle,
+    input: ParticleInput,
     pos: Vector3<f64>,
     delta: Vector3<f64>,
     speed: f32,
@@ -42,26 +47,38 @@ fn send_particles(
     force: bool,
     viewers: Option<Vec<Arc<Player>>>,
 ) -> Result<i32, CommandSyntaxError> {
+    let input = resolve_native(input, pos);
+    let particle = input.kind;
+    // Native effects such as geyser_base need no arguments on Bedrock.
+    // A Java packet with the same name still requires the full options.
+    let java_ready = !matches!(input.options, ParticleOptions::Plain)
+        || (CParticle::supports_plain(particle) && particle != Particle::CurrentDown);
+    if !java_ready && input.bedrock_name.is_none() {
+        return Err(ERROR_FAILED.create_without_context());
+    }
     let world = source.world().clone();
     let players: Vec<Arc<Player>> = viewers.unwrap_or_else(|| world.players.load().to_vec());
 
     let offset = Vector3::new(delta.x as f32, delta.y as f32, delta.z as f32);
+    let data = command_data(&input.options).map_err(|_| ERROR_FAILED.create_without_context())?;
     let packet = CParticle::new(
-        force,
         false,
+        force,
         pos,
         offset,
         speed,
         count,
         VarInt(i32::from(particle.to_id())),
-        &[],
+        &data,
     );
 
     let max_dist_sq = if force { 512.0 * 512.0 } else { 32.0 * 32.0 };
     let mut sent_count = 0;
 
     for player in &players {
-        if !Arc::ptr_eq(&player.world(), &world) {
+        if (!java_ready && player.client.bedrock().is_none())
+            || !Arc::ptr_eq(&player.world(), &world)
+        {
             continue;
         }
         let player_pos = player.position();
@@ -69,8 +86,7 @@ fn send_particles(
         let dy = player_pos.y - pos.y;
         let dz = player_pos.z - pos.z;
         let dist_sq = dx * dx + dy * dy + dz * dz;
-        if dist_sq <= max_dist_sq {
-            player.try_send_client_packet(&packet);
+        if dist_sq <= max_dist_sq && send_command_particle(player, &input, &packet) {
             sent_count += 1;
         }
     }
@@ -79,7 +95,10 @@ fn send_particles(
         return Err(ERROR_FAILED.create_without_context());
     }
 
-    let particle_name = format!("{particle:?}").to_lowercase();
+    let particle_name = format!(
+        "minecraft:{}",
+        input.bedrock_name.unwrap_or_else(|| particle.to_name())
+    );
     source.send_feedback(
         TextComponent::translate_cross(
             translation::java::COMMANDS_PARTICLE_SUCCESS,
@@ -105,7 +124,7 @@ struct ParticleExecutor {
 
 impl CommandExecutor for ParticleExecutor {
     fn execute(&self, context: &CommandContext) -> CommandExecutorResult {
-        let particle = ParticleArgumentType::get(context, "name")?;
+        let particle = ParticleArgumentType::get_input(context, "name")?;
 
         match self.mode {
             ParticleMode::Simple => {

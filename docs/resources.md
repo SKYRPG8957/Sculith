@@ -387,14 +387,46 @@ The Rust fixture under `tests/interop/plugin` verifies dispatch, named stops and
 join/packet callbacks on both editions. It is not default server content and
 does not establish audible playback or arbitrary sound-definition compatibility.
 
+## Particle commands
+
+Use a Java particle name and its options for a shared effect. For example, these
+commands send one particle at the execution position and a burst of red dust.
+
+```mcfunction
+particle minecraft:heart ~ ~1 ~
+particle minecraft:dust{color:[1.0,0.0,0.0],scale:1.0} ~ ~1 ~ 0.1 0.1 0.1 0 12
+```
+
+For block or item textures, use the current Java syntax. A state uses lower-case
+`id` and `properties`. Sculith chooses the palette for each connection.
+
+```mcfunction
+particle minecraft:block{block_state:{id:"minecraft:oak_log",properties:{axis:"x"}}} ~ ~1 ~
+particle minecraft:item{item:{id:"minecraft:diamond",count:1}} ~ ~1 ~
+```
+
+Bedrock commands, the console and command blocks also accept the [194 native
+effect names](../crates/sculith-command/src/argument_types/particle/bedrock.rs).
+For example, `particle minecraft:basic_flame_particle ~ ~1 ~` uses Bedrock's
+named emitter and a flame on Java. Java clients can reject Bedrock-only names
+in their local command parser. For a name shared by both editions, adding
+Java options chooses the typed effect. Without options, `falling_dust`,
+`geyser_base`, `geyser_plume` and `geyser_poof` only reach Bedrock viewers.
+The server skips a Java packet when its required data is missing.
+
 ## Plugin particles
 
-The existing player and world particle APIs support single-point particles for
-Bedrock viewers. Use `Flame`, `Lava`, `DrippingWater`, `DrippingLava`, or
-`DustPlume` with a count of one, zero spread, and zero speed. A player call
-targets that player, and a world call targets players in that world. Java
-viewers receive the regular Java particle packet. The experimental Wasm v0.2
-host schedules delivery after the call returns.
+A player call targets one viewer. A world call targets that world. The Wasm
+v0.2 host schedules delivery after the call returns. Its particle enum keeps
+the same ordinals. Use `Flame`, `Lava`, `DrippingWater`, `DrippingLava` or
+`DustPlume` for a simple effect on both editions. Effects that require a
+block, item or other options need a typed call or a particle command.
+
+Bedrock gets a native effect or a level event when a mapping exists. With a
+count of zero, one emission stays at the requested point. A positive count
+can produce up to 64 emissions per viewer per call. Velocity, tint, scale
+and appearance may differ between editions. Freezing falls back to snowflakes
+on Bedrock 1.26.63 and Java 26.3.
 
 ## Shared forms
 
@@ -415,12 +447,23 @@ Closing a modal is distinct from choosing its second button.
 On the current Bedrock protocol, a shared form opened from `PlayerJoinEvent`
 waits for the client to acknowledge its first spawn. This uses the regular
 pending form and its existing expiry. Later shared forms can open immediately.
-Rebuild native plugins against the server revision you deploy. The [native
-loader](../crates/sculith-core/src/plugin/loader/native.rs) compares the plugin
-version with [`PLUGIN_API_VERSION`](../crates/sculith-core/src/plugin/mod.rs).
-The server uses native ABI 89. Rebuild Rust plugins built for ABI 88 or earlier
-with the same revision and Rust toolchain as the new server. Stop the server
-before replacing the binaries. The Wasm interface is unchanged.
+
+## Native builds
+
+The [native loader](../crates/sculith-core/src/plugin/loader/native.rs) checks
+the API version and native build ID before sharing Rust objects. With ABI 90,
+rebuild all native plugins with the server in **one Cargo invocation**.
+Separate builds can select different Tokio features even at the same revision.
+
+```sh
+cargo build --release --locked -p sculith -p my-plugin
+```
+
+Replace `my-plugin` with the workspace package name. List every native plugin
+in this command with its own `-p`. Stop the server and install the matching
+binaries together. A plugin with a missing or mismatched build ID is skipped.
+These IDs check compatibility only. Loading native code requires trust in its
+publisher. The Wasm 0.1 and 0.2 interfaces are unchanged.
 
 Explorer maps change map storage and loot modifiers. `MobEntity` now records
 whether to exclude a monster from natural spawn counts. A

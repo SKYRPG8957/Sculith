@@ -3,6 +3,7 @@ use std::sync::{Arc, LazyLock};
 use sculith_command::argument_types::{
     block::BlockArgumentType,
     item::ItemStackArgumentType,
+    particle::particle_names,
     registry_choices::{
         block_identifiers, block_predicate_identifiers, item_identifiers,
         item_predicate_identifiers,
@@ -18,7 +19,6 @@ use sculith_data::{
     dimension::Dimension,
     effect::StatusEffect,
     entity::EntityType,
-    particle::Particle,
     placed_feature::PlacedFeature,
     poi_type::PoiType,
     slot_ranges::{SLOT_RANGE_ALL_NAMES, SLOT_RANGE_SINGLE_SLOT_NAMES},
@@ -67,13 +67,8 @@ static EFFECTS: LazyLock<Vec<String>> = LazyLock::new(|| {
 });
 static ENCHANTMENTS: LazyLock<Vec<String>> =
     LazyLock::new(|| identifiers(Enchantment::ALL.iter().map(|enchantment| enchantment.name)));
-static PARTICLES: LazyLock<Vec<String>> = LazyLock::new(|| {
-    identifiers(
-        (0..=u16::MAX)
-            .filter_map(Particle::from_id)
-            .map(|particle| particle.to_name()),
-    )
-});
+static PARTICLES: LazyLock<Vec<String>> =
+    LazyLock::new(|| identifiers(particle_names().iter().copied()));
 static GAMEMODES: LazyLock<Vec<String>> = LazyLock::new(|| {
     GameMode::VALUES
         .iter()

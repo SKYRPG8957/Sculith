@@ -78,3 +78,9 @@ creative catalogue. The source JSON uses `minecraft:air` for these placeholders.
 Code generation maps them to an empty icon. Leave the registered air item ID
 unchanged. Compare stacks by looking up each server's runtime IDs in its own
 item registry. Sculith also lists chiseled soulshale in the creative inventory.
+
+## Particle identifiers
+
+The command table in [bedrock.rs](../../crates/sculith-command/src/argument_types/particle/bedrock.rs) uses the 194 particle identifiers from [Mojang's v1.26.70.3 samples](https://github.com/Mojang/bedrock-samples/tree/8f675ac1018d3c170a8cc1027421275c7867ad2b/resource_pack/particles). The [v1.26.60.5 samples](https://github.com/Mojang/bedrock-samples/tree/15701fa9c13923f12662984c32c124327e40e3d3/resource_pack/particles) have the same 192 identifiers apart from the two freezing effects. Only names are used. The Java fallbacks are Sculith's approximations.
+
+To refresh the table, compare the particle_effect.description.identifier fields by name across both versions. Check shared names against the Java registry and test commands both with and without Java options. Keep older hosts and plugins on their existing numeric IDs.

@@ -8,7 +8,6 @@ use sculith_data::attributes::Attributes;
 use sculith_data::damage::DamageType;
 use sculith_data::data_component_impl::EquipmentSlot;
 use sculith_data::entity::EntityType;
-use sculith_data::particle::Particle;
 use sculith_data::sound::{Sound, SoundCategory};
 use sculith_nbt::compound::NbtCompound;
 use sculith_protocol::java::client::play::CEntityStatus;
@@ -354,13 +353,7 @@ impl CreakingEntity {
         let world = entity.world.load();
         let pos = entity.pos.load();
 
-        world.spawn_particle(
-            pos,
-            Vector3::new(0.3, 0.3, 0.3),
-            0.0,
-            100,
-            Particle::BlockCrumble,
-        );
+        crate::entity::particles::creaking_crumble(&world, pos);
 
         self.play_sound(Sound::EntityCreakingDeath);
         entity.remove();
