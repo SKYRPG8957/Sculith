@@ -66,31 +66,118 @@ pub enum AttackType {
 }
 
 impl AttackType {
-    pub fn new(player: &Player, attack_cooldown_progress: f32) -> Self {
-        let is_strong = attack_cooldown_progress > 0.9;
-        if !is_strong {
+    pub(super) fn for_weapon(
+        player: &Player,
+        charge: f32,
+        weapon: &ItemStack,
+        living_target: bool,
+    ) -> Self {
+        if charge <= 0.9 {
             return Self::Weak;
         }
-        let entity = &player.get_entity();
+        let entity = player.get_entity();
         if entity.is_sprinting() {
             return Self::Knockback;
         }
-
-        if !entity.on_ground.load(Ordering::Relaxed)
-            && player.living_entity.fall_distance.load() > 0.0
-        {
+        if living_target && can_critical(&player.living_entity) {
             return Self::Critical;
         }
 
-        // Ordinary swords affect one target on Bedrock. Preserve the authored
-        // attack for swords that explicitly carry the Java enchantment.
-        let held_item = player.inventory().held_item();
-        if held_item.is_sword() && held_item.get_enchantment_level(&Enchantment::SWEEPING_EDGE) > 0
+        // Bedrock's ordinary sword hit is single-target. Explicit Sweeping Edge
+        // works on either edition and Java swords also have the base sweep.
+        if living_target
+            && entity.on_ground.load(Ordering::Relaxed)
+            && weapon.is_sword()
+            && (player.client.java().is_some()
+                || weapon.get_enchantment_level(&Enchantment::SWEEPING_EDGE) > 0)
         {
-            return Self::Sweeping;
+            let speed = player
+                .living_entity
+                .get_attribute_value(&Attributes::MOVEMENT_SPEED);
+            if entity.known_movement().horizontal_length_squared() < (speed * 2.5).powi(2) {
+                return Self::Sweeping;
+            }
         }
-
         Self::Strong
+    }
+}
+
+fn can_critical(attacker: &LivingEntity) -> bool {
+    let entity = &attacker.entity;
+    !entity.on_ground.load(Ordering::Relaxed)
+        && attacker.fall_distance.load() > 0.0
+        && !entity.has_vehicle()
+        && !attacker.is_in_water()
+        && !attacker.has_effect(&sculith_data::effect::StatusEffect::BLINDNESS)
+        && !attacker.on_climbable()
+}
+
+fn sweep_target(
+    attacker: &dyn EntityBase,
+    primary: &dyn EntityBase,
+    other: &dyn EntityBase,
+) -> bool {
+    let entity = other.get_entity();
+    entity.entity_id != primary.get_entity().entity_id
+        && !entity.is_removed()
+        && !other.is_spectator()
+        && other
+            .get_living_entity()
+            .is_some_and(|living| !living.is_dead_or_dying())
+        && attacker
+            .get_entity()
+            .pos
+            .load()
+            .squared_distance_to_vec(&entity.pos.load())
+            < 9.0
+        && !attacker.is_allied_to(other)
+        && !other
+            .cast_any()
+            .downcast_ref::<ArmorStandEntity>()
+            .is_some_and(ArmorStandEntity::is_marker)
+}
+
+pub(super) fn sweep(
+    world: &World,
+    attacker: &Player,
+    primary: &dyn EntityBase,
+    weapon: &ItemStack,
+    damage: f32,
+    config: &sculith_config::PVPConfig,
+) {
+    let entity = attacker.get_entity();
+    let level = weapon
+        .get_enchantment_level(&Enchantment::SWEEPING_EDGE)
+        .max(0) as f32;
+    let amount = 1.0 + damage * (level / (level + 1.0));
+    let bounds = primary
+        .get_entity()
+        .bounding_box
+        .load()
+        .expand(1.0, 0.25, 1.0);
+    for other in world.get_all_at_box(&bounds) {
+        let target = other.as_ref();
+        if !sweep_target(attacker, primary, target)
+            || target
+                .get_player()
+                .is_some_and(|player| player.pvp_restriction(world, config).is_some())
+        {
+            continue;
+        }
+        let old_velocity = target.get_entity().velocity.load();
+        if target.damage_with_context(
+            target,
+            amount,
+            sculith_data::damage::DamageType::PLAYER_ATTACK,
+            None,
+            Some(attacker),
+            Some(attacker),
+        ) {
+            if config.knockback {
+                apply_directional_knockback(entity, target, 0.4, amount);
+            }
+            sync_hit_player_velocity(target, old_velocity);
+        }
     }
 }
 
@@ -213,6 +300,18 @@ pub fn knockback_after_resistance(strength: f64, resistance: f64) -> f64 {
 }
 
 pub fn handle_knockback(attacker: &Entity, victim: &dyn EntityBase, strength: f64, damage: f32) {
+    apply_directional_knockback(attacker, victim, strength * 0.5, damage);
+    // Slow the attacker once for the primary knockback, never for each secondary victim.
+    let velocity = attacker.velocity.load();
+    attacker.velocity.store(velocity.multiply(0.6, 1.0, 0.6));
+}
+
+fn apply_directional_knockback(
+    attacker: &Entity,
+    victim: &dyn EntityBase,
+    strength: f64,
+    damage: f32,
+) {
     let resistance = victim.get_living_entity().map_or(0.0, |living| {
         living.get_attribute_value(&Attributes::KNOCKBACK_RESISTANCE)
     });
@@ -221,21 +320,18 @@ pub fn handle_knockback(attacker: &Entity, victim: &dyn EntityBase, strength: f6
         let yaw = attacker.yaw.load();
         let x = f64::from((yaw.to_radians()).sin());
         let z = f64::from(-(yaw.to_radians()).cos());
-        let handled = victim.get_mob().is_some_and(|mob| {
-            mob.mob_knockback(strength * 0.5, x, z, Some(attacker), damage, false)
-        });
+        let handled = victim
+            .get_mob()
+            .is_some_and(|mob| mob.mob_knockback(strength, x, z, Some(attacker), damage, false));
         if !handled {
             victim.get_entity().apply_knockback(
-                knockback_after_resistance(strength * 0.5, resistance),
+                knockback_after_resistance(strength, resistance),
                 x,
                 z,
                 Some(attacker),
             );
         }
     }
-
-    let velocity = attacker.velocity.load();
-    attacker.velocity.store(velocity.multiply(0.6, 1.0, 0.6));
 }
 
 /// End of vanilla `Player.causeExtraKnockback`: a hit player gets its knockback only for
@@ -845,5 +941,106 @@ mod tests {
         // Stacked armour modifiers can push resistance above 1.0; the result is
         // negative and callers guard on `strength > 0.0`.
         assert!(knockback_after_resistance(0.4, 1.2) < 0.0);
+    }
+
+    use crate::entity::ai::test_support::world;
+    use sculith_data::{Block, effect::StatusEffect, entity::EntityType, potion::Effect};
+    use sculith_util::math::position::BlockPos;
+    use sculith_world::{chunk::ChunkData, world::BlockFlags};
+
+    #[tokio::test]
+    async fn falling_does_not_crit_while_climbing_swimming_blind_or_riding() -> std::io::Result<()>
+    {
+        let folder = tempfile::tempdir()?;
+        let level = world(&folder);
+        let pos = BlockPos::new(4, 64, 4);
+        level
+            .level
+            .loaded_chunks
+            .insert(pos.chunk_position(), ChunkData::empty_sync(0, 0));
+        let entity = Entity::new(level.clone(), pos.to_centered_f64(), &EntityType::PLAYER);
+        let attacker = Arc::new(LivingEntity::new(entity));
+        attacker.fall_distance.store(2.0);
+        attacker.entity.on_ground.store(false, Ordering::Relaxed);
+        assert!(can_critical(&attacker));
+        attacker
+            .entity
+            .touching_water
+            .store(true, Ordering::Relaxed);
+        assert!(!can_critical(&attacker));
+        attacker
+            .entity
+            .touching_water
+            .store(false, Ordering::Relaxed);
+        level.set_block_state(&pos, Block::LADDER.default_state.id, BlockFlags::empty());
+        assert!(!can_critical(&attacker));
+        level.set_block_state(&pos, Block::AIR.default_state.id, BlockFlags::empty());
+        assert!(can_critical(&attacker));
+        attacker.add_effect(Effect {
+            effect_type: &StatusEffect::BLINDNESS,
+            duration: 20,
+            amplifier: 0,
+            ambient: false,
+            show_particles: false,
+            show_icon: false,
+            blend: false,
+        });
+        assert!(!can_critical(&attacker));
+        attacker.remove_effect(&StatusEffect::BLINDNESS);
+        assert!(can_critical(&attacker));
+        let mount = Arc::new(Entity::new(level, pos.to_centered_f64(), &EntityType::PIG));
+        mount.add_passenger_silently(mount.clone(), attacker.clone());
+        assert!(!can_critical(&attacker));
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn sweep_selects_living_opponents_inside_three_blocks_and_applies_one_push()
+    -> std::io::Result<()> {
+        use crate::world::scoreboard::{CollisionRule, NameTagVisibility, NoTarget, Team};
+        use sculith_util::text::{TextComponent, color::NamedColor};
+        let folder = tempfile::tempdir()?;
+        let level = world(&folder);
+        let at = |x| Vector3::new(x, 70.0, 0.0);
+        let actor = |x| LivingEntity::new(Entity::new(level.clone(), at(x), &EntityType::ZOMBIE));
+        let attacker = actor(0.0);
+        let primary = actor(2.0);
+        let nearby = actor(2.9);
+        let ally = actor(2.1);
+        level
+            .scoreboard
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .add_team(
+                &NoTarget,
+                Team {
+                    name: "allies".into(),
+                    display_name: TextComponent::empty(),
+                    options: 0,
+                    nametag_visibility: NameTagVisibility::Always,
+                    collision_rule: CollisionRule::Always,
+                    color: NamedColor::White,
+                    player_prefix: TextComponent::empty(),
+                    player_suffix: TextComponent::empty(),
+                    players: vec![attacker.get_scoreboard_name(), ally.get_scoreboard_name()],
+                },
+            );
+        assert!(sweep_target(&attacker, &primary, &nearby));
+        assert!(!sweep_target(&attacker, &primary, &primary));
+        assert!(!sweep_target(&attacker, &primary, &attacker));
+        assert!(!sweep_target(&attacker, &primary, &actor(3.0)));
+        assert!(!sweep_target(&attacker, &primary, &ally));
+        let item = Entity::new(level.clone(), at(2.0), &EntityType::ITEM);
+        assert!(!sweep_target(&attacker, &primary, &item));
+        let marker = ArmorStandEntity::new(Entity::new(level, at(2.0), &EntityType::ARMOR_STAND));
+        marker.set_marker(true);
+        assert!(!sweep_target(&attacker, &primary, &marker));
+        attacker.entity.yaw.store(0.0);
+        let motion = Vector3::new(0.1, 0.0, 0.0);
+        attacker.entity.velocity.store(motion);
+        apply_directional_knockback(&attacker.entity, &nearby, 0.4, 1.0);
+        assert!((nearby.entity.velocity.load().z - 0.4).abs() < 0.0001);
+        assert_eq!(attacker.entity.velocity.load(), motion);
+        Ok(())
     }
 }

@@ -2142,7 +2142,12 @@ impl Player {
         );
 
         let pos = hit.get_entity().pos.load();
-        let attack_type = AttackType::new(self, attack_cooldown_progress as f32);
+        let attack_type = AttackType::for_weapon(
+            self,
+            attack_cooldown_progress as f32,
+            &item_stack,
+            hit.get_living_entity().is_some(),
+        );
 
         let is_mace_smash = item_stack.item.id == sculith_data::item::Item::MACE.id
             && can_smash_attack(&self.living_entity);
@@ -2263,36 +2268,14 @@ impl Player {
                 AttackType::Sweeping => {
                     combat::spawn_sweep_particle(attacker_entity, &world, &pos);
 
-                    let mut sweep_damage = 1.0;
-                    if let Some(enchantments) = item_stack.get_data_component::<EnchantmentsImpl>()
-                    {
-                        for (enchantment, level) in enchantments.enchantment.iter() {
-                            if **enchantment == Enchantment::SWEEPING_EDGE {
-                                sweep_damage +=
-                                    damage as f32 * (*level as f32 / (*level as f32 + 1.0));
-                            }
-                        }
-                    }
-
-                    let search_box = BoundingBox::new(
-                        Vector3::new(pos.x - 1.0, pos.y - 0.5, pos.z - 1.0),
-                        Vector3::new(pos.x + 1.0, pos.y + 0.5, pos.z + 1.0),
+                    combat::sweep(
+                        &world,
+                        self,
+                        victim.as_ref(),
+                        &item_stack,
+                        damage as f32,
+                        config,
                     );
-                    let victims = world.get_all_at_box(&search_box);
-                    for other_victim in victims {
-                        if other_victim.get_entity().entity_id != victim_entity.entity_id
-                            && other_victim.get_entity().entity_id != attacker_entity.entity_id
-                        {
-                            other_victim.damage_with_context(
-                                other_victim.as_ref(),
-                                sweep_damage,
-                                DamageType::PLAYER_ATTACK,
-                                None,
-                                Some(self),
-                                Some(self),
-                            );
-                        }
-                    }
                 }
                 _ => {}
             }
