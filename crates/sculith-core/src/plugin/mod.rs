@@ -51,7 +51,8 @@ pub type BoxFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
 /// Version 89 keeps one pending storage click on the player during a checkpoint.
 /// Version 90 checks the native build before sharing Rust values with a library.
 /// Version 91 preserves insertion order in the world's per-chunk block entity index.
-pub const PLUGIN_API_VERSION: u32 = 91;
+/// Version 92 tracks hopper scheduling in the world and signed chat state per Java connection.
+pub const PLUGIN_API_VERSION: u32 = 92;
 
 pub(crate) const PLUGIN_DIR: &str = "./plugins";
 
