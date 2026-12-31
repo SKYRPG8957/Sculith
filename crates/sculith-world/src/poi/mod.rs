@@ -152,6 +152,8 @@ impl PoiFile {
 pub struct PoiRegion {
     /// Entries indexed by section, then by block position
     sections: FxHashMap<SectionPos, FxHashMap<(i32, i32, i32), PoiEntry>>,
+    /// Sections with an entry that passes [`marks_village`]
+    village_centers: FxHashSet<SectionPos>,
     /// Track which chunks are dirty
     dirty_chunks: FxHashSet<(i32, i32)>,
     invalid_sections: FxHashSet<SectionPos>,
@@ -194,21 +196,42 @@ impl PoiRegion {
             .get(&Self::pos_key(pos))
     }
 
-    fn entry_at_mut(&mut self, pos: &BlockPos) -> Option<&mut PoiEntry> {
+    fn change_free_tickets(&mut self, pos: &BlockPos, change: i32) -> bool {
         let section = SectionPos::of(pos);
-        let key = Self::pos_key(pos);
-        if !self.sections.get(&section)?.contains_key(&key) {
-            return None;
-        }
+        let Some(entry) = self
+            .sections
+            .get_mut(&section)
+            .and_then(|entries| entries.get_mut(&Self::pos_key(pos)))
+        else {
+            return false;
+        };
+        entry.free_tickets += change;
+        let marks_village = marks_village(entry);
         self.mark_dirty(pos.0.x >> 4, pos.0.z >> 4);
-        self.sections.get_mut(&section)?.get_mut(&key)
+        self.update_village_center(section, marks_village);
+        true
+    }
+
+    /// Call after a change to an entry of `section`, with whether it marks a village now.
+    fn update_village_center(&mut self, section: SectionPos, marks_village_now: bool) {
+        if marks_village_now {
+            self.village_centers.insert(section);
+        } else if self.village_centers.contains(&section)
+            && !self
+                .section_entries(section)
+                .is_some_and(|entries| entries.values().any(marks_village))
+        {
+            self.village_centers.remove(&section);
+        }
     }
 
     pub fn add(&mut self, entry: PoiEntry) {
         self.mark_dirty(entry.x >> 4, entry.z >> 4);
         let section = SectionPos::of(&entry.pos());
         let key = (entry.x, entry.y, entry.z);
+        let marks_village = marks_village(&entry);
         self.sections.entry(section).or_default().insert(key, entry);
+        self.update_village_center(section, marks_village);
     }
 
     pub fn remove(&mut self, pos: &BlockPos) -> bool {
@@ -221,6 +244,7 @@ impl PoiRegion {
             .is_some();
         if removed {
             self.mark_dirty(pos.0.x >> 4, pos.0.z >> 4);
+            self.update_village_center(section, false);
         }
         removed
     }
@@ -557,7 +581,9 @@ impl PoiRegion {
                         region.invalid_sections.insert(pos);
                     }
                     let key = (entry.x, entry.y, entry.z);
+                    let marks_village = marks_village(&entry);
                     region.sections.entry(pos).or_default().insert(key, entry);
+                    region.update_village_center(pos, marks_village);
                 }
             }
         }
@@ -577,6 +603,16 @@ fn typed_record(entry: &PoiEntry) -> Option<PoiRecord> {
     })
 }
 
+/// An occupied village POI makes its section a village center.
+fn marks_village(entry: &PoiEntry) -> bool {
+    typed_record(entry).is_some_and(|record| {
+        record
+            .poi_type
+            .has_tag(&PointOfInterestType::MINECRAFT_VILLAGE)
+            && record.is_occupied()
+    })
+}
+
 fn distance_sq(center: BlockPos, pos: BlockPos) -> i64 {
     let dx = i64::from(pos.0.x) - i64::from(center.0.x);
     let dy = i64::from(pos.0.y) - i64::from(center.0.y);
@@ -593,38 +629,6 @@ fn sort_records(records: &mut [PoiRecord], center: BlockPos) {
             record.pos.0.z,
         )
     });
-}
-
-fn sections_at_distance(section: SectionPos, distance: i32) -> Vec<SectionPos> {
-    if distance == 0 {
-        return vec![section];
-    }
-
-    let mut result = Vec::new();
-    for dx in -distance..=distance {
-        let dx_abs = dx.abs();
-        for dy in -distance..=distance {
-            let remaining = distance - dx_abs - dy.abs();
-            if remaining < 0 {
-                continue;
-            }
-            if remaining == 0 {
-                result.push(SectionPos::new(section.x + dx, section.y + dy, section.z));
-            } else {
-                result.push(SectionPos::new(
-                    section.x + dx,
-                    section.y + dy,
-                    section.z + remaining,
-                ));
-                result.push(SectionPos::new(
-                    section.x + dx,
-                    section.y + dy,
-                    section.z - remaining,
-                ));
-            }
-        }
-    }
-    result
 }
 
 /// Region-based POI storage using MCA format
@@ -709,20 +713,6 @@ impl PoiStorage {
             }
         }
         records
-    }
-
-    fn is_village_center(&mut self, section: SectionPos) -> bool {
-        let region = self.get_or_load_region(section.x >> 5, section.z >> 5);
-        region.section_entries(section).is_some_and(|entries| {
-            entries.values().any(|entry| {
-                typed_record(entry).is_some_and(|record| {
-                    record
-                        .poi_type
-                        .has_tag(&PointOfInterestType::MINECRAFT_VILLAGE)
-                        && record.is_occupied()
-                })
-            })
-        })
     }
 
     pub fn add(&mut self, pos: BlockPos, poi_type: &str) {
@@ -889,14 +879,7 @@ impl PoiStorage {
         let Some(poi_type) = PoiType::from_name(&entry.poi_type) else {
             return false;
         };
-        if entry.free_tickets >= poi_type.max_tickets() {
-            return false;
-        }
-        let Some(entry) = region.entry_at_mut(pos) else {
-            return false;
-        };
-        entry.free_tickets += 1;
-        true
+        entry.free_tickets < poi_type.max_tickets() && region.change_free_tickets(pos, 1)
     }
 
     pub fn acquire_ticket(&mut self, pos: &BlockPos) -> bool {
@@ -905,28 +888,25 @@ impl PoiStorage {
         let Some(entry) = region.entry_at(pos) else {
             return false;
         };
-        if PoiType::from_name(&entry.poi_type).is_none() || entry.free_tickets <= 0 {
-            return false;
-        }
-        let Some(entry) = region.entry_at_mut(pos) else {
-            return false;
-        };
-        entry.free_tickets -= 1;
-        true
+        PoiType::from_name(&entry.poi_type).is_some()
+            && entry.free_tickets > 0
+            && region.change_free_tickets(pos, -1)
     }
 
     pub const MAX_VILLAGE_DISTANCE: i32 = 6;
 
+    /// Distance to the nearest village center, at most one more than the maximum.
     pub fn sections_to_village(&mut self, section: SectionPos) -> i32 {
-        for distance in 0..=Self::MAX_VILLAGE_DISTANCE {
-            if sections_at_distance(section, distance)
-                .into_iter()
-                .any(|candidate| self.is_village_center(candidate))
-            {
-                return distance;
+        const REACH: i32 = PoiStorage::MAX_VILLAGE_DISTANCE;
+        let mut nearest = REACH + 1;
+        for rx in (section.x - REACH) >> 5..=(section.x + REACH) >> 5 {
+            for rz in (section.z - REACH) >> 5..=(section.z + REACH) >> 5 {
+                for center in &self.get_or_load_region(rx, rz).village_centers {
+                    nearest = nearest.min(section.manhattan_distance(*center));
+                }
             }
         }
-        Self::MAX_VILLAGE_DISTANCE + 1
+        nearest
     }
 
     pub fn refresh_section(&mut self, section: SectionPos, found: &[(BlockPos, PoiType)]) {
@@ -1511,6 +1491,78 @@ mod tests {
             storage.sections_to_village(SectionPos::new(origin.x, origin.y + 7, origin.z)),
             PoiStorage::MAX_VILLAGE_DISTANCE + 1
         );
+    }
+
+    #[test]
+    fn village_distance_follows_every_poi_change() -> io::Result<()> {
+        use rand::{RngExt, SeedableRng, rngs::StdRng};
+
+        fn check(storage: &mut PoiStorage, around: SectionPos) {
+            let is_village =
+                |poi_type: PoiType| poi_type.has_tag(&PointOfInterestType::MINECRAFT_VILLAGE);
+            let everywhere = BlockPos(Vector3::new(0, 0, 0));
+            let occupied: Vec<SectionPos> = storage
+                .get_records_in_square(&is_village, everywhere, 1024, Occupancy::IsOccupied)
+                .iter()
+                .map(|record| SectionPos::of(&record.pos))
+                .collect();
+            for dx in -8..=8 {
+                for dz in -8..=8 {
+                    let section = SectionPos::new(around.x + dx, around.y, around.z + dz);
+                    let expected = occupied
+                        .iter()
+                        .map(|center| center.manhattan_distance(section))
+                        .min()
+                        .unwrap_or(i32::MAX)
+                        .min(PoiStorage::MAX_VILLAGE_DISTANCE + 1);
+                    assert_eq!(storage.sections_to_village(section), expected);
+                }
+            }
+        }
+
+        let dir = tempfile::tempdir()?;
+        let mut storage = PoiStorage::new(dir.path().to_path_buf());
+        let mut random = StdRng::seed_from_u64(3);
+        // Four regions meet at the origin.
+        let positions: Vec<BlockPos> = (0..48)
+            .map(|_| {
+                BlockPos(Vector3::new(
+                    random.random_range(-60..60),
+                    random.random_range(32..64),
+                    random.random_range(-60..60),
+                ))
+            })
+            .collect();
+        for step in 0..600 {
+            let pos = positions[random.random_range(0..positions.len())];
+            match random.random_range(0..6) {
+                0 => {
+                    storage.add_poi(pos, PoiType::Home);
+                }
+                1 => {
+                    storage.add_poi(pos, PoiType::NetherPortal);
+                }
+                2 | 3 => {
+                    storage.acquire_ticket(&pos);
+                }
+                4 => {
+                    storage.release(&pos);
+                }
+                _ => {
+                    storage.remove(&pos);
+                }
+            }
+            if step % 100 == 50 {
+                let section = SectionPos::of(&pos);
+                storage.refresh_section(section, &[(pos, PoiType::Meeting)]);
+                storage.save_all()?;
+                storage = PoiStorage::new(dir.path().to_path_buf());
+            }
+            if step % 5 == 0 {
+                check(&mut storage, SectionPos::of(&pos));
+            }
+        }
+        Ok(())
     }
 
     #[test]
