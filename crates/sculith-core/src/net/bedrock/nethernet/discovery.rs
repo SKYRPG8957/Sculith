@@ -1,8 +1,7 @@
 use std::{
-    collections::HashMap,
     io::{Error, ErrorKind},
     net::{IpAddr, Ipv4Addr, SocketAddr},
-    sync::{Arc, LazyLock},
+    sync::LazyLock,
     time::Duration,
 };
 
@@ -17,7 +16,7 @@ use sculith_protocol::{
 };
 use sculith_world::{CURRENT_BEDROCK_MC_PROTOCOL, CURRENT_BEDROCK_MC_VERSION};
 use sha2::{Digest, Sha256};
-use tokio::sync::{Mutex, mpsc};
+use tokio::sync::mpsc;
 use tracing::{debug, trace, warn};
 use webrtc::peer_connection::RTCIceCandidateInit;
 
@@ -34,6 +33,8 @@ const REQUEST_PACKET: u16 = 0;
 const RESPONSE_PACKET: u16 = 1;
 const MESSAGE_PACKET: u16 = 2;
 const SERVER_DATA_VERSION: u8 = 7;
+
+mod admission;
 
 type ConnectionKey = (u64, u64);
 
@@ -55,7 +56,7 @@ pub(super) struct LanSignal {
 
 #[derive(Clone, Default)]
 pub(super) struct LanSignaling {
-    candidates: Arc<Mutex<HashMap<ConnectionKey, mpsc::Sender<RTCIceCandidateInit>>>>,
+    admissions: admission::Admissions,
 }
 
 impl NetherNetDiscovery {
@@ -197,59 +198,64 @@ impl LanSignaling {
 
         match signal_type {
             "CONNECTREQUEST" => {
+                let Some((reservation, candidate_receiver)) =
+                    self.admissions
+                        .reserve(key, address.ip(), std::time::Instant::now())
+                else {
+                    trace!("Skipped duplicate or rate-limited NetherNet LAN negotiation");
+                    return;
+                };
                 trace!(%address, sender_id, connection_id, "Accepted NetherNet LAN connection request");
-                let (candidate_sender, candidate_receiver) = mpsc::channel(64);
-                self.candidates.lock().await.insert(key, candidate_sender);
-
                 let state = state.clone();
-                let candidates = self.candidates.clone();
                 let offer = data.to_owned();
                 tokio::spawn(async move {
-                    let signal = match Box::pin(negotiate(
-                        &state,
-                        address,
-                        &offer,
-                        Some(candidate_receiver),
-                    ))
-                    .await
-                    {
+                    let _reservation = reservation;
+                    let result = tokio::select! {
+                        ()=state.stop_token.cancelled()=>return,
+                        result=Box::pin(negotiate(&state,address,&offer,Some(candidate_receiver)))=>result,
+                    };
+                    let (signal, ready) = match result {
                         Ok((answer, _session)) => {
-                            format!("CONNECTRESPONSE {connection_id} {answer}")
+                            (format!("CONNECTRESPONSE {connection_id} {answer}"), true)
                         }
                         Err(error) => {
-                            warn!("NetherNet LAN negotiation with {address} failed: {error}");
-                            format!("CONNECTERROR {connection_id} 11")
+                            debug!("NetherNet LAN negotiation with {address} failed: {error}");
+                            (format!("CONNECTERROR {connection_id} 11"), false)
                         }
                     };
                     match encode_message(network_id, sender_id, &signal) {
                         Ok(response) => {
                             if let Err(error) = socket.send_to(&response, address).await {
                                 warn!("Failed to send NetherNet LAN signal to {address}: {error}");
-                            } else {
-                                trace!(%address, sender_id, connection_id, "Sent NetherNet LAN connection response");
+                                return;
                             }
+                            trace!(%address, sender_id, connection_id, "Sent NetherNet LAN connection response");
                         }
-                        Err(error) => warn!("Failed to encode NetherNet LAN signal: {error}"),
+                        Err(error) => {
+                            warn!("Failed to encode NetherNet LAN signal: {error}");
+                            return;
+                        }
+                    }
+                    if !ready {
+                        return;
                     }
                     tokio::select! {
                         () = state.stop_token.cancelled() => {},
                         () = tokio::time::sleep(Duration::from_secs(30)) => {},
                     }
-                    candidates.lock().await.remove(&key);
                 });
             }
             "CANDIDATEADD" => {
+                let Some(sender) = self.admissions.candidates(key, address.ip()) else {
+                    trace!("Ignored NetherNet LAN candidate for an inactive connection");
+                    return;
+                };
                 let candidate =
                     serde_json::from_str(data).unwrap_or_else(|_| RTCIceCandidateInit {
                         candidate: data.to_owned(),
                         ..Default::default()
                     });
-                if let Some(sender) = self.candidates.lock().await.get(&key) {
-                    let _ = sender.try_send(candidate);
-                    trace!(%address, sender_id, connection_id, "Forwarded NetherNet LAN ICE candidate");
-                } else {
-                    trace!(%address, sender_id, connection_id, "Ignored NetherNet LAN ICE candidate for unknown connection");
-                }
+                let _ = sender.try_send(candidate);
             }
             signal_type => debug!("Ignoring NetherNet LAN signal {signal_type}"),
         }
