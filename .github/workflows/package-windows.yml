@@ -107,12 +107,16 @@ jobs:
               }
             }
           }
-      - name: Upgrade stopped v0.2.5 and v0.2.6 worlds and restore both backups
+      - name: Upgrade stopped v0.2.5, v0.2.6 and v0.2.7 worlds and restore each backup
         shell: pwsh
         timeout-minutes: 10
         run: |
           $archive = Join-Path $env:RUNNER_TEMP "sculith-package/sculith-windows-x64-$($env:GITHUB_SHA.Substring(0, 12)).zip"
-          $releases = [ordered]@{ '0.2.5' = 'f4b158491629'; '0.2.6' = '24ec73b39817' }
+          $releases = [ordered]@{
+            '0.2.5' = 'f4b158491629'
+            '0.2.6' = '24ec73b39817'
+            '0.2.7' = 'ab7d6d7a2941'
+          }
           foreach ($release in $releases.GetEnumerator()) {
             $version = $release.Key
             $previous = "sculith-windows-x64-$($release.Value).zip"
