@@ -290,22 +290,16 @@ pub fn update_power_strength(world: &Arc<World>, pos: &BlockPos) {
 
         world.set_block_state(pos, new_state_id, BlockFlags::NOTIFY_LISTENERS);
 
-        let mut to_update = Vec::with_capacity(7);
-        to_update.push(*pos);
-        for direction in BlockDirection::all() {
-            to_update.push(pos.offset(direction.to_offset()));
-        }
-
-        for block_pos in to_update {
-            update_neighbors_at(world, &block_pos, &Block::REDSTONE_WIRE);
-        }
+        notify_wire_neighborhood(world, pos);
     }
 }
 
 fn calculate_target_strength(world: &World, pos: &BlockPos) -> u8 {
     let block_signal = get_block_signal(world, pos);
-    if block_signal == 15 {
-        return 15;
+    // A wire loses one level crossing into this position, so it cannot
+    // improve a direct signal of 14 or 15.
+    if block_signal >= 14 {
+        return block_signal;
     }
     let wire_signal = get_incoming_wire_signal(world, pos);
     block_signal.max(wire_signal)
@@ -342,14 +336,15 @@ fn get_incoming_wire_signal(world: &World, pos: &BlockPos) -> u8 {
         }
 
         // Wire UP: if pos.up() is not a solid conductor, and neighbor is a solid conductor
-        if !is_up_conductor && neighbor_state.is_solid_block() {
+        let side_conducts = neighbor_state.is_solid_block();
+        if !is_up_conductor && side_conducts {
             let neighbor_up_pos = neighbor_pos.up();
             let (up_block, up_state) = world.get_block_and_state(&neighbor_up_pos);
             if up_block == &Block::REDSTONE_WIRE {
                 let wire = RedstoneWireProperties::from_state_id(up_state.id);
                 max_wire_signal = max_wire_signal.max(wire.power);
             }
-        } else if !neighbor_state.is_solid_block() {
+        } else if !side_conducts {
             // Wire DOWN: if neighbor is not a solid conductor
             let neighbor_down_pos = neighbor_pos.down();
             let (down_block, down_state) = world.get_block_and_state(&neighbor_down_pos);
@@ -357,6 +352,9 @@ fn get_incoming_wire_signal(world: &World, pos: &BlockPos) -> u8 {
                 let wire = RedstoneWireProperties::from_state_id(down_state.id);
                 max_wire_signal = max_wire_signal.max(wire.power);
             }
+        }
+        if max_wire_signal == 15 {
+            return 14;
         }
     }
 
@@ -370,13 +368,19 @@ pub fn update_neighbors_at(world: &Arc<World>, pos: &BlockPos, source_block: &Bl
     }
 }
 
+// Both paths must notify the center first, then its six neighbors in the
+// existing order. Keep repeated notifications where two neighborhoods overlap.
+fn notify_wire_neighborhood(world: &Arc<World>, pos: &BlockPos) {
+    update_neighbors_at(world, pos, &Block::REDSTONE_WIRE);
+    for direction in BlockDirection::all() {
+        let neighbor_pos = pos.offset(direction.to_offset());
+        update_neighbors_at(world, &neighbor_pos, &Block::REDSTONE_WIRE);
+    }
+}
+
 fn check_corner_change_at(world: &Arc<World>, pos: &BlockPos) {
     if world.get_block(pos) == &Block::REDSTONE_WIRE {
-        update_neighbors_at(world, pos, &Block::REDSTONE_WIRE);
-        for direction in BlockDirection::all() {
-            let neighbor_pos = pos.offset(direction.to_offset());
-            update_neighbors_at(world, &neighbor_pos, &Block::REDSTONE_WIRE);
-        }
+        notify_wire_neighborhood(world, pos);
     }
 }
 
