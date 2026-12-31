@@ -1,3 +1,5 @@
+mod brewing;
+pub(crate) use brewing::{BrewOutput, RegisteredBrew};
 mod java;
 mod publish;
 mod visibility;
@@ -32,6 +34,7 @@ struct Recipes {
     // Recipe namespaces belong to the recipe author, not necessarily the plugin.
     plugins: Vec<(Box<str>, DynamicRecipe)>,
     cooking: OnceLock<CookingIndex>,
+    brewing: OnceLock<Arc<[RegisteredBrew]>>,
     java: OnceLock<Arc<JavaBook>>,
     bedrock: [OnceLock<Arc<[BedrockRecipe]>>; 2],
 }
@@ -81,6 +84,7 @@ impl RecipeManager {
                 base: Vec::new(),
                 plugins: Vec::new(),
                 cooking: OnceLock::new(),
+                brewing: OnceLock::new(),
                 java: OnceLock::new(),
                 bedrock: [const { OnceLock::new() }; 2],
             }),
@@ -185,6 +189,7 @@ impl RecipeManager {
         // Clear only cached views. Display/network counters belong to the
         // server and must survive a reload, including a full clear().
         let _ = recipes.cooking.take();
+        let _ = recipes.brewing.take();
         let _ = recipes.java.take();
         for book in &mut recipes.bedrock {
             let _ = book.take();

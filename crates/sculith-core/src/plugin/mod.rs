@@ -52,7 +52,8 @@ pub type BoxFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
 /// Version 90 checks the native build before sharing Rust values with a library.
 /// Version 91 preserves insertion order in the world's per-chunk block entity index.
 /// Version 92 tracks hopper scheduling in the world and signed chat state per Java connection.
-pub const PLUGIN_API_VERSION: u32 = 92;
+/// Version 93 adds a brewing snapshot to the server recipe registry.
+pub const PLUGIN_API_VERSION: u32 = 93;
 
 pub(crate) const PLUGIN_DIR: &str = "./plugins";
 
