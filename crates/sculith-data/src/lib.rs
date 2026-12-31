@@ -227,6 +227,9 @@ pub mod enchantment;
 #[cfg(feature = "enchantment")]
 pub use enchantment::*;
 
+#[cfg(all(feature = "enchantment", feature = "item", feature = "tag"))]
+pub mod enchantment_selection;
+
 #[cfg(feature = "entity")]
 pub mod entity {
     #[cfg(feature = "entity_pose")]

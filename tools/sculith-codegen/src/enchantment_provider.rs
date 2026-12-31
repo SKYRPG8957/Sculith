@@ -169,10 +169,7 @@ pub fn build() -> TokenStream {
     }
 
     quote! {
-        use rand::RngExt;
         use crate::enchantment::Enchantment;
-        use crate::item::Item;
-        use crate::item_stack::ItemStack;
 
         #[derive(Clone, Copy, PartialEq)]
         pub enum EnchantmentProviderKind {
@@ -288,120 +285,13 @@ pub fn build() -> TokenStream {
                     #( #all_qualified_names ),*
                 ]
             }
-
-            /// Evaluates the provider for the given item and difficulty multiplier, returning
-            /// the selected enchantments and their levels.
-            #[must_use]
-            pub fn select_enchantments(
-                &self,
-                item: &'static Item,
-                special_multiplier: f32,
-            ) -> Vec<(&'static Enchantment, i32)> {
-                match &self.kind {
-                    EnchantmentProviderKind::Single { enchantment, level } => {
-                        vec![(*enchantment, *level)]
-                    }
-                    EnchantmentProviderKind::ByCostWithDifficulty {
-                        enchantments,
-                        min_cost,
-                        max_cost_span,
-                    } => {
-                        let cost = *min_cost + (special_multiplier * *max_cost_span as f32).round() as i32;
-                        Self::select_by_cost(item, enchantments, cost)
-                    }
-                    EnchantmentProviderKind::ByCost {
-                        enchantments,
-                        cost,
-                    } => Self::select_by_cost(item, enchantments, *cost),
-                }
-            }
-
-            /// Evaluates and applies the enchantments directly to an `ItemStack`.
-            pub fn apply_to_stack(&self, stack: &mut ItemStack, special_multiplier: f32) {
-                let enchantments = self.select_enchantments(stack.item, special_multiplier);
-                for (enchantment, level) in enchantments {
-                    stack.enchant(enchantment, level);
-                }
-            }
-
-            /// Selects enchantments by cost with conflict resolution, matching vanilla
-            /// `EnchantmentHelper.enchantItem`.
-            #[must_use]
-            pub fn select_by_cost(
-                item: &'static Item,
-                possible_enchantments: &[&'static Enchantment],
-                initial_cost: i32,
-            ) -> Vec<(&'static Enchantment, i32)> {
-                let candidates: Vec<&'static Enchantment> = possible_enchantments
-                    .iter()
-                    .copied()
-                    .filter(|e| e.can_enchant(item))
-                    .collect();
-
-                if candidates.is_empty() || initial_cost <= 0 {
-                    return Vec::new();
-                }
-
-                let mut cost = initial_cost;
-                let mut applied: Vec<(&'static Enchantment, i32)> = Vec::new();
-                let mut rng = rand::rng();
-
-                loop {
-                    let available: Vec<&'static Enchantment> = candidates
-                        .iter()
-                        .copied()
-                        .filter(|cand| {
-                            !applied.iter().any(|(app, _)| app.id == cand.id)
-                                && applied.iter().all(|(app, _)| cand.are_compatible(app))
-                        })
-                        .collect();
-
-                    if available.is_empty() {
-                        break;
-                    }
-
-                    let total_weight: f32 = available.iter().map(|e| e.weight as f32).sum();
-                    if total_weight <= 0.0 {
-                        break;
-                    }
-
-                    let mut roll = rng.random_range(0.0..total_weight);
-                    let mut selected: Option<&'static Enchantment> = None;
-                    for e in &available {
-                        roll -= e.weight as f32;
-                        if roll <= 0.0 {
-                            selected = Some(e);
-                            break;
-                        }
-                    }
-                    let Some(&fallback) = available.last() else {
-                        break;
-                    };
-                    let selected = selected.unwrap_or(fallback);
-
-                    let mut level = 1;
-                    for lvl in (1..=selected.max_level).rev() {
-                        if cost >= selected.min_cost.calculate(lvl) {
-                            level = lvl;
-                            break;
-                        }
-                    }
-
-                    applied.push((selected, level.clamp(1, selected.max_level)));
-
-                    cost /= 2;
-                    if cost < 1 {
-                        break;
-                    }
-                }
-
-                applied
-            }
         }
 
         #[cfg(test)]
         mod tests {
             use super::*;
+            use crate::item::Item;
+            use crate::item_stack::ItemStack;
 
             #[test]
             fn all_providers_count() {
