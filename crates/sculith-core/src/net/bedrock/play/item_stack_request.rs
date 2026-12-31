@@ -28,6 +28,7 @@ use std::{
 
 use super::player_inventory::{
     InventoryCommit, StorageContext, WaitingStorageRequest, can_resume_storage_request,
+    craft_count, stack_fits,
 };
 
 const STORAGE_REQUEST_WAIT: Duration = Duration::from_secs(1);
@@ -223,7 +224,7 @@ impl BedrockClient {
     ) {
         use sculith_protocol::bedrock::server::item_stack_request::ItemStackRequestAction;
 
-        let (responses, inventory_updated, rewards) = {
+        let (responses, inventory_updated, rejected, rewards) = {
             let current_screen_handler = player
                 .current_screen_handler
                 .lock()
@@ -236,6 +237,7 @@ impl BedrockClient {
             let mut responses = Vec::with_capacity(packet.requests.len());
 
             let mut current = true;
+            let mut rejected = false;
             for mut request in packet.requests {
                 if !current {
                     responses.push(build_stack_response(request.request_id, 1, Vec::new()));
@@ -243,6 +245,7 @@ impl BedrockClient {
                 }
                 let mut created_item: Option<ItemStack> = None;
                 let mut crafting_inputs_consumed = false;
+                let mut priced_inputs = result_inputs(&*screen_handler);
                 let mut updates = Vec::new();
                 let mut result = 0u8; // 0 = Success, 1 = Error
 
@@ -288,6 +291,18 @@ impl BedrockClient {
                                 get_slot_stack(&*screen_handler, &source, created_item.as_ref());
                             if source_stack.is_empty() && created_item.is_none() {
                                 tracing::debug!("Source stack is empty in Take/Place");
+                                result = 1;
+                                break;
+                            }
+                            if same_request_slot(&*screen_handler, &source, &destination)
+                                || takes_unpaid_result(
+                                    &*screen_handler,
+                                    &source,
+                                    crafting_inputs_consumed,
+                                    created_item.as_ref(),
+                                    &priced_inputs,
+                                )
+                            {
                                 result = 1;
                                 break;
                             }
@@ -341,9 +356,10 @@ impl BedrockClient {
                                 );
                                 if dest_stack.is_empty() {
                                     dest_stack = source_stack.copy_with_count(count);
-                                } else if dest_stack.are_items_and_components_equal(&source_stack) {
-                                    dest_stack.item_count =
-                                        dest_stack.item_count.saturating_add(count);
+                                } else if dest_stack.are_items_and_components_equal(&source_stack)
+                                    && let Some(total) = dest_stack.item_count.checked_add(count)
+                                {
+                                    dest_stack.item_count = total;
                                 } else {
                                     tracing::debug!(
                                         "Destination stack is not compatible with source stack"
@@ -352,17 +368,13 @@ impl BedrockClient {
                                     break;
                                 }
 
-                                if let Some(dest_screen_slot) = map_bedrock_container_slot(
+                                if !request_slot_accepts(
                                     &*screen_handler,
-                                    destination.container_name.container_name,
-                                    destination.slot_id,
+                                    &destination,
+                                    &dest_stack,
                                 ) {
-                                    let slot =
-                                        &screen_handler.get_behaviour().slots[dest_screen_slot];
-                                    if !slot.can_insert(&dest_stack) {
-                                        result = 1;
-                                        break;
-                                    }
+                                    result = 1;
+                                    break;
                                 }
 
                                 let remaining_count = source_stack.item_count - count;
@@ -372,13 +384,18 @@ impl BedrockClient {
                                 {
                                     let slot =
                                         screen_handler.get_behaviour().slots[out_slot].clone();
-                                    if !slot.can_take_items(player.as_ref()) {
+                                    // Paying for the result consumes the inputs, so writing the
+                                    // merged stack back into one of them would restore it.
+                                    if !slot.can_take_items(player.as_ref())
+                                        || is_result_payment_slot(&*screen_handler, &destination)
+                                    {
                                         result = 1;
                                         break;
                                     }
                                     // Result callbacks account for the items actually taken.
                                     source_stack.set_count(count);
                                     slot.on_take_item(player.as_ref(), &source_stack);
+                                    priced_inputs = result_inputs(&*screen_handler);
                                     record_specialized_container_input_updates(
                                         &*screen_handler,
                                         &mut updates,
@@ -440,6 +457,12 @@ impl BedrockClient {
                                 get_slot_stack(&*screen_handler, &slot1, created_item.as_ref());
                             let stack2 =
                                 get_slot_stack(&*screen_handler, &slot2, created_item.as_ref());
+                            if !request_slot_accepts(&*screen_handler, &slot1, &stack2)
+                                || !request_slot_accepts(&*screen_handler, &slot2, &stack1)
+                            {
+                                result = 1;
+                                break;
+                            }
 
                             update_slot_stack(player, &mut *screen_handler, &slot1, stack2.clone());
                             update_slot_stack(player, &mut *screen_handler, &slot2, stack1.clone());
@@ -464,7 +487,15 @@ impl BedrockClient {
                         } => {
                             let mut source_stack =
                                 get_slot_stack(&*screen_handler, &source, created_item.as_ref());
-                            if source_stack.is_empty() {
+                            if source_stack.is_empty()
+                                || takes_unpaid_result(
+                                    &*screen_handler,
+                                    &source,
+                                    crafting_inputs_consumed,
+                                    created_item.as_ref(),
+                                    &priced_inputs,
+                                )
+                            {
                                 result = 1;
                                 break;
                             }
@@ -521,7 +552,12 @@ impl BedrockClient {
                                     result = 1;
                                     break;
                                 }
-                                slot.on_take_item(player.as_ref(), &source_stack);
+                                slot.on_take_item(
+                                    player.as_ref(),
+                                    &source_stack
+                                        .copy_with_count(count.min(source_stack.item_count)),
+                                );
+                                priced_inputs = result_inputs(&*screen_handler);
                                 record_specialized_container_input_updates(
                                     &*screen_handler,
                                     &mut updates,
@@ -533,6 +569,15 @@ impl BedrockClient {
                                 player.drop_item(dropped_stack);
 
                                 source_stack.decrement(count);
+                                if source.container_name.container_name
+                                    == ContainerName::CreatedOutput
+                                    && let Some(ref mut stack) = created_item
+                                {
+                                    stack.decrement(count);
+                                    if stack.is_empty() {
+                                        created_item = None;
+                                    }
+                                }
                                 let source_stack = if source_stack.is_empty() {
                                     ItemStack::EMPTY.clone()
                                 } else {
@@ -570,9 +615,12 @@ impl BedrockClient {
                                 // Bedrock subsequently takes the CreatedOutput result.
                                 continue;
                             }
+                            // The craft action already charged these inputs.
                             if crafting_inputs_consumed
-                                && source.container_name.container_name
-                                    == ContainerName::CraftingInput
+                                && matches!(
+                                    source.container_name.container_name,
+                                    ContainerName::CraftingInput | ContainerName::StonecutterInput
+                                )
                             {
                                 let source_stack = get_slot_stack(
                                     &*screen_handler,
@@ -707,11 +755,15 @@ impl BedrockClient {
                                     break;
                                 }
 
+                                // Every repetition is paid with one input item.
                                 let reps = repetitions.max(1);
-                                let mut total_crafted = output_stack.clone();
-                                total_crafted.item_count =
-                                    total_crafted.item_count.saturating_mul(reps);
-                                created_item = Some(total_crafted);
+                                let Some(total) = craft_count(&output_stack, reps)
+                                    .filter(|_| reps <= input_stack.item_count)
+                                else {
+                                    result = 1;
+                                    break;
+                                };
+                                created_item = Some(output_stack.copy_with_count(total));
 
                                 for _ in 0..reps {
                                     output_slot.on_take_item(player.as_ref(), &output_stack);
@@ -803,9 +855,8 @@ impl BedrockClient {
                                     break;
                                 }
                             }
-                            let Some(total) =
-                                super::player_inventory::craft_count(&output_stack, repetitions)
-                                    .filter(|_| repetitions <= output_slot.get_max_item_count())
+                            let Some(total) = craft_count(&output_stack, repetitions)
+                                .filter(|_| repetitions <= output_slot.get_max_item_count())
                             else {
                                 result = 1;
                                 break;
@@ -876,6 +927,7 @@ impl BedrockClient {
                                 };
                                 anvil.set_item_name(name, player.has_infinite_materials());
                                 let result_stack = anvil.inventory.get_stack(2);
+                                priced_inputs = result_inputs(&*screen_handler);
                                 record_preview_update(
                                     &mut updates,
                                     ContainerName::AnvilResultPreview,
@@ -897,6 +949,7 @@ impl BedrockClient {
                             {
                                 grindstone.create_result();
                                 let result_stack = grindstone.inventory.get_stack(2);
+                                priced_inputs = result_inputs(&*screen_handler);
                                 record_preview_update(
                                     &mut updates,
                                     ContainerName::GrindstoneResultPreview,
@@ -917,6 +970,7 @@ impl BedrockClient {
                             {
                                 loom.select_pattern(&pattern_id);
                                 let result_stack = loom.output_inventory.get_stack(0);
+                                priced_inputs = result_inputs(&*screen_handler);
                                 record_preview_update(
                                     &mut updates,
                                     ContainerName::LoomResultPreview,
@@ -935,20 +989,22 @@ impl BedrockClient {
                     }
                 }
 
-                if result == 0 {
-                    refresh_specialized_screen_results(
-                        player.as_ref(),
-                        &mut *screen_handler,
-                        &request.filter_strings,
-                        &mut updates,
-                    );
-                }
+                // A refused request may still have moved inputs before it stopped.
+                refresh_specialized_screen_results(
+                    player.as_ref(),
+                    &mut *screen_handler,
+                    &request.filter_strings,
+                    &mut updates,
+                );
 
+                rejected |= result != 0;
                 responses.push(build_stack_response(request.request_id, result, updates));
             }
 
             // Send updates to Java client
-            if current {
+            if current && rejected {
+                screen_handler.sync_state();
+            } else if current {
                 screen_handler.send_content_updates();
             }
 
@@ -969,13 +1025,17 @@ impl BedrockClient {
             }
 
             let rewards = TradeRewards::take_from(&mut *screen_handler);
-            (responses, inventory_updated, rewards)
+            (responses, inventory_updated, rejected, rewards)
         };
 
         // Send Bedrock specific responses and updates
         self.try_enqueue_client_packet(&CItemStackResponse { responses });
 
-        if inventory_updated {
+        if rejected {
+            // Actions before the refused one stay applied, while the client rolls all of
+            // them back. Show it the real slots again.
+            self.resend_player_inventory(player);
+        } else if inventory_updated {
             player.update_bedrock_shield_sneaking();
             let slots = player
                 .inventory()
@@ -1144,10 +1204,9 @@ fn touches_unroutable_slot(
     };
     slots.into_iter().flatten().any(|slot| {
         let name = slot.container_name.container_name;
-        matches!(
-            name,
-            ContainerName::Armor | ContainerName::Offhand | ContainerName::BeaconPayment
-        ) && map_bedrock_container_slot(screen_handler, name, slot.slot_id).is_none()
+        // These two are not backed by a screen slot in every menu.
+        !matches!(name, ContainerName::Cursor | ContainerName::CreatedOutput)
+            && map_bedrock_container_slot(screen_handler, name, slot.slot_id).is_none()
     })
 }
 
@@ -1162,11 +1221,8 @@ pub(crate) fn map_bedrock_container_slot(
         .downcast_ref::<MountScreenHandler>()
         .and_then(|mount| mount.bedrock_equip_slot);
     let is_player_screen = screen_handler.window_type().is_none() && mount_equip_slot.is_none();
-    let container_slots = screen_handler
-        .get_behaviour()
-        .slots
-        .len()
-        .saturating_sub(PlayerInventory::MAIN_SIZE);
+    let slot_count = screen_handler.get_behaviour().slots.len();
+    let container_slots = slot_count.saturating_sub(PlayerInventory::MAIN_SIZE);
 
     if let Some(equip_slot) = mount_equip_slot {
         match container_name {
@@ -1181,7 +1237,16 @@ pub(crate) fn map_bedrock_container_slot(
         }
     }
 
+    // Slot IDs come straight from the client, and callers index the screen with the result.
     match container_name {
+        ContainerName::HotBar if slot_id >= 9 => None,
+        ContainerName::HotBar
+        | ContainerName::Inventory
+        | ContainerName::CombinedHotBarAndInventory
+            if slot_count < PlayerInventory::MAIN_SIZE =>
+        {
+            None
+        }
         ContainerName::HotBar => {
             if is_player_screen {
                 Some(36 + slot_id as usize)
@@ -1236,26 +1301,7 @@ pub(crate) fn map_bedrock_container_slot(
             }
         }
         ContainerName::CraftingOutputPreview | ContainerName::CreatedOutput => {
-            if is_player_screen {
-                Some(0)
-            } else if let Some(window_type) = screen_handler.window_type() {
-                match window_type {
-                    sculith_data::screen::WindowType::Crafting => Some(0),
-                    sculith_data::screen::WindowType::Stonecutter => Some(1),
-                    sculith_data::screen::WindowType::Anvil
-                    | sculith_data::screen::WindowType::Furnace
-                    | sculith_data::screen::WindowType::BlastFurnace
-                    | sculith_data::screen::WindowType::Smoker
-                    | sculith_data::screen::WindowType::Grindstone
-                    | sculith_data::screen::WindowType::Merchant
-                    | sculith_data::screen::WindowType::CartographyTable => Some(2),
-                    sculith_data::screen::WindowType::Loom
-                    | sculith_data::screen::WindowType::Smithing => Some(3),
-                    _ => None,
-                }
-            } else {
-                None
-            }
+            result_slot(screen_handler)
         }
         ContainerName::AnvilInput => matches!(
             screen_handler.window_type(),
@@ -1426,6 +1472,115 @@ pub(crate) fn map_bedrock_container_slot(
         .then_some(2),
         _ => ((slot_id as usize) < container_slots).then_some(slot_id as usize),
     }
+    .filter(|&slot| slot < slot_count)
+}
+
+/// Whether both addresses resolve to the same stack, even through different container names.
+fn same_request_slot(
+    screen_handler: &dyn ScreenHandler,
+    a: &ItemStackRequestSlotInfo,
+    b: &ItemStackRequestSlotInfo,
+) -> bool {
+    let (a_name, b_name) = (
+        a.container_name.container_name,
+        b.container_name.container_name,
+    );
+    if a_name == ContainerName::Cursor || b_name == ContainerName::Cursor {
+        return a_name == b_name;
+    }
+    let slot = map_bedrock_container_slot(screen_handler, a_name, a.slot_id);
+    slot.is_some() && slot == map_bedrock_container_slot(screen_handler, b_name, b.slot_id)
+}
+
+/// Whether the addressed slot can hold `stack` as its whole content.
+fn request_slot_accepts(
+    screen_handler: &dyn ScreenHandler,
+    info: &ItemStackRequestSlotInfo,
+    stack: &ItemStack,
+) -> bool {
+    let name = info.container_name.container_name;
+    if name == ContainerName::Cursor {
+        return stack_fits(None, stack);
+    }
+    map_bedrock_container_slot(screen_handler, name, info.slot_id)
+        .and_then(|index| screen_handler.get_behaviour().slots.get(index))
+        .is_some_and(|slot| stack_fits(Some(slot.as_ref()), stack))
+}
+
+/// Whether the address is an input that taking this menu's result consumes.
+fn is_result_payment_slot(
+    screen_handler: &dyn ScreenHandler,
+    info: &ItemStackRequestSlotInfo,
+) -> bool {
+    let inputs = match screen_handler.window_type() {
+        // The furnace and brewing stand have already charged their inputs over time.
+        Some(
+            WindowType::Furnace
+            | WindowType::BlastFurnace
+            | WindowType::Smoker
+            | WindowType::BrewingStand,
+        ) => return false,
+        Some(_) => screen_handler
+            .get_behaviour()
+            .slots
+            .len()
+            .saturating_sub(PlayerInventory::MAIN_SIZE),
+        // The player's own screen has its craft result and grid ahead of armor and storage.
+        None => 5,
+    };
+    map_bedrock_container_slot(
+        screen_handler,
+        info.container_name.container_name,
+        info.slot_id,
+    )
+    .is_some_and(|slot| slot < inputs)
+}
+
+/// The inputs of a menu which keeps its computed result in a slot of its own.
+fn result_inputs(screen_handler: &dyn ScreenHandler) -> Vec<ItemStack> {
+    let slots = &screen_handler.get_behaviour().slots;
+    match screen_handler.window_type() {
+        Some(
+            WindowType::Anvil
+            | WindowType::Grindstone
+            | WindowType::Stonecutter
+            | WindowType::Loom
+            | WindowType::CartographyTable
+            | WindowType::Smithing,
+        ) => slots
+            .iter()
+            .take(result_slot(screen_handler).unwrap_or(0))
+            .map(|slot| slot.get_cloned_stack())
+            .collect(),
+        _ => Vec::new(),
+    }
+}
+
+/// Whether the source is a result that nobody would pay for.
+///
+/// A craft action pays for `created_item` alone, while the menu may already preview the next
+/// result. Without one, taking the result charges the menu's inputs, so these have to be the
+/// `priced` ones it was computed from.
+fn takes_unpaid_result(
+    screen_handler: &dyn ScreenHandler,
+    source: &ItemStackRequestSlotInfo,
+    crafting_inputs_consumed: bool,
+    created_item: Option<&ItemStack>,
+    priced: &[ItemStack],
+) -> bool {
+    if get_output_screen_slot(screen_handler, source).is_none() {
+        return false;
+    }
+    if crafting_inputs_consumed {
+        return source.container_name.container_name != ContainerName::CreatedOutput
+            || created_item.is_none();
+    }
+    let inputs = result_inputs(screen_handler);
+    inputs.len() != priced.len()
+        || inputs.iter().zip(priced).any(|(input, priced)| {
+            input.item_count != priced.item_count
+                || !(input.is_empty() || input.are_items_and_components_equal(priced))
+        })
 }
 
 pub(crate) struct SlotUpdate {
@@ -1531,51 +1686,42 @@ fn update_slot_stack(
     }
 }
 
+/// The slot holding what this menu produces from its inputs.
+fn result_slot(screen_handler: &dyn ScreenHandler) -> Option<usize> {
+    let Some(window_type) = screen_handler.window_type() else {
+        return (!screen_handler.as_any().is::<MountScreenHandler>()).then_some(0);
+    };
+    match window_type {
+        WindowType::Crafting => Some(0),
+        WindowType::Stonecutter => Some(1),
+        WindowType::Anvil
+        | WindowType::Furnace
+        | WindowType::BlastFurnace
+        | WindowType::Smoker
+        | WindowType::Grindstone
+        | WindowType::Merchant
+        | WindowType::CartographyTable => Some(2),
+        WindowType::Loom | WindowType::Smithing => Some(3),
+        _ => None,
+    }
+}
+
+/// Resolves an address to a slot whose items have to be paid for or accounted when taken.
+///
+/// This goes by the slot itself, because clients can reach it through any container name.
 fn get_output_screen_slot(
     screen_handler: &dyn ScreenHandler,
     source: &ItemStackRequestSlotInfo,
 ) -> Option<usize> {
-    if merchant_result(screen_handler, source) {
-        return Some(2);
+    let slot = map_bedrock_container_slot(
+        screen_handler,
+        source.container_name.container_name,
+        source.slot_id,
+    )?;
+    if screen_handler.window_type() == Some(WindowType::BrewingStand) {
+        return (slot < 3).then_some(slot);
     }
-    match source.container_name.container_name {
-        ContainerName::CreatedOutput | ContainerName::CraftingOutputPreview => {
-            map_bedrock_container_slot(
-                screen_handler,
-                source.container_name.container_name,
-                source.slot_id,
-            )
-        }
-        ContainerName::AnvilResultPreview => {
-            (screen_handler.window_type() == Some(WindowType::Anvil)).then_some(2)
-        }
-        ContainerName::GrindstoneResultPreview => {
-            (screen_handler.window_type() == Some(WindowType::Grindstone)).then_some(2)
-        }
-        ContainerName::StonecutterResultPreview => {
-            (screen_handler.window_type() == Some(WindowType::Stonecutter)).then_some(1)
-        }
-        ContainerName::LoomResultPreview => {
-            (screen_handler.window_type() == Some(WindowType::Loom)).then_some(3)
-        }
-        ContainerName::SmithingTableResultPreview => {
-            (screen_handler.window_type() == Some(WindowType::Smithing)).then_some(3)
-        }
-        ContainerName::CartographyResultPreview => {
-            (screen_handler.window_type() == Some(WindowType::CartographyTable)).then_some(2)
-        }
-        ContainerName::FurnaceResult => matches!(
-            screen_handler.window_type(),
-            Some(WindowType::Furnace | WindowType::BlastFurnace | WindowType::Smoker)
-        )
-        .then_some(2),
-        ContainerName::BrewingStandResult => {
-            (matches!(screen_handler.window_type(), Some(WindowType::BrewingStand))
-                && source.slot_id < 3)
-                .then_some(source.slot_id as usize)
-        }
-        _ => None,
-    }
+    (result_slot(screen_handler) == Some(slot)).then_some(slot)
 }
 
 // Merchant previews have several network names. Every route to the

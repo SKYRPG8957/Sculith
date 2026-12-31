@@ -325,7 +325,7 @@ fn merge_stacks(source: &ItemStack, mut destination: ItemStack, count: u8) -> Op
     }
 }
 
-fn stack_fits(slot: Option<&dyn Slot>, stack: &ItemStack) -> bool {
+pub(super) fn stack_fits(slot: Option<&dyn Slot>, stack: &ItemStack) -> bool {
     stack.is_empty()
         || (stack.item_count <= stack.get_max_stack_size()
             && slot.is_none_or(|slot| {
