@@ -55,21 +55,47 @@ impl Menu {
     }
 
     fn slot(&self, index: usize) -> ItemStack {
-        let screen = self.player.current_screen_handler.lock().unwrap().clone();
-        let screen = screen.lock().unwrap();
+        let screen = self
+            .player
+            .current_screen_handler
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone();
+        let screen = screen
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         screen.get_behaviour().slots[index].get_cloned_stack()
     }
 
     fn set_slot(&self, index: usize, stack: ItemStack) {
-        let screen = self.player.current_screen_handler.lock().unwrap().clone();
-        let screen = screen.lock().unwrap();
+        let screen = self
+            .player
+            .current_screen_handler
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone();
+        let screen = screen
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         screen.get_behaviour().slots[index].set_stack(stack);
     }
 
     fn cursor(&self) -> ItemStack {
-        let screen = self.player.current_screen_handler.lock().unwrap().clone();
-        let screen = screen.lock().unwrap();
-        screen.get_behaviour().cursor_stack.lock().unwrap().clone()
+        let screen = self
+            .player
+            .current_screen_handler
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone();
+        let screen = screen
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        screen
+            .get_behaviour()
+            .cursor_stack
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone()
     }
 
     fn send(&self, actions: Vec<Action>) {
@@ -107,7 +133,14 @@ impl Menu {
                 entity
                     .cast_any()
                     .downcast_ref::<crate::entity::item::ItemEntity>()
-                    .map(|entity| count(&entity.get_item_stack().lock().unwrap()))
+                    .map(|entity| {
+                        count(
+                            &entity
+                                .get_item_stack()
+                                .lock()
+                                .unwrap_or_else(std::sync::PoisonError::into_inner),
+                        )
+                    })
             })
             .sum();
         held + dropped + count(&self.cursor())
@@ -211,6 +244,11 @@ async fn moving_a_stack_onto_itself_keeps_its_size() -> TestResult {
         ),
     ]);
     assert_eq!(menu.owned(&Item::EMERALD), 20);
+    assert_eq!(menu.slot(0).item_count, 20);
+    assert!(menu.cursor().is_empty());
+
+    menu.send(vec![place(1, input(), at(Name::Cursor, 0))]);
+    assert_eq!(menu.slot(0).item_count, 19);
     menu.send(vec![place(1, at(Name::Cursor, 0), at(Name::Cursor, 0))]);
     assert_eq!(menu.cursor().item_count, 1);
     Ok(())
@@ -284,17 +322,22 @@ async fn stonecutting_pays_for_every_result() -> TestResult {
         place(1, output(), at(Name::HotBar, 0)),
         place(1, output(), at(Name::HotBar, 0)),
     ]);
-    assert!(
-        menu.owned(result) + u32::from(menu.slot(0).item_count) <= 8,
-        "{} results from {} stone",
-        menu.owned(result),
-        8 - menu.slot(0).item_count
-    );
+    assert_eq!(menu.owned(result), 5);
+    assert_eq!(menu.slot(0).item_count, 3);
+    menu.send(vec![
+        craft(3),
+        place(1, output(), at(Name::HotBar, 0)),
+        place(2, output(), at(Name::Cursor, 0)),
+    ]);
+    assert_eq!(menu.player.inventory.get_slot(0).item_count, 6);
+    assert_eq!(menu.cursor().item_count, 2);
+    assert_eq!(menu.owned(result), 8);
+    assert!(menu.slot(0).is_empty());
     Ok(())
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn dropping_a_result_uses_it_up() -> TestResult {
+async fn result_drops_commit_only_after_the_whole_request_succeeds() -> TestResult {
     let menu = Menu::open(&Block::STONECUTTER).await?;
     let (recipe_id, result) = stone_recipe(&menu)?;
     menu.set_slot(0, ItemStack::new(1, &Item::STONE));
@@ -303,15 +346,14 @@ async fn dropping_a_result_uses_it_up() -> TestResult {
         source: output(),
         randomly: false,
     };
-    menu.send(vec![
-        Action::CraftRecipe {
-            recipe_id,
-            repetitions: 1,
-        },
-        drop(),
-        drop(),
-        drop(),
-    ]);
+    let craft = || Action::CraftRecipe {
+        recipe_id: VarUInt(recipe_id.0),
+        repetitions: 1,
+    };
+    menu.send(vec![craft(), drop(), drop(), drop()]);
+    assert_eq!(menu.owned(result), 0);
+    assert_eq!(menu.slot(0).item_count, 1);
+    menu.send(vec![craft(), drop()]);
     assert_eq!(menu.owned(result), 1);
     assert!(menu.slot(0).is_empty());
     Ok(())
@@ -385,8 +427,11 @@ async fn a_result_is_paid_with_the_inputs_it_was_made_from() -> TestResult {
             place(1, result, at(Name::HotBar, 0)),
         ]);
         assert_eq!(pickaxes(&menu), 2);
-        // The refused request had moved the inputs, so the old result is gone as well.
-        assert!(menu.slot(2).is_empty());
+        assert_eq!(menu.slot(0).item_count, 1);
+        assert_eq!(menu.slot(1).item_count, 1);
+        assert_eq!(menu.slot(2).item_count, 1);
+        assert!(menu.player.inventory.get_slot(4).is_empty());
+        assert!(menu.player.inventory.get_slot(5).is_empty());
     }
 
     // Another name for the result slot does not make it free.
@@ -404,5 +449,39 @@ async fn a_result_is_paid_with_the_inputs_it_was_made_from() -> TestResult {
         randomly: false,
     }]);
     assert_eq!(pickaxes(&menu), 1);
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn menu_moves_share_the_cursor_and_commit_as_one_request() -> TestResult {
+    let menu = Menu::open(&Block::ANVIL).await?;
+    menu.set_slot(0, ItemStack::new(6, &Item::DIAMOND));
+    menu.player
+        .inventory
+        .set_slot(1, ItemStack::new(1, &Item::EMERALD));
+    let original = menu.slot(0);
+    let transfer = |dest| {
+        vec![
+            place(4, at(Name::AnvilInput, 0), at(Name::Cursor, 0)),
+            place(2, at(Name::Cursor, 0), at(Name::HotBar, 0)),
+            place(
+                2,
+                at(Name::Cursor, 0),
+                at(Name::CombinedHotBarAndInventory, dest),
+            ),
+        ]
+    };
+    menu.send(transfer(1));
+    assert_eq!(menu.slot(0).uid, original.uid);
+    assert!(menu.slot(0).are_equal(&original));
+    assert!(menu.cursor().is_empty());
+    assert!(menu.player.inventory.get_slot(0).is_empty());
+    assert_eq!(menu.player.inventory.get_slot(1).item.id, Item::EMERALD.id);
+    menu.send(transfer(0));
+    assert_eq!(menu.slot(0).item_count, 2);
+    assert!(menu.cursor().is_empty());
+    let stored = menu.player.inventory.get_slot(0);
+    assert_eq!(stored.item.id, Item::DIAMOND.id);
+    assert_eq!(stored.item_count, 4);
     Ok(())
 }

@@ -1,4 +1,6 @@
 mod horse_jump;
+mod input_scope;
+pub use input_scope::reading_client_input;
 pub mod nethernet;
 pub mod play;
 pub(crate) mod recipe;
@@ -2803,16 +2805,16 @@ impl BedrockClient {
         let reader = &mut &payload[..];
         match packet.id {
             SClientCacheStatus::PACKET_ID => {
-                let packet = SClientCacheStatus::read(reader)?;
+                let packet = self.read_input(|| SClientCacheStatus::read(reader))?;
                 self.client_cache_supported
                     .store(packet.is_cache_supported, Ordering::Relaxed);
             }
             SClientCacheBlobStatus::PACKET_ID => {
-                let packet = SClientCacheBlobStatus::read(reader)?;
+                let packet = self.read_input(|| SClientCacheBlobStatus::read(reader))?;
                 self.handle_client_cache_blob_status(packet);
             }
             SResourcePackClientResponse::PACKET_ID => {
-                let packet = SResourcePackClientResponse::read(reader)?;
+                let packet = self.read_input(|| SResourcePackClientResponse::read(reader))?;
                 let client = self.clone();
                 let server_c = server.clone();
                 server.spawn_task(async move {
@@ -2822,7 +2824,7 @@ impl BedrockClient {
                 });
             }
             SResourcePackChunkRequest::PACKET_ID => {
-                let packet = SResourcePackChunkRequest::read(reader)?;
+                let packet = self.read_input(|| SResourcePackChunkRequest::read(reader))?;
                 let client = self.clone();
                 let server_c = server.clone();
                 server.spawn_task(async move {
@@ -2832,11 +2834,11 @@ impl BedrockClient {
                 });
             }
             SPlayerAuthInput::PACKET_ID => {
-                let packet = SPlayerAuthInput::read(reader)?;
+                let packet = self.read_input(|| SPlayerAuthInput::read(reader))?;
                 self.apply_player_auth_input(player, packet, server, spin_attack_prediction, None);
             }
             SMapInfoRequest::PACKET_ID => {
-                let request = SMapInfoRequest::read(reader)?;
+                let request = self.read_input(|| SMapInfoRequest::read(reader))?;
                 if reader.is_empty()
                     && let Some(id) = request.map_id()
                 {
@@ -2844,27 +2846,27 @@ impl BedrockClient {
                 }
             }
             SRequestChunkRadius::PACKET_ID => {
-                let packet = SRequestChunkRadius::read(reader)?;
+                let packet = self.read_input(|| SRequestChunkRadius::read(reader))?;
                 self.handle_request_chunk_radius(player, &packet);
             }
             SInventoryTransaction::PACKET_ID => {
-                let packet = SInventoryTransaction::read(reader)?;
+                let packet = self.read_input(|| SInventoryTransaction::read(reader))?;
                 self.handle_inventory_action(player, packet);
             }
             SItemStackRequest::PACKET_ID => {
-                let packet = SItemStackRequest::read(reader)?;
+                let packet = self.read_input(|| SItemStackRequest::read(reader))?;
                 self.handle_item_stack_request(player, packet);
             }
             SInteract::PACKET_ID => {
-                let packet = SInteract::read(reader)?;
+                let packet = self.read_input(|| SInteract::read(reader))?;
                 self.handle_interaction(player, &packet);
             }
             SContainerClose::PACKET_ID => {
-                let packet = SContainerClose::read(reader)?;
+                let packet = self.read_input(|| SContainerClose::read(reader))?;
                 self.handle_container_close(player, &packet);
             }
             SText::PACKET_ID => {
-                let text = SText::read(reader)?;
+                let text = self.read_input(|| SText::read(reader))?;
                 let client = self.clone();
                 let player_c = player.clone();
                 let server_c = server.clone();
@@ -2873,12 +2875,12 @@ impl BedrockClient {
                 });
             }
             SCommandRequest::PACKET_ID => {
-                let req = SCommandRequest::read(reader)?;
+                let req = self.read_input(|| SCommandRequest::read(reader))?;
                 let command = req.command.strip_prefix('/').unwrap_or(&req.command);
                 submit_inbound_player_command(server, player, command, commands);
             }
             SCommandBlockUpdate::PACKET_ID => {
-                let update = SCommandBlockUpdate::read_slice(reader)?;
+                let update = self.read_input(|| SCommandBlockUpdate::read_slice(reader))?;
                 if self.uses_26_70_layout() {
                     // The server owns the output, including whether it contains raw JSON.
                     let _last_output_is_raw_message = bool::read(reader)?;
@@ -2888,30 +2890,33 @@ impl BedrockClient {
             SSetLocalPlayerAsInitialized::PACKET_ID => {
                 self.handle_set_local_player_as_initialized(
                     player,
-                    &SSetLocalPlayerAsInitialized::read(reader)?,
+                    &self.read_input(|| SSetLocalPlayerAsInitialized::read(reader))?,
                 );
             }
             SSetPlayerInventoryOptions::PACKET_ID => {
-                let _ = SSetPlayerInventoryOptions::read(reader)?;
+                let _ = self.read_input(|| SSetPlayerInventoryOptions::read(reader))?;
                 // Ignore for now
             }
             SCursorItemDrag::PACKET_ID => {
-                self.handle_cursor_drag(player, &SCursorItemDrag::read(reader)?);
+                self.handle_cursor_drag(
+                    player,
+                    &self.read_input(|| SCursorItemDrag::read(reader))?,
+                );
             }
             SStonecutterSetRecipe::PACKET_ID => {
-                let packet = SStonecutterSetRecipe::read(reader)?;
+                let packet = self.read_input(|| SStonecutterSetRecipe::read(reader))?;
                 self.handle_stonecutter_set_recipe(player, &packet);
             }
             SMatchmakingCancel::PACKET_ID => {
-                let _ = SMatchmakingCancel::read(reader)?;
+                let _ = self.read_input(|| SMatchmakingCancel::read(reader))?;
                 // Ignore for now
             }
             SRegisterAudioContent::PACKET_ID => {
-                let _ = SRegisterAudioContent::read(reader)?;
+                let _ = self.read_input(|| SRegisterAudioContent::read(reader))?;
                 // Ignore for now
             }
             SPlayerAction::PACKET_ID => {
-                let packet = SPlayerAction::read(reader)?;
+                let packet = self.read_input(|| SPlayerAction::read(reader))?;
                 self.apply_player_action(
                     player,
                     server,
@@ -2921,55 +2926,61 @@ impl BedrockClient {
                 );
             }
             SRespawn::PACKET_ID => {
-                let packet = SRespawn::read(reader)?;
+                let packet = self.read_input(|| SRespawn::read(reader))?;
                 self.handle_respawn(player, &packet);
             }
             SAnimate::PACKET_ID => {
-                self.handle_animate(player, &SAnimate::read(reader)?);
+                self.handle_animate(player, &self.read_input(|| SAnimate::read(reader))?);
             }
             SActorEvent::PACKET_ID => {
-                self.handle_actor_event(player, &SActorEvent::read(reader)?);
+                self.handle_actor_event(player, &self.read_input(|| SActorEvent::read(reader))?);
             }
             SEmote::PACKET_ID => {
-                self.handle_emote(player, SEmote::read_slice(reader)?);
+                self.handle_emote(player, self.read_input(|| SEmote::read_slice(reader))?);
             }
             SEmoteList::PACKET_ID => {
-                self.handle_emote_list(player, &SEmoteList::read(reader)?);
+                self.handle_emote_list(player, &self.read_input(|| SEmoteList::read(reader))?);
             }
             SModalFormResponse::PACKET_ID => {
-                let form_resp = SModalFormResponse::read(reader)?;
+                let form_resp = self.read_input(|| SModalFormResponse::read(reader))?;
                 self.handle_modal_form_response(player, server, form_resp);
             }
             // Ignore for now; movement is client authoritative, so there is no prediction to sync
             SLoadingScreen::PACKET_ID | SClientMovementPredictionSync::PACKET_ID => {}
             SBlockPickRequest::PACKET_ID => {
-                let packet = SBlockPickRequest::read(reader)?;
+                let packet = self.read_input(|| SBlockPickRequest::read(reader))?;
                 self.handle_block_pick_request(player, &packet);
             }
             SActorPickRequest::PACKET_ID => {
-                let packet = SActorPickRequest::read(reader)?;
+                let packet = self.read_input(|| SActorPickRequest::read(reader))?;
                 self.handle_actor_pick_request(player, &packet);
             }
             SBlockActorData::PACKET_ID => {
-                let packet = SBlockActorData::read(reader)?;
+                let packet = self.read_input(|| SBlockActorData::read(reader))?;
                 self.handle_block_actor_data(player, &packet);
             }
             SRequestAbility::PACKET_ID => {
-                self.handle_request_ability(player, &SRequestAbility::read(reader)?);
+                self.handle_request_ability(
+                    player,
+                    &self.read_input(|| SRequestAbility::read(reader))?,
+                );
             }
             NetworkStackLatency::PACKET_ID => {
-                self.handle_network_stack_latency(player, NetworkStackLatency::read(reader)?);
+                self.handle_network_stack_latency(
+                    player,
+                    self.read_input(|| NetworkStackLatency::read(reader))?,
+                );
             }
             SMobEquipment::PACKET_ID => {
-                let packet = SMobEquipment::read(reader)?;
+                let packet = self.read_input(|| SMobEquipment::read(reader))?;
                 self.handle_mob_equipment(server, player, &packet);
             }
             SPlayerHotbar::PACKET_ID => {
-                let packet = SPlayerHotbar::read(reader)?;
+                let packet = self.read_input(|| SPlayerHotbar::read(reader))?;
                 self.handle_player_hotbar(server, player, &packet);
             }
             SPacketViolationWarning::PACKET_ID => {
-                let warning = SPacketViolationWarning::read(reader)?;
+                let warning = self.read_input(|| SPacketViolationWarning::read(reader))?;
                 warn!(
                     violation_type = warning.violation_type.0,
                     violation_severity = warning.violation_severity.0,

@@ -346,6 +346,10 @@ fn handle_interrupt() {
 }
 
 fn handle_panic(panic_info: &PanicHookInfo<'_>) {
+    if sculith_core::net::bedrock::reading_client_input() {
+        tracing::error!(location = ?panic_info.location(), "Bedrock input check failed, closing the connection");
+        return;
+    }
     // Generate a crash report.
     let crash_report = {
         // We capture the backtraces here, and not in the

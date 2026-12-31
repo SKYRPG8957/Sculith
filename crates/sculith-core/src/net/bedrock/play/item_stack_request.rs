@@ -27,9 +27,10 @@ use std::{
 };
 
 use super::player_inventory::{
-    InventoryCommit, StorageContext, WaitingStorageRequest, can_resume_storage_request,
-    craft_count, stack_fits,
+    InventoryCommit, StorageContext, WaitingStorageRequest, can_resume_storage_request, stack_fits,
 };
+
+mod transaction;
 
 const STORAGE_REQUEST_WAIT: Duration = Duration::from_secs(1);
 
@@ -103,6 +104,9 @@ impl BedrockClient {
         retry_until: Option<Instant>,
     ) -> Option<WaitingStorageBatch> {
         while let Some(request) = remaining.next() {
+            if self.is_closed() {
+                break;
+            }
             if retry_until.is_some() && !can_resume_storage_request(player) {
                 self.reject_storage_requests(player, request.request_id, remaining);
                 return None;
@@ -200,6 +204,9 @@ impl BedrockClient {
         }
         // Preserve request order when planned and specialized operations share a batch.
         for request in packet.requests {
+            if self.is_closed() {
+                break;
+            }
             if manual_craft(&request) && self.handle_manual_craft(player, &request) {
                 continue;
             }
@@ -216,15 +223,10 @@ impl BedrockClient {
         }
     }
 
-    #[allow(clippy::too_many_lines)]
-    fn handle_regular_stack_requests(
-        &self,
-        player: &Arc<Player>,
-        packet: sculith_protocol::bedrock::server::item_stack_request::SItemStackRequest,
-    ) {
-        use sculith_protocol::bedrock::server::item_stack_request::ItemStackRequestAction;
-
-        let (responses, inventory_updated, rejected, rewards) = {
+    fn handle_regular_stack_requests(&self, player: &Arc<Player>, packet: SItemStackRequest) {
+        use transaction::Outcome;
+        let mut drops = Vec::new();
+        let (responses, rejected, rewards) = {
             let current_screen_handler = player
                 .current_screen_handler
                 .lock()
@@ -233,772 +235,68 @@ impl BedrockClient {
             let mut screen_handler = current_screen_handler
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
-
             let mut responses = Vec::with_capacity(packet.requests.len());
-
             let mut current = true;
             let mut rejected = false;
-            for mut request in packet.requests {
-                if !current {
-                    responses.push(build_stack_response(request.request_id, 1, Vec::new()));
-                    continue;
-                }
-                let mut created_item: Option<ItemStack> = None;
-                let mut crafting_inputs_consumed = false;
-                let mut priced_inputs = result_inputs(&*screen_handler);
-                let mut updates = Vec::new();
-                let mut result = 0u8; // 0 = Success, 1 = Error
 
-                // A table opened while a different request was being processed
-                // must never reach the generic grid fallback (slot 0 is an input).
-                if screen_handler.as_any().is::<BeaconScreenHandler>()
+            for request in packet.requests {
+                if self.is_closed() {
+                    break;
+                }
+                // A workstation opened while a different request was being processed
+                // must never reach the fallback for the previous menu.
+                let outcome = if !current
+                    || screen_handler.as_any().is::<BeaconScreenHandler>()
                     || screen_handler.as_any().is::<SmithingTableScreenHandler>()
                     || screen_handler
                         .as_any()
                         .is::<CartographyTableScreenHandler>()
                 {
-                    responses.push(build_stack_response(request.request_id, 1, Vec::new()));
-                    continue;
-                }
-                if request
-                    .actions
-                    .iter()
-                    .any(|action| touches_unroutable_slot(&*screen_handler, action))
-                {
-                    tracing::debug!("Item stack request targets an unavailable screen slot");
-                    result = 1;
-                    request.actions.clear();
-                }
-
-                for action in request.actions {
-                    match action {
-                        ItemStackRequestAction::CraftCreative { .. }
-                        | ItemStackRequestAction::BeaconPayment { .. } => {
-                            result = 1;
-                            break;
-                        }
-                        ItemStackRequestAction::Take {
-                            count,
-                            source,
-                            destination,
-                        }
-                        | ItemStackRequestAction::Place {
-                            count,
-                            source,
-                            destination,
-                        } => {
-                            let mut source_stack =
-                                get_slot_stack(&*screen_handler, &source, created_item.as_ref());
-                            if source_stack.is_empty() && created_item.is_none() {
-                                tracing::debug!("Source stack is empty in Take/Place");
-                                result = 1;
-                                break;
-                            }
-                            if same_request_slot(&*screen_handler, &source, &destination)
-                                || takes_unpaid_result(
-                                    &*screen_handler,
-                                    &source,
-                                    crafting_inputs_consumed,
-                                    created_item.as_ref(),
-                                    &priced_inputs,
-                                )
-                            {
-                                result = 1;
-                                break;
-                            }
-                            let count = count.min(source_stack.item_count);
-                            if count > 0 {
-                                if merchant_result(&*screen_handler, &source) {
-                                    let Some(handler) = screen_handler
-                                        .as_any_mut()
-                                        .downcast_mut::<MerchantScreenHandler>()
-                                    else {
-                                        result = 1;
-                                        break;
-                                    };
-                                    let Some(dest_stack) = merchant_destination(
-                                        handler,
-                                        &destination,
-                                        &source_stack,
-                                        count,
-                                    ) else {
-                                        result = 1;
-                                        break;
-                                    };
-                                    if player.is_spectator()
-                                        || !player.can_use_screen(handler)
-                                        || !handler.complete_bedrock_trade(player.as_ref())
-                                    {
-                                        result = 1;
-                                        break;
-                                    }
-
-                                    update_slot_stack(
-                                        player,
-                                        handler,
-                                        &destination,
-                                        dest_stack.clone(),
-                                    );
-                                    record_merchant_updates(handler, &mut updates, Some(&source));
-                                    record_update(
-                                        &mut updates,
-                                        destination.container_name.clone(),
-                                        destination.slot_id,
-                                        &dest_stack,
-                                    );
-                                    continue;
-                                }
-
-                                let mut dest_stack = get_slot_stack(
-                                    &*screen_handler,
-                                    &destination,
-                                    created_item.as_ref(),
-                                );
-                                if dest_stack.is_empty() {
-                                    dest_stack = source_stack.copy_with_count(count);
-                                } else if dest_stack.are_items_and_components_equal(&source_stack)
-                                    && let Some(total) = dest_stack.item_count.checked_add(count)
-                                {
-                                    dest_stack.item_count = total;
-                                } else {
-                                    tracing::debug!(
-                                        "Destination stack is not compatible with source stack"
-                                    );
-                                    result = 1;
-                                    break;
-                                }
-
-                                if !request_slot_accepts(
-                                    &*screen_handler,
-                                    &destination,
-                                    &dest_stack,
-                                ) {
-                                    result = 1;
-                                    break;
-                                }
-
-                                let remaining_count = source_stack.item_count - count;
-                                if let Some(out_slot) =
-                                    get_output_screen_slot(&*screen_handler, &source)
-                                    && !crafting_inputs_consumed
-                                {
-                                    let slot =
-                                        screen_handler.get_behaviour().slots[out_slot].clone();
-                                    // Paying for the result consumes the inputs, so writing the
-                                    // merged stack back into one of them would restore it.
-                                    if !slot.can_take_items(player.as_ref())
-                                        || is_result_payment_slot(&*screen_handler, &destination)
-                                    {
-                                        result = 1;
-                                        break;
-                                    }
-                                    // Result callbacks account for the items actually taken.
-                                    source_stack.set_count(count);
-                                    slot.on_take_item(player.as_ref(), &source_stack);
-                                    priced_inputs = result_inputs(&*screen_handler);
-                                    record_specialized_container_input_updates(
-                                        &*screen_handler,
-                                        &mut updates,
-                                    );
-                                }
-
-                                source_stack.set_count(remaining_count);
-                                if source.container_name.container_name
-                                    == ContainerName::CreatedOutput
-                                    && let Some(ref mut stack) = created_item
-                                {
-                                    stack.decrement(count);
-                                    if stack.is_empty() {
-                                        created_item = None;
-                                    }
-                                }
-                                let source_stack = if source_stack.is_empty() {
-                                    ItemStack::EMPTY.clone()
-                                } else {
-                                    source_stack
-                                };
-
-                                update_slot_stack(
-                                    player,
-                                    &mut *screen_handler,
-                                    &source,
-                                    source_stack.clone(),
-                                );
-                                update_slot_stack(
-                                    player,
-                                    &mut *screen_handler,
-                                    &destination,
-                                    dest_stack.clone(),
-                                );
-
-                                record_update(
-                                    &mut updates,
-                                    source.container_name.clone(),
-                                    source.slot_id,
-                                    &source_stack,
-                                );
-                                record_update(
-                                    &mut updates,
-                                    destination.container_name.clone(),
-                                    destination.slot_id,
-                                    &dest_stack,
-                                );
-                            }
-                        }
-                        ItemStackRequestAction::Swap { slot1, slot2 } => {
-                            if get_output_screen_slot(&*screen_handler, &slot1).is_some()
-                                || get_output_screen_slot(&*screen_handler, &slot2).is_some()
-                            {
-                                result = 1;
-                                break;
-                            }
-
-                            let stack1 =
-                                get_slot_stack(&*screen_handler, &slot1, created_item.as_ref());
-                            let stack2 =
-                                get_slot_stack(&*screen_handler, &slot2, created_item.as_ref());
-                            if !request_slot_accepts(&*screen_handler, &slot1, &stack2)
-                                || !request_slot_accepts(&*screen_handler, &slot2, &stack1)
-                            {
-                                result = 1;
-                                break;
-                            }
-
-                            update_slot_stack(player, &mut *screen_handler, &slot1, stack2.clone());
-                            update_slot_stack(player, &mut *screen_handler, &slot2, stack1.clone());
-
-                            record_update(
-                                &mut updates,
-                                slot1.container_name.clone(),
-                                slot1.slot_id,
-                                &stack2,
-                            );
-                            record_update(
-                                &mut updates,
-                                slot2.container_name.clone(),
-                                slot2.slot_id,
-                                &stack1,
-                            );
-                        }
-                        ItemStackRequestAction::Drop {
-                            count,
-                            source,
-                            randomly: _,
-                        } => {
-                            let mut source_stack =
-                                get_slot_stack(&*screen_handler, &source, created_item.as_ref());
-                            if source_stack.is_empty()
-                                || takes_unpaid_result(
-                                    &*screen_handler,
-                                    &source,
-                                    crafting_inputs_consumed,
-                                    created_item.as_ref(),
-                                    &priced_inputs,
-                                )
-                            {
-                                result = 1;
-                                break;
-                            }
-                            if merchant_result(&*screen_handler, &source) {
-                                if count != source_stack.item_count
-                                    || player.is_spectator()
-                                    || !player.can_use_screen(&*screen_handler)
-                                {
-                                    result = 1;
-                                    break;
-                                }
-                                let Some(drop_result) =
-                                    crate::entity::player::MerchantDrop::capture(
-                                        player,
-                                        &current_screen_handler,
-                                        &*screen_handler,
-                                    )
-                                else {
-                                    result = 1;
-                                    break;
-                                };
-                                drop(screen_handler);
-                                let paid = drop_result.drop_result(player);
-                                current = Arc::ptr_eq(
-                                    &current_screen_handler,
-                                    &player
-                                        .current_screen_handler
-                                        .lock()
-                                        .unwrap_or_else(std::sync::PoisonError::into_inner),
-                                );
-                                screen_handler = current_screen_handler
-                                    .lock()
-                                    .unwrap_or_else(std::sync::PoisonError::into_inner);
-                                if !current || !paid {
-                                    result = 1;
-                                    break;
-                                }
-                                let Some(handler) = screen_handler
-                                    .as_any()
-                                    .downcast_ref::<MerchantScreenHandler>()
-                                else {
-                                    result = 1;
-                                    break;
-                                };
-                                record_merchant_updates(handler, &mut updates, Some(&source));
-                                continue;
-                            }
-                            if let Some(out_slot) =
-                                get_output_screen_slot(&*screen_handler, &source)
-                                && !crafting_inputs_consumed
-                            {
-                                let slot = screen_handler.get_behaviour().slots[out_slot].clone();
-                                if !slot.can_take_items(player.as_ref()) {
-                                    result = 1;
-                                    break;
-                                }
-                                slot.on_take_item(
-                                    player.as_ref(),
-                                    &source_stack
-                                        .copy_with_count(count.min(source_stack.item_count)),
-                                );
-                                priced_inputs = result_inputs(&*screen_handler);
-                                record_specialized_container_input_updates(
-                                    &*screen_handler,
-                                    &mut updates,
-                                );
-                            }
-                            let count = count.min(source_stack.item_count);
-                            if count > 0 {
-                                let dropped_stack = source_stack.copy_with_count(count);
-                                player.drop_item(dropped_stack);
-
-                                source_stack.decrement(count);
-                                if source.container_name.container_name
-                                    == ContainerName::CreatedOutput
-                                    && let Some(ref mut stack) = created_item
-                                {
-                                    stack.decrement(count);
-                                    if stack.is_empty() {
-                                        created_item = None;
-                                    }
-                                }
-                                let source_stack = if source_stack.is_empty() {
-                                    ItemStack::EMPTY.clone()
-                                } else {
-                                    source_stack
-                                };
-
-                                update_slot_stack(
-                                    player,
-                                    &mut *screen_handler,
-                                    &source,
-                                    source_stack.clone(),
-                                );
-
-                                record_update(
-                                    &mut updates,
-                                    source.container_name.clone(),
-                                    source.slot_id,
-                                    &source_stack,
-                                );
-                            }
-                        }
-                        ItemStackRequestAction::Destroy { count, source }
-                        | ItemStackRequestAction::Consume { count, source } => {
-                            if screen_handler.window_type()
-                                == Some(sculith_data::screen::WindowType::Merchant)
-                                && matches!(
-                                    source.container_name.container_name,
-                                    ContainerName::TradeIngredient1
-                                        | ContainerName::TradeIngredient2
-                                        | ContainerName::Trade2Ingredient1
-                                        | ContainerName::Trade2Ingredient2
-                                )
-                            {
-                                // MerchantScreenHandler consumes both payment slots atomically when
-                                // Bedrock subsequently takes the CreatedOutput result.
-                                continue;
-                            }
-                            // The craft action already charged these inputs.
-                            if crafting_inputs_consumed
-                                && matches!(
-                                    source.container_name.container_name,
-                                    ContainerName::CraftingInput | ContainerName::StonecutterInput
-                                )
-                            {
-                                let source_stack = get_slot_stack(
-                                    &*screen_handler,
-                                    &source,
-                                    created_item.as_ref(),
-                                );
-                                record_update(
-                                    &mut updates,
-                                    source.container_name.clone(),
-                                    source.slot_id,
-                                    &source_stack,
-                                );
-                                continue;
-                            }
-
-                            let mut source_stack =
-                                get_slot_stack(&*screen_handler, &source, created_item.as_ref());
-                            if source_stack.is_empty() {
-                                result = 1;
-                                break;
-                            }
-                            let count = count.min(source_stack.item_count);
-                            if count > 0 {
-                                source_stack.decrement(count);
-                                let source_stack = if source_stack.is_empty() {
-                                    ItemStack::EMPTY.clone()
-                                } else {
-                                    source_stack
-                                };
-
-                                update_slot_stack(
-                                    player,
-                                    &mut *screen_handler,
-                                    &source,
-                                    source_stack.clone(),
-                                );
-
-                                record_update(
-                                    &mut updates,
-                                    source.container_name.clone(),
-                                    source.slot_id,
-                                    &source_stack,
-                                );
-                            }
-                        }
-                        ItemStackRequestAction::CraftRecipe {
-                            recipe_id,
-                            repetitions,
-                        }
-                        | ItemStackRequestAction::CraftRecipeAuto {
-                            recipe_id,
-                            repetitions,
-                        } => {
-                            if screen_handler.window_type()
-                                == Some(sculith_data::screen::WindowType::Merchant)
-                            {
-                                let Some(handler) = screen_handler
-                                    .as_any_mut()
-                                    .downcast_mut::<MerchantScreenHandler>()
-                                else {
-                                    result = 1;
-                                    break;
-                                };
-                                let trade = recipe_id.0.saturating_sub(1) as usize;
-                                if trade >= handler.offers.len() {
-                                    result = 1;
-                                    break;
-                                }
-                                handler.set_selected_offer(trade);
-                                record_merchant_updates(handler, &mut updates, None);
-                                continue;
-                            }
-
-                            if screen_handler.window_type()
-                                == Some(sculith_data::screen::WindowType::Stonecutter)
-                            {
-                                let Some(handler) = screen_handler
-                                    .as_any_mut()
-                                    .downcast_mut::<StonecutterScreenHandler>()
-                                else {
-                                    result = 1;
-                                    break;
-                                };
-                                let input_stack = handler.input_inventory.get_stack(0);
-                                if input_stack.is_empty() {
-                                    result = 1;
-                                    break;
-                                }
-                                let available = handler.get_available_recipes(&input_stack);
-                                let server = player.world().server.upgrade();
-                                let recipe_idx =
-                                    crate::net::bedrock::recipe::stonecutter_output_for_recipe_id(
-                                        server.as_deref().map(|s| s.recipe_manager.as_ref()),
-                                        recipe_id.0,
-                                        !self.uses_26_70_layout(),
-                                    )
-                                    .and_then(|(out_id, out_aux)| {
-                                        available.iter().position(|r| {
-                                            let item_id = r
-                                                .result_id
-                                                .strip_prefix("minecraft:")
-                                                .unwrap_or(&r.result_id);
-                                            sculith_data::item::Item::from_registry_key(item_id)
-                                                .and_then(|item| {
-                                                    sculith_data::item::JavaToBedrockItemMapping::from_java_item_id(
-                                                        item.id,
-                                                    )
-                                                })
-                                                .is_some_and(|m| {
-                                                    m.bedrock_item.id == out_id
-                                                        && m.bedrock_data == out_aux
-                                                })
-                                        })
-                                    })
-                                    .or_else(|| {
-                                        ((recipe_id.0 as usize) < available.len())
-                                            .then_some(recipe_id.0 as usize)
-                                    });
-
-                                let Some(idx) = recipe_idx else {
-                                    result = 1;
-                                    break;
-                                };
-
-                                handler.set_selected_recipe(idx as u8);
-                                handler.update_output();
-
-                                let output_slot = handler.get_behaviour().slots[1].clone();
-                                let output_stack = output_slot.get_cloned_stack();
-                                if output_stack.is_empty() {
-                                    result = 1;
-                                    break;
-                                }
-
-                                // Every repetition is paid with one input item.
-                                let reps = repetitions.max(1);
-                                let Some(total) = craft_count(&output_stack, reps)
-                                    .filter(|_| reps <= input_stack.item_count)
-                                else {
-                                    result = 1;
-                                    break;
-                                };
-                                created_item = Some(output_stack.copy_with_count(total));
-
-                                for _ in 0..reps {
-                                    output_slot.on_take_item(player.as_ref(), &output_stack);
-                                }
-                                crafting_inputs_consumed = true;
-
-                                record_specialized_container_input_updates(
-                                    &*screen_handler,
-                                    &mut updates,
-                                );
-                                record_preview_update(
-                                    &mut updates,
-                                    ContainerName::StonecutterResultPreview,
-                                    1,
-                                    &output_stack,
-                                );
-                                continue;
-                            }
-
-                            if screen_handler.window_type()
-                                == Some(sculith_data::screen::WindowType::Enchantment)
-                            {
-                                let button_id = if recipe_id.0 < 3 {
-                                    recipe_id.0 as i32
-                                } else {
-                                    recipe_id.0.saturating_sub(1) as i32
-                                };
-                                if (0..3).contains(&button_id)
-                                    && screen_handler.on_button_click(player.as_ref(), button_id)
-                                {
-                                    let enchanted_item =
-                                        screen_handler.get_behaviour().slots[0].get_cloned_stack();
-                                    let lapis_item =
-                                        screen_handler.get_behaviour().slots[1].get_cloned_stack();
-                                    record_update(
-                                        &mut updates,
-                                        FullContainerName {
-                                            container_name: ContainerName::EnchantingInput,
-                                            dynamic_id: None,
-                                        },
-                                        0,
-                                        &enchanted_item,
-                                    );
-                                    record_update(
-                                        &mut updates,
-                                        FullContainerName {
-                                            container_name: ContainerName::EnchantingMaterial,
-                                            dynamic_id: None,
-                                        },
-                                        1,
-                                        &lapis_item,
-                                    );
-                                } else {
-                                    result = 1;
-                                    break;
-                                }
-                                continue;
-                            }
-
-                            let Some((grid_size, bedrock_grid_start)) =
-                                super::player_inventory::craft_grid_slots(&*screen_handler)
-                            else {
-                                result = 1;
-                                break;
-                            };
-                            screen_handler.update_to_client();
-                            let output_slot = screen_handler.get_behaviour().slots[0].clone();
-                            let output_stack = output_slot.get_cloned_stack();
-                            // Recipes returning containers bypass the staged inventory plan.
-                            if recipe_id.0 >= recipe::FIRST_DYNAMIC {
-                                let Some(server) = player.world().server.upgrade() else {
-                                    result = 1;
-                                    break;
-                                };
-                                let inputs: Vec<_> = screen_handler.get_behaviour().slots
-                                    [1..=grid_size]
-                                    .iter()
-                                    .map(|slot| slot.get_cloned_stack())
-                                    .collect();
-                                if !recipe::matches_dynamic_grid(
-                                    &server.recipe_manager,
-                                    recipe_id.0,
-                                    !self.uses_26_70_layout(),
-                                    &inputs,
-                                    &output_stack,
-                                    1,
-                                ) {
-                                    result = 1;
-                                    break;
-                                }
-                            }
-                            let Some(total) = craft_count(&output_stack, repetitions)
-                                .filter(|_| repetitions <= output_slot.get_max_item_count())
-                            else {
-                                result = 1;
-                                break;
-                            };
-                            created_item = Some(output_stack.copy_with_count(total));
-                            for _ in 0..repetitions {
-                                output_slot.on_take_item(player.as_ref(), &output_stack);
-                            }
-                            crafting_inputs_consumed = true;
-                            for i in 0..grid_size {
-                                let stack =
-                                    screen_handler.get_behaviour().slots[1 + i].get_cloned_stack();
-                                record_update(
-                                    &mut updates,
-                                    FullContainerName {
-                                        container_name: ContainerName::CraftingInput,
-                                        dynamic_id: None,
-                                    },
-                                    (bedrock_grid_start + i) as u8,
-                                    &stack,
-                                );
-                            }
-                        }
-                        ItemStackRequestAction::MineBlock {
-                            hotbar_slot,
-                            predicted_durability: _,
-                            stack_id: _,
-                        } => {
-                            if (0..9).contains(&hotbar_slot.0)
-                                && let Some(screen_slot) = map_bedrock_container_slot(
-                                    &*screen_handler,
-                                    ContainerName::HotBar,
-                                    hotbar_slot.0 as u8,
-                                )
-                            {
-                                let current_stack = screen_handler.get_behaviour().slots
-                                    [screen_slot]
-                                    .get_cloned_stack();
-                                record_update(
-                                    &mut updates,
-                                    FullContainerName {
-                                        container_name: ContainerName::HotBar,
-                                        dynamic_id: None,
-                                    },
-                                    hotbar_slot.0 as u8,
-                                    &current_stack,
-                                );
-                            }
-                        }
-                        ItemStackRequestAction::Optional {
-                            recipe_id: _,
-                            filter_string_index,
-                        } => {
-                            if screen_handler.window_type()
-                                == Some(sculith_data::screen::WindowType::Anvil)
-                                && let Some(anvil) = screen_handler
-                                    .as_any_mut()
-                                    .downcast_mut::<AnvilScreenHandler>()
-                            {
-                                let name = if filter_string_index >= 0
-                                    && (filter_string_index as usize) < request.filter_strings.len()
-                                {
-                                    &request.filter_strings[filter_string_index as usize]
-                                } else if let Some(first) = request.filter_strings.first() {
-                                    first
-                                } else {
-                                    ""
-                                };
-                                anvil.set_item_name(name, player.has_infinite_materials());
-                                let result_stack = anvil.inventory.get_stack(2);
-                                priced_inputs = result_inputs(&*screen_handler);
-                                record_preview_update(
-                                    &mut updates,
-                                    ContainerName::AnvilResultPreview,
-                                    2,
-                                    &result_stack,
-                                );
-                            }
-                        }
-                        ItemStackRequestAction::Grindstone {
-                            recipe_id: _,
-                            repair_cost: _,
-                            repetitions: _,
-                        } => {
-                            if screen_handler.window_type()
-                                == Some(sculith_data::screen::WindowType::Grindstone)
-                                && let Some(grindstone) = screen_handler
-                                    .as_any_mut()
-                                    .downcast_mut::<GrindstoneScreenHandler>()
-                            {
-                                grindstone.create_result();
-                                let result_stack = grindstone.inventory.get_stack(2);
-                                priced_inputs = result_inputs(&*screen_handler);
-                                record_preview_update(
-                                    &mut updates,
-                                    ContainerName::GrindstoneResultPreview,
-                                    2,
-                                    &result_stack,
-                                );
-                            }
-                        }
-                        ItemStackRequestAction::Loom {
-                            pattern_id,
-                            repetitions: _,
-                        } => {
-                            if screen_handler.window_type()
-                                == Some(sculith_data::screen::WindowType::Loom)
-                                && let Some(loom) = screen_handler
-                                    .as_any_mut()
-                                    .downcast_mut::<LoomScreenHandler>()
-                            {
-                                loom.select_pattern(&pattern_id);
-                                let result_stack = loom.output_inventory.get_stack(0);
-                                priced_inputs = result_inputs(&*screen_handler);
-                                record_preview_update(
-                                    &mut updates,
-                                    ContainerName::LoomResultPreview,
-                                    3,
-                                    &result_stack,
-                                );
-                            }
-                        }
-                        ItemStackRequestAction::CraftResultsDeprecated { .. }
-                        | ItemStackRequestAction::CraftReserved { .. }
-                        | ItemStackRequestAction::Create { .. }
-                        | ItemStackRequestAction::LabTableCombine
-                        | ItemStackRequestAction::CraftNonImplemented => {
-                            // Successful no-ops to prevent client-side transaction rollbacks
-                        }
+                    Err(())
+                } else {
+                    transaction::apply(self, player, &mut *screen_handler, &request)
+                };
+                let updates = match outcome {
+                    Ok(Outcome::Applied(updates, items)) => {
+                        drops.extend(items);
+                        Some(updates)
                     }
-                }
-
-                // A refused request may still have moved inputs before it stopped.
-                refresh_specialized_screen_results(
-                    player.as_ref(),
-                    &mut *screen_handler,
-                    &request.filter_strings,
-                    &mut updates,
-                );
-
-                rejected |= result != 0;
-                responses.push(build_stack_response(request.request_id, result, updates));
+                    Ok(Outcome::TradeDrop(source)) => {
+                        let trade = crate::entity::player::MerchantDrop::capture(
+                            player,
+                            &current_screen_handler,
+                            &*screen_handler,
+                        );
+                        drop(screen_handler);
+                        let paid = trade.is_some_and(|trade| trade.drop_result(player));
+                        current = Arc::ptr_eq(
+                            &current_screen_handler,
+                            &player
+                                .current_screen_handler
+                                .lock()
+                                .unwrap_or_else(std::sync::PoisonError::into_inner),
+                        );
+                        screen_handler = current_screen_handler
+                            .lock()
+                            .unwrap_or_else(std::sync::PoisonError::into_inner);
+                        screen_handler
+                            .as_any()
+                            .downcast_ref::<MerchantScreenHandler>()
+                            .filter(|_| current && paid)
+                            .map(|handler| {
+                                let mut updates = Vec::new();
+                                record_merchant_updates(handler, &mut updates, Some(source));
+                                updates
+                            })
+                    }
+                    Err(()) => None,
+                };
+                rejected |= updates.is_none();
+                responses.push(build_stack_response(
+                    request.request_id,
+                    u8::from(updates.is_none()),
+                    updates.unwrap_or_default(),
+                ));
             }
 
             // Send updates to Java client
@@ -1008,32 +306,40 @@ impl BedrockClient {
                 screen_handler.send_content_updates();
             }
 
-            // Collect inventory updates if we modified player inventory
-            let mut inventory_updated = false;
-            for response in &responses {
-                if response.result == 0 {
-                    for info in &response.containers {
-                        if info.full_container_name.container_name == ContainerName::Inventory
-                            || info.full_container_name.container_name
-                                == ContainerName::CombinedHotBarAndInventory
-                            || info.full_container_name.container_name == ContainerName::HotBar
-                        {
-                            inventory_updated = true;
-                        }
-                    }
-                }
-            }
-
             let rewards = TradeRewards::take_from(&mut *screen_handler);
-            (responses, inventory_updated, rejected, rewards)
+            (responses, rejected, rewards)
         };
 
-        // Send Bedrock specific responses and updates
+        // Item spawn hooks can open a different screen.
+        for item in drops {
+            player.drop_item(item);
+        }
+        self.send_menu_responses(player, responses, rejected);
+        rewards.grant();
+    }
+
+    fn send_menu_responses(
+        &self,
+        player: &Player,
+        responses: Vec<ItemStackResponseInfo>,
+        rejected: bool,
+    ) {
+        let inventory_updated = responses.iter().any(|response| {
+            response.result == 0
+                && response.containers.iter().any(|info| {
+                    matches!(
+                        info.full_container_name.container_name,
+                        ContainerName::Inventory
+                            | ContainerName::CombinedHotBarAndInventory
+                            | ContainerName::HotBar
+                    )
+                })
+        });
+
         self.try_enqueue_client_packet(&CItemStackResponse { responses });
 
         if rejected {
-            // Actions before the refused one stay applied, while the client rolls all of
-            // them back. Show it the real slots again.
+            // Discard the client prediction for the refused request.
             self.resend_player_inventory(player);
         } else if inventory_updated {
             player.update_bedrock_shield_sneaking();
@@ -1055,7 +361,6 @@ impl BedrockClient {
                 storage_item: NetworkItemStackDescriptor::default(),
             });
         }
-        rewards.grant();
     }
 }
 
@@ -1536,53 +841,6 @@ fn is_result_payment_slot(
     .is_some_and(|slot| slot < inputs)
 }
 
-/// The inputs of a menu which keeps its computed result in a slot of its own.
-fn result_inputs(screen_handler: &dyn ScreenHandler) -> Vec<ItemStack> {
-    let slots = &screen_handler.get_behaviour().slots;
-    match screen_handler.window_type() {
-        Some(
-            WindowType::Anvil
-            | WindowType::Grindstone
-            | WindowType::Stonecutter
-            | WindowType::Loom
-            | WindowType::CartographyTable
-            | WindowType::Smithing,
-        ) => slots
-            .iter()
-            .take(result_slot(screen_handler).unwrap_or(0))
-            .map(|slot| slot.get_cloned_stack())
-            .collect(),
-        _ => Vec::new(),
-    }
-}
-
-/// Whether the source is a result that nobody would pay for.
-///
-/// A craft action pays for `created_item` alone, while the menu may already preview the next
-/// result. Without one, taking the result charges the menu's inputs, so these have to be the
-/// `priced` ones it was computed from.
-fn takes_unpaid_result(
-    screen_handler: &dyn ScreenHandler,
-    source: &ItemStackRequestSlotInfo,
-    crafting_inputs_consumed: bool,
-    created_item: Option<&ItemStack>,
-    priced: &[ItemStack],
-) -> bool {
-    if get_output_screen_slot(screen_handler, source).is_none() {
-        return false;
-    }
-    if crafting_inputs_consumed {
-        return source.container_name.container_name != ContainerName::CreatedOutput
-            || created_item.is_none();
-    }
-    let inputs = result_inputs(screen_handler);
-    inputs.len() != priced.len()
-        || inputs.iter().zip(priced).any(|(input, priced)| {
-            input.item_count != priced.item_count
-                || !(input.is_empty() || input.are_items_and_components_equal(priced))
-        })
-}
-
 pub(crate) struct SlotUpdate {
     pub(crate) container_name: FullContainerName,
     pub(crate) slot_id: u8,
@@ -1625,13 +883,7 @@ pub(crate) fn record_update(
 fn get_slot_stack(
     screen_handler: &dyn ScreenHandler,
     slot_info: &sculith_protocol::bedrock::server::item_stack_request::ItemStackRequestSlotInfo,
-    created_item: Option<&ItemStack>,
 ) -> ItemStack {
-    if let (ContainerName::CreatedOutput, Some(stack)) =
-        (slot_info.container_name.container_name, created_item)
-    {
-        return stack.clone();
-    }
     if slot_info.container_name.container_name == ContainerName::Cursor {
         return screen_handler
             .get_behaviour()
@@ -1645,13 +897,10 @@ fn get_slot_stack(
         slot_info.container_name.container_name,
         slot_info.slot_id,
     )
-    .map_or_else(
-        || ItemStack::EMPTY.clone(),
-        |screen_slot| screen_handler.get_behaviour().slots[screen_slot].get_cloned_stack(),
-    )
+    .and_then(|index| screen_handler.get_behaviour().slots.get(index))
+    .map_or_else(|| ItemStack::EMPTY.clone(), |slot| slot.get_cloned_stack())
 }
 
-#[allow(clippy::unreachable)]
 fn update_slot_stack(
     player: &Player,
     screen_handler: &mut dyn ScreenHandler,
@@ -1672,16 +921,17 @@ fn update_slot_stack(
         slot_info.container_name.container_name,
         slot_info.slot_id,
     ) {
-        let is_player_screen = screen_handler.window_type().is_none();
-        if is_player_screen {
-            let current_stack =
-                screen_handler.get_behaviour().slots[screen_slot].get_cloned_stack();
+        let Some(slot) = screen_handler.get_behaviour().slots.get(screen_slot) else {
+            return;
+        };
+        if screen_handler.window_type().is_none() {
+            let current_stack = slot.get_cloned_stack();
             if !current_stack.are_items_and_components_equal(&new_stack) {
                 player.sync_screen_slot_equipment(screen_slot, &new_stack);
             }
         }
 
-        screen_handler.get_behaviour().slots[screen_slot].set_stack(new_stack.clone());
+        slot.set_stack(new_stack.clone());
         screen_handler.set_received_stack(screen_slot, new_stack);
     }
 }
@@ -1758,7 +1008,7 @@ fn merchant_destination(
         }
         slot.get_max_item_count_for_stack(result)
     };
-    let mut existing = get_slot_stack(handler, destination, None);
+    let mut existing = get_slot_stack(handler, destination);
     if existing.is_empty() {
         return (count <= limit).then(|| result.copy_with_count(count));
     }
@@ -2182,7 +1432,7 @@ mod tests {
                 } else {
                     assert!(planned.is_none());
                 }
-                assert!(get_slot_stack(&handler, &destination, None).are_equal(&existing));
+                assert!(get_slot_stack(&handler, &destination).are_equal(&existing));
             }
         }
         Ok(())

@@ -314,7 +314,11 @@ fn same_stack(a: &ItemStack, b: &ItemStack) -> bool {
     a.uid == b.uid && a.are_equal(b)
 }
 
-fn merge_stacks(source: &ItemStack, mut destination: ItemStack, count: u8) -> Option<ItemStack> {
+pub(super) fn merge_stacks(
+    source: &ItemStack,
+    mut destination: ItemStack,
+    count: u8,
+) -> Option<ItemStack> {
     if destination.is_empty() {
         Some(source.copy_with_count(count))
     } else if destination.are_items_and_components_equal(source) {
@@ -1737,7 +1741,9 @@ impl BedrockClient {
             return None;
         }
         let mut payload = packet.payload.as_ref();
-        let packet = SItemStackRequest::read(&mut payload).ok()?;
+        let packet = self
+            .read_input(|| SItemStackRequest::read(&mut payload))
+            .ok()?;
         let [request] = packet.requests.as_slice() else {
             return None;
         };
@@ -1792,7 +1798,12 @@ impl BedrockClient {
             crafting: &crafting,
             cursor: &cursor,
         };
-        let mut plan = RegionalInventoryPlan::prepare_request(request, handler, inventory, server)?;
+        let Ok(plan) = self.check_input(|| {
+            RegionalInventoryPlan::prepare_request(request, handler, inventory, server)
+        }) else {
+            return Some(());
+        };
+        let mut plan = plan?;
         let mut craft_accounting = if let Some(output) = &plan.crafted {
             let advancements = player.advancements.try_lock().ok()?;
             if advancements.has_crafting_listener(
@@ -1910,23 +1921,23 @@ impl BedrockClient {
         storage: Option<&StorageContext>,
         retry_until: Option<Instant>,
     ) -> Option<WaitingStorageRequest> {
-        let outcome = InventoryPlan::prepare(player, request, storage, false)
-            .ok()
-            .flatten()
-            .map_or(Ok(None), |plan| {
-                let dragging = plan.cursor_placement
-                    && !plan.creative
-                    && self
-                        .cursor_drag
-                        .lock()
-                        .unwrap_or_else(std::sync::PoisonError::into_inner)
-                        .as_ref()
-                        .is_some_and(|drag| {
-                            std::ptr::addr_eq(drag.screen.as_ptr(), plan.screen.as_ptr())
-                                && drag.world.ptr_eq(&plan.world)
-                        });
-                plan.execute(player, dragging, retry_until)
-            });
+        let plan = self
+            .check_input(|| InventoryPlan::prepare(player, request, storage, false))
+            .ok()?;
+        let outcome = plan.ok().flatten().map_or(Ok(None), |plan| {
+            let dragging = plan.cursor_placement
+                && !plan.creative
+                && self
+                    .cursor_drag
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .as_ref()
+                    .is_some_and(|drag| {
+                        std::ptr::addr_eq(drag.screen.as_ptr(), plan.screen.as_ptr())
+                            && drag.world.ptr_eq(&plan.world)
+                    });
+            plan.execute(player, dragging, retry_until)
+        });
         match outcome {
             Ok(updates) => {
                 self.finish_inventory_request(player, request.request_id, updates);
@@ -1969,7 +1980,11 @@ impl BedrockClient {
         player: &Arc<Player>,
         request: &ItemStackRequest,
     ) -> bool {
-        let result = match InventoryPlan::prepare(player, request, None, true) {
+        let Ok(plan) = self.check_input(|| InventoryPlan::prepare(player, request, None, true))
+        else {
+            return true;
+        };
+        let result = match plan {
             Ok(Some(plan)) => plan.execute(player, false, None).ok().flatten(),
             Ok(None) => return false,
             Err(()) => None,
@@ -2053,7 +2068,10 @@ impl BedrockClient {
             filter_strings: Vec::new(),
             filter_cause: 0,
         };
-        let mut plan = InventoryPlan::prepare(player, &request, None, false).ok()??;
+        let prepared = self
+            .check_input(|| InventoryPlan::prepare(player, &request, None, false))
+            .ok()?;
+        let mut plan = prepared.ok()??;
         // Legacy hotbar drops do not carry an inventory click gesture.
         plan.click = None;
         let screen_slot = if slot < 9 {

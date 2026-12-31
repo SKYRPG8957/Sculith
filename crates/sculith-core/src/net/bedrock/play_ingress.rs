@@ -384,7 +384,7 @@ impl BedrockClient {
                 if epoch != self.world_input_epoch() {
                     continue;
                 }
-                match SItemStackRequest::read(&mut packet.payload.as_ref()) {
+                match self.read_input(|| SItemStackRequest::read(&mut packet.payload.as_ref())) {
                     Ok(request) => {
                         if let Some(waiting) = self.start_queued_stack_requests(&player, request) {
                             *head = Some(QueuedPlayInput::waiting_storage(epoch, waiting));
@@ -417,7 +417,8 @@ impl BedrockClient {
 
     fn confirm_arrival_motion(&self, player: &Arc<Player>, packet: &RawPacket) {
         if packet.id == SPlayerAuthInput::PACKET_ID
-            && let Ok(input) = SPlayerAuthInput::read(&mut packet.payload.as_ref())
+            && let Ok(input) =
+                self.read_input(|| SPlayerAuthInput::read(&mut packet.payload.as_ref()))
         {
             self.await_teleport(player, &input);
         }
@@ -467,10 +468,10 @@ impl BedrockClient {
     fn handle_regional_reply(&self, player: &Player, packet: &RawPacket) {
         let reader = &mut packet.payload.as_ref();
         let result = if packet.id == NetworkStackLatency::PACKET_ID {
-            NetworkStackLatency::read(reader)
+            self.read_input(|| NetworkStackLatency::read(reader))
                 .map(|packet| self.apply_network_stack_latency(player, packet, false))
         } else {
-            SClientCacheBlobStatus::read(reader)
+            self.read_input(|| SClientCacheBlobStatus::read(reader))
                 .map(|packet| self.apply_client_cache_blob_status(packet, false))
         };
         if let Err(error) = result {
@@ -500,12 +501,15 @@ impl BedrockClient {
     }
 
     fn prepare_attack(
+        &self,
         player: &Player,
         mut payload: &[u8],
         extent: &RegionChunks,
         owns: &impl Fn(Vector2<i32>) -> bool,
     ) -> Option<PreparedAttack> {
-        let packet = SInventoryTransaction::read(&mut payload).ok()?;
+        let packet = self
+            .read_input(|| SInventoryTransaction::read(&mut payload))
+            .ok()?;
         let TransactionData::UseItemOnEntity(data) = &packet.transaction_data else {
             return None;
         };
@@ -615,7 +619,7 @@ impl BedrockClient {
         {
             return;
         }
-        let Some(step) = Self::prepare_movement(player, &queued.packet.payload, extent, &|pos| {
+        let Some(step) = self.prepare_movement(player, &queued.packet.payload, extent, &|pos| {
             pos == chunk || player.world().level.is_chunk_loaded(&pos)
         }) else {
             return;
@@ -649,12 +653,15 @@ impl BedrockClient {
     }
 
     fn prepare_movement(
+        &self,
         player: &Player,
         mut payload: &[u8],
         extent: &RegionChunks,
         owns: &impl Fn(Vector2<i32>) -> bool,
     ) -> Option<PreparedMovement> {
-        let input = SPlayerAuthInput::read(&mut payload).ok()?;
+        let input = self
+            .read_input(|| SPlayerAuthInput::read(&mut payload))
+            .ok()?;
         let position = input.position;
         if ![position.x, position.y, position.z]
             .into_iter()
@@ -685,7 +692,7 @@ impl BedrockClient {
             return RegionalMovePreparation::Unprepared;
         }
         let Some(mut prepared) =
-            Self::prepare_movement(player, &queued.packet.payload, region.extent, owns)
+            self.prepare_movement(player, &queued.packet.payload, region.extent, owns)
         else {
             return RegionalMovePreparation::Unprepared;
         };
@@ -909,7 +916,7 @@ impl BedrockClient {
                 if !was_waiting
                     && Self::can_prepare_attack(&queued.packet)
                     && let Some(attack) =
-                        Self::prepare_attack(player, &queued.packet.payload, extent, &owns)
+                        self.prepare_attack(player, &queued.packet.payload, extent, &owns)
                 {
                     tracing::trace!(player = %player.gameprofile.name, "Prepared Bedrock melee attack on its region");
                     queued.attack = Some(attack);
@@ -938,7 +945,7 @@ impl BedrockClient {
         extent: &RegionChunks,
         owns: &impl Fn(Vector2<i32>) -> bool,
     ) {
-        if let Some(movement) = Self::prepare_movement(player, payload, extent, owns)
+        if let Some(movement) = self.prepare_movement(player, payload, extent, owns)
             && let Ok(mut head) = self.activity.inbound_head.try_lock()
             && let Some(pending) = head.as_mut()
             && pending.packet.id == SPlayerAuthInput::PACKET_ID
