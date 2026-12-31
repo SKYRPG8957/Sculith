@@ -1,4 +1,7 @@
+mod berries;
+mod forage;
 mod goals;
+mod rest;
 
 use std::sync::{
     Arc, Weak,
@@ -21,6 +24,7 @@ use crate::entity::ai::behavior::fleeing::{self, Flee};
 use crate::entity::ai::behavior::hunting::{self, Hunt};
 use crate::entity::ai::goal::active_target::ActiveTargetGoal;
 use crate::entity::ai::goal::avoid_entity::not_creative_or_spectator;
+use crate::entity::ai::goal::climb_on_top_of_powder_snow::ClimbOnTopOfPowderSnowGoal;
 use crate::entity::ai::goal::leap_at_target::LeapAtTargetGoal;
 use crate::entity::ai::target_match::TargetMatch;
 use crate::entity::mob::spawn::SpawnGroupData;
@@ -147,6 +151,7 @@ pub struct FoxEntity {
 impl FoxEntity {
     pub fn new(entity: Entity) -> Arc<Self> {
         let mob_entity = MobEntity::new(entity);
+        mob_entity.set_can_pick_up_loot(true);
         let fox = Self {
             mob_entity,
             ageable_data: AgeableData::default(),
@@ -165,13 +170,15 @@ impl FoxEntity {
             let goal_selector = &mob_arc.mob_entity.goals_selector;
             let not_defending: fn(&Self) -> bool = |fox| !fox.is_defending();
 
-            // TODO: ClimbOnTopOfPowderSnowGoal(0), SeekShelterGoal(6), SleepGoal(7),
-            // StrollThroughVillageGoal(9), EatBerriesGoal(10), SearchForItemsGoal(11),
-            // PerchAndSearchGoal(13).
+            goal_selector.add_goal(
+                0,
+                Box::new(FoxGoal::new(ClimbOnTopOfPowderSnowGoal).on_start(Self::clear_states)),
+            );
             goal_selector.add_goal(
                 0,
                 Box::new(FoxGoal::new(SwimGoal::default()).on_start(Self::clear_states)),
             );
+            goal_selector.add_goal(0, Box::new(forage::Eat::default()));
             goal_selector.add_goal(1, Box::new(FaceplantGoal::default()));
             goal_selector.add_goal(
                 2,
@@ -184,7 +191,9 @@ impl FoxEntity {
             fleeing::apply(goal_selector, FOX_FLEES);
             goal_selector.add_goal(5, Box::new(StalkPreyGoal));
             goal_selector.add_goal(6, Box::new(PounceGoal));
+            goal_selector.add_goal(6, Box::new(rest::SeekShelter::new()));
             goal_selector.add_goal(7, Box::new(melee_attack(1.2)));
+            goal_selector.add_goal(7, Box::new(rest::Sleep::new()));
             goal_selector.add_goal(
                 8,
                 Box::new(
@@ -193,7 +202,17 @@ impl FoxEntity {
                         .on_start(Self::clear_states),
                 ),
             );
+            goal_selector.add_goal(
+                9,
+                Box::new(
+                    FoxGoal::new(rest::village_stroll())
+                        .gated(Self::free_to_roam)
+                        .on_start(Self::clear_states),
+                ),
+            );
             goal_selector.add_goal(10, Box::new(LeapAtTargetGoal::new(0.4)));
+            goal_selector.add_goal(10, Box::new(berries::PickBerries::default()));
+            goal_selector.add_goal(11, Box::new(forage::FindItem::default()));
             goal_selector.add_goal(11, Box::new(WanderAroundGoal::water_avoiding(1.0)));
             goal_selector.add_goal(
                 12,
@@ -207,6 +226,7 @@ impl FoxEntity {
                 ),
             );
 
+            goal_selector.add_goal(13, Box::new(rest::Perch::default()));
             mob_arc
                 .mob_entity
                 .target_selector
@@ -436,9 +456,12 @@ impl Mob for FoxEntity {
             && self.mob_entity.can_pick_up_loot()
     }
 
-    // Needs fox eating first.
-    fn wants_to_pick_up(&self, _stack: &ItemStack) -> bool {
-        false
+    fn can_hold_item(&self, stack: &ItemStack) -> bool {
+        self.wants_item(stack)
+    }
+
+    fn pick_up_item(&self, item: &crate::entity::item::ItemEntity) {
+        self.pick_up_one(item);
     }
 
     fn finalize_spawn(

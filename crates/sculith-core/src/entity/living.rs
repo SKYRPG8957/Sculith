@@ -5501,7 +5501,7 @@ impl LivingEntity {
         self.apply_item_consumption(caller, item, food_use.is_some());
     }
 
-    fn apply_item_consumption(
+    pub(super) fn apply_item_consumption(
         &self,
         caller: &dyn EntityBase,
         item: &ItemStack,
