@@ -172,7 +172,9 @@ def client_failures(data, players, protocol=DEFAULT_PROTOCOL, *, archived=False)
             or coverage["expected_positions_per_viewer"] != 797):
         yield "incomplete initial terrain at radius 16"
     for key in ("minimum_input_rate_percent", "minimum_matched_peer_inputs_percent"):
-        if not 95 <= data[key] <= 101:
+        if key not in data:
+            yield f"missing {key}"
+        elif not 95 <= data[key] <= 101:
             yield f"insufficient or inconsistent {key}: {data[key]}"
     if data["minimum_peer_motion_changes"] < 2:
         yield "missing peer motion intervals"

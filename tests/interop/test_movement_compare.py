@@ -300,6 +300,26 @@ class MovementComparison(TestCase):
         with self.assertRaises(ValueError):
             client_metrics(data)
 
+    def test_no_matching_peer_reports_all_failures(self):
+        data = run_data(4)
+        # The burst client omits coverage when no input could be matched.
+        del data["minimum_matched_peer_inputs_percent"]
+        for key in ("peer_input_to_visible_motion", "intervals_between_received_peer_changes_ms"):
+            data[key] = {"samples": 0}
+        data.update(viewers_with_matched_peer=0, minimum_peer_motion_changes=0)
+        failures = list(movement_compare.client_failures(data, 4))
+        self.assertIn("incomplete viewers_with_matched_peer: 0", failures)
+        self.assertIn("missing minimum_matched_peer_inputs_percent", failures)
+        self.assertIn("missing peer motion intervals", failures)
+        self.assertEqual(failures.count("invalid peer motion sample"), 2)
+        with self.assertRaisesRegex(ValueError, "incomplete viewers_with_matched_peer"):
+            client_metrics(data, 4)
+        for key in ("minimum_input_rate_percent", "minimum_matched_peer_inputs_percent"):
+            data = run_data()
+            del data[key]
+            with self.subTest(key=key), self.assertRaisesRegex(ValueError, "missing " + key):
+                client_metrics(data)
+
     def test_invalid_receipt_samples(self):
         for key, value in (("samples", 0), ("p95_ms", float("nan"))):
             data = run_data()
