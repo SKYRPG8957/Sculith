@@ -206,6 +206,34 @@ def verify_gameplay(server, folder):
                 assert actual == (elapsed, moved, 32 - moved, 8 - (elapsed - 1) % 8), actual
             print("PASS hopper transfer counts and cooldown through 241 sprint ticks")
 
+            # The lower hopper can pull the first stone before the upper one
+            # gets a chance to push. Rebuild at the same coordinates to check
+            # removal and reinstallation as well as the first registration.
+            transfers = []
+            for order in ((122, 121), (121, 122), (122, 121)):
+                command(process, "setblock 8 120 8 minecraft:chest")
+                # The extra stone keeps Items[0] readable before any transfer.
+                command(process, "item replace block 8 120 8 container.0 with minecraft:stone")
+                for height in order:
+                    command(process, f"setblock 8 {height} 8 minecraft:hopper[facing=down]")
+                command(process, "item replace block 8 122 8 container.0 with minecraft:stone 3")
+                assert (count(120), count(122)) == (1, 3)
+                start = age()
+                previous = 0
+                observed = []
+                for elapsed in (8, 9, 16, 17, 24, 25):
+                    sprint(elapsed - previous)
+                    previous = elapsed
+                    assert age() - start == elapsed, (order, elapsed)
+                    observed.append(count(120) - 1)
+                transfers.append(observed)
+                print(f"HOPPER_STACK first={order[0]} transfers={observed}")
+                for height in (122, 121, 120):
+                    command(process, f"setblock 8 {height} 8 minecraft:air")
+            pushed = [1, 1, 2, 2, 3, 3]
+            pulled = [0, 1, 1, 2, 2, 3]
+            assert transfers == [pushed, pulled, pushed], transfers
+
         def sensor():
             # Power an actual trapdoor four blocks from the sensor. Its opening
             # should register after travel, then clear. Wool blocks the return trip.

@@ -56,7 +56,8 @@ cargo build --locked --release --target wasm32-wasip2 --manifest-path examples/s
 
 ## 네이티브 플러그인 업데이트
 
-네이티브 ABI는 90입니다. ABI 89 이하의 Rust 플러그인은 다시 빌드해야 합니다.
+Sculith 0.2.9에서는 청크마다 블록 엔티티를 설치한 순서대로 보관합니다.
+이 변경으로 Rust 네이티브 ABI가 91로 올라갔습니다. ABI 90 이하의 플러그인은 다시 빌드하세요.
 같은 커밋과 Rust 버전을 사용해도 Cargo가 서로 다른 의존성 기능을 선택할 수 있습니다.
 서버와 네이티브 플러그인을 같은 워크스페이스에서 한 번에 빌드하세요.
 

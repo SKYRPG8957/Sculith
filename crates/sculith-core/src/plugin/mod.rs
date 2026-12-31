@@ -50,7 +50,8 @@ pub type BoxFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
 /// Version 88 scopes recipe registrations to plugin instances and tracks crafting revisions.
 /// Version 89 keeps one pending storage click on the player during a checkpoint.
 /// Version 90 checks the native build before sharing Rust values with a library.
-pub const PLUGIN_API_VERSION: u32 = 90;
+/// Version 91 preserves insertion order in the world's per-chunk block entity index.
+pub const PLUGIN_API_VERSION: u32 = 91;
 
 pub(crate) const PLUGIN_DIR: &str = "./plugins";
 

@@ -33,6 +33,7 @@ use tokio::sync::OwnedMutexGuard;
 use tracing::{debug, error, info};
 
 mod active_chunks;
+mod block_entity_ticks;
 mod block_updates;
 use block_updates::BlockUpdates;
 pub mod brightness;
@@ -277,6 +278,8 @@ fn bedrock_chest_block_actor(
     crate::block::entities::chest_like_block_entity::build_chest_actor(position, state_id, name)
 }
 
+use block_entity_ticks::BlockEntityTicks;
+pub use block_entity_ticks::ChunkBlockEntities;
 use rustc_hash::{FxHashMap, FxHashSet};
 
 impl SculithError for GetBlockError {
@@ -373,7 +376,7 @@ pub struct World {
     /// Block entities indexed by chunk, so ticking only visits the currently
     /// active chunks instead of scanning every loaded block entity each tick.
     /// Use `replace_live_block_entity` to keep the sensor count in sync.
-    pub block_entities: ShardMap<Vector2<i32>, FxHashMap<BlockPos, Arc<dyn BlockEntity>>>,
+    pub block_entities: ShardMap<Vector2<i32>, ChunkBlockEntities>,
     /// Counts live sensor slots, independent of outstanding references to old actors.
     live_sensor_count: std::sync::atomic::AtomicUsize,
     command_block_tick: std::sync::atomic::AtomicU64,
@@ -2585,44 +2588,42 @@ impl World {
                 .then(|| entity_done.elapsed());
         let tracker_phases = self.entity_tracker.update_all_profiled(self, profile);
 
-        let mut block_entities: Vec<Arc<dyn BlockEntity>> = Vec::new();
+        let mut block_entities = BlockEntityTicks::default();
         if self.block_entities.len() < active_chunks.len() {
             for shard in self.block_entities.shards() {
                 for (chunk_pos, chunk_block_entities) in shard.iter() {
                     if active_chunks.contains(chunk_pos) {
-                        block_entities.extend(chunk_block_entities.values().cloned());
+                        block_entities.add_chunk(chunk_block_entities);
                     }
                 }
             }
         } else {
             for chunk_pos in active_chunks.iter() {
                 if let Some(chunk_block_entities) = self.block_entities.get(chunk_pos) {
-                    block_entities.extend(chunk_block_entities.values().cloned());
+                    block_entities.add_chunk(&chunk_block_entities);
                 }
             }
         }
-        let block_entity_count = block_entities.len();
+        let block_entity_count = block_entities.actors().len();
 
         let t_be = std::time::Instant::now();
         let regional_campfires = !coordinated && CampfireBlockEntity::timers_unobserved(server);
         let regional_outputs =
             regional_campfires && CampfireBlockEntity::outputs_unobserved(server);
-        block_entities.par_chunks(16).for_each(|batch| {
-            for be in batch {
-                if regional_campfires
-                    && let Some(campfire) =
-                        (be.as_ref() as &dyn std::any::Any).downcast_ref::<CampfireBlockEntity>()
-                {
-                    if !regional_outputs {
-                        campfire.finish_regional_cooking(self);
-                    }
-                } else {
-                    be.tick(self);
+        block_entities.for_each(|be| {
+            if regional_campfires
+                && let Some(campfire) =
+                    (be.as_ref() as &dyn std::any::Any).downcast_ref::<CampfireBlockEntity>()
+            {
+                if !regional_outputs {
+                    campfire.finish_regional_cooking(self);
                 }
+            } else {
+                be.tick(self);
             }
         });
         // Drained after all ticks, so changes (hopper -> chest) land in the same tick.
-        self.flush_comparator_updates(&block_entities);
+        self.flush_comparator_updates(block_entities.actors());
         let block_entity_elapsed = t_be.elapsed();
 
         self.level
@@ -8728,7 +8729,7 @@ impl World {
         let new_sensor = replacement.as_deref().and_then(sensor_listener).is_some();
         let previous = match replacement {
             Some(actor) => entries.insert(pos, actor),
-            None => entries.remove(&pos),
+            None => entries.shift_remove(&pos),
         };
         let old_sensor = previous.as_deref().and_then(sensor_listener).is_some();
         if new_sensor && !old_sensor {

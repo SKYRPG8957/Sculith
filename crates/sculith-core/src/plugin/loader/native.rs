@@ -160,7 +160,7 @@ impl PluginLoader for NativePluginLoader {
             // Do this before binding statics, reading LazyLock<PluginMetadata>
             // or leaking the handle. The API version alone cannot validate
             // the types compiled into a separately built native library.
-            // SAFETY: ABI 90 exports a no-argument C function returning a u64.
+            // SAFETY: Since ABI 90 this symbol is a no-argument C function returning a u64.
             let plugin_build = unsafe {
                 let build = library
                     .get::<unsafe extern "C" fn() -> u64>(b"sculith_native_build_id")
