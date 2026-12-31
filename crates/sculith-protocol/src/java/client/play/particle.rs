@@ -648,10 +648,10 @@ mod tests {
                 let prefix = if version == V_26_3 { old } else { latest };
                 assert!(bytes.starts_with(prefix));
                 let mut expected = vec![1, 0];
-                for x in [1.25_f64, 2.0, 3.0] {
+                for x in [1.25f64, 2.0, 3.0] {
                     expected.extend(x.to_be_bytes());
                 }
-                for x in [0.5_f32, 1.0, 1.5, 0.0625, 0.0625, 0.0625] {
+                for x in [0.5f32, 1.0, 1.5, 0.0625, 0.0625, 0.0625] {
                     expected.extend(x.to_be_bytes());
                 }
                 expected.extend([25, 0]);
