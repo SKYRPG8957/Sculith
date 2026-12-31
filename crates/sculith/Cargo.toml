@@ -28,6 +28,11 @@ toml_writer = { version = "1.2", default-features = false }
 tracing.workspace = true
 console-subscriber = { workspace = true, optional = true }
 
+[target.'cfg(all(target_os = "linux", target_env = "gnu"))'.dependencies]
+# Huge pages would save a few percent more time but use at least twice as much extra memory.
+# `MIMALLOC_ALLOW_THP=2` in the environment turns them on.
+libmimalloc-sys = { version = "3.7.3", default-features = false, features = ["no_thp", "override"] }
+
 [features]
 console-subscriber = ["dep:console-subscriber"]
 # Load plugins built against the v0.2 API. Off until the v0.2 ABI is finished.

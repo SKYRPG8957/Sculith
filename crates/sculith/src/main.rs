@@ -49,6 +49,8 @@ use std::sync::Arc;
 use std::time::Instant;
 use tracing::{debug, info, warn};
 
+#[cfg(all(target_os = "linux", target_env = "gnu"))]
+mod allocator;
 mod properties;
 #[cfg(windows)]
 mod windows_update;
