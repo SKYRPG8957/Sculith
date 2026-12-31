@@ -1,4 +1,4 @@
-use rand::{Rng, RngExt, rng};
+use super::dispenser::{DispenserBlock, to_data3d};
 use std::sync::Arc;
 use std::sync::Mutex;
 
@@ -8,14 +8,11 @@ use crate::block::{
     BlockBehaviour, GetComparatorOutputArgs, GetScreenHandlerFactoryArgs, NormalUseArgs,
     OnNeighborUpdateArgs, OnPlaceArgs, OnScheduledTickArgs, PlacedArgs,
 };
-use crate::entity::item::ItemEntity;
-use crate::entity::{Entity, EntityBase};
+use crate::entity::EntityBase;
 
 use crate::block::entities::dropper::DropperBlockEntity;
 use crate::block::entities::hopper::HopperBlockEntity;
 use sculith_data::BlockStateId;
-use sculith_data::block_properties::Facing;
-use sculith_data::entity::EntityType;
 use sculith_data::world::WorldEvent;
 use sculith_data::{FacingExt, translation};
 use sculith_inventory::Inventory;
@@ -25,7 +22,6 @@ use sculith_inventory::screen_handler::{
     InventoryPlayer, ScreenHandlerFactory, SharedScreenHandler,
 };
 use sculith_macros::sculith_block;
-use sculith_util::math::vector3::Vector3;
 use sculith_util::text::TextComponent;
 use sculith_world::tick::TickPriority;
 use sculith_world::world::BlockFlags;
@@ -57,32 +53,6 @@ impl ScreenHandlerFactory for DropperScreenFactory {
 pub struct DropperBlock;
 
 type DispenserLikeProperties = sculith_data::block_properties::DispenserLikeProperties;
-
-fn triangle<R: Rng>(rng: &mut R, min: f64, max: f64) -> f64 {
-    (rng.random::<f64>() - rng.random::<f64>()).mul_add(max, min)
-}
-
-const fn to_normal(facing: Facing) -> Vector3<f64> {
-    match facing {
-        Facing::North => Vector3::new(0., 0., -1.),
-        Facing::East => Vector3::new(1., 0., 0.),
-        Facing::South => Vector3::new(0., 0., 1.),
-        Facing::West => Vector3::new(-1., 0., 0.),
-        Facing::Up => Vector3::new(0., 1., 0.),
-        Facing::Down => Vector3::new(0., -1., 0.),
-    }
-}
-
-const fn to_data3d(facing: Facing) -> i32 {
-    match facing {
-        Facing::North => 2,
-        Facing::East => 5,
-        Facing::South => 3,
-        Facing::West => 4,
-        Facing::Up => 1,
-        Facing::Down => 0,
-    }
-}
 
 impl BlockBehaviour for DropperBlock {
     fn normal_use(&self, args: NormalUseArgs<'_>) -> BlockActionResult {
@@ -183,31 +153,37 @@ impl BlockBehaviour for DropperBlock {
                     return;
                 }
 
-                // No container found, dispense item into the world
-                let drop_item = item.split(1);
-                dropper.set_stack(slot_index, item);
-                let facing = to_normal(props.facing);
-                let mut pos = args.position.to_centered_f64().add(&(facing * 0.7));
-
-                pos.y -= match props.facing {
-                    Facing::Up | Facing::Down => 0.125,
-                    _ => 0.15625,
-                };
-
-                let entity = Entity::new(args.world.clone(), pos, &EntityType::ITEM);
-                let rd = rng().random::<f64>().mul_add(0.1, 0.2);
-
-                let velocity = Vector3::new(
-                    triangle(&mut rng(), facing.x * rd, 0.017_227_5 * 6.),
-                    triangle(&mut rng(), 0.2, 0.017_227_5 * 6.),
-                    triangle(&mut rng(), facing.z * rd, 0.017_227_5 * 6.),
-                );
-
-                let item_entity = Arc::new(ItemEntity::new_with_velocity(
-                    entity, drop_item, velocity, 40,
-                ));
-                args.world.spawn_entity(item_entity);
-
+                if !DispenserBlock::eject_item_if(
+                    args.world,
+                    args.position,
+                    props.facing,
+                    item.copy_with_count(1),
+                    || {
+                        let (block, state) = args.world.get_block_and_state(args.position);
+                        if block.id != args.block.id
+                            || DispenserLikeProperties::from_state_id(state.id).facing
+                                != props.facing
+                            || !args
+                                .world
+                                .get_block_entity(args.position)
+                                .is_some_and(|live| Arc::ptr_eq(&live, &block_entity))
+                        {
+                            return false;
+                        }
+                        let Ok(mut slots) = dropper.items.try_write() else {
+                            return false;
+                        };
+                        let current = &mut slots[slot_index];
+                        if current.uid != item.uid || !current.are_equal(&item) {
+                            return false;
+                        }
+                        current.decrement(1);
+                        dropper.mark_dirty();
+                        true
+                    },
+                ) {
+                    return;
+                }
                 args.world
                     .sync_world_event(WorldEvent::SoundDispenserDispense, *args.position, 0);
 

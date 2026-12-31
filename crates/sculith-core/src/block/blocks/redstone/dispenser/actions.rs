@@ -2,7 +2,7 @@
 //! rules. Only an action that left the stack and world untouched may pass.
 
 use super::{
-    Block, BoatItem, BucketSlot, DispenseContext, DispenserBlock, DispenserBlockEntity,
+    Block, BoatItem, DispenseContext, DispenserBlock, DispenserBlockEntity, DispenserSlot,
     FilledBucketItem, ItemMetadata, ItemStack, MinecartItem, WorldEvent, is_swallowable_item,
     is_water_bottle,
 };
@@ -17,7 +17,7 @@ use sculith_data::{
 pub(super) enum SlotUpdate {
     // Store the remaining stack after a successful action.
     WriteBack,
-    // A failed action, a cancellation or an atomic bucket transaction.
+    // A failed action, a cancellation or an already committed debit.
     Preserve,
 }
 
@@ -171,22 +171,19 @@ impl DispenserBlock {
         dispenser: &DispenserBlockEntity,
         item: &mut ItemStack,
     ) -> SlotUpdate {
-        let slot = ctx.bucket_slot.map(|index| BucketSlot {
-            world: ctx.world,
-            dispenser,
-            facing: ctx.facing,
-            index,
-            expected: item,
-        });
-        // ItemSpawnEvent may veto a fallback drop. Debit only after the spawn
-        // commits, or atomically inside that commit for mob buckets.
-        if !Self::eject_item_if(ctx, item.copy_with_count(1), || {
-            slot.as_ref().is_none_or(BucketSlot::eject)
-        }) {
+        let slot = ctx.source_slot(dispenser, item);
+        // A listener may replace the slot or the block during either spawn hook.
+        if !Self::eject_item_if(
+            ctx.world,
+            ctx.position,
+            ctx.facing,
+            item.copy_with_count(1),
+            || slot.as_ref().is_none_or(DispenserSlot::eject),
+        ) {
             return SlotUpdate::Preserve;
         }
         Self::play_dispense_effects(ctx, WorldEvent::SoundDispenserDispense);
-        if slot.is_some() {
+        if ctx.slot.is_some() {
             SlotUpdate::Preserve
         } else {
             item.decrement(1);

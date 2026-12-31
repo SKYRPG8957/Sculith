@@ -113,12 +113,28 @@ struct DispenseContext<'a> {
     world: &'a Arc<World>,
     position: &'a BlockPos,
     facing: Facing,
-    bucket_slot: Option<usize>,
+    slot: Option<usize>,
+}
+
+impl DispenseContext<'_> {
+    fn source_slot<'a>(
+        &'a self,
+        dispenser: &'a DispenserBlockEntity,
+        expected: &'a ItemStack,
+    ) -> Option<DispenserSlot<'a>> {
+        Some(DispenserSlot {
+            world: self.world,
+            dispenser,
+            facing: self.facing,
+            index: self.slot?,
+            expected,
+        })
+    }
 }
 
 /// A scheduled release reads a snapshot before callbacks but only debits
 /// the same stack in the same block entity on the successful world write.
-pub(crate) struct BucketSlot<'a> {
+pub(crate) struct DispenserSlot<'a> {
     world: &'a World,
     dispenser: &'a DispenserBlockEntity,
     facing: Facing,
@@ -126,7 +142,7 @@ pub(crate) struct BucketSlot<'a> {
     expected: &'a ItemStack,
 }
 
-impl BucketSlot<'_> {
+impl DispenserSlot<'_> {
     fn matches(&self, current: &ItemStack) -> bool {
         current.uid == self.expected.uid && current.are_equal(self.expected)
     }
@@ -194,7 +210,7 @@ const fn to_normal(facing: Facing) -> Vector3<f64> {
     }
 }
 
-const fn to_data3d(facing: Facing) -> i32 {
+pub(super) const fn to_data3d(facing: Facing) -> i32 {
     match facing {
         Facing::North => 2,
         Facing::East => 5,
@@ -334,7 +350,7 @@ impl BlockBehaviour for DispenserBlock {
                     world: args.world,
                     position: args.position,
                     facing: props.facing,
-                    bucket_slot: is_mob_bucket(item.item).then_some(slot_index),
+                    slot: Some(slot_index),
                 };
                 if matches!(
                     Self::dispense(&ctx, dispenser, &mut item),
@@ -587,13 +603,10 @@ impl DispenserBlock {
         dispenser: &DispenserBlockEntity,
         item: &mut ItemStack,
     ) -> Option<SlotUpdate> {
-        let slot = ctx.bucket_slot.map(|index| BucketSlot {
-            world: ctx.world,
-            dispenser,
-            facing: ctx.facing,
-            index,
-            expected: item,
-        });
+        let slot = ctx
+            .source_slot(dispenser, item)
+            .filter(|_| is_mob_bucket(item.item));
+        let consumes_slot = slot.is_some();
         match dispense_filled_bucket_at(
             ctx.world,
             *ctx.position,
@@ -602,7 +615,7 @@ impl DispenserBlock {
             slot.as_ref(),
         ) {
             BucketOutcome::Placed(_) => {
-                if slot.is_none() {
+                if !consumes_slot {
                     Self::consume_with_remainder(
                         ctx,
                         dispenser,
@@ -612,7 +625,7 @@ impl DispenserBlock {
                 }
                 Self::play_dispense_effects(ctx, WorldEvent::SoundDispenserDispense);
                 // Mob buckets consume their slot atomically with the world write.
-                Some(if ctx.bucket_slot.is_some() {
+                Some(if consumes_slot {
                     SlotUpdate::Preserve
                 } else {
                     SlotUpdate::WriteBack
@@ -1120,23 +1133,27 @@ impl DispenserBlock {
     }
 
     fn eject_item(ctx: &DispenseContext<'_>, stack: ItemStack) {
-        Self::eject_item_if(ctx, stack, || true);
+        Self::eject_item_if(ctx.world, ctx.position, ctx.facing, stack, || true);
     }
 
-    fn eject_item_if(
-        ctx: &DispenseContext<'_>,
+    pub(super) fn eject_item_if(
+        world: &Arc<World>,
+        source: &BlockPos,
+        face: Facing,
         stack: ItemStack,
         commit: impl FnOnce() -> bool,
     ) -> bool {
-        let facing = to_normal(ctx.facing);
-        let mut position = ctx.position.to_centered_f64().add(&(facing * 0.7));
+        let facing = to_normal(face);
+        let mut position = source.to_centered_f64().add(&(facing * 0.7));
 
-        position.y -= match ctx.facing {
+        position.y -= match face {
             Facing::Up | Facing::Down => 0.125,
             _ => 0.15625,
         };
 
-        let entity = Entity::new(ctx.world.clone(), position, &EntityType::ITEM);
+        let Some(entity) = world.prepare_drop_entity(position, &stack) else {
+            return false;
+        };
         let rd = rng().random::<f64>().mul_add(0.1, 0.2);
 
         let velocity = Vector3::new(
@@ -1146,8 +1163,7 @@ impl DispenserBlock {
         );
 
         let item_entity = Arc::new(ItemEntity::new_with_velocity(entity, stack, velocity, 40));
-        ctx.world
-            .spawn_entity_with_init(item_entity, commit, EntityBase::init_data_tracker)
+        world.spawn_entity_with_init(item_entity, commit, EntityBase::init_data_tracker)
     }
 }
 
@@ -1180,7 +1196,7 @@ pub(crate) mod tests {
             world,
             position: &pos,
             facing,
-            bucket_slot: None,
+            slot: None,
         };
         if matches!(
             DispenserBlock::dispense(&ctx, &dispenser, &mut dispensed),

@@ -7879,23 +7879,36 @@ impl World {
             return None;
         }
 
-        let spawn_pos = Self::block_drop_position(pos);
-        let entity = Entity::new(self.clone(), spawn_pos, &EntityType::ITEM);
-        let mut item_event = crate::plugin::api::events::entity::item_spawn::ItemSpawnEvent::new(
-            entity.entity_id,
-            spawn_pos,
-            stack.item.registry_key.to_string(),
-        );
-        if let Some(server) = self.server.upgrade() {
-            server
-                .plugin_manager
-                .fire_blocking(&server, &mut item_event);
-        }
-        if item_event.cancelled {
+        let entity = self.prepare_drop_entity(Self::block_drop_position(pos), &stack)?;
+        Some(Arc::new(ItemEntity::new(entity, stack)))
+    }
+
+    /// Reserve the ID and run the item hook at the actual drop position. The
+    /// general entity hook runs later, before publishing or debiting a slot.
+    pub(crate) fn prepare_drop_entity(
+        self: &Arc<Self>,
+        position: Vector3<f64>,
+        stack: &ItemStack,
+    ) -> Option<Entity> {
+        if stack.is_empty() {
             return None;
         }
-
-        Some(Arc::new(ItemEntity::new(entity, stack)))
+        let entity = Entity::new(self.clone(), position, &EntityType::ITEM);
+        if let Some(server) = self.server.upgrade()
+            && server
+                .plugin_manager
+                .fire_blocking_lazy(&server, || {
+                    crate::plugin::api::events::entity::item_spawn::ItemSpawnEvent::new(
+                        entity.entity_id,
+                        position,
+                        stack.item.registry_key.to_owned(),
+                    )
+                })
+                .is_some_and(|event| event.cancelled)
+        {
+            return None;
+        }
+        Some(entity)
     }
 
     pub fn drop_stack_from_face(
@@ -7963,21 +7976,9 @@ impl World {
             )
         };
 
-        let entity = Entity::new(self.clone(), spawn_pos, &EntityType::ITEM);
-        let mut item_event = crate::plugin::api::events::entity::item_spawn::ItemSpawnEvent::new(
-            entity.entity_id,
-            spawn_pos,
-            stack.item.registry_key.to_string(),
-        );
-        if let Some(server) = self.server.upgrade() {
-            server
-                .plugin_manager
-                .fire_blocking(&server, &mut item_event);
-        }
-        if item_event.cancelled {
+        let Some(entity) = self.prepare_drop_entity(spawn_pos, &stack) else {
             return;
-        }
-
+        };
         let item_entity = Arc::new(ItemEntity::new_with_velocity(entity, stack, velocity, 10));
         self.spawn_entity(item_entity);
     }

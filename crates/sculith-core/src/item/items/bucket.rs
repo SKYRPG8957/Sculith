@@ -29,7 +29,7 @@ use sculith_util::{
 };
 use sculith_world::{chunk::BuildAccess, tick::TickPriority, world::BlockFlags};
 
-use crate::block::blocks::redstone::dispenser::BucketSlot;
+use crate::block::blocks::redstone::dispenser::DispenserSlot;
 use crate::plugin::api::events::player::player_bucket::{
     PlayerBucketEmptyEvent, PlayerBucketFillEvent,
 };
@@ -446,7 +446,7 @@ fn empty_bucket_access(
 #[derive(Clone, Copy)]
 enum BucketSource<'a> {
     Hand(Option<&'a BucketUse<'a>>),
-    Slot(&'a BucketSlot<'a>),
+    Slot(&'a DispenserSlot<'a>),
 }
 
 impl<'a> BucketSource<'a> {
@@ -838,7 +838,7 @@ pub(crate) fn dispense_filled_bucket_at(
     dispenser_pos: BlockPos,
     direction: BlockDirection,
     bucket_stack: &ItemStack,
-    slot: Option<&BucketSlot<'_>>,
+    slot: Option<&DispenserSlot<'_>>,
 ) -> BucketOutcome {
     let outcome = place_contents(
         world,
