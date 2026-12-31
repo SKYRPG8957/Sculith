@@ -228,15 +228,14 @@ mod tests {
         let entity = actor.get_entity();
         let (tracker, _) = world.entity_tracker.register_tracker(&actor, &world);
         let bedrock_id = bedrock.gameprofile.id;
-        {
-            let mut seen = tracker
-                .seen_by
-                .write()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
-            assert!(seen.insert(java.gameprofile.id, java.clone()));
-            assert!(seen.insert(bedrock_id, bedrock.clone()));
-            tracker.bedrock_watchers.store(1, Relaxed)
-        };
+        let mut seen = tracker
+            .seen_by
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        assert!(seen.insert(java.gameprofile.id, java.clone()));
+        assert!(seen.insert(bedrock_id, bedrock.clone()));
+        tracker.bedrock_watchers.store(1, Relaxed);
+        drop(seen);
         let mut group = PlayerVelocities::new(&world);
         let mut be_bytes = client.pending_bytes.load(Relaxed);
         let mut je_bytes = je.pending_bytes.load(Relaxed);

@@ -616,7 +616,7 @@ mod tests {
         let mut cx = Context::from_waker(&waker);
         let mut out = Vec::new();
         let remote = |actor: &u64, own| Some(*actor) != own;
-        {
+        let received = {
             let mut pending = pin!(rx.recv_motion(&mut out, 5, Some(9)));
             assert_eq!(pending.as_mut().poll(&mut cx), Poll::Pending);
             tx.send_classified(1, remote)?;
@@ -625,25 +625,28 @@ mod tests {
             assert_eq!(counter.0.load(Ordering::Relaxed), 0);
             tx.send_classified_batch(&mut vec![4, 5, 6], remote)?;
             assert_eq!(counter.0.load(Ordering::Relaxed), 1);
-            assert_eq!(pending.as_mut().poll(&mut cx), Poll::Ready(5))
+            pending.as_mut().poll(&mut cx)
         };
+        assert_eq!(received, Poll::Ready(5));
         assert_eq!(out, [1, 2, 3, 4, 5]);
         assert_eq!(rx.try_recv()?, 6);
-        {
+        let received = {
             let mut pending = pin!(rx.recv_motion(&mut out, 4, Some(9)));
             assert_eq!(pending.as_mut().poll(&mut cx), Poll::Pending);
             tx.send_classified_batch(&mut vec![7, 9, 8], remote)?;
             assert_eq!(counter.0.load(Ordering::Relaxed), 2);
-            assert_eq!(pending.as_mut().poll(&mut cx), Poll::Ready(3))
+            pending.as_mut().poll(&mut cx)
         };
+        assert_eq!(received, Poll::Ready(3));
         assert_eq!(out, [1, 2, 3, 4, 5, 7, 9, 8]);
-        {
+        let received = {
             let mut writer = pin!(rx.recv_many(&mut out, 8));
             assert_eq!(writer.as_mut().poll(&mut cx), Poll::Pending);
             tx.send_classified_batch(&mut vec![10, 11], remote)?;
             assert_eq!(counter.0.load(Ordering::Relaxed), 3);
-            assert_eq!(writer.as_mut().poll(&mut cx), Poll::Ready(2))
+            writer.as_mut().poll(&mut cx)
         };
+        assert_eq!(received, Poll::Ready(2));
         assert_eq!(out[8..], [10, 11]);
         drop(rx);
         let mut closed = vec![12, 13];
