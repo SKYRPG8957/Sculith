@@ -2553,9 +2553,7 @@ impl World {
         let entity_elapsed = entity_done.duration_since(t_entities);
 
         // Like vanilla `sendChanges`: before the next tick's packets
-        for player in players.iter() {
-            player.send_velocity_changes();
-        }
+        entity_tracker::PlayerVelocities::dispatch(self, server, &players);
         let velocity_elapsed =
             tracing::enabled!(target: "sculith::benchmark", tracing::Level::TRACE)
                 .then(|| entity_done.elapsed());

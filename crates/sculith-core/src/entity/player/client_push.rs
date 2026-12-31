@@ -11,6 +11,7 @@ use sculith_util::math::vector3::Vector3;
 
 use super::Player;
 use crate::entity::{EntityBase, PlayerPushes};
+use crate::world::entity_tracker::PlayerVelocities;
 
 /// Most ticks a Bedrock motion and the answering `PlayerAuthInput` take together.
 const MAX_ROUND_TRIP_TICKS: u32 = 9;
@@ -90,11 +91,19 @@ impl Player {
     /// Velocity part of vanilla `ServerEntity.sendChanges`. Runs after the entity pass,
     /// so this tick's knockback goes out before the next packets and friction.
     pub fn send_velocity_changes(&self) {
+        self.send_velocity_changes_with(None);
+    }
+
+    pub(crate) fn send_velocity_changes_with(&self, mut group: Option<&mut PlayerVelocities<'_>>) {
         let entity = self.get_entity();
         if entity.sync_velocity.swap(false, Ordering::SeqCst) {
             // The server velocity already holds the pushes
             entity.push_impulse.store(Vector3::default());
             entity.velocity_dirty.store(false, Ordering::SeqCst);
+            // Hurt velocity can run plugin code and send to both editions.
+            if let Some(group) = group {
+                group.flush();
+            }
             self.send_hurt_velocity();
             return;
         }
@@ -102,7 +111,11 @@ impl Player {
             && entity.velocity_changed_since_sent()
         {
             // Vanilla `needsSync`: watchers only, Java clients predict their own pushes
-            entity.send_velocity_to_watchers();
+            if let Some(group) = group.as_deref_mut() {
+                group.stage(entity);
+            } else {
+                entity.send_velocity_to_watchers();
+            }
         }
         let Some(client) = self.client.bedrock() else {
             entity.push_impulse.store(Vector3::default());
@@ -132,6 +145,9 @@ impl Player {
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .layer(client.client_delta.load(), push, lookback);
+        if let Some(group) = group {
+            group.before_impulse(&self.client);
+        }
         self.send_own_motion(motion);
     }
 }

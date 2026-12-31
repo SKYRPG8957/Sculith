@@ -2161,6 +2161,36 @@ impl BedrockClient {
         self.try_enqueue_packet_data(packet)
     }
 
+    /// Retain separate packet boundaries so remote poses can share the
+    /// writer's existing motion deadline. Translated and observed connections
+    /// must process every packet, even after cancellation of a previous one.
+    pub(crate) fn enqueue_watcher_velocities(
+        &self,
+        frames: impl Iterator<Item = Bytes>,
+        observers: Option<&PacketObserverHint<'_>>,
+        scratch: &mut Vec<OutgoingPacket>,
+    ) {
+        if !self.can_share_broadcast(observers) || outgoing_timing::enabled(self.id) {
+            for frame in frames {
+                self.try_enqueue_broadcast(frame, observers);
+            }
+            return;
+        }
+        scratch.clear();
+        scratch.extend(frames.map(|frame| OutgoingPacket::normal(self.encode_native_frame(frame))));
+        // At most 64 fixed-size actor motions. A failed reservation closes
+        // this connection only, as with the individual packet path.
+        let bytes = scratch.iter().map(|packet| packet.data.len()).sum();
+        if !scratch.is_empty()
+            && let Some(reserved) = self.reserve_bytes(bytes)
+            && let Err(error) = self
+                .outgoing_packet_queue_send
+                .send_classified_batch(scratch, ordinary_pose)
+        {
+            self.rollback_outgoing(reserved, error);
+        }
+    }
+
     pub(crate) fn can_share_broadcast(&self, hint: Option<&PacketObserverHint<'_>>) -> bool {
         // A stale audience may contain a player that already changed worlds.
         // Only bypass hooks for a live owner with the same current handler map.
@@ -4372,6 +4402,79 @@ mod tests {
         assert_eq!(Arc::strong_count(&new.frames), 1);
         assert!(rx.is_empty());
         client.close().await;
+        Ok(())
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn watcher_velocities_preserve_wire_order_and_new_observers()
+    -> Result<(), Box<dyn std::error::Error>> {
+        use crate::plugin::{BoxFuture, EventHandler, EventPriority};
+        use sculith_protocol::{bedrock::client::CSetActorMotion, codec::var_ulong::VarULong};
+        use sculith_util::math::vector3::Vector3;
+
+        struct CancelMiddle(AtomicUsize);
+        impl EventHandler<PacketSentEvent> for CancelMiddle {
+            fn handle_blocking<'a>(
+                &'a self,
+                _: &'a Arc<Server>,
+                event: &'a mut PacketSentEvent,
+            ) -> BoxFuture<'a, ()> {
+                Box::pin(async move {
+                    if event.packet_id == sculith_data::bedrock_packet::SET_ACTOR_MOTION {
+                        event.cancelled = self.0.fetch_add(1, Ordering::Relaxed) == 1;
+                    }
+                })
+            }
+        }
+
+        let folder = tempfile::tempdir()?;
+        let (server, world, player, client) = play_input_session(&folder).await;
+        client.set_player(player);
+        let mut rx = client
+            .outgoing_packet_queue_recv
+            .lock()
+            .await
+            .take()
+            .ok_or("missing writer")?;
+        let hint = PacketObserverHint::capture(&world.server);
+        let mut scratch = Vec::new();
+        let mut total = client.pending_bytes.load(Ordering::Acquire);
+        let encode = |id, tick| {
+            client.serialize_packet(&CSetActorMotion {
+                target_runtime_id: VarULong(id),
+                motion: Vector3::new(-0.25, 0.4, 0.25),
+                tick: VarULong(tick),
+            })
+        };
+        let frames = [encode(31, 0)?, encode(300, 0)?, encode(90_000, 0)?];
+        let own = encode(1, 37)?;
+        for protocol in [2259, 2225] {
+            client.protocol_version.store(protocol, Ordering::Relaxed);
+            assert!(client.can_share_broadcast(hint.as_ref()));
+            client.enqueue_watcher_velocities(frames.iter().cloned(), hint.as_ref(), &mut scratch);
+            assert!(client.try_enqueue_packet_data(own.clone()));
+            for frame in frames.iter().chain([&own]) {
+                assert_eq!(rx.try_recv()?.data, *frame);
+                total += frame.len();
+            }
+            assert!(rx.is_empty());
+        }
+        let observer = Arc::new(CancelMiddle(AtomicUsize::new(0)));
+        server
+            .plugin_manager
+            .register(observer.clone(), EventPriority::Normal, true);
+        assert!(!client.can_share_broadcast(hint.as_ref()));
+        client.enqueue_watcher_velocities(frames.iter().cloned(), hint.as_ref(), &mut scratch);
+        assert_eq!(observer.0.load(Ordering::Relaxed), 3);
+        for frame in [&frames[0], &frames[2]] {
+            assert_eq!(rx.try_recv()?.data, *frame);
+            total += frame.len();
+        }
+        assert!(rx.is_empty());
+        assert_eq!(client.pending_bytes.load(Ordering::Acquire), total);
+        client.clear_player();
+        client.close().await;
+        world.level.shutdown().await;
         Ok(())
     }
 

@@ -67,7 +67,10 @@ use visibility::{ChunkView, ChunkViews, ViewBounds};
 
 mod arrow_group;
 mod arrow_removal;
+mod player_velocity;
 mod visibility;
+
+pub(crate) use player_velocity::PlayerVelocities;
 
 const MIN_MOVE_DISTANCE_SQUARED: f32 = 7.629_394_5e-6;
 const MIN_INDEXED_PLAYER_VIEWS: usize = 16;

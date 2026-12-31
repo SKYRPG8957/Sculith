@@ -2695,17 +2695,23 @@ impl Entity {
 
     /// watchers only: Own client predicts its pushes.
     pub fn send_velocity_to_watchers(&self) {
+        let (java, bedrock) = self.watcher_motion();
+        self.world
+            .load()
+            .send_to_tracking_players_editioned(self, &java, &bedrock);
+    }
+
+    pub(crate) fn watcher_motion(&self) -> (CEntityVelocity, CSetActorMotion) {
         let velocity = self.velocity.load();
         self.last_sent_velocity.store(velocity);
-        self.world.load().send_to_tracking_players_editioned(
-            self,
-            &CEntityVelocity::new(self.entity_id.into(), velocity),
-            &CSetActorMotion {
+        (
+            CEntityVelocity::new(self.entity_id.into(), velocity),
+            CSetActorMotion {
                 target_runtime_id: VarULong(self.entity_id as u64),
                 motion: velocity.to_f32_lossy(),
                 tick: VarULong(0),
             },
-        );
+        )
     }
 
     /// Vanilla `sendChanges`: motion moved by more than 1e-7 since the last send, or just stopped.

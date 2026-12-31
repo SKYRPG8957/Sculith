@@ -156,6 +156,41 @@ impl<T: From<A>, A: Clone> PacketSender<T, A> {
         })
     }
 
+    /// Publish consecutive poses for one connection without sharing a transport frame.
+    /// Preserve the ordinary motion deadline and let a priority packet wake the writer.
+    pub(super) fn send_classified_batch(
+        &self,
+        packets: &mut Vec<T>,
+        ordinary: impl Fn(&T, Option<u64>) -> bool,
+    ) -> Result<(), SendError<T>> {
+        if packets.is_empty() {
+            return Ok(());
+        }
+        let wake = {
+            let mut packets = packets.drain(..);
+            let mut state = self.0.lock();
+            if state.closed
+                && let Some(packet) = packets.next()
+            {
+                return Err(SendError(packet));
+            }
+            let gathering = state.reader.is_some()
+                && state.motion.is_some_and(|batch| {
+                    packets.len() < batch.room.saturating_sub(state.frames.len())
+                        && packets
+                            .as_slice()
+                            .iter()
+                            .all(|frame| ordinary(frame, batch.own_id))
+                });
+            state.frames.extend(packets.map(Entry::Packet));
+            if gathering { None } else { state.reader.take() }
+        };
+        if let Some(reader) = wake {
+            reader.wake();
+        }
+        Ok(())
+    }
+
     /// The caller reserves the byte cost of every actor before publishing.
     #[cfg(test)]
     pub(super) fn send_actors(
@@ -567,6 +602,53 @@ mod tests {
         };
         assert_eq!(received, Poll::Ready(1));
         assert_eq!(out, [1, 2, 3, 4, 5, 9, 6, 7]);
+        Ok(())
+    }
+
+    #[test]
+    fn pose_runs_keep_motion_waits_and_fifo_order() -> Result<(), Box<dyn std::error::Error>> {
+        use std::pin::pin;
+        use std::task::{Context, Poll, Waker};
+
+        let (tx, mut rx) = channel::<u64>();
+        let counter = Arc::new(Counter::default());
+        let waker = Waker::from(counter.clone());
+        let mut cx = Context::from_waker(&waker);
+        let mut out = Vec::new();
+        let remote = |actor: &u64, own| Some(*actor) != own;
+        {
+            let mut pending = pin!(rx.recv_motion(&mut out, 5, Some(9)));
+            assert_eq!(pending.as_mut().poll(&mut cx), Poll::Pending);
+            tx.send_classified(1, remote)?;
+            tx.send_classified_batch(&mut vec![2, 3], remote)?;
+            tx.send_classified_batch(&mut vec![], remote)?;
+            assert_eq!(counter.0.load(Ordering::Relaxed), 0);
+            tx.send_classified_batch(&mut vec![4, 5, 6], remote)?;
+            assert_eq!(counter.0.load(Ordering::Relaxed), 1);
+            assert_eq!(pending.as_mut().poll(&mut cx), Poll::Ready(5))
+        };
+        assert_eq!(out, [1, 2, 3, 4, 5]);
+        assert_eq!(rx.try_recv()?, 6);
+        {
+            let mut pending = pin!(rx.recv_motion(&mut out, 4, Some(9)));
+            assert_eq!(pending.as_mut().poll(&mut cx), Poll::Pending);
+            tx.send_classified_batch(&mut vec![7, 9, 8], remote)?;
+            assert_eq!(counter.0.load(Ordering::Relaxed), 2);
+            assert_eq!(pending.as_mut().poll(&mut cx), Poll::Ready(3))
+        };
+        assert_eq!(out, [1, 2, 3, 4, 5, 7, 9, 8]);
+        {
+            let mut writer = pin!(rx.recv_many(&mut out, 8));
+            assert_eq!(writer.as_mut().poll(&mut cx), Poll::Pending);
+            tx.send_classified_batch(&mut vec![10, 11], remote)?;
+            assert_eq!(counter.0.load(Ordering::Relaxed), 3);
+            assert_eq!(writer.as_mut().poll(&mut cx), Poll::Ready(2))
+        };
+        assert_eq!(out[8..], [10, 11]);
+        drop(rx);
+        let mut closed = vec![12, 13];
+        assert!(tx.send_classified_batch(&mut closed, remote).is_err());
+        assert!(closed.is_empty());
         Ok(())
     }
 
