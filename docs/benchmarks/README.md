@@ -24,8 +24,35 @@ Each run used 75 Bedrock and 25 Java protocol clients with up to 2,048 arrows. A
 | [`369c193e4`](https://github.com/SKYRPG8957/Sculith/actions/runs/52727084529/job/163186975249) | 9/27 | 1/9 | 15/36 | 36/36 | 4/27 |
 | [`24ec73b39`](https://github.com/SKYRPG8957/Sculith/actions/runs/52750053114/job/163264709047) | 5/27 | 0/9 | 11/36 | 36/36 | 1/27 |
 | [`ee47f9a82`](https://github.com/SKYRPG8957/Sculith/actions/runs/52779642296/job/163364955832) | 11/27 | 3/9 | 17/36 | 36/36 | 9/27 |
+| [`ab7d6d7a2`](https://github.com/SKYRPG8957/Sculith/actions/runs/52829565385/job/163535674474) | 9/27 | 2/9 | 16/36 | 36/36 | 6/27 |
+| [`bd6e827d6`](https://github.com/SKYRPG8957/Sculith/actions/runs/52876284716/job/163693902981) | 13/27 | 1/9 | 20/36 | 36/36 | 6/27 |
+| [`e39c5c057`](https://github.com/SKYRPG8957/Sculith/actions/runs/52906796450/job/163794537040) | 20/27 | 4/9 | 28/36 | 36/36 | 14/27 |
 
 [`18d3ba94d`](https://github.com/SKYRPG8957/Sculith/actions/runs/52557046376/job/162614152855) did not reach the mixed test because the earlier Java check failed.
+
+#### Release `e39c5c057`
+
+[0.2.8](https://github.com/SKYRPG8957/Sculith/releases/tag/v0.2.8) met both tick targets in 20 of 27 trials.
+Fourteen passed every check. The worst rolling 100-tick P95 was 20.05 ms.
+The single tick that raised the arrow count from 1,024 to 2,048 exceeded 50 ms in 7 trials.
+Eight intervals missed 20 TPS by 0.068–5.736 ms of elapsed time.
+The mixed test on [`3007b62ec`](https://github.com/SKYRPG8957/Sculith/actions/runs/52903922702) was cancelled and is excluded.
+
+| Profile | Both tick targets | All checks | Lowest TPS | Worst P95 ms | Peak spawn tick ms | Median CPU cores | Peak RSS MiB |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Base | 6/9 | 5/9 | 19.999480 | 20.05 | 61.18 | 0.650 | 299.5 |
+| Full vanilla pack | 7/9 | 3/9 | 19.998087 | 16.85 | 68.13 | 0.655 | 315.8 |
+| Base + Wasm RPG | 7/9 | 6/9 | 19.999902 | 16.64 | 55.45 | 0.661 | 384.7 |
+
+Both servers met the tick targets in all three pairs with 100 Bedrock clients moving.
+Sculith had lower input latency, CPU use and peak memory. Dragonfly had shorter ticks and
+shorter intervals between movement updates. These are medians across the three pairs.
+Client frame rates were not measured.
+
+| Server | Worst rolling P95 ms | Input delivery P95 ms | Update interval P95 ms | CPU cores | Peak RSS MiB |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Sculith | 10.71 | 22.83 | 63.11 | 0.624 | 228.7 |
+| Dragonfly | 2.35 | 45.20 | 55.09 | 0.901 | 293.8 |
 
 #### Candidate `ee47f9a82`
 

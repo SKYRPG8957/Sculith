@@ -10,6 +10,22 @@ Java 26.4.1 uses the 26.4 content registries and packet IDs. The serverbound `se
 
 If a client disconnects, run `sculith --build-revision` in the server folder and check the release notes and the player's port. Direct support for Java 26.4 started in Alpha 6. The proxy setup below covers 26.4 on Alpha 5. Keep online authentication enabled on public servers.
 
+## Dispenser actions
+
+Place a dispenser facing a chest and give yourself an arrow with a different action.
+
+```mcfunction
+/give @s minecraft:arrow[dispense_behavior="minecraft:dropper"] 2
+```
+
+Put both arrows in the dispenser. A redstone pulse moves one arrow into the chest. A full chest leaves both items in place. Without a target container, the dispenser drops an arrow as an item. A regular arrow still fires as a projectile.
+
+The server recognizes the 27 built-in preset names and up to 64 inline actions. Inline actions run in order until one handles the item. For instance, `[{type:"minecraft:insert_into_container"},{type:"minecraft:drop_item"}]` performs the same operations as the dropper preset. An empty list or `arrow[!dispense_behavior]` disables dispensing for that stack. Unknown names and unsupported inline parameters are rejected.
+
+Java 26.4 and 26.4.1 receive additions and removals as component 45. Java 26.3 omits this field in both the slot and the expected click checksum. The action stays on the shared server stack when you save and reopen the world. A removed action stays removed, and an empty list stays empty. Item names use Java's UTF-16 code units when calculating this checksum, including both halves of a supplementary character.
+
+Only the built-in projectile and block transformation presets carry parameters. A bed, a door, or a two-block plant needs space for both halves. If either cell is blocked, the dispenser keeps the item unless a subsequent action handles it. Custom data pack registries and arbitrary inline projectile physics or block transformers are unsupported.
+
 ## Java 26.4 through a 777 backend
 
 For **26.4 (778)**, install Java 25, [Velocity 4.4.0 build 1](https://fill-data.papermc.io/v1/objects/4a0961a649e969fb900b34402d4433dc8dc6e76b17f3b0b8e6c6f984e421c7ea/velocity-4.4.0-1.jar) and [ViaVersion 5.13.0](https://github.com/ViaVersion/ViaVersion/releases/tag/5.13.0). Save the proxy as `velocity.jar` and put one ViaVersion JAR in its `plugins` folder. Follow the forwarding setup below and keep the backend protocol at **777**. Launch Sculith normally. The `--offline` launch option disables proxy forwarding.
