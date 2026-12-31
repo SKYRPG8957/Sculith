@@ -19,13 +19,18 @@ impl<'a> ServerPacket<'a> for SEditBook<'a> {
     fn read(read: &mut &'a [u8], version: &JavaMinecraftVersion) -> Result<Self, ReadingError> {
         if *version >= JavaMinecraftVersion::V_1_17_1 {
             let slot = read.get_var_int()?;
-            let count = read.get_var_int()?.0 as usize;
+            let count = usize::try_from(read.get_var_int()?.0)
+                .map_err(|_| ReadingError::Message("Negative book page count".into()))?;
             let max_pages = if *version >= JavaMinecraftVersion::V_1_21_2 {
                 100
             } else {
                 200
             };
-            let count = count.min(max_pages);
+            if count > max_pages {
+                return Err(ReadingError::TooLarge(format!(
+                    "Book has {count} pages, limit is {max_pages}"
+                )));
+            }
             let char_limit = if *version >= JavaMinecraftVersion::V_1_21_2 {
                 1024
             } else {
@@ -81,5 +86,26 @@ impl crate::ClientPacket for SEditBook<'_> {
             write.write_bool(false)?;
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{JavaMinecraftVersion, SEditBook, ServerPacket};
+
+    #[test]
+    fn modern_page_count_does_not_shift_the_title() {
+        let version = JavaMinecraftVersion::V_1_21_2;
+        let mut payload = vec![40, 100];
+        payload.extend([0; 100]);
+        payload.extend([1, 1, b'X']);
+        let mut slice = payload.as_slice();
+        let edit = SEditBook::read(&mut slice, &version);
+        assert!(
+            matches!(edit,Ok(book) if book.slot.0==40 && book.pages.len()==100 && book.title==Some("X"))
+        );
+        assert!(slice.is_empty());
+        payload[1] = 101;
+        assert!(SEditBook::read(&mut payload.as_slice(), &version).is_err());
     }
 }
