@@ -353,79 +353,104 @@ impl OutgoingChatMessage {
             }
             Self::Player { message } => {
                 let filtered_message = message.filter_by_bool(filtered);
-                if !filtered_message.is_fully_filtered() {
-                    let messages_sent = VarInt(filtered_message.link.index);
-                    let messages_received: i32 = player
-                        .chat_session
-                        .lock()
-                        .unwrap_or_else(std::sync::PoisonError::into_inner)
-                        .messages_received;
-
-                    let sender_last_seen = {
-                        let cache = player
-                            .signature_cache
-                            .lock()
-                            .unwrap_or_else(std::sync::PoisonError::into_inner);
-                        cache.last_seen.indexed_for(player)
-                    };
-
-                    let je_packet = CPlayerChatMessage::new(
-                        VarInt(messages_received),
-                        filtered_message.sender(),
-                        messages_sent,
-                        filtered_message.signature.clone(),
-                        filtered_message.signed_content().into(),
-                        filtered_message.timestamp(),
-                        filtered_message.salt(),
-                        sender_last_seen,
-                        filtered_message.unsigned_content.clone(),
-                        filtered_message.filter_mask.to_filter_type(),
-                        chat_type,
-                        sender_name.clone(),
-                        target_name.cloned(),
-                    );
-                    let be_packet = SText::new(
-                        filtered_message.decorated_content().get_text(),
-                        sender_name.clone().get_text(),
-                    );
-
-                    player.try_enqueue_packet_editioned(&je_packet, &be_packet);
-
-                    if let Some(signature) = &filtered_message.signature {
-                        let mut cache = player
-                            .signature_cache
-                            .lock()
-                            .unwrap_or_else(std::sync::PoisonError::into_inner);
-                        cache.add_seen_signature(signature);
-                        cache.last_seen_validator.add_pending(signature);
-                        let tracked_count = cache.last_seen_validator.tracked_messages_count();
-                        drop(cache);
-
-                        if tracked_count > 4096 {
-                            player.kick(
-                                crate::net::DisconnectReason::Kicked,
-                                &TextComponent::translate_cross(
-                                    sculith_data::translation::java::MULTIPLAYER_DISCONNECT_TOO_MANY_PENDING_CHATS,
-                                    sculith_data::translation::java::MULTIPLAYER_DISCONNECT_TOO_MANY_PENDING_CHATS,
-                                    [],
-                                ),
+                if filtered_message.is_fully_filtered() {
+                    return;
+                }
+                match player.client.as_ref() {
+                    crate::net::ClientPlatform::Bedrock(client) => {
+                        let packet = SText::new(
+                            filtered_message.decorated_content().get_text(),
+                            sender_name.clone().get_text(),
+                        );
+                        client.try_enqueue_client_packet(&packet);
+                    }
+                    crate::net::ClientPlatform::Java(client) => {
+                        if let Some(server) = player.world().server.upgrade() {
+                            client.queue_chat(
+                                &server,
+                                player,
+                                Delivery {
+                                    message: filtered_message,
+                                    chat_type,
+                                    sender_name: sender_name.clone(),
+                                    target_name: target_name.cloned(),
+                                }
+                                .into(),
                             );
                         }
                     }
-
-                    if player.gameprofile.id != filtered_message.sender() {
-                        player
-                            .signature_cache
-                            .lock()
-                            .unwrap_or_else(std::sync::PoisonError::into_inner)
-                            .cache_signatures(&filtered_message.signed_body.last_seen);
-                    }
-                    player
-                        .chat_session
-                        .lock()
-                        .unwrap_or_else(std::sync::PoisonError::into_inner)
-                        .messages_received += 1;
                 }
+            }
+        }
+    }
+}
+
+pub(crate) struct Delivery {
+    message: PlayerChatMessage,
+    chat_type: VarInt,
+    sender_name: TextComponent,
+    target_name: Option<TextComponent>,
+}
+
+impl Delivery {
+    /// Runs in the same per-connection order as acknowledgements. No inventory
+    /// or chat lock may be held while invoking outgoing packet hooks.
+    pub(crate) fn send(self, player: &Player, client: &crate::net::java::JavaClient) {
+        let message = self.message;
+        let index = player
+            .chat_session
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .messages_received;
+        let previous = &message.signed_body.last_seen;
+        let packed = player
+            .signature_cache
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .pack_previous(previous);
+        let packet = CPlayerChatMessage::new(
+            VarInt(index),
+            message.sender(),
+            VarInt(message.link.index),
+            message.signature.clone(),
+            message.signed_content().into(),
+            message.timestamp(),
+            message.salt(),
+            packed,
+            message.unsigned_content.clone(),
+            message.filter_mask.to_filter_type(),
+            self.chat_type,
+            self.sender_name,
+            self.target_name,
+        );
+        let Ok(bytes) = client.serialize_packet(&packet) else {
+            return;
+        };
+        if !client.try_enqueue_retaining_id(bytes) {
+            return;
+        }
+        player
+            .chat_session
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .messages_received = index.wrapping_add(1);
+        if let Some(signature) = &message.signature {
+            let mut cache = player
+                .signature_cache
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            cache.record_signed(signature, previous);
+            let count = cache.last_seen_validator.tracked_messages_count();
+            drop(cache);
+            if count > 4096 {
+                player.kick(
+                    crate::net::DisconnectReason::Kicked,
+                    &TextComponent::translate_cross(
+                        sculith_data::translation::java::MULTIPLAYER_DISCONNECT_TOO_MANY_PENDING_CHATS,
+                        sculith_data::translation::java::MULTIPLAYER_DISCONNECT_TOO_MANY_PENDING_CHATS,
+                        [],
+                    ),
+                );
             }
         }
     }

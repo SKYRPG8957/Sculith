@@ -143,7 +143,7 @@ use sculith_data::{
     item_stack::ItemStack,
     particle::Particle,
     sound::{Sound, SoundCategory},
-    world::{RAW, WorldEvent},
+    world::WorldEvent,
 };
 use sculith_data::{BlockDirection, BlockState, HorizontalFacingExt, translation};
 use sculith_inventory::Inventory;
@@ -192,7 +192,6 @@ use sculith_protocol::{
             CPlayerInfoUpdate, CRemoveEntities, CRemovePlayerInfo, CSetSelectedSlot, CSoundEffect,
             GameEvent, InitChat, PlayerAction, PlayerInfoFlags,
         },
-        server::play::SChatMessage,
     },
 };
 use sculith_util::arc_cell::ArcCell;
@@ -1811,60 +1810,6 @@ impl World {
                     .italic();
             sender.send_system_message(&filter_notice);
         }
-    }
-
-    pub fn broadcast_secure_player_chat(
-        &self,
-        sender: &Arc<Player>,
-        chat_message: &SChatMessage<'_>,
-        decorated_message: &TextComponent,
-    ) {
-        let messages_sent: i32 = sender
-            .chat_session
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .messages_sent;
-        let sender_last_seen = {
-            let cache = sender
-                .signature_cache
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
-            cache.last_seen.as_ref().to_vec()
-        };
-
-        let link = crate::net::chat::SignedMessageLink::new(
-            messages_sent,
-            sender.gameprofile.id,
-            Uuid::nil(),
-        );
-        let signed_body = crate::net::chat::SignedMessageBody::new(
-            chat_message.message.to_string(),
-            chat_message.timestamp,
-            chat_message.salt,
-            sender_last_seen,
-        );
-        let player_chat_msg = crate::net::chat::PlayerChatMessage::new(
-            link,
-            chat_message.signature.map(std::convert::Into::into),
-            signed_body,
-            Some(decorated_message.clone()),
-            crate::net::chat::FilterMask::PassThrough,
-        );
-
-        self.broadcast_chat_message(
-            &player_chat_msg,
-            Player::is_text_filtering_enabled,
-            Some(sender),
-            (RAW + 1).into(),
-            &TextComponent::empty(),
-            None,
-        );
-
-        sender
-            .chat_session
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .messages_sent += 1;
     }
 
     pub fn broadcast_packet_except_editioned<J: ClientPacket, B: BClientPacket>(

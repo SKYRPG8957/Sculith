@@ -9,33 +9,38 @@ impl JavaClient {
         player: &Arc<Player>,
         chat_message: SChatMessage<'_>,
     ) {
-        player.update_last_action_time();
-
-        if let Some(command) = chat_message.message.strip_prefix('/') {
-            let command_packet = SChatCommand { command };
-            self.handle_chat_command(player, server, &command_packet)
-                .await;
+        if server.basic_config.allow_chat_reports {
+            self.queue_chat(
+                server,
+                player,
+                super::secure_chat::Pending::message(&chat_message),
+            );
             return;
         }
-
-        let gameprofile = &player.gameprofile;
-
-        if let Err(err) = self.validate_chat_message(server, player, &chat_message) {
-            log_at_level!(
-                err.severity(),
-                "{} (uuid {}) {}",
-                gameprofile.name,
-                gameprofile.id,
-                err
-            );
-            if err.is_kick()
-                && let Some(reason) = err.client_kick_reason()
-            {
+        if let Err(error) = Self::validate_chat_text(chat_message.message) {
+            if let Some(reason) = error.client_kick_reason() {
                 self.kick(TextComponent::text(reason)).await;
             }
             return;
         }
+        self.publish_chat(server, player, chat_message.message, None)
+            .await;
+    }
 
+    pub(super) async fn publish_chat(
+        &self,
+        server: &Arc<Server>,
+        player: &Arc<Player>,
+        text: &str,
+        signed: Option<crate::net::chat::PlayerChatMessage>,
+    ) {
+        player.update_last_action_time();
+        if let Some(command) = text.strip_prefix('/') {
+            self.handle_chat_command(player, server, &SChatCommand { command })
+                .await;
+            return;
+        }
+        let gameprofile = &player.gameprofile;
         if player.check_chat_spam(server, crate::entity::player::SpamType::Chat) {
             return;
         }
@@ -44,9 +49,9 @@ impl JavaClient {
             server;
             PlayerChatEvent::new(
                 player.clone(),
-                chat_message.message.to_string(),
+                text.to_owned(),
                 vec![],
-                chat_message.signature.map(<[u8]>::to_vec),
+                signed.as_ref().and_then(|m|m.signature.as_deref()).map(<[u8]>::to_vec),
             );
 
             'after: {
@@ -67,122 +72,25 @@ impl JavaClient {
 
                 let entity = &player.get_entity();
                 let world = entity.world.load_full();
-                if server.basic_config.allow_chat_reports {
-                    world.broadcast_secure_player_chat(player, &chat_message, &decorated_message);
-                } else {
-                    let outgoing = crate::net::chat::PlayerChatMessage::system(message).with_unsigned_content(decorated_message);
-                    world.broadcast_chat_message(
-                        &outgoing,
-                        Player::is_text_filtering_enabled,
-                        Some(player),
-                        (RAW + 1).into(),
-                        &TextComponent::empty(),
-                        None,
-                    );
-                }
+                let outgoing=signed.unwrap_or_else(||crate::net::chat::PlayerChatMessage::system(message)).with_unsigned_content(decorated_message);
+                world.broadcast_chat_message(
+                    &outgoing,
+                    Player::is_text_filtering_enabled,
+                    Some(player),
+                    (RAW+1).into(),
+                    &TextComponent::empty(),
+                    None,
+                );
             }
         }}
     }
 
-    /// Runs all vanilla checks for a valid chat message
-    pub fn validate_chat_message(
-        &self,
-        server: &Server,
-        player: &Arc<Player>,
-        chat_message: &SChatMessage<'_>,
-    ) -> Result<(), ChatError> {
-        // Check for oversized messages
-        // If we're able to find the 257th UTF-16 character, the message is too big.
-        if chat_message.message.encode_utf16().nth(256).is_some() {
+    pub(super) fn validate_chat_text(text: &str) -> Result<(), ChatError> {
+        if text.encode_utf16().nth(256).is_some() {
             return Err(ChatError::OversizedMessage);
         }
-        // Check for illegal characters
-        if chat_message
-            .message
-            .chars()
-            .any(|c| c == '§' || c < ' ' || c == '\x7F')
-        {
+        if text.chars().any(|c| c == '§' || c < ' ' || c == '\x7F') {
             return Err(ChatError::IllegalCharacters);
-        }
-        // These checks are only run in secure chat mode
-        if server.basic_config.allow_chat_reports {
-            // Check for unsigned chat
-            if let Some(signature) = &chat_message.signature {
-                if signature.len() != 256 {
-                    return Err(ChatError::UnsignedChat); // Signature is the wrong length
-                }
-            } else {
-                return Err(ChatError::UnsignedChat); // There is no signature
-            }
-
-            let now = SystemTime::now()
-                .duration_since(UNIX_EPOCH)
-                .unwrap_or_default()
-                .as_millis() as i64;
-
-            // Verify message timestamp
-            if chat_message.timestamp > now || chat_message.timestamp < (now - CHAT_MESSAGE_MAX_AGE)
-            {
-                return Err(ChatError::OutOfOrderChat);
-            }
-
-            // Verify session expiry
-            if player
-                .chat_session
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
-                .expires_at
-                < now
-            {
-                return Err(ChatError::ExpiredPublicKey);
-            }
-
-            let offset = chat_message.message_count.0;
-            if offset < 0 {
-                return Err(ChatError::ChatValidationFailed);
-            }
-
-            {
-                let mut cache = player
-                    .signature_cache
-                    .lock()
-                    .unwrap_or_else(std::sync::PoisonError::into_inner);
-                if !chat_message.acknowledged.is_empty() {
-                    if cache
-                        .last_seen_validator
-                        .apply_update(offset as usize, chat_message.acknowledged)
-                        .is_err()
-                    {
-                        return Err(ChatError::ChatValidationFailed);
-                    }
-                } else if cache
-                    .last_seen_validator
-                    .apply_offset(offset as usize)
-                    .is_err()
-                {
-                    return Err(ChatError::ChatValidationFailed);
-                }
-
-                if cache.last_seen_validator.tracked_messages_count() > 4096 {
-                    return Err(ChatError::TooManyPendingChats);
-                }
-            }
-
-            // Validate previous signature checksum (new in 1.21.5)
-            // The client can bypass this check by sending 0
-            if chat_message.checksum != 0 {
-                let checksum = polynomial_rolling_hash(
-                    player
-                        .signature_cache
-                        .lock()
-                        .unwrap_or_else(std::sync::PoisonError::into_inner)
-                        .last_seen
-                        .as_ref(),
-                );
-                if checksum != chat_message.checksum {
-                    return Err(ChatError::ChatValidationFailed);
-                }
-            }
         }
         Ok(())
     }
@@ -214,16 +122,25 @@ impl JavaClient {
             return;
         }
 
-        // Update the chat session fields
-        *player
-            .chat_session
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner) = ChatSession::new(
-            session.session_id,
-            session.expires_at,
-            session.public_key.clone(),
-            session.key_signature.clone(),
-        );
+        {
+            let mut current = player
+                .chat_session
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            if current.session_id == session.session_id && current.public_key == session.public_key
+            {
+                return;
+            }
+            // The delivery index is scoped to the connection, independent of the player's signing key.
+            let mut next = ChatSession::new(
+                session.session_id,
+                session.expires_at,
+                session.public_key.clone(),
+                session.key_signature.clone(),
+            );
+            next.messages_received = current.messages_received;
+            *current = next
+        };
 
         server.broadcast_packet_all(&CPlayerInfoUpdate::new(
             PlayerInfoFlags::INITIALIZE_CHAT.bits(),
@@ -251,7 +168,15 @@ impl JavaClient {
             .duration_since(UNIX_EPOCH)
             .unwrap_or_default()
             .as_millis() as i64;
-        if session.expires_at < now {
+        if session.session_id.is_nil()
+            || session.expires_at <= now
+            || session.expires_at
+                < player
+                    .chat_session
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .expires_at
+        {
             return Err(ChatError::InvalidPublicKey);
         }
 
@@ -263,14 +188,17 @@ impl JavaClient {
         signable.extend_from_slice(&session.expires_at.to_be_bytes());
         signable.extend_from_slice(&session.public_key);
 
+        let profile_key = session.public_key.clone();
         let public_keys = server.mojang_public_keys.load_full();
 
         let (tx, rx) = tokio::sync::oneshot::channel();
         server.compute_pool.spawn(move || {
+            use rsa::{pkcs8::DecodePublicKey, traits::PublicKeyParts};
             let is_valid = public_keys.iter().any(|key| {
                 let verifying_key = VerifyingKey::<Sha1>::new(key.clone());
                 verifying_key.verify(&signable, &key_signature).is_ok()
-            });
+            }) && rsa::PublicKey::from_public_key_der(&profile_key)
+                .is_ok_and(|key| key.size() == 256);
             let _ = tx.send(is_valid);
         });
         let is_valid = rx.await.unwrap_or(false);

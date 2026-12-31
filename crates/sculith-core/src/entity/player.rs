@@ -9760,7 +9760,9 @@ pub struct ChatSession {
     pub expires_at: i64,
     pub public_key: Box<[u8]>,
     pub signature: Box<[u8]>,
+    /// Next index in this key's signed message chain, including signed command arguments.
     pub messages_sent: i32,
+    pub(crate) last_signed_at: i64,
     pub messages_received: i32,
     pub signature_cache: Vec<Box<[u8]>>,
 }
@@ -9785,6 +9787,7 @@ impl ChatSession {
             public_key,
             signature: key_signature,
             messages_sent: 0,
+            last_signed_at: 0,
             messages_received: 0,
             signature_cache: Vec::new(),
         }
@@ -9810,28 +9813,11 @@ impl LastSeen {
     /// The sender's `last_seen` signatures are sent as ID's if the recipient has them in their cache.
     /// Otherwise, the full signature is sent. (ID:0 indicates full signature is being sent)
     pub fn indexed_for(&self, recipient: &Arc<Player>) -> Box<[PreviousMessage]> {
-        let mut indexed = Vec::new();
-        let cache = recipient
+        recipient
             .signature_cache
             .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        for signature in &self.0 {
-            let index = cache.full_cache.iter().position(|s| s == signature);
-            if let Some(index) = index {
-                indexed.push(PreviousMessage {
-                    // Send ID reference to recipient's cache (index + 1 because 0 is reserved for full signature)
-                    id: VarInt(1 + index as i32),
-                    signature: None,
-                });
-            } else {
-                indexed.push(PreviousMessage {
-                    // Send ID as 0 for full signature
-                    id: VarInt(0),
-                    signature: Some(signature.clone()),
-                });
-            }
-        }
-        indexed.into_boxed_slice()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .pack_previous(&self.0)
     }
 }
 
@@ -9907,41 +9893,60 @@ impl LastSeenMessagesValidator {
         }
     }
 
+    /// Read only the 20 acknowledged positions while verification runs on the compute pool.
+    /// Newly delivered messages may append to the queue in that time.
+    pub(crate) fn preview_update(
+        &self,
+        offset: usize,
+        acknowledged: &[u8],
+    ) -> Result<Vec<Box<[u8]>>, &'static str> {
+        let end = offset
+            .checked_add(self.last_seen_count)
+            .ok_or("Invalid acknowledgement offset")?;
+        if end > self.tracked_messages.len()
+            || acknowledged.len() != self.last_seen_count.div_ceil(8)
+            || !self.last_seen_count.is_multiple_of(8)
+                && acknowledged
+                    .last()
+                    .is_some_and(|byte| byte >> (self.last_seen_count % 8) != 0)
+        {
+            return Err("Invalid acknowledgement window");
+        }
+        let mut entries = Vec::new();
+        for (index, entry) in self.tracked_messages.range(offset..end).enumerate() {
+            let selected = (acknowledged[index / 8] & (1 << (index % 8))) != 0;
+            match (selected, entry) {
+                (true, Some(message)) => entries.push(message.signature.clone()),
+                (false, Some(message)) if !message.pending => {
+                    return Err("Lost previous acknowledgement");
+                }
+                (true, None) => return Err("Acknowledged an unknown message"),
+                _ => {}
+            }
+        }
+        Ok(entries)
+    }
+
     pub fn apply_update(
         &mut self,
         offset: usize,
         acknowledged: &[u8],
     ) -> Result<Vec<Box<[u8]>>, &'static str> {
+        let entries = self.preview_update(offset, acknowledged)?;
         self.apply_offset(offset)?;
-        let mut last_seen_entries = Vec::new();
-
-        for i in 0..self.last_seen_count {
-            let is_acknowledged = if i / 8 < acknowledged.len() {
-                (acknowledged[i / 8] & (1 << (i % 8))) != 0
-            } else {
-                false
-            };
-
-            let message = self.tracked_messages.get(i).cloned().flatten();
-            if is_acknowledged {
-                let Some(entry) = message else {
-                    return Err(
-                        "Last seen update acknowledged unknown or previously ignored message",
-                    );
-                };
-                self.tracked_messages[i] = Some(entry.acknowledge());
-                last_seen_entries.push(entry.signature);
-            } else {
-                if let Some(entry) = message
-                    && !entry.pending
-                {
-                    return Err("Last seen update ignored previously acknowledged message");
-                }
-                self.tracked_messages[i] = None;
+        for (index, slot) in self
+            .tracked_messages
+            .iter_mut()
+            .take(self.last_seen_count)
+            .enumerate()
+        {
+            if (acknowledged[index / 8] & (1 << (index % 8))) == 0 {
+                *slot = None;
+            } else if let Some(entry) = slot {
+                entry.pending = false;
             }
         }
-
-        Ok(last_seen_entries)
+        Ok(entries)
     }
 }
 
@@ -9966,6 +9971,42 @@ impl Default for MessageCache {
 }
 
 impl MessageCache {
+    pub(crate) fn pack_previous(&self, previous: &[Box<[u8]>]) -> Box<[PreviousMessage]> {
+        previous
+            .iter()
+            .map(|signature| {
+                self.full_cache
+                    .iter()
+                    .position(|s| s == signature)
+                    .map_or_else(
+                        || PreviousMessage {
+                            id: VarInt(0),
+                            signature: Some(signature.clone()),
+                        },
+                        |index| PreviousMessage {
+                            id: VarInt(1 + index as i32),
+                            signature: None,
+                        },
+                    )
+            })
+            .collect()
+    }
+
+    /// Java inserts the new signature, then the signed history newest-first,
+    /// then previously cached entries absent from this group, in their old order.
+    pub(crate) fn record_signed(&mut self, signature: &[u8], previous: &[Box<[u8]>]) {
+        self.full_cache
+            .retain(|sig| sig.as_ref() != signature && !previous.contains(sig));
+        for prior in previous {
+            if self.full_cache.len() >= MAX_CACHED_SIGNATURES as usize {
+                self.full_cache.pop_back();
+            }
+            self.full_cache.push_front(prior.clone());
+        }
+        self.add_seen_signature(signature);
+        self.last_seen_validator.add_pending(signature);
+    }
+
     /// Not used for caching seen messages. Only for non-indexed signatures from senders.
     pub fn cache_signatures(&mut self, signatures: &[Box<[u8]>]) {
         for sig in signatures.iter().rev() {

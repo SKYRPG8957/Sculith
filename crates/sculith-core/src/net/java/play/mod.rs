@@ -240,6 +240,7 @@ pub mod pong;
 pub mod recipe_book_change_settings;
 pub mod recipe_book_seen_recipe;
 pub mod resource_pack_response;
+pub(super) mod secure_chat;
 pub mod seen_advancement;
 pub mod select_trade;
 pub mod set_beacon;

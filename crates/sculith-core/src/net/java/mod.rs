@@ -251,6 +251,7 @@ pub struct JavaClient {
     /// Packet rate limiter for incoming client packets.
     pub packet_limiter: PacketRateLimiter,
     command_suggestions: std::sync::Mutex<play::command_suggestion::PendingCommandSuggestions>,
+    secure_chat: std::sync::Mutex<play::secure_chat::Queue>,
     /// Vanilla `suspendFlushingOnServerThread`.
     suspend_flushing: Arc<AtomicBool>,
 }
@@ -312,6 +313,7 @@ impl JavaClient {
             jukebox_song_count: pending.jukebox_song_count,
             packet_limiter: pending.packet_limiter,
             command_suggestions: std::sync::Mutex::default(),
+            secure_chat: std::sync::Mutex::default(),
             suspend_flushing: Arc::new(AtomicBool::new(false)),
         }
     }
@@ -828,6 +830,10 @@ impl JavaClient {
     /// A listener can change the primary packet type while still sending a
     /// valid frame. Only commit the book filter if the update itself went out.
     pub(crate) fn try_enqueue_recipe_book(&self, data: Bytes) -> bool {
+        self.try_enqueue_retaining_id(data)
+    }
+
+    pub(crate) fn try_enqueue_retaining_id(&self, data: Bytes) -> bool {
         let native = self.version.load().is_native();
         let Ok(id) = data.as_ref().get_var_int() else {
             return false;
@@ -1294,11 +1300,21 @@ impl JavaClient {
             }
             id if id == SChatAck::to_id(version) => {
                 let packet = SChatAck::read(&mut payload, &version)?;
-                self.handle_chat_ack(player, &packet);
+                if server.basic_config.allow_chat_reports {
+                    self.queue_chat(server, player, play::secure_chat::Pending::Ack(packet));
+                } else {
+                    self.handle_chat_ack(player, &packet);
+                }
             }
             id if id == SChatCommand::to_id(version) => {
                 let packet = SChatCommand::read(&mut payload, &version)?;
                 submit_inbound_player_command(server, player, packet.command, commands);
+            }
+            id if id == SChatCommandSigned::to_id(version)
+                && server.basic_config.allow_chat_reports =>
+            {
+                let signed = SChatCommandSigned::read(&mut payload, &version)?;
+                self.queue_chat(server, player, play::secure_chat::Pending::command(&signed));
             }
             id if id == SChatCommandSigned::to_id(version) => {
                 let mut signed_payload = payload;
@@ -1312,6 +1328,10 @@ impl JavaClient {
             }
             id if id == SChatMessage::to_id(version) => {
                 let packet = SChatMessage::read(&mut payload, &version)?;
+                if server.basic_config.allow_chat_reports {
+                    self.queue_chat(server, player, play::secure_chat::Pending::message(&packet));
+                    return Ok(());
+                }
                 if let Some((commands, text)) = commands.zip(packet.message.strip_prefix('/')) {
                     submit_inbound_player_command(server, player, text, Some(commands));
                     return Ok(());
@@ -1572,16 +1592,9 @@ impl JavaClient {
             }
             id if id == SPlayerSession::to_id(version) => {
                 let session = SPlayerSession::read(&mut payload, &version)?;
-                let client_platform = player.client.clone();
-                let player_c = player.clone();
-                let server_c = server.clone();
-                server.spawn_task(async move {
-                    if let ClientPlatform::Java(client) = client_platform.as_ref() {
-                        client
-                            .handle_chat_session_update(&player_c, &server_c, session)
-                            .await;
-                    }
-                });
+                if server.basic_config.allow_chat_reports {
+                    self.queue_chat(server, player, play::secure_chat::Pending::Session(session));
+                }
             }
             id if id == SCustomPayload::to_id(version) => {
                 let payload = SCustomPayload::read(&mut payload, &version)?;
