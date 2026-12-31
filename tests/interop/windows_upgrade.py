@@ -27,6 +27,10 @@ PUBLISHED = {
         "ab7d6d7a2941bd2547a1c68c7b41966584e8e1a2",
         "4aa7757368824cb977f21348e55a7f924b4001f5202b08d6a8882177c8c0b658",
     ),
+    "0.2.8": (
+        "e39c5c057ab4717506c792aaedf6aa2edff317b3",
+        "42883c3f354f86e8d65aefa2418a69490626e05af0dac746ca3eed968f58c4b6",
+    ),
 }
 
 

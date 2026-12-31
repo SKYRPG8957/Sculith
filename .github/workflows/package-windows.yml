@@ -107,7 +107,7 @@ jobs:
               }
             }
           }
-      - name: Upgrade stopped v0.2.5, v0.2.6 and v0.2.7 worlds and restore each backup
+      - name: Upgrade stopped v0.2.5 through v0.2.8 worlds and restore each backup
         shell: pwsh
         timeout-minutes: 10
         run: |
@@ -116,6 +116,7 @@ jobs:
             '0.2.5' = 'f4b158491629'
             '0.2.6' = '24ec73b39817'
             '0.2.7' = 'ab7d6d7a2941'
+            '0.2.8' = 'e39c5c057ab4'
           }
           foreach ($release in $releases.GetEnumerator()) {
             $version = $release.Key
