@@ -12,7 +12,7 @@ import time
 from java_native import NativeJava, setup
 from java_profiles import wire_id
 from prepare_flat import command, running, wait
-from shared_resources import ROOT, free_port
+from shared_resources import ROOT, edition_ports
 from teleport_chunks import confirm_position
 
 
@@ -106,9 +106,7 @@ class Observer:
 
 
 def exercise(root, server, probe, protocol):
-    port, bedrock = free_port(), free_port()
-    while bedrock == port:
-        bedrock = free_port()
+    port, bedrock = edition_ports()
     setup(root, port, {
         # This survival farm sits within the default spawn radius.
         ("", "spawn_protection"): "0",

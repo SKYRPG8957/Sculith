@@ -1,5 +1,6 @@
 """Real Java TCP and Bedrock NetherNet resource transfer, without game rendering."""
 import argparse
+import errno
 import hashlib
 import io
 import json
@@ -425,6 +426,23 @@ def free_port():
         return stream.getsockname()[1]
 
 
+def edition_ports():
+    # Keep the Java listener reserved while choosing a separate TCP/UDP pair for NetherNet.
+    with socket.socket() as java:
+        java.bind(("127.0.0.1", 0))
+        for _ in range(16):
+            with socket.socket() as tcp, socket.socket(type=socket.SOCK_DGRAM) as udp:
+                tcp.bind(("127.0.0.1", 0))
+                try:
+                    udp.bind(tcp.getsockname())
+                except OSError as error:
+                    if error.errno != errno.EADDRINUSE:
+                        raise
+                    continue
+                return java.getsockname()[1], tcp.getsockname()[1]
+    raise OSError(errno.EADDRINUSE, "no available Bedrock TCP/UDP port pair")
+
+
 def configure(path, changes):
     section = ""
     out = []
@@ -654,7 +672,7 @@ def main():
         shutil.copy2(args.connections_plugin, root / "plugins" / args.connections_plugin.name)
     env = dict(os.environ, RUST_LOG=os.environ.get("SCULITH_INTEROP_LOG", "info"),
                NO_COLOR="1", SCULITH_NO_UPDATE="1")
-    java, bedrock = free_port(), free_port()
+    java, bedrock = edition_ports()
     changes = {
         ("", "allow_nether"): "false", ("", "allow_end"): "false",
         ("", "default_gamemode"): '"Creative"', ("", "force_gamemode"): "true",

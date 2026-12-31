@@ -17,7 +17,7 @@ import zlib
 
 from java_native import NativeJava, setup
 from prepare_flat import command, running, wait
-from shared_resources import ROOT, free_port
+from shared_resources import ROOT, edition_ports
 
 
 def make_source(root):
@@ -127,9 +127,7 @@ def check_java(port, protocol, mode, png, exact, external, export):
 
 
 def check(args, root, external, exact, mode):
-    port, bedrock = free_port(), free_port()
-    while port == bedrock:
-        bedrock = free_port()
+    port, bedrock = edition_ports()
     options = {
         ("networking.bedrock", "enabled"): "true",
         ("networking.bedrock", "online_mode"): "false",

@@ -14,7 +14,7 @@ from java_native import setup
 from java_profiles import wire_id
 from pick_events import WIRE_ITEMS
 from prepare_flat import command, running, wait
-from shared_resources import Fields, free_port, read_nbt, varint
+from shared_resources import Fields, edition_ports, read_nbt, varint
 
 # Paper 26.4.1-93, overworld seed 0. Hash of colors[] before any local exploration.
 PREVIEW = "6a195d7d80012cbe2a09e02a50d6d8ee4f0985e6195808e95126ed180ef6a3bd"
@@ -259,9 +259,7 @@ def main():
     args = cli.parse_args()
     with tempfile.TemporaryDirectory(prefix="explorer-map-") as directory:
         root = Path(directory)
-        java, port = free_port(), free_port()
-        while java == port:
-            port = free_port()
+        java, port = edition_ports()
         setup(root, java, {
             ("world", "generator"): '"normal"',
             ("networking.java", "view_distance"): "4",

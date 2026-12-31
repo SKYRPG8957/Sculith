@@ -12,7 +12,7 @@ from full_pack_damage import BLASTS, Survivor, detonate, falls
 from full_pack_encounters import NAME, PROTOCOL, Observer, dragon, portals
 from java_native import setup
 from prepare_flat import command, running, wait
-from shared_resources import free_port
+from shared_resources import edition_ports
 
 
 def health(viewer, expected):
@@ -213,9 +213,7 @@ def main():
     with tempfile.TemporaryDirectory(prefix="cross-survival-") as tmp:
         root = Path(tmp)
         log = root / "server.log"
-        java, port = free_port(), free_port()
-        while port == java:
-            port = free_port()
+        java, port = edition_ports()
         setup(root, java, {
             ("", "default_gamemode"): '"Survival"', ("", "force_gamemode"): "true",
             ("", "allow_nether"): "true" if pairs else "false",

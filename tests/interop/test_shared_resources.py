@@ -1,14 +1,42 @@
 """The archive client must overlap the Bedrock probe, then leave before inventory tests."""
 
+import errno
 from pathlib import Path
+import socket
 import struct
 import subprocess
 import tempfile
 import unittest
-from unittest.mock import Mock, patch
+from unittest.mock import MagicMock, Mock, patch
 from zipfile import ZipFile
 
 import shared_resources
+
+
+class EditionPortTests(unittest.TestCase):
+    def test_listeners_can_bind_together(self):
+        java, bedrock = shared_resources.edition_ports()
+        self.assertNotEqual(java, bedrock)
+        with socket.socket() as server, socket.socket() as tcp, socket.socket(type=socket.SOCK_DGRAM) as udp:
+            server.bind(("127.0.0.1", java))
+            tcp.bind(("127.0.0.1", bedrock))
+            udp.bind(("127.0.0.1", bedrock))
+
+    def test_busy_udp_port_retries_both_bedrock_listeners(self):
+        listeners = [MagicMock() for _ in range(5)]
+        java, tcp1, udp1, tcp2, udp2 = listeners
+        java.getsockname.return_value = ("127.0.0.1", 25565)
+        tcp1.getsockname.return_value = ("127.0.0.1", 19132)
+        tcp2.getsockname.return_value = ("127.0.0.1", 19133)
+        udp1.bind.side_effect = OSError(errno.EADDRINUSE, "busy")
+        for stream in listeners:
+            stream.__enter__.return_value = stream
+        with patch("shared_resources.socket.socket", side_effect=listeners):
+            self.assertEqual(shared_resources.edition_ports(), (25565, 19133))
+        udp1.bind.assert_called_once_with(tcp1.getsockname.return_value)
+        udp2.bind.assert_called_once_with(tcp2.getsockname.return_value)
+        for stream in listeners:
+            stream.__exit__.assert_called_once()
 
 
 class JavaFrameTests(unittest.TestCase):
@@ -148,7 +176,7 @@ class ResourceClientTests(unittest.TestCase):
             with (
                 patch("sys.argv", argv),
                 patch("shared_resources.tempfile.mkdtemp", return_value=directory),
-                patch("shared_resources.free_port", side_effect=[25565, 19132]),
+                patch("shared_resources.edition_ports", return_value=(25565, 19132)),
                 patch("shared_resources.subprocess.Popen", side_effect=start),
                 patch("shared_resources.subprocess.run", side_effect=bedrock) as run,
                 patch("shared_resources.Java", return_value=client),

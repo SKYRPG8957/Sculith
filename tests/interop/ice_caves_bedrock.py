@@ -8,7 +8,7 @@ import tempfile
 
 from java_native import setup
 from prepare_flat import command, running, wait
-from shared_resources import free_port
+from shared_resources import edition_ports
 from winter_blocks import place_winter_section, winter_fixture
 
 
@@ -64,9 +64,7 @@ def main():
     args.winter = winter_fixture() if args.protocol == 2259 else None
     with tempfile.TemporaryDirectory(prefix="ice-caves-bedrock-") as directory:
         root = Path(directory)
-        java, port = free_port(), free_port()
-        while java == port:
-            port = free_port()
+        java, port = edition_ports()
         setup(root, java, {
             ("networking.bedrock", "enabled"): "true",
             ("networking.bedrock", "online_mode"): "false",
