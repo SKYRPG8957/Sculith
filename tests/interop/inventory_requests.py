@@ -11,6 +11,7 @@ def native(server, port, root, probe, option, name, seed=None, *, setup=()):
     with path.open("w") as log:
         process = subprocess.Popen([str(probe), f"http://127.0.0.1:{port}", option],
                                    stdout=log, stderr=log)
+        drops = False
         try:
             deadline = time.monotonic() + 20
             # The client spawn acknowledgement can arrive before the server's
@@ -20,17 +21,31 @@ def native(server, port, root, probe, option, name, seed=None, *, setup=()):
                 assert process.poll() is None and time.monotonic() < deadline, path.read_text()
                 time.sleep(.05)
             stacks = seed if seed is not None else [("diamond_block", 128), ("grass_block", 64)]
+            # A last-player disconnect unloads the drop before /kill can see it.
+            # Keep the spawn corner loaded until cleanup in this copied world.
+            drops = option in ("--inventory-requests", "--inventory-creative", "--legacy-inventory")
+            if drops:
+                server.stdin.write("forceload add -1 -1 1 1\n")
             server.stdin.writelines(setup)
             for item, count in stacks:
                 server.stdin.write(f"give {name} minecraft:{item} {count}\n")
             server.stdin.flush()
             assert process.wait(timeout=30) == 0, f"{name} {option}\n{path.read_text()}"
+            offset = server_log.stat().st_size
             server.stdin.write("kill @e[type=minecraft:item]\n")
             server.stdin.flush()
+            if drops:
+                deadline = time.monotonic() + 5
+                while b"Killed Item" not in server_log.read_bytes()[offset:]:
+                    assert server.poll() is None and time.monotonic() < deadline, f"missing {name} drop"
+                    time.sleep(.05)
         finally:
             if process.poll() is None:
                 process.kill()
                 process.wait(timeout=5)
+            if drops and server.poll() is None:
+                server.stdin.write("forceload remove -1 -1 1 1\n")
+                server.stdin.flush()
 
 
 def check(server, port, root, probe):
