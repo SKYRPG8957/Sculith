@@ -1,3 +1,4 @@
+mod drops;
 use std::sync::Arc;
 
 use crate::entity::boss::ender_dragon::EnderDragonEntity;
@@ -21,7 +22,7 @@ use sculith_util::math::{boundingbox::BoundingBox, position::BlockPos, vector3::
 use sculith_world::chunk::ChunkData;
 
 use crate::{
-    block::{ExplodeArgs, drop_loot},
+    block::ExplodeArgs,
     entity::{Entity, EntityBase, projectile::is_redirectable, tnt::TNTEntity},
     world::loot::LootContextParameters,
 };
@@ -820,6 +821,7 @@ impl<'a> Explosion<'a> {
                 let blocks = self.get_blocks_to_destroy(world, air.as_mut());
                 let decay_drops = self.block_interaction == BlockInteraction::DestroyWithDecay;
                 let explosion_radius = decay_drops.then_some(self.power);
+                let mut drops = drops::Drops::new(world);
 
                 for pos in blocks.keys() {
                     // Destroying an earlier block can already have broken this one as its
@@ -846,7 +848,7 @@ impl<'a> Explosion<'a> {
                             is_thundering: Some(is_thundering),
                             ..Default::default()
                         };
-                        drop_loot(world, block, pos, false, &params);
+                        drops.collect(world, block, pos, &params);
                     }
 
                     world.set_block_state(pos, BlockStateId::AIR, BlockFlags::NOTIFY_ALL);
@@ -861,6 +863,7 @@ impl<'a> Explosion<'a> {
                         });
                     }
                 }
+                drops.publish(world);
                 if let (Some(shot), Some(air)) = (shot, air) {
                     shot.ignite_explosion(
                         world,

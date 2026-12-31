@@ -689,6 +689,41 @@ pub(crate) fn roll_block_drops(
     crate::world::loot::generate_loot_from_handle(&loot_table, rand::random(), &params)
 }
 
+/// Block callbacks and component collection must run while the original
+/// block entity is still available, even when actor publication is deferred.
+pub(crate) fn collect_block_drops(
+    world: &Arc<World>,
+    block: &Block,
+    pos: &BlockPos,
+    items: Vec<ItemStack>,
+    block_entity: impl FnOnce() -> Option<Arc<dyn entities::BlockEntity>>,
+) -> Vec<ItemStack> {
+    if items.is_empty() {
+        return items;
+    }
+    let mut event = crate::plugin::block::block_drop_item::BlockDropItemEvent {
+        block_pos: *pos,
+        world: world.clone(),
+        player: None,
+        items,
+        cancelled: false,
+    };
+    if let Some(server) = world.server.upgrade() {
+        server.plugin_manager.fire_blocking(&server, &mut event);
+    }
+    if event.cancelled {
+        return Vec::new();
+    }
+    if let Some(block_entity) = block_entity() {
+        for stack in &mut event.items {
+            if Block::from_item_id(stack.item.id) == Some(block) {
+                block_entity.collect_item_components(stack);
+            }
+        }
+    }
+    event.items
+}
+
 pub(crate) fn publish_block_drops(
     world: &Arc<World>,
     block: &Block,
@@ -698,28 +733,8 @@ pub(crate) fn publish_block_drops(
     items: Vec<ItemStack>,
     block_entity: impl FnOnce() -> Option<Arc<dyn entities::BlockEntity>>,
 ) {
-    if !items.is_empty() {
-        let mut event = crate::plugin::block::block_drop_item::BlockDropItemEvent {
-            block_pos: *pos,
-            world: world.clone(),
-            player: None,
-            items,
-            cancelled: false,
-        };
-        if let Some(server) = world.server.upgrade() {
-            server.plugin_manager.fire_blocking(&server, &mut event);
-        }
-        if !event.cancelled {
-            let block_entity = block_entity();
-            for mut stack in event.items {
-                if let Some(block_entity) = &block_entity
-                    && Block::from_item_id(stack.item.id) == Some(block)
-                {
-                    block_entity.collect_item_components(&mut stack);
-                }
-                world.drop_stack(pos, stack);
-            }
-        }
+    for stack in collect_block_drops(world, block, pos, items, block_entity) {
+        world.drop_stack(pos, stack);
     }
 
     if experience && let Some(experience) = block_experience_source(block, params.tool.as_ref()) {

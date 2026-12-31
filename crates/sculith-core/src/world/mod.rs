@@ -6189,11 +6189,58 @@ impl World {
         if !drops.iter().all(|item| self.approve_spawn(item.as_ref())) || !commit() {
             return false;
         }
-        for item in drops {
-            item.init_data_tracker();
-            self.add_entity_silent(item);
-        }
+        self.publish_items(drops);
         true
+    }
+
+    fn observes_item_delivery(server: &crate::server::Server) -> bool {
+        use crate::plugin::server::packet::{BedrockConnectionPacketSentEvent, PacketSentEvent};
+        server.plugin_manager.has_handlers::<PacketSentEvent>()
+            || server
+                .plugin_manager
+                .has_handlers::<BedrockConnectionPacketSentEvent>()
+    }
+
+    fn publish_items(&self, drops: Vec<Arc<ItemEntity>>) {
+        let server = self.server.upgrade();
+        let guard = server
+            .as_ref()
+            .and_then(|server| server.plugin_manager.try_without_native_code());
+        if drops.len() < 2
+            || server
+                .as_ref()
+                .is_some_and(|s| guard.is_none() || Self::observes_item_delivery(s))
+        {
+            drop(guard);
+            for item in drops {
+                item.init_data_tracker();
+                self.add_entity_silent(item);
+            }
+            return;
+        }
+
+        // Reserve every UUID until the entire group has been published. A reader
+        // sees a stable registry while a large block break copies its prefix once.
+        let mut registrations = Vec::with_capacity(drops.len());
+        let mut actors: Vec<Arc<dyn EntityBase>> = Vec::with_capacity(drops.len());
+        for item in drops {
+            let Some(registration) =
+                self.reserve_entity_registration(item.get_entity().entity_uuid)
+            else {
+                continue;
+            };
+            item.init_data_tracker();
+            registrations.push(registration);
+            actors.push(item);
+        }
+        for actor in &actors {
+            self.track_new_entity(actor, true);
+        }
+        self.append_live_entities(&actors);
+        for actor in &actors {
+            self.finish_entity_registration(actor);
+        }
+        drop(registrations);
     }
 
     fn approve_spawn(self: &Arc<Self>, entity: &dyn EntityBase) -> bool {
