@@ -1,7 +1,7 @@
 use sculith_data::damage::DamageType;
 use sculith_data::entity::EntityType;
 use sculith_data::{
-    Block, BlockStateId,
+    BlockStateId,
     tag::{self, Taggable},
 };
 use sculith_nbt::compound::NbtCompound;
@@ -630,7 +630,7 @@ impl EnderDragonEntity {
 
         let entity = &self.mob_entity.living_entity.entity;
         let mut vel = entity.velocity.load();
-        vel.y += ydd * 0.01;
+        vel.y += ydd * 0.1;
         entity.velocity.store(vel);
 
         let yaw = wrap_degrees(entity.yaw.load());
@@ -674,7 +674,14 @@ impl EnderDragonEntity {
         // Flight advances once before its own drag. Default mob travel would
         // apply a second set of drag coefficients and slide a perched dragon.
         let actual_vel = entity.velocity.load();
-        entity.move_entity(self, actual_vel);
+        // Obstacles shorten this step without draining the velocity carried
+        // into the next one. Contact is sampled after moving all body parts.
+        let step = if self.is_obstructed() {
+            actual_vel * f64::from(0.8f32)
+        } else {
+            actual_vel
+        };
+        entity.move_entity(self, step);
         let actual_dir = if actual_vel.length_squared() > 1e-6 {
             actual_vel.normalize()
         } else {
@@ -683,9 +690,16 @@ impl EnderDragonEntity {
         let slide = 0.8 + 0.15 * (actual_dir.dot(&dir) + 1.0) / 2.0;
         entity.velocity.store(Vector3::new(
             actual_vel.x * slide,
-            actual_vel.y * 0.91,
+            actual_vel.y * f64::from(0.91f32),
             actual_vel.z * slide,
         ));
+    }
+
+    fn is_obstructed(&self) -> bool {
+        *self
+            .in_wall
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
     fn update_flap_time(&self) {
@@ -694,10 +708,6 @@ impl EnderDragonEntity {
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .is_sitting();
-        let in_wall = *self
-            .in_wall
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
         let mut flap = self
             .flap_time
             .lock()
@@ -710,7 +720,7 @@ impl EnderDragonEntity {
         *o_flap = *flap;
         *flap += if sitting {
             0.1
-        } else if in_wall {
+        } else if self.is_obstructed() {
             FLAP_SPEED * 0.5
         } else {
             FLAP_SPEED
@@ -882,36 +892,29 @@ impl EnderDragonEntity {
     }
 
     fn tick_block_breaking(&self) {
-        let phase_type = *self
-            .phase
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        if phase_type.is_sitting() || phase_type == EnderDragonPhase::Dying {
-            return;
-        }
-
         let world = self.mob_entity.living_entity.entity.world.load();
-        if !world.level_info.load().game_rules.mob_griefing {
-            return;
-        }
-        let bbox = self.mob_entity.living_entity.entity.bounding_box.load();
-
-        let min = bbox.min_block_pos();
-        let max = bbox.max_block_pos();
-
-        for pos in BlockPos::iterate(min, max) {
-            let block = world.get_block(&pos);
-            if block != &Block::AIR
-                && block != &Block::BEDROCK
-                && block != &Block::END_STONE
-                && block != &Block::OBSIDIAN
-                && block != &Block::IRON_BARS
-                && block != &Block::END_PORTAL
-                && block != &Block::END_PORTAL_FRAME
-            {
-                world.set_block_state(&pos, BlockStateId::AIR, BlockFlags::NOTIFY_ALL);
+        let griefing = world.level_info.load().game_rules.mob_griefing;
+        let mut obstructed = false;
+        // Only the head, neck and body clear blocks. Keep checking all three
+        // even if one touches an immune block. Wings and tails can hit actors.
+        for part in self.parts.iter().take(3) {
+            let bounds = part.entity.bounding_box.load();
+            for pos in BlockPos::iterate(bounds.min_block_pos(), bounds.max_block_pos()) {
+                let block = world.get_block(&pos);
+                if block.is_air() || block.has_tag(&tag::Block::MINECRAFT_DRAGON_TRANSPARENT) {
+                    continue;
+                }
+                if !griefing || block.has_tag(&tag::Block::MINECRAFT_DRAGON_IMMUNE) {
+                    obstructed = true;
+                } else {
+                    world.set_block_state(&pos, BlockStateId::AIR, BlockFlags::NOTIFY_ALL);
+                }
             }
         }
+        *self
+            .in_wall
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = obstructed;
     }
 
     fn tick_parts(&self) {
@@ -1052,22 +1055,23 @@ impl EnderDragonEntity {
         }
 
         let phase_type = self.current_phase();
-        if !phase_type.is_sitting() && phase_type != EnderDragonPhase::Dying {
-            if let Some(target) = self.flight_target() {
-                let phase = self.phase_manager.get_phase(phase_type);
-                let speed = entity.velocity.load().horizontal_length() as f32;
-                self.steer_toward(
-                    entity.pos.load(),
-                    target,
-                    phase.get_fly_speed(),
-                    phase.get_turn_speed(speed),
-                );
-            }
-            self.tick_block_breaking();
+        let flying = !phase_type.is_sitting() && phase_type != EnderDragonPhase::Dying;
+        if flying && let Some(target) = self.flight_target() {
+            let phase = self.phase_manager.get_phase(phase_type);
+            let speed = entity.velocity.load().horizontal_length() as f32;
+            self.steer_toward(
+                entity.pos.load(),
+                target,
+                phase.get_fly_speed(),
+                phase.get_turn_speed(speed),
+            );
         }
         entity.body_yaw.store(entity.yaw.load());
         entity.head_yaw.store(entity.yaw.load());
         self.tick_parts();
+        if flying {
+            self.tick_block_breaking();
+        }
         if phase_type != EnderDragonPhase::Dying {
             self.attack_with_parts(phase_type.is_sitting());
         }

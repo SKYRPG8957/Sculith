@@ -453,6 +453,82 @@ async fn fresh_orbit_reaches_both_attacks_without_a_crystal_hit() -> TestResult 
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn descent_uses_the_phase_limit_and_only_shortens_obstructed_steps() -> TestResult {
+    let dir = tempfile::tempdir()?;
+    let (server, world) = end(&dir).await?;
+    let start = Vector3::new(4.5, 105.0, 0.5);
+    let dragon = spawn(&world, start)?;
+    let entity = dragon.get_entity();
+    let target = Vector3::new(4.5, 75.0, -39.5);
+    let obstacle = BlockPos::new(4, 105, 0);
+    // Paper 26.4.1-94. The target slope is -0.75, so only the first
+    // phase is speed limited. Drag acts on velocity, not displacement.
+    for (speed, block, step, acceleration) in [
+        (0.6, &Block::AIR, 1.0, -0.06),
+        (1.5, &Block::AIR, 1.0, -0.075),
+        (1.5, &Block::OBSIDIAN, 0.8, -0.075),
+    ] {
+        entity.set_pos(start);
+        entity.yaw.store(0.0);
+        entity.velocity.store(Vector3::new(0.0, -0.25, 0.0));
+        dragon.tick_parts();
+        world.set_block_state(
+            &obstacle,
+            block.default_state.id,
+            BlockFlags::NOTIFY_LISTENERS,
+        );
+        dragon.tick_block_breaking();
+        dragon.steer_toward(start, target, speed, 1.0);
+        let vertical = -0.25 + acceleration;
+        assert!((entity.pos.load().y - start.y - step * vertical).abs() < 1e-7);
+        assert!((entity.velocity.load().y - 0.91 * vertical).abs() < 1e-7);
+    }
+    server.shutdown().await;
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn dragon_clears_only_contacting_blocks_and_respects_protected_tags() -> TestResult {
+    let dir = tempfile::tempdir()?;
+    let (server, world) = end(&dir).await?;
+    let dragon = spawn(&world, Vector3::new(4.5, 96.0, 0.5))?;
+    dragon.get_entity().yaw.store(0.0);
+    dragon.tick_parts();
+    let head = dragon.parts[0].entity.bounding_box.load().min_block_pos();
+    let body = BlockPos::new(4, 96, 0);
+    let wing = BlockPos::new(10, 98, 0);
+    let set = |pos, block: &Block| {
+        world.set_block_state(pos, block.default_state.id, BlockFlags::NOTIFY_LISTENERS);
+    };
+    set(&head, &Block::CRYING_OBSIDIAN);
+    set(&body, &Block::STONE);
+    set(&wing, &Block::STONE);
+    dragon.tick_block_breaking();
+    assert!(dragon.is_obstructed());
+    assert_eq!(world.get_block(&head), &Block::CRYING_OBSIDIAN);
+    assert_eq!(world.get_block(&body), &Block::AIR);
+    assert_eq!(world.get_block(&wing), &Block::STONE);
+    set(&head, &Block::LIGHT);
+    set(&body, &Block::STONE);
+    dragon.tick_block_breaking();
+    assert!(!dragon.is_obstructed());
+    assert_eq!(world.get_block(&head), &Block::LIGHT);
+    assert_eq!(world.get_block(&body), &Block::AIR);
+
+    world.level_info.rcu(|old| {
+        let mut settings = (**old).clone();
+        settings.game_rules.mob_griefing = false;
+        settings
+    });
+    set(&body, &Block::STONE);
+    dragon.tick_block_breaking();
+    assert!(dragon.is_obstructed());
+    assert_eq!(world.get_block(&body), &Block::STONE);
+    server.shutdown().await;
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn flying_across_the_arena_lands_on_the_pillar_and_takes_off_again() -> TestResult {
     let dir = tempfile::tempdir()?;
     let (server, world) = end(&dir).await?;
