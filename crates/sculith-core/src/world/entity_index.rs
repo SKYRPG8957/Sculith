@@ -803,6 +803,61 @@ impl EntityIndex {
         query(&index)
     }
 
+    /// Find the slots in the cells touched by an inclusive position query.
+    /// A box intersection would lose zero-width entities and exact radius hits.
+    /// Fall back to the registry for broad, dense or out-of-date queries.
+    fn position_slots(&self, registry: &Arc<Registry>, area: &BoundingBox) -> Option<Vec<usize>> {
+        let range = CellRange::of(area)?;
+        let budget = registry.len() / 2;
+        if range.count() >= budget as u64 {
+            return None;
+        }
+        let index = self.inner.try_read().ok()?;
+        if !index.matches(registry) {
+            return None;
+        }
+        let mut slots = Vec::new();
+        for slot in index
+            .indexed_members(range)
+            .chain(index.oversized.slots(false))
+        {
+            if slots.len() == budget {
+                return None;
+            }
+            slots.push(slot);
+        }
+        drop(index);
+        slots.sort_unstable();
+        slots.dedup();
+        Some(slots)
+    }
+
+    pub(super) fn within_radius<'a>(
+        &self,
+        registry: &'a Arc<Registry>,
+        pos: sculith_util::math::vector3::Vector3<f64>,
+        radius: f64,
+    ) -> impl Iterator<Item = (&'a Arc<dyn EntityBase>, f64)> + use<'a> {
+        let size = radius.abs();
+        let area = BoundingBox::new(pos, pos).expand(size, size, size);
+        let candidates = self.position_slots(registry, &area);
+        let full = if candidates.is_none() {
+            0..registry.len()
+        } else {
+            0..0
+        };
+        let limit = radius * radius;
+        full.chain(candidates.into_iter().flatten())
+            .filter_map(move |slot| {
+                let entity = &registry[slot];
+                let distance = entity.get_entity().pos.load().squared_distance_to_vec(&pos);
+                (distance <= limit).then(|| {
+                    super::entity_islands::check_reached(entity.get_entity().entity_id);
+                    (entity, distance)
+                })
+            })
+    }
+
     pub fn query(
         &self,
         registry: Arc<Registry>,
@@ -2445,6 +2500,61 @@ mod tests {
         );
         source.level.shutdown().await;
         destination.level.shutdown().await;
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn sphere_queries_keep_endpoint_hits_deduplicate_and_follow_movement()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let folder = tempfile::tempdir()?;
+        let world = world(&folder);
+        let center = Vector3::new(0.0, 64.0, 0.0);
+        let cow = |pos| -> Arc<dyn EntityBase> {
+            CowEntity::new(Entity::new(world.clone(), pos, &EntityType::COW))
+        };
+        let first = cow(center);
+        let edge = cow(Vector3::new(-4.0, 64.0, 0.0));
+        let corner = cow(Vector3::new(3.75, 64.0, 3.75));
+        let giant = cow(Vector3::new(0.0, 65.0, 0.0));
+        giant
+            .get_entity()
+            .bounding_box
+            .store(BoundingBox::of_size(center, 64.0, 64.0, 64.0));
+        let mut registry = vec![first.clone(), edge.clone(), corner.clone(), giant.clone()];
+        registry.extend((0..128).map(|n| cow(Vector3::new(32.0 + f64::from(n), 64.0, 12.0))));
+        world.entities.store(Arc::new(registry));
+        let index = &world.entity_index;
+        let registry = world.entities.load_full();
+        let area = BoundingBox::of_size(center, 8.0, 8.0, 8.0);
+        let _ = index.query(registry.clone(), area).count();
+        assert!(index.position_slots(&registry, &area).is_some());
+        for radius in [0.0, -4.0, 4.0, 4.5, 1_000_000.0, f64::INFINITY, f64::NAN] {
+            let expected: Vec<_> = registry
+                .iter()
+                .filter(|e| {
+                    e.get_entity().pos.load().squared_distance_to_vec(&center) <= radius * radius
+                })
+                .map(|e| e.get_entity().entity_id)
+                .collect();
+            let actual: Vec<_> = index
+                .within_radius(&registry, center, radius)
+                .map(|(e, _)| e.get_entity().entity_id)
+                .collect();
+            assert_eq!(actual, expected, "radius {radius}");
+        }
+        assert_eq!(world.get_nearby_entities(center, 4.0).len(), 3);
+        let nearest = world.get_nearest_entity(center, 4.0, Some(&[&EntityType::COW]), |e| {
+            !Arc::ptr_eq(e, &first)
+        });
+        assert!(nearest.is_some_and(|e| Arc::ptr_eq(&e, &giant)));
+        assert!(
+            world
+                .get_closest_entity(center, 4.0, Some(&[&EntityType::FOX]))
+                .is_none()
+        );
+        first.get_entity().set_pos(Vector3::new(45.0, 64.0, 0.0));
+        assert_eq!(world.get_nearby_entities(center, 4.0).len(), 2);
+        world.level.shutdown().await;
         Ok(())
     }
 

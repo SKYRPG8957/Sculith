@@ -5524,18 +5524,10 @@ impl World {
         pos: Vector3<f64>,
         radius: f64,
     ) -> HashMap<uuid::Uuid, Arc<dyn EntityBase>> {
-        let radius_squared = radius.powi(2);
-
-        self.entities
-            .load()
-            .iter()
-            .filter_map(|entity| {
-                let entity_pos = entity.get_entity().pos.load();
-                (entity_pos.squared_distance_to_vec(&pos) <= radius_squared).then(|| {
-                    entity_islands::check_reached(entity.get_entity().entity_id);
-                    (entity.get_entity().entity_uuid, entity.clone())
-                })
-            })
+        let entities = self.entities.load_full();
+        self.entity_index
+            .within_radius(&entities, pos, radius)
+            .map(|(entity, _)| (entity.get_entity().entity_uuid, entity.clone()))
             .collect()
     }
 
@@ -5547,16 +5539,18 @@ impl World {
         radius: f64,
         predicate: impl Fn(&Arc<Player>) -> bool,
     ) -> Option<Arc<Player>> {
-        self.get_nearby_players(pos, radius)
-            .into_iter()
-            .filter(|player| predicate(player))
-            .min_by(|a, b| {
-                a.get_entity()
-                    .pos
-                    .load()
-                    .squared_distance_to_vec(&pos)
-                    .total_cmp(&b.get_entity().pos.load().squared_distance_to_vec(&pos))
+        let limit = radius * radius;
+        self.players
+            .load()
+            .iter()
+            .filter_map(|player| {
+                let distance = player.get_entity().pos.load().squared_distance_to_vec(&pos);
+                (distance <= limit).then_some(())?;
+                entity_islands::check_reached(player.entity_id());
+                predicate(player).then_some((player, distance))
             })
+            .min_by(|a, b| a.1.total_cmp(&b.1))
+            .map(|(player, _)| player.clone())
     }
 
     /// Closest entity that satisfies `predicate`. See [`Self::get_nearest_player`] for why this is
@@ -5568,19 +5562,15 @@ impl World {
         entity_types: Option<&[&'static EntityType]>,
         predicate: impl Fn(&Arc<dyn EntityBase>) -> bool,
     ) -> Option<Arc<dyn EntityBase>> {
-        self.get_nearby_entities(pos, radius)
-            .into_values()
-            .filter(|entity| {
+        let entities = self.entities.load_full();
+        self.entity_index
+            .within_radius(&entities, pos, radius)
+            .filter(|(entity, _)| {
                 entity_types.is_none_or(|types| types.contains(&entity.get_entity().entity_type))
                     && predicate(entity)
             })
-            .min_by(|a, b| {
-                a.get_entity()
-                    .pos
-                    .load()
-                    .squared_distance_to_vec(&pos)
-                    .total_cmp(&b.get_entity().pos.load().squared_distance_to_vec(&pos))
-            })
+            .min_by(|a, b| a.1.total_cmp(&b.1))
+            .map(|(entity, _)| entity.clone())
     }
 
     pub fn get_closest_player(&self, pos: Vector3<f64>, radius: f64) -> Option<Arc<Player>> {
