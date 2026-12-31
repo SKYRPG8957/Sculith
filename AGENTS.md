@@ -4,7 +4,7 @@ Canonical repository: `SKYRPG8957/Sculith` (upstream attribution in [UPSTREAM.md
 
 ## Architecture & Scope
 
-- **Bedrock-first shared simulation**: One authoritative world, entity, inventory, and rule model shared by Bedrock `1.26.63` (protocol `2225`) and unmodified Java `26.3` clients.
+- **Bedrock-first shared simulation**: One authoritative world, entity, inventory, and rule model shared by Bedrock `1.26.71` and `1.26.70` (protocol `2259`), Bedrock `1.26.63` (protocol `2225`), and unmodified Java `26.4.1`, `26.4` and `26.3` clients.
 - **Custom server engine**: Target reliable multiplayer mechanics, region-aware concurrency, Rust native / Wasm plugins, and cross-edition shared resources. Keep server-specific kits, welcome messages, and RPG content in plugins rather than core engine defaults.
 - **Selective modernization**: Improve engine modules incrementally for clearer design, lower overhead, and Bedrock-first behavior, without breaking existing features (console autocomplete, server config, world saves, plugins).
 
