@@ -108,10 +108,39 @@ def detonate(viewer, kind, nbt):
     viewer.sprint(1)
 
 
+def base_health(viewer, rounds):
+    # Keep the default maximum here. Larger explosions are measured separately
+    # with extra health so that death cannot truncate the damage.
+    viewer.fill("overworld", (2, 195, 6), (13, 195, 10), "obsidian")
+    viewer.query("tick freeze", "The game is frozen")
+    for trial in range(1, rounds + 1):
+        # Reference measurements at these exact coordinates on Paper 26.4.1 build 94.
+        for distance, expected in ((2.875, 17.635), (3.0, 16.750), (3.125, 15.885)):
+            for floor in ("obsidian", "stone", "air"):
+                command(viewer.process, "kill @e[type=minecraft:item]")
+                command(viewer.process, "fill 6 196 6 9 199 10 air")
+                command(viewer.process, "fill 6 195 6 13 195 10 obsidian")
+                command(viewer.process, f"setblock 8 195 8 {floor}")
+                target = (8.5 + distance, 196.0, 8.5)
+                viewer.recover(target)
+                viewer.sprint(24)
+                assert viewer.hp() == 20
+                for axis, value in enumerate(target):
+                    pos = viewer.query(f"data get entity {NAME} Pos[{axis}] 1000",
+                                       r"after scale factor of 1000\.00 is (-?\d+)")
+                    assert int(pos[1]) == round(1000 * value), (target, axis, pos)
+                viewer.query(f"execute if block 8 195 8 {floor}", "Test passed")
+                detonate(viewer, "creeper", "{ignited:1b,Fuse:1s}")
+                viewer.sprint(1)
+                lost = round(20 - viewer.hp(), 3)
+                print(f"CREEPER_RESULT trial={trial} floor={floor} distance={distance} damage={lost}")
+                assert lost == expected, (distance, floor, lost, expected)
+
+
 def blasts(viewer, rounds):
+    base_health(viewer, rounds)
     viewer.fill("overworld", (2, 195, 6), (13, 195, 10), "obsidian")
     command(viewer.process, f"attribute {NAME} minecraft:max_health base set 100")
-    viewer.query("tick freeze", "The game is frozen")
     for trial in range(1, rounds + 1):
         for kind, distance, nbt, expected in BLASTS:
             viewer.recover((8.5 + distance, 196.0, 8.5))
