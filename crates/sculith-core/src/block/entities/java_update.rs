@@ -3,7 +3,14 @@
 use sculith_nbt::compound::NbtCompound;
 
 fn fields(source: &NbtCompound, keys: &[&str]) -> NbtCompound {
-    let mut tag = NbtCompound::new();
+    // Reuse the snapshot's hash seed. A fresh seed would reorder even an
+    // unchanged sign each time two chunk encoders filter its public fields.
+    let mut tag = NbtCompound {
+        child_tags: std::collections::HashMap::with_capacity_and_hasher(
+            keys.len().min(source.child_tags.len()),
+            source.child_tags.hasher().clone(),
+        ),
+    };
     for &key in keys {
         if let Some(value) = source.child_tags.get(key) {
             tag.put(key, value.clone());
@@ -25,6 +32,7 @@ fn display_entity(source: &NbtCompound, key: &str, update: &mut NbtCompound) {
 
 /// Inventory menus and the operator editor send their own contents after
 /// the access check. Other blocks without public update tags return None.
+#[must_use]
 pub fn java_client_nbt(id: &str, source: &NbtCompound) -> Option<NbtCompound> {
     let kind = id.strip_prefix("minecraft:").unwrap_or(id);
     let keys: &[&str] = match kind {
@@ -133,6 +141,33 @@ mod tests {
         }
         assert_eq!(saved.child_tags.len(), 5);
         assert_eq!(saved.get_string("custom_plugin_state"), Some("persistent"));
+        Ok(())
+    }
+
+    #[test]
+    fn encoding_the_same_sign_snapshot_keeps_its_wire_bytes()
+    -> Result<(), Box<dyn std::error::Error>> {
+        use sculith_nbt::serializer::NbtWriteHelperJava;
+        let mut sign = NbtCompound::new();
+        for side in ["front_text", "back_text"] {
+            let mut text = NbtCompound::new();
+            text.put_string("color", "black".into());
+            text.put_bool("has_glowing_text", false);
+            sign.put_compound(side, text);
+        }
+        sign.put_bool("is_waxed", true);
+        let encode = |source: &NbtCompound| -> Result<Vec<u8>, Box<dyn std::error::Error>> {
+            let tag = java_client_nbt("minecraft:sign", source).ok_or("missing sign")?;
+            let mut bytes = Vec::new();
+            tag.serialize_content(&mut NbtWriteHelperJava::new(&mut bytes))?;
+            Ok(bytes)
+        };
+        let original = encode(&sign)?;
+        for _ in 0..32 {
+            assert_eq!(encode(&sign.clone())?, original);
+        }
+        sign.put_bool("is_waxed", false);
+        assert_ne!(encode(&sign)?, original);
         Ok(())
     }
 
