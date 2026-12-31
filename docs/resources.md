@@ -451,7 +451,7 @@ pending form and its existing expiry. Later shared forms can open immediately.
 ## Native builds
 
 The [native loader](../crates/sculith-core/src/plugin/loader/native.rs) checks
-the API version and native build ID before sharing Rust objects. With ABI 94,
+the API version and native build ID before sharing Rust objects. With ABI 95,
 rebuild all native plugins with the server in **one Cargo invocation**.
 Separate builds can select different Tokio features even at the same revision.
 

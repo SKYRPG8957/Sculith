@@ -54,7 +54,8 @@ pub type BoxFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
 /// Version 92 tracks hopper scheduling in the world and signed chat state per Java connection.
 /// Version 93 adds a brewing snapshot to the server recipe registry.
 /// Version 94 tracks flight time per player and exposes the server flight setting.
-pub const PLUGIN_API_VERSION: u32 = 94;
+/// Version 95 changes how the world plans parallel entity ticks and adds `Mob::reaction_reach`.
+pub const PLUGIN_API_VERSION: u32 = 95;
 
 pub(crate) const PLUGIN_DIR: &str = "./plugins";
 
