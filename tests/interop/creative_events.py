@@ -4,27 +4,27 @@ import json
 import struct
 import subprocess
 
+from java_profiles import wire_id
 from pick_events import PickJava
-from shared_resources import PACKETS, ROOT, varint
+from shared_resources import ROOT, varint
 
-CB, SB = PACKETS["clientbound"]["play"], PACKETS["serverbound"]["play"]
 DIAMOND = json.loads((ROOT / "assets/items.json").read_text())["diamond_block"]["id"]
 
 
 def barrier(client, nonce, correction=False):
-    client.send(SB["ping_request"], struct.pack(">q", nonce))
+    client.send(client.sb["ping_request"], struct.pack(">q", nonce))
     corrected = False
     for _ in range(8192):
         id_, fields = client.event()
-        if id_ in [CB["container_set_content"], CB["container_set_slot"], CB["set_player_inventory"]]:
+        if id_ in [client.cb["container_set_content"], client.cb["container_set_slot"], client.cb["set_player_inventory"]]:
             corrected = True
-        if id_ == CB["pong_response"] and fields.take(8) == struct.pack(">q", nonce):
+        if id_ == client.cb["pong_response"] and fields.take(8) == struct.pack(">q", nonce):
             assert not correction or corrected, "cancelled Java creative prediction was not corrected"
             return
     raise AssertionError("missing creative Java ordering barrier")
 
 
-def destruction(server, java_port, native_port, root, probe):
+def destruction(server, java_port, native_port, root, probe, protocol):
     from inventory_requests import native
 
     for option, name in [("--destroy-deny", "EraseDenyNative"),
@@ -33,10 +33,10 @@ def destruction(server, java_port, native_port, root, probe):
         native(server, native_port, root, probe, option, name)
     for mode in ["Deny", "Mut", "Allow"]:
         name = f"Erase{mode}Java"
-        client = PickJava(java_port, name)
+        client = PickJava(java_port, name, protocol=protocol)
         try:
             client.join_with_resources(java_port, root, False)
-            client.send(SB["player_loaded"])
+            client.send(client.sb["player_loaded"])
             server.stdin.write(f"give {name} minecraft:diamond_block 64\n")
             server.stdin.flush()
             original = {36: ("diamond_block", 64)}
@@ -46,7 +46,7 @@ def destruction(server, java_port, native_port, root, probe):
                     break
             assert {i: value for i, value in client.contents.items() if value} == original, client.contents
             barrier(client, 711)
-            client.send(SB["set_creative_mode_slot"], struct.pack(">h", 36) + b"\0")
+            client.send(client.sb["set_creative_mode_slot"], struct.pack(">h", 36) + b"\0")
             barrier(client, 712, correction=True)
             expected = original if mode == "Deny" else {36: ("grass_block", 7)} if mode == "Mut" else {}
             assert {i: value for i, value in client.contents.items() if value} == expected, client.contents
@@ -78,7 +78,7 @@ def destruction(server, java_port, native_port, root, probe):
             assert trace == events, trace
 
 
-def check(server, java_port, native_port, root, probe):
+def check(server, java_port, native_port, root, probe, protocol):
     for mutation, name in [(False, "CreateDenyJava"), (True, "CreateMutJava")]:
         # Check native cancellation first: the old native path never fires this event.
         option = "--creative-mutate" if mutation else "--creative-deny"
@@ -86,16 +86,16 @@ def check(server, java_port, native_port, root, probe):
                                 capture_output=True, text=True, timeout=35)
         (root / f"{name}-native.log").write_text(result.stdout + result.stderr)
         assert result.returncode == 0, result.stdout + result.stderr
-        client = PickJava(java_port, name)
+        client = PickJava(java_port, name, protocol=protocol)
         try:
             client.join_with_resources(java_port, root, False)
-            client.send(SB["player_loaded"])
+            client.send(client.sb["player_loaded"])
             if not mutation:
                 client.pick_block((2, -60, 2))
                 client.wait_state(0, 1)
             barrier(client, 701)
-            item = varint(64) + varint(DIAMOND) + b"\0\0"
-            client.send(SB["set_creative_mode_slot"], struct.pack(">h", 36) + item)
+            item = varint(64) + varint(wire_id(protocol, "item", DIAMOND)) + b"\0\0"
+            client.send(client.sb["set_creative_mode_slot"], struct.pack(">h", 36) + item)
             barrier(client, 702, correction=True)
             expected = {36: ("grass_block", 7)} if mutation else {36: ("diamond_block", 1)}
             assert {slot: value for slot, value in client.contents.items() if value} == expected, client.contents
@@ -111,5 +111,5 @@ def check(server, java_port, native_port, root, probe):
         else:
             assert all("before=1 screen_before=1" in row for row in events), events
             assert any("cancelled=true" in row for row in events), events
-    destruction(server, java_port, native_port, root, probe)
+    destruction(server, java_port, native_port, root, probe, protocol)
     return "both editions; creative creation and destruction veto/correction; native prefix swap, cursor and drop rejected; callback mutation retained"

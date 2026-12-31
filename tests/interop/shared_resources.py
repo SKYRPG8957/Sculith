@@ -828,9 +828,8 @@ def main():
             (root / "actor-picking.log").write_text(result.stdout + result.stderr)
             assert result.returncode == 0, result.stdout + result.stderr
             report["native_actor_picking"] = "create/reuse correct egg; reach and 64-bit ID bounds"
-        if args.pick_events:
-            from pick_events import check
-            # A flat world need not contain the marker used by the held-slot callbacks.
+        if args.pick_events or args.creative_events:
+            # Either probe can run alone. Both start by picking this block on a fresh flat world.
             offset = (root / "server.log").stat().st_size
             server.stdin.write("setblock 2 -60 2 minecraft:diamond_block\n")
             server.stdin.write("execute if block 2 -60 2 minecraft:diamond_block run time query daytime\n")
@@ -839,6 +838,8 @@ def main():
             while b"The time is " not in (root / "server.log").read_bytes()[offset:]:
                 assert server.poll() is None and time.monotonic() < deadline, "missing pick event marker"
                 time.sleep(.05)
+        if args.pick_events:
+            from pick_events import check
             report["pick_events"] = check(java, bedrock, root, args.bedrock_probe.resolve())
         if inventory:
             # Inventory probes open their own sessions. No reader handles ResourceJava's
@@ -847,7 +848,9 @@ def main():
             client = None
         if args.creative_events:
             from creative_events import check
-            report["creative_events"] = check(server, java, bedrock, root, args.bedrock_probe.resolve())
+            report["creative_events"] = check(
+                server, java, bedrock, root, args.bedrock_probe.resolve(), args.java_protocol,
+            )
         if args.inventory_requests:
             from inventory_requests import check
             report["inventory_requests"] = check(server, bedrock, root, args.bedrock_probe.resolve())
