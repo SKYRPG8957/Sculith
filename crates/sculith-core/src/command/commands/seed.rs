@@ -9,6 +9,7 @@ use sculith_util::permission::{Permission, PermissionDefault, PermissionRegistry
 use sculith_util::text::click::ClickEvent;
 use sculith_util::text::hover::HoverEvent;
 use sculith_util::text::{TextComponent, color::NamedColor};
+use sculith_util::world_seed::Seed;
 use std::borrow::Cow;
 use std::sync::LazyLock;
 
@@ -24,7 +25,8 @@ pub(super) static SEED_COMMAND: LazyLock<CommandDetachedNode> = LazyLock::new(||
         .build()
 });
 
-fn create_copy_on_click_text(content: String) -> TextComponent {
+fn create_copy_on_click_text(seed: Seed) -> TextComponent {
+    let content = seed.to_string();
     // A Bedrock text packet flattens translation parameters to strings.
     TextComponent::translate_cross(
         translation::java::COMMANDS_SEED_SUCCESS,
@@ -48,14 +50,13 @@ fn create_copy_on_click_text(content: String) -> TextComponent {
 
 impl CommandExecutor for SeedCommandExecutor {
     fn execute(&self, context: &CommandContext) -> CommandExecutorResult {
-        let seed = context.world().level.seed.0;
-        let seed_string = seed.to_string();
+        let seed = context.world().level.seed;
 
         context
             .source
-            .send_feedback(create_copy_on_click_text(seed_string), false);
+            .send_feedback(create_copy_on_click_text(seed), false);
 
-        Ok(seed as i32)
+        Ok(seed.0 as i32)
     }
 }
 
@@ -68,4 +69,33 @@ pub fn register(dispatcher: &mut CommandDispatcher, registry: &PermissionRegistr
     ));
 
     dispatcher.register(SEED_COMMAND.clone());
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use sculith_util::text::TextContent;
+
+    #[test]
+    fn copied_seed_round_trips_through_level_seed() -> Result<(), &'static str> {
+        for signed in [i64::MIN, -1, 0, 1, i64::MAX] {
+            let seed = Seed(signed as u64);
+            let text = create_copy_on_click_text(seed);
+            let TextContent::Translate { with, .. } = text.0.content.as_ref() else {
+                return Err("missing seed translation");
+            };
+            let digits = with
+                .first()
+                .and_then(|arg| arg.extra.first())
+                .ok_or("missing seed")?;
+            let Some(ClickEvent::CopyToClipboard { value }) = digits.style.click_event.as_ref()
+            else {
+                return Err("missing seed clipboard action");
+            };
+            assert_eq!(value.as_ref(), signed.to_string());
+            assert_eq!(digits.to_bedrock_string(), value.as_ref());
+            assert_eq!(Seed::from(value.as_ref()).0, seed.0);
+        }
+        Ok(())
+    }
 }

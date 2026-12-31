@@ -3,6 +3,7 @@ use crate::{
     random::{RandomImpl, get_seed, legacy_rand::LegacyRand},
 };
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
+use std::fmt;
 
 /// Represents a world generation seed.
 ///
@@ -29,12 +30,20 @@ impl From<&str> for Seed {
     }
 }
 
+impl fmt::Display for Seed {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        // The config parser accepts signed Java longs. An unsigned decimal
+        // above i64::MAX would be hashed as a world name on the next start.
+        fmt::Display::fmt(&(self.0 as i64), f)
+    }
+}
+
 impl Serialize for Seed {
     fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
     where
         S: Serializer,
     {
-        serializer.serialize_str(&(self.0 as i64).to_string())
+        serializer.collect_str(self)
     }
 }
 

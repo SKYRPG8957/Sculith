@@ -454,6 +454,33 @@ mod tests {
     }
 
     #[test]
+    fn swamp_huts_use_the_surface_biome_in_border_chunks() {
+        // Paper 26.4.1 build 94. Checking the corner at Y=64 instead
+        // selects a different hut at each of these three origins.
+        let key = StructureKeys::SwampHut;
+        for (seed, x, z, hut_x, hut_z) in [
+            (0, 1024, -1024, -1952, -2896),
+            (1, 11_111, 17_555, 8416, 17_712),
+            (20_261_231, -4096, 3584, -3744, 8448),
+        ] {
+            let generator = VanillaGenerator::new(Seed(seed), Dimension::OVERWORLD);
+            let world = WorldGenerator::Noise(Box::new(generator));
+            let found = find_nearest_structure_start(
+                BlockPos::new(x, 70, z),
+                &StructureSet::SWAMP_HUTS,
+                &[key],
+                12,
+                &world,
+            );
+            assert_eq!(
+                found,
+                Some((BlockPos::new(hut_x, 0, hut_z), key)),
+                "seed {seed}"
+            );
+        }
+    }
+
+    #[test]
     fn placement_lookup_applies_signed_offsets_without_moving_the_candidate() {
         assert_eq!(StructureSet::SHIPWRECKS.placement.locate_offset, [0; 3]);
         let mut placement = StructureSet::BURIED_TREASURES.placement;

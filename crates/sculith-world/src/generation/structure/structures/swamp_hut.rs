@@ -63,7 +63,7 @@ impl StructureGenerator for SwampHutGenerator {
         }));
 
         Some(StructurePosition {
-            start_pos: BlockPos::new(x, 64, z),
+            start_pos: context.surface_center(),
             collector: Arc::new(collector.into()),
         })
     }

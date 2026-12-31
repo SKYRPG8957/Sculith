@@ -918,25 +918,31 @@ pub struct StructureGeneratorContext<'a> {
 }
 
 impl StructureGeneratorContext<'_> {
+    // The biome sample belongs to the top occupied block at the center,
+    // even when the piece is anchored at a corner and shifted afterwards.
+    fn surface_center(&mut self) -> BlockPos {
+        let x = start_block_x(self.chunk_x) + 8;
+        let z = start_block_z(self.chunk_z) + 8;
+        let y = self
+            .height_sampler
+            .as_deref_mut()
+            .map_or(64, |sampler| sampler.estimate_height(x, z) - 1);
+        BlockPos::new(x, y, z)
+    }
+
     /// Vanilla checks the unrotated temple footprint before choosing a facing.
     fn temple_start(&mut self, width: i32, depth: i32) -> Option<BlockPos> {
-        let x = start_block_x(self.chunk_x);
-        let z = start_block_z(self.chunk_z);
-        let Some(sampler) = self.height_sampler.as_deref_mut() else {
-            // Explicit placement can run without a terrain sampler.
-            return Some(BlockPos::new(x + 8, 64, z + 8));
-        };
-
-        // The heightmap gives the first free block. Each corner's highest
-        // occupied block must be at or above sea level.
-        for (dx, dz) in [(0, 0), (0, depth), (width, 0), (width, depth)] {
-            if sampler.estimate_height(x + dx, z + dz) <= self.sea_level {
-                return None;
+        if let Some(sampler) = self.height_sampler.as_deref_mut() {
+            let x = start_block_x(self.chunk_x);
+            let z = start_block_z(self.chunk_z);
+            // Each corner's highest occupied block must be at or above sea level.
+            for (dx, dz) in [(0, 0), (0, depth), (width, 0), (width, depth)] {
+                if sampler.estimate_height(x + dx, z + dz) <= self.sea_level {
+                    return None;
+                }
             }
         }
-
-        let surface_y = sampler.estimate_height(x + 8, z + 8) - 1;
-        Some(BlockPos::new(x + 8, surface_y, z + 8))
+        Some(self.surface_center())
     }
 }
 
@@ -1115,7 +1121,7 @@ mod temple_tests {
     }
 
     #[test]
-    fn temples_and_shipwrecks_check_the_occupied_biome_cell() {
+    fn huts_temples_and_shipwrecks_check_the_occupied_biome_cell() {
         use crate::generation::get_world_gen;
         use crate::generation::structure::try_generate_structure;
         use sculith_data::chunk::Biome;
@@ -1134,6 +1140,7 @@ mod temple_tests {
         // Each surface is the last block of its four-block biome cell. Only
         // that cell is eligible, then only the empty cell above is eligible.
         for (key, biome, y, cx, cz) in [
+            (Key::SwampHut, Biome::SWAMP.id, 87, -122, -181),
             (Key::DesertPyramid, Biome::DESERT.id, 87, -21, -25),
             (Key::JunglePyramid, Biome::JUNGLE.id, 87, -16, -9),
             (Key::ShipwreckBeached, Biome::BEACH.id, 87, -95, -64),
