@@ -489,3 +489,40 @@ fn arrays() {
         []
     );
 }
+
+#[test]
+fn nesting_is_bounded_across_mixed_values_and_suggestions() {
+    use sculith_nbt::MAX_NBT_DEPTH as LIMIT;
+
+    let mixed = |n: usize, contents: &str| {
+        let prefix = "{a:[".repeat(n);
+        let suffix = "]}".repeat(n);
+        format!("{prefix}{contents}{suffix}")
+    };
+    assert!(parse(&mixed(LIMIT / 2, "'[{('")).is_ok());
+    for (extra, opener) in [("[]", 0), ("{}", 0), ("[I;1]", 0), ("bool(1)", 4)] {
+        let text = mixed(LIMIT / 2, extra);
+        let error = parse(&text).err();
+        assert_eq!(
+            error.and_then(|e| e.context).map(|c| c.cursor),
+            Some((LIMIT / 2) * 4 + opener)
+        );
+    }
+    let nested = format!("{}true{}", "bool(".repeat(LIMIT), ")".repeat(LIMIT));
+    assert_eq!(parse(&nested).ok(), Some(NbtTag::Byte(1)));
+    assert!(parse(&format!("bool({nested})")).is_err());
+    let incomplete = "[".repeat(LIMIT + 1);
+    assert!(parse(&incomplete).is_err());
+    assert!(!suggestions(&incomplete).iter().any(|s| s == "["));
+}
+
+#[test]
+fn siblings_and_quoted_separators_do_not_spend_the_nesting_budget() {
+    let many = "['{[(]',bool(1),[B;2b],],".repeat(sculith_nbt::MAX_NBT_DEPTH + 1);
+    let input = format!(" [{many}] tail");
+    let mut reader = StringReader::new(&input);
+    let parsed = SnbtParser::parse_for_commands(&mut reader);
+    assert!(matches!(parsed, Ok(NbtTag::List(v)) if v.len() == sculith_nbt::MAX_NBT_DEPTH+1));
+    assert_eq!(&input[reader.cursor()..], " tail");
+    assert!(parse("bool(1").is_err());
+}

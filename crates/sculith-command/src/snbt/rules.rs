@@ -1,5 +1,4 @@
-use std::collections::HashMap;
-
+use crate::argument_types::nbt_path::ERROR_DATA_TOO_DEEP;
 use crate::errors::error_types::{CommandErrorType, LITERAL_INCORRECT};
 use crate::parser::Parser;
 use crate::snbt::markers::{
@@ -135,6 +134,40 @@ macro_rules! parse_string_literal {
             }
         }
     }};
+}
+
+// Open containers live on the heap so commands and suggestions use the same
+// nesting budget regardless of the simulation worker's native stack size.
+enum Literal {
+    Value(NbtTag),
+    Open(Container),
+}
+
+enum Container {
+    Compound(NbtCompound, String),
+    List(Vec<NbtTag>),
+    Call(String, Vec<NbtTag>),
+}
+
+impl Container {
+    const fn close(&self) -> (char, &'static str) {
+        match self {
+            Self::Compound(..) => ('}', "}"),
+            Self::List(_) => (']', "]"),
+            Self::Call(..) => (')', ")"),
+        }
+    }
+
+    fn insert(&mut self, value: NbtTag) {
+        match self {
+            Self::Compound(compound, key) => {
+                compound
+                    .child_tags
+                    .insert(std::mem::take(key).into(), value);
+            }
+            Self::List(items) | Self::Call(_, items) => items.push(value),
+        }
+    }
 }
 
 impl SnbtParser<'_, '_> {
@@ -606,35 +639,15 @@ impl SnbtParser<'_, '_> {
         })
     }
 
-    fn arguments(&mut self) -> Vec<NbtTag> {
-        self.repeated_with_trailing_comma_vec(Self::literal)
-    }
-
-    fn unquoted_string_or_built_in(&mut self) -> Option<NbtTag> {
+    fn unquoted_string_or_built_in(&mut self, depth: usize) -> Option<Literal> {
         let literal = self.unquoted_string_literal()?;
-        // Trying to match the same behaviour of storing arguments
-        // in the scope even if the right bracket failed to parse:
-        let mut arguments = None;
-
-        let _ = self.parse_or_revert(|parser| {
-            parser.reader.skip_whitespace();
-            if parser.reader.peek() != Some('(') {
-                parser.store_dynamic_error_and_suggest(&LITERAL_INCORRECT, "(", &["("]);
-                return None;
-            }
-            parser.reader.skip();
-            arguments = Some(parser.arguments());
-            parser.reader.skip_whitespace();
-            if parser.reader.peek() == Some(')') {
-                parser.reader.skip();
-                Some(())
-            } else {
-                parser.store_dynamic_error_and_suggest(&LITERAL_INCORRECT, ")", &[")"]);
-                None
-            }
-        });
-
-        // This should be fine as the characters in the predicate are all ASCII.
+        let start = self.reader.cursor();
+        self.reader.skip_whitespace();
+        let call = self.reader.peek() == Some('(');
+        if !call {
+            self.store_dynamic_error_and_suggest(&LITERAL_INCORRECT, "(", &["("]);
+            self.reader.set_cursor(start);
+        }
         if literal.is_empty() || matches!(literal.as_bytes()[0], b'0'..=b'9' | b'+' | b'-' | b'.') {
             self.store_simple_error_and_suggest(
                 &INVALID_UNQUOTED_START,
@@ -642,22 +655,17 @@ impl SnbtParser<'_, '_> {
             );
             return None;
         }
-
-        if let Some(arguments) = arguments {
-            let count = arguments.len();
-            if let Some(operation) = SnbtOperations::search(&literal, count) {
-                operation(self, &arguments[..])
-            } else {
-                self.store_dynamic_error(&NO_SUCH_OPERATION, format!("{literal}/{count}"));
-                None
-            }
-        } else if literal.eq_ignore_ascii_case("true") {
-            Some(NbtTag::Byte(1))
-        } else if literal.eq_ignore_ascii_case("false") {
-            Some(NbtTag::Byte(0))
-        } else {
-            Some(NbtTag::String(literal.into()))
+        if call {
+            self.open_container(depth)?;
+            return Some(Literal::Open(Container::Call(literal, Vec::new())));
         }
+        Some(Literal::Value(if literal.eq_ignore_ascii_case("true") {
+            NbtTag::Byte(1)
+        } else if literal.eq_ignore_ascii_case("false") {
+            NbtTag::Byte(0)
+        } else {
+            NbtTag::String(literal.into())
+        }))
     }
 
     fn map_key(&mut self) -> Option<String> {
@@ -665,58 +673,52 @@ impl SnbtParser<'_, '_> {
             .map_or_else(|| self.unquoted_string_literal(), Some)
     }
 
-    fn map_entry(&mut self) -> Option<(String, NbtTag)> {
-        let entry = self.parse_or_revert(|parser| {
-            let key = parser.map_key()?;
-            parser.reader.skip_whitespace();
-            if parser.reader.peek() == Some(':') {
-                parser.reader.skip();
-                Some((key, parser.literal()?))
-            } else {
-                parser.store_dynamic_error_and_suggest(&LITERAL_INCORRECT, ":", &[":"]);
-                None
-            }
-        })?;
-
-        if entry.0.is_empty() {
-            self.store_simple_error(&EMPTY_KEY);
-            None
-        } else {
-            Some(entry)
+    fn open_container(&mut self, depth: usize) -> Option<()> {
+        if depth >= sculith_nbt::MAX_NBT_DEPTH {
+            self.store_simple_error(&ERROR_DATA_TOO_DEEP);
+            return None;
         }
+        self.reader.skip();
+        Some(())
     }
 
-    fn map_entries(&mut self) -> HashMap<String, NbtTag> {
-        self.repeated_with_trailing_comma(Self::map_entry, HashMap::new(), |map, element| {
-            map.insert(element.0, element.1);
-        })
-    }
-
-    fn map_literal(&mut self) -> Option<NbtTag> {
-        let entries = self.parse_or_revert(|parser| {
-            parser.reader.skip_whitespace();
-            if parser.reader.peek() != Some('{') {
-                parser.store_dynamic_error_and_suggest(&LITERAL_INCORRECT, "{", &["}"]);
+    fn child(&mut self, parent: &mut Container, depth: usize) -> Option<Literal> {
+        if let Container::Compound(_, key) = parent {
+            *key = self.map_key()?;
+            if key.is_empty() {
+                self.store_simple_error(&EMPTY_KEY);
                 return None;
             }
-            parser.reader.skip();
-            let entries = parser.map_entries();
-            parser.reader.skip_whitespace();
-            if parser.reader.peek() != Some('}') {
-                parser.store_dynamic_error_and_suggest(&LITERAL_INCORRECT, "}", &["}"]);
+            self.reader.skip_whitespace();
+            if self.reader.peek() != Some(':') {
+                self.store_dynamic_error_and_suggest(&LITERAL_INCORRECT, ":", &[":"]);
                 return None;
             }
-            parser.reader.skip();
-            Some(entries)
-        })?;
-
-        Some(NbtTag::Compound(NbtCompound {
-            child_tags: entries.into_iter().map(|(k, v)| (k.into(), v)).collect(),
-        }))
+            self.reader.skip();
+        }
+        self.literal(depth)
     }
 
-    fn list_entries(&mut self) -> Vec<NbtTag> {
-        self.repeated_with_trailing_comma_vec(Self::literal)
+    fn finish_container(&mut self, frame: Container) -> Option<NbtTag> {
+        let (close, text) = frame.close();
+        if self.reader.peek() != Some(close) {
+            self.store_dynamic_error_and_suggest(&LITERAL_INCORRECT, text, &[text]);
+            return None;
+        }
+        self.reader.skip();
+        match frame {
+            Container::Compound(values, _) => Some(NbtTag::Compound(values)),
+            Container::List(values) => Some(NbtOps.create_list(values)),
+            Container::Call(name, args) => {
+                let count = args.len();
+                if let Some(op) = SnbtOperations::search(&name, count) {
+                    op(self, &args)
+                } else {
+                    self.store_dynamic_error(&NO_SUCH_OPERATION, format!("{name}/{count}"));
+                    None
+                }
+            }
+        }
     }
 
     fn array_prefix(&mut self) -> Option<ArrayPrefix> {
@@ -751,85 +753,40 @@ impl SnbtParser<'_, '_> {
         self.repeated_with_trailing_comma_vec(Self::integer_literal)
     }
 
-    fn list_literal(&mut self) -> Option<NbtTag> {
-        self.parse_or_revert(|parser| {
+    fn list_or_array(&mut self) -> Option<Literal> {
+        // A bare B, I or L can also be the first ordinary list element.
+        let Some(prefix) = self.parse_or_revert(|parser| {
+            let prefix = parser.array_prefix()?;
             parser.reader.skip_whitespace();
-            if parser.reader.peek() != Some('[') {
-                parser.store_dynamic_error_and_suggest(&LITERAL_INCORRECT, "[", &["["]);
+            if parser.reader.peek() != Some(';') {
+                parser.store_dynamic_error_and_suggest(&LITERAL_INCORRECT, ";", &[";"]);
                 return None;
             }
             parser.reader.skip();
-
-            if let Some((prefix, literals)) = parser.parse_or_revert(|parser| {
-                let prefix = parser.array_prefix()?;
-                parser.reader.skip_whitespace();
-                if parser.reader.peek() == Some(';') {
-                    parser.reader.skip();
-                    let entries = parser.int_array_entries();
-                    parser.reader.skip_whitespace();
-                    if parser.reader.peek() != Some(']') {
-                        parser.store_dynamic_error_and_suggest(&LITERAL_INCORRECT, "]", &["]"]);
-                        return None;
-                    }
-                    parser.reader.skip();
-
-                    Some((prefix, entries))
-                } else {
-                    parser.store_dynamic_error_and_suggest(&LITERAL_INCORRECT, ";", &[";"]);
-                    None
-                }
-            }) {
-                parser.create_prefixed_array(&literals[..], prefix)
-            } else {
-                let entries = parser.list_entries();
-
-                parser.reader.skip_whitespace();
-                if parser.reader.peek() != Some(']') {
-                    parser.store_dynamic_error_and_suggest(&LITERAL_INCORRECT, "]", &["]"]);
-                    return None;
-                }
-                parser.reader.skip();
-
-                Some(NbtOps.create_list(entries))
-            }
-        })
+            Some(prefix)
+        }) else {
+            return Some(Literal::Open(Container::List(Vec::new())));
+        };
+        let entries = self.int_array_entries();
+        self.reader.skip_whitespace();
+        if self.reader.peek() != Some(']') {
+            self.store_dynamic_error_and_suggest(&LITERAL_INCORRECT, "]", &["]"]);
+            return None;
+        }
+        self.reader.skip();
+        self.create_prefixed_array(&entries, prefix)
+            .map(Literal::Value)
     }
 
-    fn literal(&mut self) -> Option<NbtTag> {
-        enum Literal {
-            Tag(NbtTag),
-            Integer(IntegerLiteral),
-            String(String),
-        }
-
+    fn literal(&mut self, depth: usize) -> Option<Literal> {
         self.reader.skip_whitespace();
-
-        // This has to match the actual rules, so this code is pretty awkward.
-        let mut result = None;
-
         if matches!(self.reader.peek(), Some('0'..='9' | '+' | '-' | '.')) {
             if let Some(tag) = self.parse_or_revert(Self::float_literal) {
-                result = Some(Literal::Tag(tag));
-            } else if let Some(literal) = self.parse_or_revert(Self::integer_literal) {
-                result = Some(Literal::Integer(literal));
+                return Some(Literal::Value(tag));
             }
-        }
-
-        let result = if let Some(result) = result {
-            result
-        } else {
-            match self.reader.peek() {
-                Some('"' | '\'') => Literal::String(self.quoted_string_literal()?),
-                Some('{') => Literal::Tag(self.map_literal()?),
-                Some('[') => Literal::Tag(self.list_literal()?),
-                _ => Literal::Tag(self.unquoted_string_or_built_in()?),
-            }
-        };
-
-        Some(match result {
-            Literal::Tag(tag) => tag,
-            Literal::Integer(int) => {
-                match self.parse_integer_literal(&int, int.suffix.1.or(TypeSuffix::Int))? {
+            if let Some(int) = self.parse_or_revert(Self::integer_literal) {
+                let number = self.parse_integer_literal(&int, int.suffix.1.or(TypeSuffix::Int))?;
+                return Some(Literal::Value(match number {
                     Number::Byte(byte) => NbtTag::Byte(byte),
                     Number::Short(short) => NbtTag::Short(short),
                     Number::Int(int) => NbtTag::Int(int),
@@ -841,13 +798,64 @@ impl SnbtParser<'_, '_> {
                         );
                         return None;
                     }
-                }
+                }));
             }
-            Literal::String(string) => NbtTag::String(string.into()),
-        })
+        }
+        match self.reader.peek() {
+            Some('"' | '\'') => Some(Literal::Value(NbtTag::String(
+                self.quoted_string_literal()?.into(),
+            ))),
+            Some('{') => {
+                self.open_container(depth)?;
+                Some(Literal::Open(Container::Compound(
+                    NbtCompound::new(),
+                    String::new(),
+                )))
+            }
+            Some('[') => {
+                self.open_container(depth)?;
+                self.list_or_array()
+            }
+            _ => self.unquoted_string_or_built_in(depth),
+        }
+    }
+
+    fn parse_value(&mut self) -> Option<NbtTag> {
+        let mut parents = Vec::<Container>::new();
+        let mut next = self.literal(0)?;
+        loop {
+            let (mut parent, more) = match next {
+                Literal::Open(frame) => (frame, true),
+                Literal::Value(value) => {
+                    let Some(mut parent) = parents.pop() else {
+                        return Some(value);
+                    };
+                    parent.insert(value);
+                    self.reader.skip_whitespace();
+                    let comma = self.reader.peek() == Some(',');
+                    if comma {
+                        self.reader.skip();
+                    } else {
+                        self.store_dynamic_error_and_suggest(&LITERAL_INCORRECT, ",", &[","]);
+                    }
+                    (parent, comma)
+                }
+            };
+            self.reader.skip_whitespace();
+            if more
+                && self.reader.peek() != Some(parent.close().0)
+                && let Some(child) =
+                    self.parse_or_revert(|parser| parser.child(&mut parent, parents.len() + 1))
+            {
+                parents.push(parent);
+                next = child;
+            } else {
+                next = Literal::Value(self.finish_container(parent)?);
+            }
+        }
     }
 
     pub(super) fn parse(&mut self) -> Option<NbtTag> {
-        self.literal()
+        self.parse_or_revert(Self::parse_value)
     }
 }
