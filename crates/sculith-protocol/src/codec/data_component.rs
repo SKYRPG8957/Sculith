@@ -379,6 +379,20 @@ impl ComponentContext {
         }
     }
 
+    pub(super) fn supports(self, id: DataComponent) -> bool {
+        id != DataComponent::DispenseBehavior
+            || self
+                .version
+                .is_none_or(JavaMinecraftVersion::uses_26_4_layout)
+    }
+
+    pub(super) fn decode_id(self, wire: u8) -> Option<DataComponent> {
+        self.version.map_or_else(
+            || DataComponent::try_from_id(wire),
+            |version| DataComponent::from_java_id(wire, version),
+        )
+    }
+
     const fn nested(self) -> Option<Self> {
         if self.depth >= MAX_TEMPLATE_DEPTH {
             return None;
@@ -1114,6 +1128,7 @@ pub(super) fn read_component(
         return Ok(read_jukebox(seq, version)?.to_dyn());
     }
     match id {
+        DataComponent::DispenseBehavior => Ok(read_dispense_behavior(seq)?.to_dyn()),
         DataComponent::CustomData => Ok(CustomDataImpl::deserialize(seq)?.to_dyn()),
         DataComponent::MaxStackSize => Ok(MaxStackSizeImpl::deserialize(seq)?.to_dyn()),
         DataComponent::MaxDamage => Ok(MaxDamageImpl::deserialize(seq)?.to_dyn()),
@@ -1334,6 +1349,9 @@ pub(super) fn write_component(
         }
     }
     match id {
+        DataComponent::DispenseBehavior => {
+            write_dispense_behavior(get::<DispenseBehaviorImpl>(value), seq)
+        }
         DataComponent::CustomData => get::<CustomDataImpl>(value).serialize(seq),
         DataComponent::MaxStackSize => get::<MaxStackSizeImpl>(value).serialize(seq),
         DataComponent::MaxDamage => get::<MaxDamageImpl>(value).serialize(seq),
@@ -1883,8 +1901,25 @@ fn serialize_adventure_predicate(
         NbtTag::List(preds) => preds.as_slice(),
         _ => return Err(WritingError::Message("Invalid adventure predicate".into())),
     };
-    seq.write_var_int(&VarInt(checked_list_len(list.len(), MAX_REGISTRY_LIST)?))?;
-    for tag in list {
+    checked_list_len(list.len(), MAX_REGISTRY_LIST)?;
+    // Dropping only an unknown constraint would broaden an adventure-mode
+    // predicate. Omit that alternative in its entirety for older viewers.
+    let visible = list.iter().filter(|tag| {
+        context.supports(DataComponent::DispenseBehavior)
+            || !tag
+                .extract_compound()
+                .and_then(|c| c.get_compound("components"))
+                .is_some_and(|components| {
+                    components.child_tags.iter().any(|(key, _)| {
+                        DataComponent::try_from_name(key) == Some(DataComponent::DispenseBehavior)
+                    })
+                })
+    });
+    seq.write_var_int(&VarInt(checked_list_len(
+        visible.clone().count(),
+        MAX_REGISTRY_LIST,
+    )?))?;
+    for tag in visible {
         let c = tag
             .extract_compound()
             .ok_or_else(|| WritingError::Message("Invalid block predicate".into()))?;
@@ -1994,7 +2029,7 @@ fn deserialize_adventure_predicate(
                 .ok_or_else(|| ReadingError::TooLarge("Nested block predicates".into()))?;
             let id = u8::try_from(seq.get_var_int()?.0)
                 .ok()
-                .and_then(|wire| DataComponent::from_java_id(wire, context.registry()))
+                .and_then(|wire| context.decode_id(wire))
                 .filter(|id| id.is_persistent() && !exact.has(id.to_name()))
                 .ok_or_else(|| ReadingError::Message("Invalid block predicate component".into()))?;
             let data = read_component(id, seq, child)?.write_data();
@@ -2194,11 +2229,17 @@ impl VersionedComponentCodec for TooltipDisplayImpl {
         context: ComponentContext,
     ) -> Result<(), WritingError> {
         seq.write_bool(self.hide_tooltip)?;
+        checked_list_len(self.hidden_components.len(), MAX_HIDDEN)?;
+        let visible = self
+            .hidden_components
+            .iter()
+            .copied()
+            .filter(|&id| context.supports(id));
         seq.write_var_int(&VarInt(checked_list_len(
-            self.hidden_components.len(),
+            visible.clone().count(),
             MAX_HIDDEN,
         )?))?;
-        for comp in self.hidden_components.iter() {
+        for comp in visible {
             seq.write_var_int(&VarInt(i32::from(comp.java_id(context.registry()))))?;
         }
         Ok(())
@@ -2214,7 +2255,7 @@ impl VersionedComponentCodec for TooltipDisplayImpl {
         for _ in 0..len {
             let comp_id = u8::try_from(seq.get_var_int()?.0)
                 .ok()
-                .and_then(|id| DataComponent::from_java_id(id, context.registry()))
+                .and_then(|id| context.decode_id(id))
                 .ok_or_else(|| ReadingError::Message("Unknown hidden DataComponent ID".into()))?;
             if !hidden_components.contains(&comp_id) {
                 hidden_components.push(comp_id);
@@ -2709,6 +2750,64 @@ impl DataComponentCodec<Self> for DyeImpl {
             .ok_or_else(|| ReadingError::Message(format!("Invalid DyeColor id {id}")))?;
         Ok(Self { color })
     }
+}
+
+// Only identifiers and an argument-free list of action compounds are supported.
+// Do not deserialize an arbitrary NBT tree to learn which form we received.
+fn read_dispense_behavior(
+    seq: &mut impl NetworkReadExt,
+) -> Result<DispenseBehaviorImpl, ReadingError> {
+    use sculith_nbt::{COMPOUND_ID, END_ID, LIST_ID, STRING_ID};
+
+    fn name(seq: &mut impl NetworkReadExt) -> Result<String, ReadingError> {
+        let mut buf = [0; 96];
+        let len = usize::from(seq.get_u16_be()?);
+        let bytes = buf
+            .get_mut(..len)
+            .ok_or_else(|| ReadingError::TooLarge("Dispenser identifier".into()))?;
+        seq.read_bytes_to_buf(bytes)?;
+        std::str::from_utf8(bytes)
+            .map(str::to_owned)
+            .map_err(|_| ReadingError::Message("Invalid dispenser identifier".into()))
+    }
+
+    let invalid = || ReadingError::Message("Invalid dispense behavior".into());
+    match seq.get_u8()? {
+        STRING_ID => Ok(DispenseBehaviorImpl::Named(
+            DispensePreset::from_name(&name(seq)?).ok_or_else(invalid)?,
+        )),
+        LIST_ID => {
+            let element = seq.get_u8()?;
+            let count = usize::try_from(seq.get_i32_be()?).map_err(|_| invalid())?;
+            if count > DispenseBehaviorImpl::MAX_ACTIONS
+                || !(element == COMPOUND_ID || (count == 0 && element == END_ID))
+            {
+                return Err(invalid());
+            }
+            let mut steps = Vec::with_capacity(count);
+            for _ in 0..count {
+                if seq.get_u8()? != STRING_ID || name(seq)? != "type" {
+                    return Err(invalid());
+                }
+                steps.push(DispenseAction::from_name(&name(seq)?).ok_or_else(invalid)?);
+                if seq.get_u8()? != END_ID {
+                    return Err(invalid());
+                }
+            }
+            Ok(DispenseBehaviorImpl::Inline(steps))
+        }
+        _ => Err(invalid()),
+    }
+}
+
+fn write_dispense_behavior(
+    value: &DispenseBehaviorImpl,
+    seq: &mut impl NetworkWriteExt,
+) -> Result<(), WritingError> {
+    if let DispenseBehaviorImpl::Inline(steps) = value {
+        checked_list_len(steps.len(), DispenseBehaviorImpl::MAX_ACTIONS)?;
+    }
+    seq.write_nbt(value.write_data())
 }
 
 fn map_decoration_string(seq: &mut impl NetworkReadExt) -> Result<String, ReadingError> {
@@ -4195,7 +4294,7 @@ mod tests {
         }
         for mut input in [
             &[1, 0, 0, 0, 0, 1, 0][..], // partial value with a type-specific payload
-            &[1, 0, 0, 0, 1, 45, 0, 0], // 26.4 dispense_behavior is not a server component
+            &[1, 0, 0, 0, 1, 45, 0, 0], // Truncated dispense_behavior with an invalid root tag
             &[1, 0, 0, 0, 1, 0xd4, 2, 1, 0], // 340 must not narrow to 84 (break_sound)
         ] {
             assert!(

@@ -7069,6 +7069,16 @@ impl World {
             };
             change.access = access;
         }
+        self.commit_block_pair(changes, flags)
+    }
+
+    /// Validate both expected states and build access under the chunk locks.
+    /// Player edits go through `commit_player_block_pair` to refresh permissions.
+    pub(crate) fn commit_block_pair(
+        self: &Arc<Self>,
+        changes: [BlockChange; 2],
+        flags: [BlockFlags; 2],
+    ) -> bool {
         if !self.level.try_change_block_pair(changes) {
             return false;
         }

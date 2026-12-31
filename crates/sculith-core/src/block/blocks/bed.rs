@@ -11,7 +11,7 @@ use sculith_data::{Block, BlockDirection, BlockState, BlockStateId};
 use sculith_macros::sculith_block_from_tag;
 use sculith_util::math::position::BlockPos;
 use sculith_util::math::vector3::Vector3;
-use sculith_world::chunk::BlockChange;
+use sculith_world::chunk::{BlockChange, BuildAccess};
 use sculith_world::world::BlockFlags;
 
 use crate::block::BlockPlacement;
@@ -100,7 +100,30 @@ pub(crate) struct BedPlacement {
 }
 
 impl BedPlacement {
-    pub(crate) fn prepare(world: &World, player: &Player, mut foot: BlockChange) -> Option<Self> {
+    pub(crate) fn prepare(world: &World, player: &Player, foot: BlockChange) -> Option<Self> {
+        Self::prepare_pair(world, foot, |pos| world.item_build_access(player, pos))
+    }
+
+    pub(crate) fn for_dispenser(
+        world: &World,
+        position: BlockPos,
+        expected: BlockStateId,
+        replacement: BlockStateId,
+    ) -> Option<Self> {
+        let foot = BlockChange {
+            position,
+            expected,
+            replacement,
+            access: BuildAccess::Unrestricted,
+        };
+        Self::prepare_pair(world, foot, |_| Some(BuildAccess::Unrestricted))
+    }
+
+    fn prepare_pair(
+        world: &World,
+        mut foot: BlockChange,
+        access: impl FnOnce(BlockPos) -> Option<BuildAccess>,
+    ) -> Option<Self> {
         let mut props = BedProperties::from_state_id(foot.replacement);
         let block = foot.replacement.to_block();
         props.part = BedPart::Foot;
@@ -116,7 +139,7 @@ impl BedPlacement {
             position,
             expected,
             replacement: props.to_state_id(block),
-            access: world.item_build_access(player, position)?,
+            access: access(position)?,
         };
         Some(Self { foot, head })
     }
@@ -128,10 +151,24 @@ impl BedPlacement {
         if !world.commit_player_block_pair(player, changes, [flags; 2]) {
             return false;
         }
+        Self::finish_placement(world, changes);
+        true
+    }
+
+    pub(crate) fn dispense(self, world: &Arc<World>) -> bool {
+        let flags = BlockFlags::NOTIFY_ALL | BlockFlags::SKIP_BLOCK_ADDED_CALLBACK;
+        let changes = [self.foot, self.head];
+        if !world.commit_block_pair(changes, [flags; 2]) {
+            return false;
+        }
+        Self::finish_placement(world, changes);
+        true
+    }
+
+    fn finish_placement(world: &Arc<World>, changes: [BlockChange; 2]) {
         // Colored beds need a Bedrock actor for their dye even though the
         // Java registry has no block entity type for beds.
-        if self
-            .foot
+        if changes[0]
             .replacement
             .to_block()
             .has_tag(&BlockTag::MINECRAFT_BEDS)
@@ -142,7 +179,6 @@ impl BedPlacement {
                 }
             }
         }
-        true
     }
 }
 

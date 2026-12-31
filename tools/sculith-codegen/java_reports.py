@@ -86,6 +86,18 @@ def registry_ranges(reports, registries):
     return mappings
 
 
+def dispense_behaviors(reports, registries):
+    # Stable item names let this table survive registry reordering.
+    result = {}
+    for key in sorted(registries["minecraft:item"]["entries"]):
+        name = key.removeprefix("minecraft:")
+        item = load(reports / "minecraft/components/item" / (name + ".json"))
+        behavior = item["components"]["minecraft:dispense_behavior"].removeprefix("minecraft:")
+        if behavior != "default":
+            result[name] = behavior
+    return result
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("reports", type=Path, help="generated/reports from Java 26.4")
@@ -106,6 +118,7 @@ def main():
     OUTPUT.mkdir(exist_ok=True)
     output("26_4_packets.json", output_packets)
     output("26_4_extra_sounds.json", extra_sounds(registries))
+    output("26_4_dispense_behaviors.json", dispense_behaviors(reports, registries))
     tables = []
     for registry, runs in mappings.items():
         rows = ",\n    ".join(json.dumps(run) for run in runs)

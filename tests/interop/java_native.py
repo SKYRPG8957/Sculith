@@ -464,6 +464,121 @@ def check_beacon(process, log, clients, position):
     print(f"JAVA_BEACON_PASS clients={len(clients)} payer={payer.name} levels=4 speed=2 ticks=340 flags=15,7")
 
 
+def dispenser_slots(client):
+    # Named behavior, explicit removal, and an empty action list are distinct.
+    # Legacy viewers receive ordinary stone in all three slots.
+    return {
+        0: b"\x01\x01\x01\x00\x2d\x08\x00\x0dminecraft:tnt",
+        1: b"\x01\x01\x00\x01\x2d",
+        2: b"\x01\x01\x01\x00\x2d\x09\x00\x00\x00\x00\x00",
+    } if client.current else dict.fromkeys(range(3), b"\x01\x01\x00\x00")
+
+
+def playlist_window(client, position, *, restored=False):
+    x, y, z = position
+    packed = (x & 0x3ffffff) << 38 | (z & 0x3ffffff) << 12 | ((y + 1) & 0xfff)
+    cb = client.profile["clientbound"]["play"]
+    click = struct.pack(">BQBfffBBB", 0, packed, 1, 0.5, 1.0, 0.5, 0, 0, 2)
+    client.send(client.profile["serverbound"]["play"]["use_item_on"], click)
+    window = None
+    contents = False
+    props = {}
+    for packet, fields in play_packets(client, deadline=time.monotonic() + 10):
+        if packet == cb["open_screen"]:
+            window, menu = fields.vi(), fields.vi()
+            assert window > 0 and menu == (8 if client.current else 2), ("playlist", client.name, window, menu)
+        elif packet == cb["container_set_content"] and fields.vi() == window:
+            fields.vi()
+            assert fields.vi() == 63, ("playlist slots", client.name)
+            if restored:
+                for slot, encoded in dispenser_slots(client).items():
+                    got = fields.take(len(encoded))
+                    assert got == encoded, ("restored dispenser", client.name, slot, got.hex())
+            contents = True
+        elif packet == cb["container_set_data"] and fields.vi() == window:
+            key, value = struct.unpack(">hh", fields.rest())
+            props[key] = value
+        if contents and (restored or props == ({0: -1} if client.current else {})):
+            return window
+    raise AssertionError(("missing playlist menu", client.name, window, props))
+
+
+def check_saved_playlist(server, root, port, position):
+    log = root / "playlist-restart.log"
+    x, y, z = position
+    with running(server, root, log) as process:
+        clients = []
+        try:
+            for protocol in PROFILES:
+                client = NativeJava(port, protocol, True)
+                clients.append(client)
+                client.configure()
+                client.join()
+            for index, client in enumerate(clients):
+                command(process, f"tp {client.name} {x+index-0.5} {y} {z+2.5}")
+            flush_views(clients, b"diskread")
+            for client in clients:
+                window = playlist_window(client, position, restored=True)
+                client.send(client.profile["serverbound"]["play"]["container_close"], varint(window))
+            flush_views(clients, b"diskdone")
+            print(f"JAVA_PLAYLIST_RESTORE_PASS clients={len(clients)} slots=3")
+        finally:
+            for client in clients:
+                client.socket.close()
+
+
+def check_playlist(process, log, clients, position):
+    # Reuse the beacon platform and the connected viewers on each native protocol.
+    x, y, z = position
+    offset = log.stat().st_size
+    command(process, f"setblock {x} {y} {z} minecraft:jukebox")
+    command(process, f"setblock {x} {y+1} {z} minecraft:chest")
+    command(process, f"execute if block {x} {y} {z} minecraft:jukebox[playlist_mode=true] run time query gametime")
+    wait(process, log, "The game time is ", offset, 10)
+    flush_views(clients, b"playlist")
+    windows = {client: playlist_window(client, position) for client in clients}
+
+    command(process, f"item replace block {x} {y+1} {z} container.6 with minecraft:music_disc_13")
+    for client in clients:
+        cb = client.profile["clientbound"]["play"]
+        # Both editions of the menu see the same disc taken from the chest. Only
+        # the new Java layout receives the cursor used to select the next disc.
+        empty = updated = False
+        for packet, fields in play_packets(client, deadline=time.monotonic() + 10):
+            if packet == cb["container_set_slot"] and fields.vi() == windows[client]:
+                fields.vi()
+                if struct.unpack(">h", fields.take(2))[0] == 6 and fields.vi() == 0:
+                    empty = True
+            elif packet == cb["container_set_data"] and fields.vi() == windows[client]:
+                assert client.current and struct.unpack(">hh", fields.rest()) == (0, 6), client.name
+                updated = True
+            if empty and (updated or not client.current):
+                break
+        else:
+            raise AssertionError(("missing disc rotation", client.name, empty, updated))
+    patches = ('dispense_behavior="minecraft:tnt"', "!dispense_behavior", "dispense_behavior=[]")
+    for slot, patch in enumerate(patches):
+        command(process, f"item replace block {x} {y+1} {z} container.{slot} with minecraft:stone[{patch}]")
+    for client in clients:
+        cb = client.profile["clientbound"]["play"]
+        expected = dispenser_slots(client)
+        for packet, fields in play_packets(client, deadline=time.monotonic() + 10):
+            if packet != cb["container_set_slot"] or fields.vi() != windows[client]:
+                continue
+            fields.vi()
+            slot = struct.unpack(">h", fields.take(2))[0]
+            if slot in expected:
+                assert fields.rest() == expected.pop(slot), ("dispense_behavior", client.name, slot)
+            if not expected:
+                break
+        assert not expected, ("missing item patch", client.name, expected)
+
+        client.send(client.profile["serverbound"]["play"]["container_close"], varint(windows[client]))
+    flush_views(clients, b"playdone")
+    print(f"JAVA_PLAYLIST_PASS clients={len(clients)} slot=6")
+
+
+
 def setup(root, port, extra):
     settings = {
         ("", "allow_nether"): "false", ("", "allow_end"): "false",
@@ -518,9 +633,11 @@ def main():
                 position = check_fills(process, log, reconnected)
                 check_jukebox(process, reconnected, position)
                 check_beacon(process, log, reconnected, position)
+                check_playlist(process, log, reconnected, position)
             finally:
                 for client in clients:
                     client.socket.close()
+        check_saved_playlist(args.server, root, port, position)
 
 
 if __name__ == "__main__":

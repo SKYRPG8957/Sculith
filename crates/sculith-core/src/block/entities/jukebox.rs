@@ -12,7 +12,7 @@ use sculith_util::math::position::BlockPos;
 use crate::block::blocks::jukebox::JukeboxBlock;
 use crate::block::entities::BlockEntity;
 use crate::world::World;
-use sculith_inventory::{Clearable, Inventory};
+use sculith_inventory::{Clearable, Inventory, PropertyDelegate};
 
 mod playlist;
 
@@ -185,6 +185,10 @@ impl BlockEntity for JukeboxBlockEntity {
         self
     }
 
+    fn to_property_delegate(self: Arc<Self>) -> Option<Arc<dyn PropertyDelegate>> {
+        Some(self)
+    }
+
     fn get_inventory(self: Arc<Self>) -> Option<Arc<dyn Inventory>> {
         Some(self)
     }
@@ -327,6 +331,28 @@ impl JukeboxBlockEntity {
 }
 
 /// Implements single-slot inventory for jukebox (matches vanilla's `SingleStackInventory`)
+// The menu reads the last source slot. The client combines it with the chest
+// contents to find the next disc, so the server must not advance it here.
+impl PropertyDelegate for JukeboxBlockEntity {
+    fn get_property(&self, index: i32) -> i32 {
+        if index != 0 {
+            return 0;
+        }
+        self.record_stack
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .cursor
+            .filter(|slot| (0..27).contains(slot))
+            .unwrap_or(-1)
+    }
+
+    fn set_property(&self, _index: i32, _value: i32) {}
+
+    fn get_properties_size(&self) -> i32 {
+        1
+    }
+}
+
 impl Inventory for JukeboxBlockEntity {
     fn size(&self) -> usize {
         1

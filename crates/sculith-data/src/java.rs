@@ -85,14 +85,18 @@ impl crate::data_component::DataComponent {
     #[must_use]
     pub fn from_java_id(id: u8, version: JavaMinecraftVersion) -> Option<Self> {
         let local = if version.uses_26_4_layout() {
-            // 26.4 inserts dispense_behavior. Do not decode it as a different component.
-            java_ids::DATA_COMPONENT_TYPE
+            // The 26.3 prefix stays ordered. New components are appended to the
+            // stable table even if Java inserts them in the middle.
+            if id == Self::DispenseBehavior.java_id(version) {
+                return Some(Self::DispenseBehavior);
+            }
+            java_ids::DATA_COMPONENT_TYPE[..Self::DispenseBehavior.to_id() as usize]
                 .binary_search(&u16::from(id))
                 .ok()? as u8
         } else {
             id
         };
-        Self::try_from_id(local)
+        Self::try_from_id(local).filter(|&ty| ty != Self::DispenseBehavior)
     }
 }
 
@@ -162,7 +166,37 @@ pub fn menu(id: i32, version: JavaMinecraftVersion) -> i32 {
         JavaMinecraftVersion::V_26_4 | JavaMinecraftVersion::V_26_4_1 => java_ids::MENU
             .get(id as usize)
             .map_or(id, |&value| i32::from(value)),
+        #[cfg(feature = "screen")]
+        _ if id == crate::screen::WindowType::Jukebox as i32 => {
+            crate::screen::WindowType::Generic9x3 as i32
+        }
         _ => id,
+    }
+}
+
+#[cfg(all(test, feature = "screen"))]
+#[test]
+fn playlist_menu_is_inserted_on_the_wire_only() {
+    use crate::screen::WindowType;
+    use JavaMinecraftVersion::{V_26_3, V_26_4, V_26_4_1};
+
+    assert_eq!(WindowType::Stonecutter as i32, 24);
+    assert_eq!(WindowType::Jukebox as i32, 25);
+    for version in [V_26_3, V_26_4, V_26_4_1] {
+        let current = version.uses_26_4_layout();
+        assert_eq!(menu(WindowType::Generic9x3 as i32, version), 2);
+        assert_eq!(
+            menu(WindowType::Jukebox as i32, version),
+            if current { 8 } else { 2 }
+        );
+        assert_eq!(
+            menu(WindowType::Anvil as i32, version),
+            if current { 9 } else { 8 }
+        );
+        assert_eq!(
+            menu(WindowType::Stonecutter as i32, version),
+            if current { 25 } else { 24 }
+        );
     }
 }
 

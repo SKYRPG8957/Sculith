@@ -141,6 +141,16 @@ impl<S: crate::source::CommandSource> ArgumentType<S> for ItemStackArgumentType 
 
         if reader.peek() == Some('[') {
             stack.patch = read_components(reader)?;
+            // A named preset identical to the item's built-in default has no
+            // wire override. Keep explicit removals, including on plain items.
+            stack.patch.retain(|(id, value)| {
+                *id != DataComponent::DispenseBehavior
+                    || !value.as_ref().is_some_and(|given| {
+                        item.components
+                            .iter()
+                            .any(|(key, default)| key == id && default.equal(given.as_ref()))
+                    })
+            });
         }
 
         Ok(stack)
@@ -175,6 +185,55 @@ mod test {
 
     fn parse(input: &str) -> Result<ItemStack, CommandSyntaxError> {
         ArgumentType::<DummySource>::parse(&ItemStackArgumentType, &mut StringReader::new(input))
+    }
+
+    #[test]
+    fn dispenser_patches_preserve_explicit_removals_and_elide_default_values()
+    -> Result<(), &'static str> {
+        use sculith_data::data_component_impl::{DispenseBehaviorImpl, DispensePreset};
+        let empty = parse(r#"stone[dispense_behavior="minecraft:default"]"#)
+            .map_err(|_| "default stone")?;
+        assert!(empty.patch.is_empty());
+        let tnt = parse(r#"tnt[dispense_behavior="tnt"]"#).map_err(|_| "default tnt")?;
+        assert!(tnt.patch.is_empty());
+        let changed = parse(r#"arrow[dispense_behavior="dropper"]"#).map_err(|_| "dropper")?;
+        assert_eq!(
+            changed.get_data_component::<DispenseBehaviorImpl>(),
+            Some(&DispenseBehaviorImpl::Named(DispensePreset::Dropper))
+        );
+        let removed = parse("arrow[!dispense_behavior]").map_err(|_| "removed")?;
+        assert!(
+            removed
+                .get_data_component::<DispenseBehaviorImpl>()
+                .is_none()
+        );
+        assert_eq!(removed.patch.len(), 1);
+        assert!(parse(r#"arrow[dispense_behavior="minecraft:other"]"#).is_err());
+        assert!(parse(r#"arrow[dispense_behavior=[{type:"minecraft:drop"}]]"#).is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn dispenser_patches_survive_world_saves_and_recipe_templates() -> Result<(), &'static str> {
+        use sculith_nbt::compound::NbtCompound;
+
+        for text in [
+            "arrow",
+            "arrow[!dispense_behavior]",
+            r#"stone[dispense_behavior="minecraft:tnt"]"#,
+            "stone[dispense_behavior=[]]",
+            r#"stone[dispense_behavior=[{type:"insert_into_container"},{type:"drop_item"}]]"#,
+        ] {
+            let stack = parse(text).map_err(|_| text)?;
+            let mut saved = NbtCompound::new();
+            stack.write_item_stack(&mut saved);
+            let restored = ItemStack::read_item_stack(&saved).ok_or(text)?;
+            assert!(stack.are_equal(&restored), "{text}");
+            let template = stack.write_item_stack_template();
+            let result = ItemStack::read_item_stack_template(&template).ok_or(text)?;
+            assert!(stack.are_equal(&result), "{text}");
+        }
+        Ok(())
     }
 
     #[test]

@@ -601,6 +601,7 @@ const fn bedrock_container_slot(
             WindowType::Generic9x1
             | WindowType::Generic9x2
             | WindowType::Generic9x3
+            | WindowType::Jukebox
             | WindowType::Generic9x4
             | WindowType::Generic9x5
             | WindowType::Generic9x6
@@ -10141,6 +10142,7 @@ impl InventoryPlayer for Player {
                         WindowType::Generic9x1
                             | WindowType::Generic9x2
                             | WindowType::Generic9x3
+                            | WindowType::Jukebox
                             | WindowType::Generic9x4
                             | WindowType::Generic9x5
                             | WindowType::Generic9x6

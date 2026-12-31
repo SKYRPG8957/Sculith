@@ -2,22 +2,24 @@ use std::sync::Arc;
 
 use crate::block::entities::BlockEntity;
 use crate::block::entities::chest::ChestBlockEntity;
+use crate::block::entities::jukebox::JukeboxBlockEntity;
 use crate::block::entities::trapped_chest::TrappedChestBlockEntity;
 use sculith_data::BlockStateId;
 use sculith_data::block_properties::{
     BlockProperties, ChestLikeProperties, ChestType, HorizontalFacing,
 };
 use sculith_data::entity::EntityPose;
+use sculith_data::screen::WindowType;
 use sculith_data::sound::Sound;
 use sculith_data::tag::{self, Taggable};
 use sculith_data::{Block, BlockDirection, translation};
-use sculith_inventory::Inventory;
 use sculith_inventory::double::DoubleInventory;
 use sculith_inventory::generic_container_screen_handler::{create_generic_9x3, create_generic_9x6};
 use sculith_inventory::player::player_inventory::PlayerInventory;
 use sculith_inventory::screen_handler::{
-    InventoryPlayer, ScreenHandlerFactory, SharedScreenHandler,
+    InventoryPlayer, ScreenHandler, ScreenHandlerFactory, ScreenProperty, SharedScreenHandler,
 };
+use sculith_inventory::{Inventory, PropertyDelegate};
 use sculith_macros::{sculith_block, sculith_block_from_tag};
 use sculith_util::GameMode;
 use sculith_util::math::boundingbox::BoundingBox;
@@ -45,6 +47,7 @@ use super::container_loot as loot;
 struct ChestScreenFactory {
     inventory: Arc<dyn Inventory>,
     loot_pending: bool,
+    playlist: Option<Arc<dyn PropertyDelegate>>,
 }
 
 impl ScreenHandlerFactory for ChestScreenFactory {
@@ -61,7 +64,13 @@ impl ScreenHandlerFactory for ChestScreenFactory {
         let concrete_handler = if self.inventory.size() > 27 {
             create_generic_9x6(sync_id, player_inventory, self.inventory.clone(), player)
         } else {
-            create_generic_9x3(sync_id, player_inventory, self.inventory.clone(), player)
+            let mut handler =
+                create_generic_9x3(sync_id, player_inventory, self.inventory.clone(), player);
+            if let Some(cursor) = &self.playlist {
+                handler.get_behaviour_mut().window_type = Some(WindowType::Jukebox);
+                handler.add_property(ScreenProperty::new(cursor.clone(), 0));
+            }
+            handler
         };
 
         let concrete_arc = Arc::new(Mutex::new(concrete_handler));
@@ -363,6 +372,28 @@ fn get_chest_comparator_output(args: &GetComparatorOutputArgs<'_>) -> Option<u8>
 ///
 /// Unpacks deferred loot tables on first open (for non-spectator players) and combines
 /// connected inventories for double chests if neither chest half is obstructed.
+fn playlist_property(
+    args: &GetScreenHandlerFactoryArgs<'_>,
+    chest: &Arc<dyn BlockEntity>,
+) -> Option<Arc<dyn PropertyDelegate>> {
+    // Bedrock and older Java clients keep the usual chest and its property layout.
+    if !args.player.client.java()?.version.load().uses_26_4_layout() {
+        return None;
+    }
+    let below = args.position.down();
+    if args.world.get_block_state_id_if_loaded(&below)?.to_block() != &Block::JUKEBOX
+        || !Arc::ptr_eq(
+            &super::jukebox::JukeboxBlock::playlist_container(args.world, &below)?,
+            chest,
+        )
+    {
+        return None;
+    }
+    let jukebox = args.world.get_block_entity(&below)?;
+    jukebox.as_any().downcast_ref::<JukeboxBlockEntity>()?;
+    jukebox.to_property_delegate()
+}
+
 fn get_chest_screen_handler_factory(
     args: GetScreenHandlerFactoryArgs<'_>,
 ) -> Option<Box<dyn ScreenHandlerFactory>> {
@@ -406,6 +437,11 @@ fn get_chest_screen_handler_factory(
         || second
             .as_ref()
             .is_some_and(|(_, actor)| actor.has_loot_table());
+    let playlist = if second.is_none() {
+        playlist_property(&args, &first)
+    } else {
+        None
+    };
     let first_inventory = first.get_inventory()?;
     let inventory = if let Some((_, actor)) = second {
         let second_inventory = actor.get_inventory()?;
@@ -422,6 +458,7 @@ fn get_chest_screen_handler_factory(
     Some(Box::new(ChestScreenFactory {
         inventory,
         loot_pending,
+        playlist,
     }))
 }
 

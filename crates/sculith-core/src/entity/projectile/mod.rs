@@ -66,6 +66,24 @@ pub fn apply_on_projectile_spawned(
     }
 }
 
+/// All three launch paths use the same triangular spread and initial rotation.
+/// The caller owns the entity's motion guard when it is already in the world.
+pub(crate) fn launch_velocity(
+    entity: &Entity,
+    direction: Vector3<f64>,
+    power: f64,
+    uncertainty: f64,
+) {
+    let deviation = 0.017_227_5 * uncertainty;
+    let spread = || (rand::random::<f64>() - rand::random::<f64>()) * deviation;
+    let velocity = direction.normalize().add_raw(spread(), spread(), spread()) * power;
+    entity.velocity.store(velocity);
+    entity.set_rotation(
+        velocity.x.atan2(velocity.z) as f32 * 57.295_776,
+        velocity.y.atan2(velocity.horizontal_length()) as f32 * 57.295_776,
+    );
+}
+
 pub struct ThrownItemEntity {
     pub entity: Entity,
     pub owner: owner::ProjectileOwner,
@@ -110,26 +128,8 @@ impl ThrownItemEntity {
     }
 
     pub fn set_velocity(&self, x: f64, y: f64, z: f64, power: f64, uncertainty: f64) {
-        fn next_triangular(mode: f64, deviation: f64) -> f64 {
-            deviation.mul_add(rand::random::<f64>() - rand::random::<f64>(), mode)
-        }
-
         let _motion = self.entity.hold_actor_motion();
-        let velocity = Vector3::new(x, y, z)
-            .normalize()
-            .add_raw(
-                next_triangular(0.0, 0.017_227_5 * uncertainty),
-                next_triangular(0.0, 0.017_227_5 * uncertainty),
-                next_triangular(0.0, 0.017_227_5 * uncertainty),
-            )
-            .multiply(power, power, power);
-
-        self.entity.velocity.store(velocity);
-        let len = velocity.horizontal_length();
-        self.entity.set_rotation(
-            velocity.x.atan2(velocity.z) as f32 * 57.295_776,
-            velocity.y.atan2(len) as f32 * 57.295_776,
-        );
+        launch_velocity(&self.entity, Vector3::new(x, y, z), power, uncertainty);
     }
 }
 

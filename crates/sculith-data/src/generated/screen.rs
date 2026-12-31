@@ -26,4 +26,5 @@ pub enum WindowType {
     Smoker,
     CartographyTable,
     Stonecutter,
+    Jukebox,
 }

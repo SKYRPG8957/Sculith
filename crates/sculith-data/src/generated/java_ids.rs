@@ -179,8 +179,11 @@ pub static BLOCK_STATE: [u16; 37838usize] = expand(&[
     (37427u16, 37836u16, 8600u16),
     (37837u16, 37837u16, 8599u16),
 ]);
-pub static DATA_COMPONENT_TYPE: [u16; 122usize] =
-    expand(&[(0u16, 44u16, 0u16), (45u16, 121u16, 46u16)]);
+pub static DATA_COMPONENT_TYPE: [u16; 123usize] = expand(&[
+    (0u16, 44u16, 0u16),
+    (45u16, 121u16, 46u16),
+    (122u16, 122u16, 45u16),
+]);
 pub static ENTITY_TYPE_FROM_WIRE: [u16; 163usize] = [
     0u16, 1u16, 2u16, 3u16, 4u16, 5u16, 6u16, 7u16, 8u16, 9u16, 10u16, 11u16, 12u16, 13u16, 14u16,
     15u16, 16u16, 17u16, 18u16, 19u16, 20u16, 21u16, 22u16, 23u16, 24u16, 25u16, 26u16, 27u16,
@@ -388,7 +391,11 @@ pub static ITEM: [u16; 1686usize] = expand(&[
     (1684u16, 1684u16, 428u16),
     (1685u16, 1685u16, 425u16),
 ]);
-pub static MENU: [u16; 25usize] = expand(&[(0u16, 7u16, 0u16), (8u16, 24u16, 9u16)]);
+pub static MENU: [u16; 26usize] = expand(&[
+    (0u16, 7u16, 0u16),
+    (8u16, 24u16, 9u16),
+    (25u16, 25u16, 8u16),
+]);
 pub static PARTICLE_TYPE: [u16; 129usize] = expand(&[
     (0u16, 30u16, 0u16),
     (31u16, 63u16, 32u16),

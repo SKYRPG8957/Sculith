@@ -10,6 +10,7 @@ use sculith_data::{
     tag::{self, Taggable},
 };
 use sculith_util::math::position::BlockPos;
+use sculith_world::chunk::BuildAccess;
 use sculith_world::world::BlockFlags;
 
 use super::{
@@ -142,6 +143,14 @@ impl VerticalPlacement {
         let Some(access) = world.item_build_access(player, self.lower) else {
             return false;
         };
+        self.place(world, access)
+    }
+
+    pub(crate) fn dispense(&self, world: &Arc<World>) -> bool {
+        self.place(world, BuildAccess::Unrestricted)
+    }
+
+    fn place(&self, world: &Arc<World>, access: BuildAccess) -> bool {
         let placed = world
             .level
             .read_chunk_sync(&self.lower.chunk_position(), |chunk| {

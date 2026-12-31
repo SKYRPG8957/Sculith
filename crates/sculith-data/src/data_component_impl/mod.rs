@@ -130,14 +130,28 @@ macro_rules! default_impl {
     };
 }
 
+/// HashOps writes String.length() followed by little-endian UTF-16 units.
+/// A supplementary character spans two units even at a buffer boundary.
 pub fn get_str_hash(val: &str) -> u32 {
     let mut digest = Digest::new();
-    digest.update(&[12u8]);
-    digest.update(&(val.len() as u32).to_le_bytes());
-    let byte = val.as_bytes();
-    for i in byte {
-        digest.update(&[*i, 0u8]);
+    digest.update(&[12]);
+    let units = if val.is_ascii() {
+        val.len()
+    } else {
+        val.encode_utf16().count()
+    };
+    digest.update(&(units as u32).to_le_bytes());
+    let mut buf = [0; 128];
+    let mut used = 0;
+    for unit in val.encode_utf16() {
+        buf[used..used + 2].copy_from_slice(&unit.to_le_bytes());
+        used += 2;
+        if used == buf.len() {
+            digest.update(&buf);
+            used = 0;
+        }
     }
+    digest.update(&buf[..used]);
     digest.finalize() as u32
 }
 
@@ -687,6 +701,7 @@ pub mod basic;
 pub mod block_entity;
 pub mod book;
 pub mod combat;
+pub mod dispense;
 pub mod entity_variant;
 pub mod food;
 pub mod utility;
@@ -696,6 +711,7 @@ pub use basic::*;
 pub use block_entity::*;
 pub use book::*;
 pub use combat::*;
+pub use dispense::*;
 pub use entity_variant::*;
 pub use food::*;
 pub use utility::*;
@@ -710,6 +726,7 @@ pub fn read_data(id: DataComponent, data: &NbtTag) -> Option<Box<dyn DataCompone
         DataComponent::MaxDamage => Some(MaxDamageImpl::read_data(data)?.to_dyn()),
         DataComponent::Unbreakable => Some(UnbreakableImpl::read_data(data)?.to_dyn()),
         DataComponent::Food => Some(FoodImpl::read_data(data)?.to_dyn()),
+        DataComponent::DispenseBehavior => Some(DispenseBehaviorImpl::read_data(data)?.to_dyn()),
         DataComponent::Tool => Some(ToolImpl::read_data(data)?.to_dyn()),
         DataComponent::Enchantable => Some(EnchantableImpl::read_data(data)?.to_dyn()),
         DataComponent::DamageResistant => Some(DamageResistantImpl::read_data(data)?.to_dyn()),
@@ -871,6 +888,26 @@ pub fn read_data(id: DataComponent, data: &NbtTag) -> Option<Box<dyn DataCompone
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn component_string_hash_matches_java_utf16() {
+        // HashOps.CRC32C_INSTANCE.createString(text).asInt() on Java 26.4.1.
+        for (text, hash) in [
+            ("", 1_615_905_556),
+            ("스컬리스", 1_356_102_759),
+            ("소환사의 활", -1_912_317_579),
+            ("안녕 🏹", 1_649_852_158),
+            ("é", 1_244_315_078),
+            ("e\u{301}", -1_791_550_995),
+            ("🎯", 373_698_486),
+        ] {
+            assert_eq!(get_str_hash(text) as i32, hash);
+        }
+        let split_pair = format!("{}🏹{}", "한".repeat(63), "글".repeat(64));
+        assert_eq!(get_str_hash(&split_pair) as i32, 2_065_677_180);
+        assert_eq!(get_str_hash(&"a".repeat(64)) as i32, -989_316_276);
+        assert_eq!(get_str_hash(&"잎".repeat(64)) as i32, 1_464_046_966);
+    }
 
     #[test]
     fn hash() {

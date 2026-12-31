@@ -2019,6 +2019,32 @@ pub fn build() -> TokenStream {
         serde_json::from_str(&fs::read_to_string("../../assets/items.json").unwrap())
             .expect("Failed to parse items.json");
 
+    let Ok(dispense_behaviors) = serde_json::from_str::<BTreeMap<String, String>>(include_str!(
+        "../../../assets/java/26_4_dispense_behaviors.json"
+    )) else {
+        return quote! { compile_error!("Invalid dispenser defaults"); };
+    };
+    if !dispense_behaviors.keys().all(|key| items.contains_key(key)) {
+        return quote! { compile_error!("Unknown item in dispenser defaults"); };
+    }
+
+    // A shared tuple keeps the existing component order and avoids emitting
+    // the same promoted trait object in every item declaration.
+    let component_name = |preset: &str| format_ident!("DISPENSE_{}", preset.to_shouty_snake_case());
+    let presets = dispense_behaviors
+        .values()
+        .map(String::as_str)
+        .chain(std::iter::once("default"))
+        .collect::<std::collections::BTreeSet<_>>();
+    let dispense_constants = presets.iter().map(|&preset| {
+        let ident = component_name(preset);
+        let variant = format_ident!("{}", preset.to_pascal_case());
+        quote! {
+            const #ident: (DataComponent, &dyn DataComponentImpl) =
+                (DispenseBehavior, &DispenseBehaviorImpl::Named(DispensePreset::#variant));
+        }
+    });
+
     let java_fallbacks = crate::content_update()
         .into_iter()
         .filter_map(|(name, update)| {
@@ -2283,6 +2309,10 @@ pub fn build() -> TokenStream {
 
         let components = &item.components;
         let components_tokens = components.to_token_stream();
+        let behavior = dispense_behaviors
+            .get(name)
+            .map_or("default", String::as_str);
+        let dispense = component_name(behavior);
 
         let crafting_remainder = item
             .crafting_remainder
@@ -2304,7 +2334,7 @@ pub fn build() -> TokenStream {
                 id: #id_lit,
                 registry_key: #name,
                 crafting_remainder: #crafting_remainder,
-                components: &[#components_tokens],
+                components: &[#components_tokens Self::#dispense,],
             };
         });
 
@@ -2550,6 +2580,7 @@ pub fn build() -> TokenStream {
         }
 
         impl Item {
+            #(#dispense_constants)*
             #constants
 
             #[must_use]

@@ -125,6 +125,7 @@ pub enum DataComponent {
     SignTextBack = 119u8,
     Waxed = 120u8,
     CushionColor = 121u8,
+    DispenseBehavior = 122u8,
 }
 impl DataComponent {
     #[must_use]
@@ -257,6 +258,7 @@ impl DataComponent {
             119u8 => Some(Self::SignTextBack),
             120u8 => Some(Self::Waxed),
             121u8 => Some(Self::CushionColor),
+            122u8 => Some(Self::DispenseBehavior),
             _ => None,
         }
     }
@@ -430,6 +432,7 @@ impl DataComponent {
             "minecraft:sign_text_back" | "sign_text_back" => Some(Self::SignTextBack),
             "minecraft:waxed" | "waxed" => Some(Self::Waxed),
             "minecraft:cushion/color" | "cushion_color" => Some(Self::CushionColor),
+            "minecraft:dispense_behavior" | "dispense_behavior" => Some(Self::DispenseBehavior),
             _ => None,
         }
     }
@@ -559,6 +562,7 @@ impl DataComponent {
             Self::SignTextBack => "minecraft:sign_text_back",
             Self::Waxed => "minecraft:waxed",
             Self::CushionColor => "minecraft:cushion/color",
+            Self::DispenseBehavior => "minecraft:dispense_behavior",
         }
     }
     #[must_use]
@@ -687,6 +691,7 @@ impl DataComponent {
             Self::SignTextBack => true,
             Self::Waxed => true,
             Self::CushionColor => true,
+            Self::DispenseBehavior => true,
         }
     }
     #[must_use]
@@ -820,6 +825,7 @@ impl DataComponent {
             Self::SignTextBack => false,
             Self::Waxed => false,
             Self::CushionColor => false,
+            Self::DispenseBehavior => false,
         }
     }
 }

@@ -3,6 +3,19 @@
 import time
 
 from inventory_requests import native
+from prepare_flat import command, wait
+
+
+def check_playlist(server, log):
+    # Bedrock transfers use a regular chest window. The Java-only component
+    # must survive withdrawing a single item and merging it back into the stack.
+    offset = log.stat().st_size
+    command(server, "execute if block 3 -61 0 minecraft:jukebox[playlist_mode=true] run data get block 3 -60 0")
+    wait(server, log, "has the following block data", offset, 10)
+    result, = (line for line in log.read_bytes()[offset:].decode().splitlines()
+               if "has the following block data" in line)
+    assert result.count("minecraft:dispense_behavior") == 1 and "minecraft:dropper" in result, result
+    command(server, "forceload remove 3 0")
 
 
 def check(server, port, root, probe, callbacks):
@@ -11,10 +24,13 @@ def check(server, port, root, probe, callbacks):
     time.sleep(.2)
     try:
         native(server, port, root, probe, "--storage-inventory", "StoreNative", setup=(
+            "forceload add 3 0\n",
+            "setblock 3 -61 0 minecraft:jukebox\n",
             "setblock 3 -60 0 minecraft:chest\n",
-            "item replace block 3 -60 0 container.0 with minecraft:diamond_block 64\n",
+            'item replace block 3 -60 0 container.0 with minecraft:diamond_block[dispense_behavior="minecraft:dropper"] 64\n',
             "item replace block 3 -60 0 container.1 with minecraft:grass_block 64\n",
         ))
+        check_playlist(server, root / "server.log")
         if callbacks:
             # The next viewer must load the saved chunk, not reuse the live chest.
             log = root / "server.log"
@@ -43,4 +59,4 @@ def check(server, port, root, probe, callbacks):
             assert len(interacts) == (0 if veto else 1), interacts
         drops = [row for row in rows if "PROBE_INVENTORY_DROP" in row and "player=StoreDropDeny" in row]
         assert len(drops) == 1 and "count=1 cancelled=true" in drops[0], drops
-    return "native chest transfers and invalid request readback; with callbacks, saved chunk reload, vetoes and mutation"
+    return "native playlist chest transfers, retained dispenser component and invalid request readback; with callbacks, saved chunk reload, vetoes and mutation"

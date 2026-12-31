@@ -16,7 +16,7 @@ pub const fn to_wit_screen(window_type: WindowType) -> WitScreen {
     match window_type {
         WindowType::Generic9x1 => WitScreen::Generic9x1,
         WindowType::Generic9x2 => WitScreen::Generic9x2,
-        WindowType::Generic9x3 => WitScreen::Generic9x3,
+        WindowType::Generic9x3 | WindowType::Jukebox => WitScreen::Generic9x3,
         WindowType::Generic9x4 => WitScreen::Generic9x4,
         WindowType::Generic9x5 => WitScreen::Generic9x5,
         WindowType::Generic9x6 => WitScreen::Generic9x6,

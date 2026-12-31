@@ -596,6 +596,38 @@ pub(crate) fn can_replace_with_other_block(block: &Block, state: &BlockState) ->
 }
 
 impl BlockRegistry {
+    pub(crate) fn apply_block_state_component(
+        block: &'static Block,
+        state: BlockStateId,
+        stack: &ItemStack,
+    ) -> BlockStateId {
+        let Some(values) = stack.get_data_component::<BlockStateImpl>() else {
+            return state;
+        };
+        let Some(base) = block.properties(state) else {
+            return state;
+        };
+        let mut props = base.to_props();
+        for (key, value) in values.properties.iter() {
+            if let Ok(property) = block.parse_property(key, value)
+                && let Some(slot) = props.iter_mut().find(|p| p.key() == property.key())
+            {
+                *slot = property;
+            }
+        }
+        block.from_properties(&props).to_state_id(block)
+    }
+
+    pub(crate) fn placement_is_clear(
+        world: &World,
+        position: BlockPos,
+        state: BlockStateId,
+    ) -> bool {
+        BlockState::from_id(state)
+            .get_block_collision_shapes_at(&position)
+            .all(|shape| !Self::has_blocking_entity_in_box(world, &shape.at_pos(position)))
+    }
+
     pub fn bone_meal(
         &self,
         block: &Block,
@@ -904,31 +936,7 @@ impl BlockRegistry {
             placement,
         );
 
-        if let Some(block_state_comp) = held_stack.get_data_component::<BlockStateImpl>()
-            && let Some(props) = placed_block.properties(new_state)
-        {
-            let mut prop_list = props.to_props();
-            for (k, v) in block_state_comp.properties.iter() {
-                for p in &mut prop_list {
-                    if p.key().to_str() == k.as_ref() {
-                        for state_entry in placed_block.states {
-                            if let Some(sp) = placed_block.properties(state_entry.id)
-                                && let Some(candidate) = sp
-                                    .to_props()
-                                    .into_iter()
-                                    .find(|cp| cp.key() == p.key() && cp.value_str() == v.as_ref())
-                            {
-                                *p = candidate;
-                                break;
-                            }
-                        }
-                    }
-                }
-            }
-            new_state = placed_block
-                .from_properties(&prop_list)
-                .to_state_id(placed_block);
-        }
+        new_state = Self::apply_block_state_component(placed_block, new_state, held_stack);
 
         let plan = if vertical::handles(placed_block) {
             let Some(pair) =
@@ -969,11 +977,7 @@ impl BlockRegistry {
         let buildable = [Some((final_block_pos, new_state)), companion]
             .into_iter()
             .flatten()
-            .all(|(position, state)| {
-                BlockState::from_id(state)
-                    .get_block_collision_shapes_at(&position)
-                    .all(|shape| !Self::has_blocking_entity_in_box(&world, &shape.at_pos(position)))
-            });
+            .all(|(position, state)| Self::placement_is_clear(&world, position, state));
 
         let mut can_build_event = crate::plugin::block::block_can_build::BlockCanBuildEvent {
             block_to_build: placed_block,

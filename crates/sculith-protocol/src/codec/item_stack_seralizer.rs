@@ -19,19 +19,64 @@ use std::io::Cursor;
 #[derive(Clone)]
 pub struct ItemStackSerializer<'a>(pub Cow<'a, ItemStack>);
 
-fn item_component_counts(stack: &ItemStack) -> (u8, u8) {
-    let mut to_add = 0u8;
-    let mut to_remove = 0u8;
+// Count and write from the same view, including removals. The stable Wasm
+// template format is independent of the client currently holding the item.
+fn visible_patch(
+    stack: &ItemStack,
+    context: ComponentContext,
+) -> impl Iterator<Item = (DataComponent, Option<&dyn DataComponentImpl>)> + Clone {
+    stack
+        .patch
+        .iter()
+        .filter(move |(id, _)| context.supports(*id))
+        .map(|(id, value)| (*id, value.as_deref()))
+}
 
-    for (_, data) in &stack.patch {
-        if data.is_none() {
-            to_remove += 1;
-        } else {
-            to_add += 1;
+fn write_patch(
+    stack: &ItemStack,
+    context: ComponentContext,
+    length_prefixed: bool,
+    write: &mut impl NetworkWriteExt,
+) -> Result<(), WritingError> {
+    if stack.patch.len() > 256 {
+        return Err(WritingError::Message("Too many item components".into()));
+    }
+    let entries = visible_patch(stack, context);
+    let (added, removed) = entries
+        .clone()
+        .fold((0, 0), |(added, removed), (_, value)| {
+            if value.is_some() {
+                (added + 1, removed)
+            } else {
+                (added, removed + 1)
+            }
+        });
+    write.put_var_int(&VarInt(added))?;
+    write.put_var_int(&VarInt(removed))?;
+    for (id, value) in entries.clone() {
+        if let Some(data) = value {
+            if data.get_self_enum() != id {
+                return Err(WritingError::Message("Item component type mismatch".into()));
+            }
+            write.put_var_int(&VarInt(i32::from(id.java_id(context.registry()))))?;
+            if length_prefixed {
+                let mut buf = Vec::new();
+                write_component(id, data, &mut buf, context)?;
+                let len = i32::try_from(buf.len())
+                    .map_err(|_| WritingError::Message("Item component too large".into()))?;
+                write.put_var_int(&VarInt(len))?;
+                write.write_slice(&buf)?;
+            } else {
+                write_component(id, data, write, context)?;
+            }
         }
     }
-
-    (to_add, to_remove)
+    for (id, value) in entries {
+        if value.is_none() {
+            write.put_var_int(&VarInt(i32::from(id.java_id(context.registry()))))?;
+        }
+    }
+    Ok(())
 }
 
 fn serialize_item_stack_with_id(
@@ -44,26 +89,9 @@ fn serialize_item_stack_with_id(
         if stack.is_empty() {
             write.put_var_int(&VarInt(0))
         } else {
-            let (to_add, to_remove) = item_component_counts(stack);
             write.put_var_int(&VarInt::from(stack.item_count))?;
             write.put_var_int(&VarInt::from(item_id))?;
-            write.put_var_int(&VarInt::from(to_add))?;
-            write.put_var_int(&VarInt::from(to_remove))?;
-
-            for (id, data) in &stack.patch {
-                if let Some(data) = data {
-                    write.put_var_int(&VarInt(i32::from(id.java_id(version))))?;
-                    serialize_for_version(*id, data.as_ref(), write, version)?;
-                }
-            }
-
-            for (id, data) in &stack.patch {
-                if data.is_none() {
-                    write.put_var_int(&VarInt(i32::from(id.java_id(version))))?;
-                }
-            }
-
-            Ok(())
+            write_patch(stack, ComponentContext::java(version), false, write)
         }
     } else if version >= JavaMinecraftVersion::V_1_13_2 {
         if stack.is_empty() {
@@ -109,29 +137,9 @@ fn serialize_length_prefixed_item_stack_with_id(
         if stack.is_empty() {
             write.put_var_int(&VarInt(0))
         } else {
-            let (to_add, to_remove) = item_component_counts(stack);
             write.put_var_int(&VarInt::from(stack.item_count))?;
             write.put_var_int(&VarInt::from(item_id))?;
-            write.put_var_int(&VarInt::from(to_add))?;
-            write.put_var_int(&VarInt::from(to_remove))?;
-
-            for (id, data) in &stack.patch {
-                if let Some(data) = data {
-                    write.put_var_int(&VarInt(i32::from(id.java_id(version))))?;
-                    let mut comp_buf = Vec::new();
-                    serialize_for_version(*id, data.as_ref(), &mut comp_buf, version)?;
-                    write.put_var_int(&VarInt::from(comp_buf.len() as i32))?;
-                    write.write_slice(&comp_buf)?;
-                }
-            }
-
-            for (id, data) in &stack.patch {
-                if data.is_none() {
-                    write.put_var_int(&VarInt(i32::from(id.java_id(version))))?;
-                }
-            }
-
-            Ok(())
+            write_patch(stack, ComponentContext::java(version), true, write)
         }
     } else {
         serialize_item_stack_with_id(stack, item_id, version, write)
@@ -144,21 +152,18 @@ fn serialize_item_cost_with_id(
     version: JavaMinecraftVersion,
     write: &mut impl NetworkWriteExt,
 ) -> Result<(), WritingError> {
-    let component_count = stack
-        .patch
-        .iter()
-        .filter(|(_, data)| data.is_some())
-        .count();
+    let patch = visible_patch(stack, ComponentContext::java(version));
+    let component_count = patch.clone().filter(|(_, data)| data.is_some()).count();
     let component_count = i32::try_from(component_count)
         .map_err(|_| WritingError::Message("Too many item cost components".into()))?;
 
     write.put_var_int(&VarInt::from(item_id))?;
     write.put_var_int(&VarInt::from(stack.item_count))?;
     write.put_var_int(&VarInt(component_count))?;
-    for (id, data) in &stack.patch {
+    for (id, data) in patch {
         if let Some(data) = data {
             write.put_var_int(&VarInt(i32::from(id.java_id(version))))?;
-            serialize_for_version(*id, data.as_ref(), write, version)?;
+            serialize_for_version(id, data, write, version)?;
         }
     }
     Ok(())
@@ -166,13 +171,14 @@ fn serialize_item_cost_with_id(
 
 fn read_component_id(
     read: &mut impl NetworkReadExt,
-    version: JavaMinecraftVersion,
+    context: ComponentContext,
 ) -> Result<DataComponent, ReadingError> {
     let id_val = read.get_var_int()?.0;
     let id_u8 = id_val
         .try_into()
         .map_err(|_| ReadingError::Message(format!("Invalid component ID: {id_val}")))?;
-    DataComponent::from_java_id(id_u8, version)
+    context
+        .decode_id(id_u8)
         .ok_or_else(|| ReadingError::Message(format!("Unknown component ID: {id_val}")))
 }
 
@@ -240,7 +246,7 @@ fn read_length_prefixed_component(
     version: JavaMinecraftVersion,
     song_count: u32,
 ) -> Result<Option<ParsedComponent>, ReadingError> {
-    let id = read_component_id(read, version)?;
+    let id = read_component_id(read, ComponentContext::java(version))?;
     let byte_len = read.get_var_int()?.0;
     let byte_len: usize = byte_len
         .try_into()
@@ -312,7 +318,7 @@ impl ItemStackSerializer<'_> {
         let mut patch = Vec::with_capacity((num_to_add + num_to_remove) as usize);
 
         for _ in 0..num_to_add {
-            let id = read_component_id(read, version)?;
+            let id = read_component_id(read, ComponentContext::java(version))?;
 
             let component_impl = if id == DataComponent::CustomData {
                 CustomDataImpl::deserialize(read)?.to_dyn()
@@ -323,7 +329,7 @@ impl ItemStackSerializer<'_> {
         }
 
         for _ in 0..num_to_remove {
-            let id = read_component_id(read, version)?;
+            let id = read_component_id(read, ComponentContext::java(version))?;
             patch.push((id, None));
         }
 
@@ -443,7 +449,6 @@ impl ItemStackSerializer<'_> {
     ) -> Result<ItemStackSerializer<'static>, ReadingError> {
         const MAX_COMPONENTS: i32 = 256;
 
-        let version = context.registry();
         let raw_item_id = read.get_var_int()?;
         let item_count = read.get_var_int()?;
 
@@ -479,14 +484,14 @@ impl ItemStackSerializer<'_> {
         let mut patch = Vec::with_capacity(total_components as usize);
 
         for _ in 0..num_to_add {
-            let id = read_component_id(read, version)?;
+            let id = read_component_id(read, context)?;
 
             let component_impl = read_component(id, read, context)?;
             patch.push((id, Some(component_impl)));
         }
 
         for _ in 0..num_to_remove {
-            let id = read_component_id(read, version)?;
+            let id = read_component_id(read, context)?;
             patch.push((id, None));
         }
 
@@ -573,7 +578,10 @@ impl ItemStackSerializer<'_> {
         }
 
         for _ in 0..num_to_remove {
-            patch.push((read_component_id(read, version)?, None));
+            patch.push((
+                read_component_id(read, ComponentContext::java(version))?,
+                None,
+            ));
         }
 
         let item_id_u16 = item_id
@@ -689,41 +697,12 @@ impl ItemStackSerializer<'_> {
                 "Can't write empty item stack template".into(),
             ));
         }
-        if self.0.patch.len() > 256 {
-            return Err(WritingError::Message(
-                "Too many components in ItemStack template".into(),
-            ));
-        }
-        let to_add = self
-            .0
-            .patch
-            .iter()
-            .filter(|(_, data)| data.is_some())
-            .count();
-        let to_remove = self.0.patch.len() - to_add;
-        let version = context.registry();
         let item_id = context
             .version
             .map_or(self.0.item.id, |client| self.0.item.java_id(client));
         write.put_var_int(&VarInt::from(item_id))?;
         write.put_var_int(&VarInt::from(self.0.item_count))?;
-        write.put_var_int(&VarInt(to_add as i32))?;
-        write.put_var_int(&VarInt(to_remove as i32))?;
-
-        for (id, data) in &self.0.patch {
-            if let Some(data) = data {
-                write.put_var_int(&VarInt(i32::from(id.java_id(version))))?;
-                write_component(*id, data.as_ref(), write, context)?;
-            }
-        }
-
-        for (id, data) in &self.0.patch {
-            if data.is_none() {
-                write.put_var_int(&VarInt(i32::from(id.java_id(version))))?;
-            }
-        }
-
-        Ok(())
+        write_patch(&self.0, context, false, write)
     }
 
     #[must_use]
@@ -857,40 +836,30 @@ impl OptionalItemStackHash {
             {
                 return false;
             }
-            let calc = || {
-                let mut to_add = 0u8;
-                let mut to_remove = 0u8;
-                for (_id, data) in &other.patch {
-                    if data.is_none() {
-                        to_remove += 1;
-                    } else {
-                        to_add += 1;
-                    }
+            let patch = visible_patch(other, ComponentContext::java(hash.version));
+            let (added, removed) = patch.clone().fold((0, 0), |(added, removed), (_, value)| {
+                if value.is_some() {
+                    (added + 1, removed)
+                } else {
+                    (added, removed + 1)
                 }
-                (to_add, to_remove)
-            };
-            let (to_add, to_remove) = calc();
-            if to_add as usize != hash.components.added.len()
-                || to_remove as usize != hash.components.removed.len()
-            {
+            });
+            if added != hash.components.added.len() || removed != hash.components.removed.len() {
                 return false;
             }
-            for (other_id, data) in &other.patch {
+            for (id, data) in patch {
+                let wire = VarInt::from(id.java_id(hash.version));
                 if let Some(data) = data {
                     let checksum = data.get_hash();
-                    for (id, received) in &hash.components.added {
-                        if id == &VarInt::from(other_id.java_id(hash.version)) {
-                            if received == &checksum {
-                                break;
-                            }
-                            return false;
-                        }
+                    if !hash
+                        .components
+                        .added
+                        .iter()
+                        .any(|(id, value)| *id == wire && *value == checksum)
+                    {
+                        return false;
                     }
-                } else if !hash
-                    .components
-                    .removed
-                    .contains(&VarInt::from(other_id.java_id(hash.version)))
-                {
+                } else if !hash.components.removed.contains(&wire) {
                     return false;
                 }
             }
@@ -1017,6 +986,137 @@ mod freezing_tests {
                     Some(i32::from(potion.id))
                 );
             }
+        }
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod dispenser_component_tests {
+    use super::*;
+    use JavaMinecraftVersion::{V_26_3, V_26_4, V_26_4_1};
+    use sculith_data::data_component_impl::{DispenseAction, DispenseBehaviorImpl, DispensePreset};
+
+    #[test]
+    fn dispenser_ids_round_trip_in_their_own_registries() -> Result<(), &'static str> {
+        for version in [V_26_3, V_26_4, V_26_4_1] {
+            let count = if version == V_26_3 { 122 } else { 123 };
+            for wire in 0..count {
+                let kind = DataComponent::from_java_id(wire, version).ok_or("missing component")?;
+                assert_eq!(kind.java_id(version), wire);
+            }
+            assert!(DataComponent::from_java_id(count, version).is_none());
+        }
+        assert_eq!(
+            DataComponent::from_java_id(45, V_26_4_1),
+            Some(DataComponent::DispenseBehavior)
+        );
+        assert_eq!(DataComponent::DispenseBehavior.to_id(), 122);
+        Ok(())
+    }
+
+    #[test]
+    fn dispenser_clicks_validate_only_the_patch_shown_to_that_client() -> Result<(), ReadingError> {
+        let mut stone = ItemStack::new(1, &Item::STONE);
+        let mut wire = vec![1, 1, 1, 1, 45];
+        wire.extend_from_slice(&(-282_485_766i32).to_be_bytes());
+        wire.push(0);
+        let named = OptionalItemStackHash::read_with_version(&mut wire.as_slice(), V_26_4_1)?;
+        let disabled =
+            OptionalItemStackHash::read_with_version(&mut &[1, 1, 1, 0, 1, 45][..], V_26_4_1)?;
+        let old = OptionalItemStackHash::read_with_version(&mut &[1, 1, 1, 0, 0][..], V_26_3)?;
+        assert!(!named.hash_equals(&stone));
+        assert!(!disabled.hash_equals(&stone));
+        assert!(old.hash_equals(&stone));
+        stone.set_data_component(DispenseBehaviorImpl::Named(DispensePreset::Tnt));
+        assert!(named.hash_equals(&stone));
+        assert!(!disabled.hash_equals(&stone));
+        assert!(old.hash_equals(&stone));
+        stone.set_data_component(DispenseBehaviorImpl::Named(DispensePreset::Dropper));
+        assert!(!named.hash_equals(&stone));
+        stone.remove_data_component(DataComponent::DispenseBehavior);
+        assert!(disabled.hash_equals(&stone));
+        assert!(!named.hash_equals(&stone));
+        assert!(old.hash_equals(&stone));
+        Ok(())
+    }
+
+    #[test]
+    fn dispenser_additions_and_removals_follow_each_viewer()
+    -> Result<(), Box<dyn std::error::Error>> {
+        // Observed with Paper 26.4.1-94, one stone with an explicit tnt preset.
+        let current = b"\x01\x01\x01\x00\x2d\x08\x00\x0dminecraft:tnt";
+        let old = b"\x01\x01\x00\x00";
+        for version in [V_26_3, V_26_4, V_26_4_1] {
+            let mut stack = ItemStack::new(1, &Item::STONE);
+            stack.set_data_component(DispenseBehaviorImpl::Named(DispensePreset::Tnt));
+            let item = ItemStackSerializer::from(stack.clone());
+            let mut wire = Vec::new();
+            item.write_with_version(&mut wire, &version)?;
+            let modern = version.uses_26_4_layout();
+            assert_eq!(&wire[..], if modern { &current[..] } else { &old[..] });
+            let mut input = wire.as_slice();
+            let decoded = ItemStackSerializer::read_with_version(&mut input, &version)?.to_stack();
+            assert!(input.is_empty());
+            assert_eq!(decoded.patch.len(), usize::from(modern));
+            let mut prefixed = Vec::new();
+            item.write_length_prefixed_with_version(&mut prefixed, &version)?;
+            let mut input = prefixed.as_slice();
+            let decoded =
+                ItemStackSerializer::read_untrusted_with_version(&mut input, &version)?.to_stack();
+            assert!(input.is_empty());
+            assert_eq!(decoded.patch.len(), usize::from(modern));
+            let mut cost = Vec::new();
+            item.write_item_cost_with_version(&mut cost, &version)?;
+            assert_eq!(cost[2], u8::from(modern));
+            stack.remove_data_component(DataComponent::DispenseBehavior);
+            wire.clear();
+            ItemStackSerializer::from(stack).write_with_version(&mut wire, &version)?;
+            assert_eq!(
+                &wire[..],
+                if modern {
+                    &[1, 1, 0, 1, 45][..]
+                } else {
+                    &old[..]
+                }
+            );
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn dispenser_inline_steps_preserve_wasm_templates_and_validate_lengths()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let mut stack = ItemStack::new(1, &Item::ARROW);
+        let behavior = DispenseBehaviorImpl::Inline(vec![DispenseAction::DropItem]);
+        stack.set_data_component(behavior.clone());
+        let item = ItemStackSerializer::from(stack);
+        for context in [
+            ComponentContext::default(),
+            ComponentContext::java(V_26_4_1),
+        ] {
+            let mut data = Vec::new();
+            item.write_template_in(&mut data, context)?;
+            let mut input = data.as_slice();
+            let decoded = ItemStackSerializer::read_template_in(&mut input, context)?.to_stack();
+            assert!(input.is_empty());
+            assert_eq!(
+                decoded.get_data_component::<DispenseBehaviorImpl>(),
+                Some(&behavior)
+            );
+        }
+        for mut bytes in [
+            &[8, 255, 255][..],
+            &[9, 10, 255, 255, 255, 255],
+            &[9, 10, 0, 0, 0, 65],
+            &[9, 0, 0, 0, 0, 1],
+            &[9, 10, 0, 0, 0, 1, 10],
+            b"\x08\x00\x09other:tnt",
+        ] {
+            assert!(
+                deserialize_for_version(DataComponent::DispenseBehavior, &mut bytes, V_26_4_1)
+                    .is_err()
+            );
         }
         Ok(())
     }
