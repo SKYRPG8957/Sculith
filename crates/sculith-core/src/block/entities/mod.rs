@@ -5,7 +5,7 @@ use sculith_data::{Block, block_properties::BLOCK_ENTITY_TYPES};
 use sculith_nbt::compound::NbtCompound;
 use sculith_util::math::position::BlockPos;
 
-use crate::world::{BLOCK_ENTITY_CUSTOM_DATA_TAG, World};
+use crate::world::World;
 use sculith_data::BlockStateId;
 use sculith_inventory::Inventory;
 
@@ -69,58 +69,8 @@ mod vibration;
 pub use furnace_like_block_entity::ExperienceContainer;
 pub use sculith_inventory::PropertyDelegate;
 
-/// Projects stored block-entity data to what vanilla Java puts into its update tag.
-///
-/// Returns `None` for kinds without one. Their contents, such as chest items, command text
-/// or a lectern's book, reach a client only through the menu it opened. Unknown kinds count
-/// as private, so a new container cannot leak before someone lists it here.
-pub(crate) fn java_client_nbt(id: &str, mut nbt: NbtCompound) -> Option<NbtCompound> {
-    let kind = id.strip_prefix("minecraft:").unwrap_or(id);
-    if !matches!(
-        kind,
-        "banner"
-            | "beacon"
-            | "brushable_block"
-            | "campfire"
-            | "conduit"
-            | "copper_golem_statue"
-            | "creaking_heart"
-            | "decorated_pot"
-            | "end_gateway"
-            | "hanging_sign"
-            | "jigsaw"
-            | "mob_spawner"
-            | "piston"
-            | "potent_sulfur"
-            | "shelf"
-            | "sign"
-            | "skull"
-            | "structure_block"
-            | "test_block"
-            | "test_instance_block"
-            | "trial_spawner"
-            | "vault"
-    ) {
-        return None;
-    }
-    for key in [
-        "id",
-        "x",
-        "y",
-        "z",
-        "lock",
-        "Lock",
-        "LootTable",
-        "LootTableSeed",
-        "SpawnPotentials",
-        BLOCK_ENTITY_CUSTOM_DATA_TAG,
-        "PumpkinCustomData",
-        "BukkitValues",
-    ] {
-        nbt.child_tags.remove(key);
-    }
-    Some(nbt)
-}
+mod java_update;
+pub(crate) use java_update::java_client_nbt;
 
 //TODO: We need a mark_dirty for chests
 pub trait BlockEntity: Any + Send + Sync {

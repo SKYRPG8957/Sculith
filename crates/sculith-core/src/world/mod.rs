@@ -210,10 +210,7 @@ use sculith_util::{
 };
 use sculith_world::world::{GetBlockError, WorldPortalExt};
 use sculith_world::world_info::clock::WorldClockSnapshot;
-use sculith_world::{
-    biome,
-    chunk::{io::Dirtiable, palette::bedrock_water_state},
-};
+use sculith_world::{biome, chunk::io::Dirtiable};
 use sculith_world::{
     chunk::{ChunkData, ChunkEntityData, RegionalFluid},
     chunk_system::ChunkPos,
@@ -2812,7 +2809,7 @@ impl World {
             } else {
                 sent_both_layers = self.try_publish_bedrock_section(&updates, bedrock());
                 if !sent_both_layers {
-                    self.publish_individual_bedrock_blocks(&updates, bedrock());
+                    self.publish_bedrock_layer(&updates, bedrock(), block_updates::Layer::Blocks);
                 }
 
                 Self::broadcast_java_clients(&CMultiBlockUpdate::new(&updates), java());
@@ -2820,7 +2817,7 @@ impl World {
             for (block_pos, _) in &updates {
                 if let Some(block_entity) = self.get_block_entity(block_pos)
                     && let Some(nbt) = block_entity.chunk_data_nbt()
-                    && let Some(nbt) = java_client_nbt(block_entity.resource_location(), nbt)
+                    && let Some(nbt) = java_client_nbt(block_entity.resource_location(), &nbt)
                 {
                     let bytes = sculith_nbt::Nbt::from(nbt).write_unnamed();
                     Self::broadcast_java_clients(
@@ -2842,24 +2839,7 @@ impl World {
             if sent_both_layers {
                 continue;
             }
-            let mut bedrock_water_packets = Vec::new();
-            for (block_pos, block_state_id) in &updates {
-                let water_state = bedrock_water_state(*block_state_id);
-                let packet = sculith_protocol::bedrock::client::CUpdateBlock::with_layer(
-                    *block_pos,
-                    BlockState::to_be_network_id(water_state),
-                    1,
-                );
-                bedrock_water_packets.push(packet);
-            }
-
-            for client in bedrock() {
-                for packet in &bedrock_water_packets {
-                    if let Ok(data) = client.serialize_packet(packet) {
-                        client.try_enqueue_packet(data);
-                    }
-                }
-            }
+            self.publish_bedrock_layer(&updates, bedrock(), block_updates::Layer::Water);
         }
     }
 
@@ -8963,7 +8943,7 @@ impl World {
         let chunk_pos = block_pos.chunk_position();
 
         if let Some(nbt) = block_entity.chunk_data_nbt() {
-            let client_nbt = java_client_nbt(block_entity.resource_location(), nbt.clone());
+            let client_nbt = java_client_nbt(block_entity.resource_location(), &nbt);
             // The client sees a preview. Loot, claims, timers and participants stay on disk.
             let mut full_nbt = if block_entity.as_any().is::<BrushableBlockBlockEntity>()
                 || block_entity.as_any().is::<TrialSpawnerBlockEntity>()

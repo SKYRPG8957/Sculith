@@ -193,15 +193,21 @@ pub(crate) fn write_chunk_data_with_content(
         write.write_var_int(&VarInt(id as i32))?;
 
         let kind = nbt.get_string("id").unwrap_or_default();
+        let preview;
         let client_nbt = match kind {
             BrushableBlockBlockEntity::ID | "brushable_block" => {
-                BrushableBlockBlockEntity::public_nbt(nbt)
+                preview = BrushableBlockBlockEntity::public_nbt(nbt);
+                &preview
             }
             TrialSpawnerBlockEntity::ID | "trial_spawner" => {
-                TrialSpawnerBlockEntity::public_nbt(nbt, content)
+                preview = TrialSpawnerBlockEntity::public_nbt(nbt, content);
+                &preview
             }
-            VaultBlockEntity::ID | "vault" => VaultBlockEntity::public_nbt(nbt, content),
-            _ => nbt.clone(),
+            VaultBlockEntity::ID | "vault" => {
+                preview = VaultBlockEntity::public_nbt(nbt, content);
+                &preview
+            }
+            _ => nbt,
         };
         let client_nbt = java_client_nbt(kind, client_nbt).unwrap_or_default();
         write_compound_nbt(&mut write, &client_nbt, version)?;

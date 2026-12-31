@@ -115,6 +115,7 @@ fn chunks_keep_container_and_command_contents_private() -> Result<(), Box<dyn st
     ItemStack::new(1, &Item::COD).write_item_stack(&mut food);
     campfire.put_list("Items", vec![NbtTag::Compound(food)]);
     campfire.put_string("lock", "hidden_key".into());
+    campfire.put_string("plugin_state", PRIVATE.into());
     let mut actors = chunk
         .pending_block_entities
         .lock()
@@ -123,13 +124,15 @@ fn chunks_keep_container_and_command_contents_private() -> Result<(), Box<dyn st
     actors.insert(BlockPos::new(2, 78, 1), command);
     actors.insert(BlockPos::new(3, 78, 1), campfire);
     drop(actors);
-    let mut bytes = Vec::new();
-    write_chunk_data(&chunk, &mut bytes, &JavaMinecraftVersion::V_26_3)
-        .map_err(|_| "chunk encoding")?;
-    assert!(!contains(&bytes, "netherite_ingot"));
-    assert!(!contains(&bytes, "hidden_operator_text"));
-    assert!(!contains(&bytes, "hidden_key"));
-    // The food on a campfire is part of how it looks.
-    assert!(contains(&bytes, "minecraft:cod"));
+    for version in [JavaMinecraftVersion::V_26_3, JavaMinecraftVersion::V_26_4] {
+        let mut bytes = Vec::new();
+        write_chunk_data(&chunk, &mut bytes, &version).map_err(|_| "chunk encoding")?;
+        assert!(!contains(&bytes, "netherite_ingot"));
+        assert!(!contains(&bytes, "hidden_operator_text"));
+        assert!(!contains(&bytes, "hidden_key"));
+        assert!(!contains(&bytes, PRIVATE));
+        // The food on a campfire is part of how it looks.
+        assert!(contains(&bytes, "minecraft:cod"));
+    }
     Ok(())
 }

@@ -26,6 +26,12 @@ use crate::{
 
 use super::World;
 
+#[derive(Clone, Copy)]
+pub(super) enum Layer {
+    Blocks,
+    Water,
+}
+
 type BlockStates = HashMap<BlockPos, BlockStateId>;
 type BlockChanges = Vec<(BlockPos, BlockStateId)>;
 type SectionUpdates = HashMap<Vector3<i32>, BlockChanges>;
@@ -294,31 +300,39 @@ impl World {
         }
     }
 
-    pub(super) fn publish_individual_bedrock_blocks<'a>(
+    /// Share only the raw frames. Translation, packet events, and cancellation
+    /// remain per connection, in the same order as individual block updates.
+    pub(super) fn publish_bedrock_layer<'a>(
         &self,
         updates: &[(BlockPos, BlockStateId)],
         clients: impl Iterator<Item = &'a Arc<BedrockClient>>,
+        layer: Layer,
     ) {
-        let mut bedrock_packets = Vec::with_capacity(updates.len());
-        for (block_pos, block_state_id) in updates {
-            let be_block_id = BlockState::to_be_network_id(*block_state_id);
-            let update_packet = CUpdateBlock::new(*block_pos, be_block_id);
-            let actor_packet = self
-                .bedrock_block_entity_data(*block_state_id, *block_pos)
-                .map(|data| super::CBlockActorData::new(*block_pos, data));
-            bedrock_packets.push((update_packet, actor_packet));
+        let mut clients = clients.peekable();
+        let Some(first) = clients.peek() else { return };
+        let mut frames = Vec::with_capacity(updates.len());
+        for &(pos, state) in updates {
+            let packet = match layer {
+                Layer::Blocks => CUpdateBlock::new(pos, BlockState::to_be_network_id(state)),
+                Layer::Water => CUpdateBlock::with_layer(
+                    pos,
+                    BlockState::to_be_network_id(bedrock_water_state(state)),
+                    1,
+                ),
+            };
+            if let Ok(data) = first.serialize_packet(&packet) {
+                frames.push(data);
+            }
+            if matches!(layer, Layer::Blocks)
+                && let Some(data) = self.bedrock_block_entity_data(state, pos)
+                && let Ok(data) = first.serialize_packet(&super::CBlockActorData::new(pos, data))
+            {
+                frames.push(data);
+            }
         }
-
-        for be_client in clients {
-            for (update_packet, actor_packet) in &bedrock_packets {
-                if let Ok(data) = be_client.serialize_packet(update_packet) {
-                    be_client.try_enqueue_packet(data);
-                }
-                if let Some(actor_packet) = actor_packet
-                    && let Ok(data) = be_client.serialize_packet(actor_packet)
-                {
-                    be_client.try_enqueue_packet(data);
-                }
+        for client in clients {
+            for frame in &frames {
+                client.try_enqueue_packet(frame.clone());
             }
         }
     }
