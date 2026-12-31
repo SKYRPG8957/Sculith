@@ -68,6 +68,7 @@ fn verify_and_strip_identity(
     offer: &str,
     oidc_verifier: Option<&(String, Jwks)>,
 ) -> Result<(String, PublicKey), String> {
+    require_canonical_lines(offer)?;
     let identity = offer
         .lines()
         .find_map(|line| line.strip_prefix("a=identity:"))
@@ -110,6 +111,23 @@ fn verify_and_strip_identity(
         .join("\r\n");
     stripped.push_str("\r\n");
     Ok((stripped, public_key))
+}
+
+/// Rejects lines which WebRTC's SDP parser would read differently from [`str::lines`].
+///
+/// That parser skips a stray CR before a line and trims whitespace around its value. A
+/// fingerprint written as `\ra=fingerprint:` or `a= fingerprint:` would pin DTLS without
+/// being part of the signed payload.
+fn require_canonical_lines(offer: &str) -> Result<(), String> {
+    let canonical = offer.lines().all(|line| {
+        !line.contains('\r')
+            && !line
+                .strip_prefix("a=")
+                .is_some_and(|value| value.starts_with(char::is_whitespace))
+    });
+    canonical
+        .then_some(())
+        .ok_or_else(|| "SDP offer has malformed lines".to_string())
 }
 
 pub(super) fn authenticate_client_offer(
@@ -410,5 +428,49 @@ mod tests {
     fn online_mode_rejects_an_offer_without_identity() {
         let error = authenticate_client_offer("v=0\r\n", true, None).unwrap_err();
         assert_eq!(error, "SDP offer is missing its identity assertion");
+    }
+
+    #[test]
+    fn signed_offers_cannot_hide_another_fingerprint_from_the_verifier() {
+        let key = SigningKey::from_slice(&[7; 48]).unwrap();
+        let sdp = "v=0\r\no=- 1 1 IN IP4 0.0.0.0\r\ns=-\r\nt=0 0\r\nm=application 9 UDP/DTLS/SCTP webrtc-datachannel\r\na=fingerprint:sha-256 AA:BB\r\n";
+        let mut signed = add_server_identity(sdp, &key).unwrap();
+        // Client tokens carry the key as DER instead of the server's JWK.
+        let encoded = signed
+            .lines()
+            .find_map(|line| line.strip_prefix("a=identity:"))
+            .unwrap()
+            .to_string();
+        let mut identity: Value =
+            serde_json::from_slice(&general_purpose::STANDARD.decode(&encoded).unwrap()).unwrap();
+        let mut assertion: Value =
+            serde_json::from_str(identity["assertion"].as_str().unwrap()).unwrap();
+        let der = PublicKey::from(key.verifying_key())
+            .to_public_key_der()
+            .unwrap();
+        assertion["token"] = json!(sign_jws(
+            &key, &json!({"alg": "ES384"}),
+            &json!({"exp": unix_time() + 60, "cpk": general_purpose::STANDARD.encode(der.as_bytes())}),
+        ).unwrap());
+        identity["assertion"] = json!(assertion.to_string());
+        signed = signed.replace(
+            &encoded,
+            &general_purpose::STANDARD.encode(serde_json::to_vec(&identity).unwrap()),
+        );
+        assert!(authenticate_client_offer(&signed, true, None).is_ok());
+
+        for hidden in [
+            "\ra=fingerprint:sha-256 EE:EE",
+            "a= fingerprint:sha-256 EE:EE",
+        ] {
+            let tampered = signed.replace(
+                "a=fingerprint:sha-256 AA:BB",
+                &format!("{hidden}\r\na=fingerprint:sha-256 AA:BB"),
+            );
+            assert_eq!(
+                authenticate_client_offer(&tampered, true, None).unwrap_err(),
+                "SDP offer has malformed lines"
+            );
+        }
     }
 }

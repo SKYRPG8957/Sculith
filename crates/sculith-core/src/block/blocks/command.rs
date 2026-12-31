@@ -27,6 +27,7 @@ use sculith_protocol::bedrock::client::{
     CBlockActorData,
     container_open::{CContainerOpen, COMMAND_BLOCK_CONTAINER_TYPE, COMMAND_BLOCK_EDITOR_ID},
 };
+use sculith_protocol::{codec::var_int::VarInt, java::client::play::CBlockEntityData};
 use sculith_util::{GameMode, PermissionLvl, math::position::BlockPos};
 use sculith_world::tick::TickPriority;
 use sculith_world::world::BlockFlags;
@@ -670,8 +671,14 @@ impl BlockBehaviour for CommandBlock {
                 position: *args.position,
                 target_entity_id: (-1i64).into(),
             });
-        } else {
-            args.world.update_block_entity(&block_entity);
+        } else if let Some(nbt) = block_entity.chunk_data_nbt() {
+            // The editor waits for this data. Only the operator who opened it may read the
+            // command, so it never travels with the chunk or its block updates.
+            args.player.try_send_client_packet(&CBlockEntityData::new(
+                *args.position,
+                VarInt(block_entity.get_id() as i32),
+                sculith_nbt::Nbt::from(nbt).write_unnamed().as_ref().into(),
+            ));
         }
         BlockActionResult::SuccessServer
     }

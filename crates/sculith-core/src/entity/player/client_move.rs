@@ -511,6 +511,14 @@ impl Player {
         }
 
         if let Some(pos) = target
+            && !self.admits_client_step(entity, last_pos, pos)
+        {
+            self.apply_and_broadcast_look(requested);
+            self.reject_client_move();
+            return ClientMoveOutcome::Rejected;
+        }
+
+        if let Some(pos) = target
             && pos != last_pos
             && server.plugin_manager.has_handlers::<PlayerMoveEvent>()
         {
@@ -700,6 +708,7 @@ impl Player {
         if awaiting.is_some() || vehicle.is_some() || !passengers.is_empty() {
             return None;
         }
+        let budget = self.regional_step_budget(from, to)?;
         let _checkpoint = server.try_entity_save_guard()?;
         let world = self.world();
         let stamp = RegionalMoveStamp {
@@ -716,6 +725,7 @@ impl Player {
             Some(movement),
             stationary_action,
         )?;
+        self.spend_step_budget(budget);
         // A partially completed move leaves its remaining effects on the same
         // input queue. Its accepted controls already apply to the player.
         self.last_input.store(input.bits(), Ordering::Relaxed);

@@ -821,7 +821,13 @@ impl<'a> Explosion<'a> {
                 let decay_drops = self.block_interaction == BlockInteraction::DestroyWithDecay;
                 let explosion_radius = decay_drops.then_some(self.power);
 
-                for (pos, (block, state)) in &blocks {
+                for pos in blocks.keys() {
+                    // Destroying an earlier block can already have broken this one as its
+                    // support, and that break dropped the loot. Read what is still there.
+                    let (block, state) = world.get_block_and_state(pos);
+                    if state.is_air() {
+                        continue;
+                    }
                     let sculith_block = world.block_registry.block_behaviour(block.id);
 
                     if sculith_block.is_none_or(|s| s.should_drop_items_on_explosion()) {
@@ -930,6 +936,57 @@ mod tests {
                 }
             })
         }
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn explosions_drop_supported_blocks_once() -> Result<(), Box<dyn std::error::Error>> {
+        use crate::{entity::item::ItemEntity, net::bedrock::mixed_content_session};
+        use sculith_world::world::BlockFlags;
+
+        let folder = tempfile::tempdir()?;
+        crate::content::install_for_test(&folder)?;
+        let (_server, world, _players, _client) = mixed_content_session(&folder, "all").await;
+        let area = || (6..11).flat_map(|x| (6..11).map(move |z| (x, z)));
+        for top in [&Block::TORCH, &Block::RAIL] {
+            for (block, y) in [(&Block::DIRT, 100), (top, 101)] {
+                for (x, z) in area() {
+                    world.set_block_state(
+                        &BlockPos::new(x, y, z),
+                        block.default_state.id,
+                        BlockFlags::FORCE_STATE,
+                    );
+                }
+            }
+            Explosion::new(
+                4.0,
+                Vector3::new(8.5, 101.5, 8.5),
+                BlockInteraction::Destroy,
+            )
+            .explode(&world);
+            let left = area()
+                .filter(|&(x, z)| world.get_block(&BlockPos::new(x, 101, z)) == top)
+                .count();
+            let dropped: usize = world
+                .entities
+                .load()
+                .iter()
+                .filter_map(|entity| entity.cast_any().downcast_ref::<ItemEntity>())
+                .map(|entity| {
+                    let stack = entity
+                        .get_item_stack()
+                        .lock()
+                        .unwrap_or_else(PoisonError::into_inner);
+                    if stack.item.id == top.item_id {
+                        usize::from(stack.item_count)
+                    } else {
+                        0
+                    }
+                })
+                .sum();
+            assert!(left < 25, "{} survived", top.name);
+            assert_eq!(dropped, 25 - left, "{}", top.name);
+        }
+        Ok(())
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

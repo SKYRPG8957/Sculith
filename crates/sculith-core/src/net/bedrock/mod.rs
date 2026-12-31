@@ -83,6 +83,8 @@ mod experience_pickup;
 #[cfg(test)]
 mod fireball_wire;
 mod item_cooldown;
+#[cfg(test)]
+mod item_request_tests;
 mod item_use;
 pub mod level_chunk;
 pub mod login;

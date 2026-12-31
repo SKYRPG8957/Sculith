@@ -5,7 +5,7 @@ use sculith_data::{Block, block_properties::BLOCK_ENTITY_TYPES};
 use sculith_nbt::compound::NbtCompound;
 use sculith_util::math::position::BlockPos;
 
-use crate::world::World;
+use crate::world::{BLOCK_ENTITY_CUSTOM_DATA_TAG, World};
 use sculith_data::BlockStateId;
 use sculith_inventory::Inventory;
 
@@ -68,6 +68,59 @@ mod vibration;
 
 pub use furnace_like_block_entity::ExperienceContainer;
 pub use sculith_inventory::PropertyDelegate;
+
+/// Projects stored block-entity data to what vanilla Java puts into its update tag.
+///
+/// Returns `None` for kinds without one. Their contents, such as chest items, command text
+/// or a lectern's book, reach a client only through the menu it opened. Unknown kinds count
+/// as private, so a new container cannot leak before someone lists it here.
+pub(crate) fn java_client_nbt(id: &str, mut nbt: NbtCompound) -> Option<NbtCompound> {
+    let kind = id.strip_prefix("minecraft:").unwrap_or(id);
+    if !matches!(
+        kind,
+        "banner"
+            | "beacon"
+            | "brushable_block"
+            | "campfire"
+            | "conduit"
+            | "copper_golem_statue"
+            | "creaking_heart"
+            | "decorated_pot"
+            | "end_gateway"
+            | "hanging_sign"
+            | "jigsaw"
+            | "mob_spawner"
+            | "piston"
+            | "potent_sulfur"
+            | "shelf"
+            | "sign"
+            | "skull"
+            | "structure_block"
+            | "test_block"
+            | "test_instance_block"
+            | "trial_spawner"
+            | "vault"
+    ) {
+        return None;
+    }
+    for key in [
+        "id",
+        "x",
+        "y",
+        "z",
+        "lock",
+        "Lock",
+        "LootTable",
+        "LootTableSeed",
+        "SpawnPotentials",
+        BLOCK_ENTITY_CUSTOM_DATA_TAG,
+        "PumpkinCustomData",
+        "BukkitValues",
+    ] {
+        nbt.child_tags.remove(key);
+    }
+    Some(nbt)
+}
 
 //TODO: We need a mark_dirty for chests
 pub trait BlockEntity: Any + Send + Sync {
@@ -653,6 +706,43 @@ mod test {
     use sculith_nbt::compound::NbtCompound;
     use sculith_util::math::position::BlockPos;
     use std::sync::Arc;
+
+    #[tokio::test]
+    async fn block_updates_keep_container_contents_from_java_clients()
+    -> Result<(), Box<dyn std::error::Error>> {
+        use std::sync::atomic::Ordering::Relaxed;
+
+        use crate::block::entities::{
+            chest::ChestBlockEntity, command_block::CommandBlockEntity, sign::SignBlockEntity,
+        };
+        use sculith_protocol::ConnectionState;
+        use sculith_util::math::vector2::Vector2;
+        use sculith_world::cylindrical_chunk_iterator::Cylindrical;
+
+        let directory = tempfile::tempdir()?;
+        let (_server, world, [_, java], _client) =
+            crate::net::bedrock::mixed_block_session(&directory).await;
+        let connection = java.client.java().ok_or("Java")?;
+        connection.connection_state.store(ConnectionState::Play);
+        java.watched_section.store(Cylindrical::new(
+            Vector2::new(0, 0),
+            std::num::NonZeroU8::new(4).ok_or("view distance")?,
+        ));
+        let sent = |entity: Arc<dyn BlockEntity>| {
+            let before = connection.pending_bytes.load(Relaxed);
+            world.update_block_entity(&entity);
+            connection.pending_bytes.load(Relaxed) - before
+        };
+
+        let chest = ChestBlockEntity::new(BlockPos::new(1, 100, 1));
+        chest.set_stack(0, ItemStack::new(5, &Item::DIAMOND));
+        assert_eq!(sent(Arc::new(chest)), 0);
+        let command = CommandBlockEntity::new(BlockPos::new(2, 100, 1), true, false);
+        assert_eq!(sent(Arc::new(command)), 0);
+        let sign = SignBlockEntity::empty(BlockPos::new(3, 100, 1));
+        assert!(sent(Arc::new(sign)) > 0);
+        Ok(())
+    }
 
     /// A loaded block entity is serialized back into its chunk with
     /// `write_internal`, so whatever it holds has to survive that round trip or

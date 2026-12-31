@@ -99,6 +99,24 @@ async fn verify_oidc_token_path(
     })?
 }
 
+/// Verifies the client data signature on the Rayon thread pool.
+async fn verify_client_data(
+    server: &Server,
+    raw_token: Vec<u8>,
+    public_key: sculith_auth::p384::PublicKey,
+) -> Result<(), LoginError> {
+    let (tx, rx) = tokio::sync::oneshot::channel();
+    server.compute_pool.spawn(move || {
+        let res = std::str::from_utf8(&raw_token)
+            .map_err(|_| AuthError::InvalidTokenFormat)
+            .and_then(|token| sculith_auth::jwt::verify_client_signature(token, &public_key));
+        let _ = tx.send(res);
+    });
+    rx.await
+        .map_err(|_| AuthError::PublicKeyBuild("Task cancelled".into()))?
+        .map_err(LoginError::ChainValidationFailed)
+}
+
 #[allow(clippy::module_inception)]
 pub mod login;
 pub mod request_network_settings;

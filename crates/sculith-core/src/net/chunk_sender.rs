@@ -1597,10 +1597,10 @@ mod tests {
         let mut batch = batch_for(Vector2::new(0, 0), 0);
         let chunk = &batch.chunks[0].chunk;
         chunk.set_block_absolute_y(0, 64, 0, Block::ICICLE.default_state.id);
-        chunk.set_block_absolute_y(1, 64, 0, Block::CHEST.default_state.id);
+        chunk.set_block_absolute_y(1, 64, 0, Block::WHITE_BANNER.default_state.id);
         chunk.edit_block_actors(|actors| {
             let mut nbt = NbtCompound::new();
-            nbt.put_string("id", "minecraft:chest".into());
+            nbt.put_string("id", "minecraft:banner".into());
             nbt.put_string("CustomName", r#""terrain-marker""#.into());
             actors.insert(BlockPos::new(1, 64, 0), nbt);
             true

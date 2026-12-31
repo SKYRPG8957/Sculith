@@ -12,6 +12,7 @@ mod item_use;
 pub(crate) mod maps;
 mod merchant;
 mod merchant_inputs;
+mod move_check;
 pub(crate) use merchant::MerchantDrop;
 mod picking;
 pub(crate) mod respawn;
@@ -843,6 +844,8 @@ pub struct Player {
     pub mining: AtomicBool,
     pub start_mining_time: AtomicI32,
     pub tick_counter: AtomicI32,
+    /// Bounds the distance which the client may report per tick.
+    move_budget: Mutex<move_check::MoveBudget>,
     map_views: maps::MapViews,
     pub mining_pos: Mutex<BlockPos>,
     /// Vanilla `hasDelayedDestroy`: a finish below the progress threshold continues in tick.
@@ -1212,6 +1215,7 @@ impl Player {
             raid_omen_position: AtomicCell::new(None),
             entered_lava_pos: AtomicCell::new(None),
             tick_counter: AtomicI32::new(0),
+            move_budget: Mutex::new(move_check::MoveBudget::new()),
             map_views: maps::MapViews::default(),
             start_mining_time: AtomicI32::new(0),
             last_input: AtomicI8::new(0),
