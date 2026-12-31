@@ -97,3 +97,39 @@ fn trial_chamber_initial_java_chunk_projects_the_running_pack()
     }
     Ok(())
 }
+
+#[test]
+fn chunks_keep_container_and_command_contents_private() -> Result<(), Box<dyn std::error::Error>> {
+    let chunk = ChunkData::empty(0, 0);
+    let mut item = NbtCompound::new();
+    ItemStack::new(3, &Item::NETHERITE_INGOT).write_item_stack(&mut item);
+    let mut chest = NbtCompound::new();
+    chest.put_string("id", "minecraft:chest".into());
+    chest.put_list("Items", vec![NbtTag::Compound(item)]);
+    let mut command = NbtCompound::new();
+    command.put_string("id", "minecraft:command_block".into());
+    command.put_string("Command", "say hidden_operator_text".into());
+    let mut campfire = NbtCompound::new();
+    campfire.put_string("id", "minecraft:campfire".into());
+    let mut food = NbtCompound::new();
+    ItemStack::new(1, &Item::COD).write_item_stack(&mut food);
+    campfire.put_list("Items", vec![NbtTag::Compound(food)]);
+    campfire.put_string("lock", "hidden_key".into());
+    let mut actors = chunk
+        .pending_block_entities
+        .lock()
+        .map_err(|_| "block entities")?;
+    actors.insert(BlockPos::new(1, 78, 1), chest);
+    actors.insert(BlockPos::new(2, 78, 1), command);
+    actors.insert(BlockPos::new(3, 78, 1), campfire);
+    drop(actors);
+    let mut bytes = Vec::new();
+    write_chunk_data(&chunk, &mut bytes, &JavaMinecraftVersion::V_26_3)
+        .map_err(|_| "chunk encoding")?;
+    assert!(!contains(&bytes, "netherite_ingot"));
+    assert!(!contains(&bytes, "hidden_operator_text"));
+    assert!(!contains(&bytes, "hidden_key"));
+    // The food on a campfire is part of how it looks.
+    assert!(contains(&bytes, "minecraft:cod"));
+    Ok(())
+}

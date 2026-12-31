@@ -3,6 +3,7 @@ use crate::block::entities::{
     brushable_block::BrushableBlockBlockEntity,
     campfire::CampfireBlockEntity,
     command_block::{CommandBlockEntity, PENDING_COMMANDS_TAG, REPEAT_COUNTDOWN_TAG},
+    java_client_nbt,
     sculk_sensor::sensor_listener,
     trial_spawner::TrialSpawnerBlockEntity,
     vault::VaultBlockEntity,
@@ -2870,6 +2871,7 @@ impl World {
             for (block_pos, _) in &updates {
                 if let Some(block_entity) = self.get_block_entity(block_pos)
                     && let Some(nbt) = block_entity.chunk_data_nbt()
+                    && let Some(nbt) = java_client_nbt(block_entity.resource_location(), nbt)
                 {
                     let bytes = sculith_nbt::Nbt::from(nbt).write_unnamed();
                     Self::broadcast_java_clients(
@@ -9007,7 +9009,7 @@ impl World {
         let chunk_pos = block_pos.chunk_position();
 
         if let Some(nbt) = block_entity.chunk_data_nbt() {
-            let bytes = sculith_nbt::Nbt::from(nbt.clone()).write_unnamed();
+            let client_nbt = java_client_nbt(block_entity.resource_location(), nbt.clone());
             // The client sees a preview. Loot, claims, timers and participants stay on disk.
             let mut full_nbt = if block_entity.as_any().is::<BrushableBlockBlockEntity>()
                 || block_entity.as_any().is::<TrialSpawnerBlockEntity>()
@@ -9025,14 +9027,17 @@ impl World {
                 command.write_timers(&mut full_nbt);
             }
             self.add_block_entity_nbt(block_pos, &full_nbt);
-            self.broadcast_to_chunk(
-                chunk_pos,
-                &CBlockEntityData::new(
-                    block_pos,
-                    VarInt(block_entity.get_id() as i32),
-                    bytes.as_ref().into(),
-                ),
-            );
+            if let Some(client_nbt) = client_nbt {
+                let bytes = sculith_nbt::Nbt::from(client_nbt).write_unnamed();
+                self.broadcast_to_chunk(
+                    chunk_pos,
+                    &CBlockEntityData::new(
+                        block_pos,
+                        VarInt(block_entity.get_id() as i32),
+                        bytes.as_ref().into(),
+                    ),
+                );
+            }
         } else {
             self.level.read_chunk_sync(&chunk_pos, |chunk| {
                 chunk.edit_block_actors(|_| true);

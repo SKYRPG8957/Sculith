@@ -1,11 +1,9 @@
 use super::biomes::BiomeRegistry;
 use super::util::write_compound_nbt;
-use crate::block::entities::command_block::{PENDING_COMMANDS_TAG, REPEAT_COUNTDOWN_TAG};
 use crate::block::entities::{
-    brushable_block::BrushableBlockBlockEntity, trial_spawner::TrialSpawnerBlockEntity,
-    vault::VaultBlockEntity,
+    brushable_block::BrushableBlockBlockEntity, java_client_nbt,
+    trial_spawner::TrialSpawnerBlockEntity, vault::VaultBlockEntity,
 };
-use crate::world::BLOCK_ENTITY_CUSTOM_DATA_TAG;
 use sculith_protocol::codec::bit_set::BitSet;
 use sculith_protocol::codec::var_int::VarInt;
 use sculith_protocol::ser::NetworkWriteExt;
@@ -194,27 +192,18 @@ pub(crate) fn write_chunk_data_with_content(
         });
         write.write_var_int(&VarInt(id as i32))?;
 
-        let mut client_nbt = match nbt.get_string("id") {
-            Some(BrushableBlockBlockEntity::ID | "brushable_block") => {
+        let kind = nbt.get_string("id").unwrap_or_default();
+        let client_nbt = match kind {
+            BrushableBlockBlockEntity::ID | "brushable_block" => {
                 BrushableBlockBlockEntity::public_nbt(nbt)
             }
-            Some(TrialSpawnerBlockEntity::ID | "trial_spawner") => {
+            TrialSpawnerBlockEntity::ID | "trial_spawner" => {
                 TrialSpawnerBlockEntity::public_nbt(nbt, content)
             }
-            Some(VaultBlockEntity::ID | "vault") => VaultBlockEntity::public_nbt(nbt, content),
+            VaultBlockEntity::ID | "vault" => VaultBlockEntity::public_nbt(nbt, content),
             _ => nbt.clone(),
         };
-        client_nbt.child_tags.remove("id");
-        client_nbt.child_tags.remove("x");
-        client_nbt.child_tags.remove("y");
-        client_nbt.child_tags.remove("z");
-        client_nbt.child_tags.remove("LootTable");
-        client_nbt.child_tags.remove("LootTableSeed");
-        client_nbt.child_tags.remove(REPEAT_COUNTDOWN_TAG);
-        client_nbt.child_tags.remove(PENDING_COMMANDS_TAG);
-        client_nbt.child_tags.remove(BLOCK_ENTITY_CUSTOM_DATA_TAG);
-        client_nbt.child_tags.remove("PumpkinCustomData");
-        client_nbt.child_tags.remove("BukkitValues");
+        let client_nbt = java_client_nbt(kind, client_nbt).unwrap_or_default();
         write_compound_nbt(&mut write, &client_nbt, version)?;
     }
 
