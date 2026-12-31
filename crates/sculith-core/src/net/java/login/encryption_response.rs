@@ -1,6 +1,27 @@
 #[allow(clippy::wildcard_imports)]
 use super::*;
-use sculith_util::version::JavaMinecraftVersion;
+use sculith_config::networking::auth::PlayerProfileConfig;
+use sculith_util::{ProfileAction, version::JavaMinecraftVersion};
+
+fn validate_profile_actions(
+    policy: &PlayerProfileConfig,
+    reported: &[ProfileAction],
+) -> Result<(), AuthError> {
+    if reported.is_empty() {
+        return Ok(());
+    }
+    if !policy.allow_banned_players {
+        return Err(AuthError::Banned);
+    }
+    // The profile may report any subset of the server's allowlist.
+    if reported
+        .iter()
+        .any(|action| !policy.allowed_actions.contains(action))
+    {
+        return Err(AuthError::DisallowedAction);
+    }
+    Ok(())
+}
 
 impl PendingConnection {
     async fn verify_encryption_token(
@@ -219,32 +240,15 @@ impl PendingConnection {
         .await?;
 
         if let Some(actions) = &profile.profile_actions {
-            if server
-                .advanced_config
-                .networking
-                .java
-                .authentication
-                .player_profile
-                .allow_banned_players
-            {
-                for allowed in &server
+            validate_profile_actions(
+                &server
                     .advanced_config
                     .networking
                     .java
                     .authentication
-                    .player_profile
-                    .allowed_actions
-                {
-                    if !actions.contains(allowed) {
-                        return Err(AuthError::DisallowedAction);
-                    }
-                }
-                if !actions.is_empty() {
-                    return Err(AuthError::Banned);
-                }
-            } else if !actions.is_empty() {
-                return Err(AuthError::Banned);
-            }
+                    .player_profile,
+                actions,
+            )?;
         }
         for property in profile.properties.load().iter() {
             authentication::validate_textures(
@@ -259,5 +263,48 @@ impl PendingConnection {
             .map_err(AuthError::TextureError)?;
         }
         Ok(profile)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{
+        AuthError, PlayerProfileConfig,
+        ProfileAction::{ForcedNameChange, UsingBannedSkin},
+        validate_profile_actions,
+    };
+
+    #[test]
+    fn unflagged_profiles_are_independent_of_policy() {
+        for allow_banned_players in [false, true] {
+            let policy = PlayerProfileConfig {
+                allow_banned_players,
+                ..Default::default()
+            };
+            assert!(validate_profile_actions(&policy, &[]).is_ok());
+        }
+    }
+
+    #[test]
+    fn profile_policy_requires_permission_for_every_reported_action() {
+        let mut policy = PlayerProfileConfig::default();
+        assert!(matches!(
+            validate_profile_actions(&policy, &[UsingBannedSkin]),
+            Err(AuthError::Banned)
+        ));
+        policy.allow_banned_players = true;
+        assert!(validate_profile_actions(&policy, &[UsingBannedSkin]).is_ok());
+        assert!(validate_profile_actions(&policy, &[UsingBannedSkin, ForcedNameChange]).is_ok());
+        policy.allowed_actions = vec![UsingBannedSkin];
+        assert!(matches!(
+            validate_profile_actions(&policy, &[UsingBannedSkin, ForcedNameChange]),
+            Err(AuthError::DisallowedAction)
+        ));
+        policy.allowed_actions.clear();
+        assert!(matches!(
+            validate_profile_actions(&policy, &[ForcedNameChange]),
+            Err(AuthError::DisallowedAction)
+        ));
+        assert!(validate_profile_actions(&policy, &[]).is_ok());
     }
 }
