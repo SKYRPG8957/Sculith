@@ -239,6 +239,13 @@ supported game rules, and changed Overworld spawn coordinates to the exported
 world. The template keeps automatic spawn height when the saved spawn position
 still matches the imported position.
 
+Before starting the exported world on Bedrock Dedicated Server, set
+`difficulty` in `server.properties` to match the difficulty you want to keep.
+BDS 1.26.71.1 applied that setting when it opened the world. In three copies
+exported at Normal, BDS saved Peaceful, Normal and Hard respectively after
+starting with those settings. The inventory and Ender Chest contents were
+unchanged.
+
 Add `--include-spawner-state` to copy the seven saved numeric settings of
 ordinary mob spawners at their original positions. The imported world must
 come from a build with spawner import support. Export requires the mob ID to
