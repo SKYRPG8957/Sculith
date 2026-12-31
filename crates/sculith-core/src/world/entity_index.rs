@@ -147,6 +147,8 @@ struct Index {
     /// Copy of each entity's bounds, so exact tests skip the entity itself.
     bounds: Vec<AtomicCell<BoundingBox>>,
     types: Vec<&'static EntityType>,
+    /// Slots of each type in registry order. Types that left the world stay without slots.
+    by_type: FxHashMap<&'static EntityType, Vec<usize>>,
     excluded_projectiles: Vec<bool>,
     // Parts move independently of the parent's spatial cells. They have no
     // registry slots of their own and must not affect push or block queries.
@@ -171,6 +173,7 @@ impl Index {
         self.cells.clear();
         self.oversized = CellMembers::default();
         self.types.clear();
+        self.by_type.values_mut().for_each(Vec::clear);
         self.excluded_projectiles.clear();
         self.dragons.clear();
         self.bounds.clear();
@@ -182,6 +185,10 @@ impl Index {
             // The first in list order wins, like a linear search.
             self.uuids.entry(entity.entity_uuid).or_insert(slot);
             self.types.push(entity.entity_type);
+            self.by_type
+                .entry(entity.entity_type)
+                .or_default()
+                .push(slot);
             if entity.entity_type.id == EntityType::ENDER_DRAGON.id {
                 self.dragons.push(slot);
             }
@@ -323,6 +330,35 @@ impl Index {
             slots.sort_unstable();
             slots.dedup();
         }
+        slots
+    }
+
+    /// The same slots as [`Self::candidates`] finds. A target search often covers thousands of
+    /// cells for a type with few or no members, so those are read without visiting the cells.
+    fn candidates_of_types(
+        &self,
+        area: &BoundingBox,
+        matches: impl Fn(&'static EntityType) -> bool,
+    ) -> Vec<usize> {
+        let groups: Vec<&Vec<usize>> = self
+            .by_type
+            .iter()
+            .filter(|(entity_type, slots)| !slots.is_empty() && matches(entity_type))
+            .map(|(_, slots)| slots)
+            .collect();
+        let members: usize = groups.iter().map(|slots| slots.len()).sum();
+        let cells = CellRange::of(area)
+            .map_or(u64::MAX, |range| range.count().min(self.cells.len() as u64));
+        if members as u64 * 2 > cells {
+            return self.candidates(area, false, matches);
+        }
+        let mut slots: Vec<usize> = groups
+            .into_iter()
+            .flatten()
+            .copied()
+            .filter(|&slot| self.intersects(slot, area))
+            .collect();
+        slots.sort_unstable();
         slots
     }
 }
@@ -863,7 +899,8 @@ impl EntityIndex {
         registry: Arc<Registry>,
         area: BoundingBox,
     ) -> impl Iterator<Item = Arc<dyn EntityBase>> + use<> {
-        self.query_types(registry, area, |_| true)
+        let slots = self.with_index(&registry, |index| index.candidates(&area, false, |_| true));
+        slots.into_iter().map(move |slot| registry[slot].clone())
     }
 
     /// Like [`Self::query`], limited to entity types that pass `matches`.
@@ -873,7 +910,8 @@ impl EntityIndex {
         area: BoundingBox,
         matches: F,
     ) -> impl Iterator<Item = Arc<dyn EntityBase>> + use<F> {
-        self.query_members(registry, area, false, matches)
+        let slots = self.with_index(&registry, |index| index.candidates_of_types(&area, matches));
+        slots.into_iter().map(move |slot| registry[slot].clone())
     }
 
     pub(super) fn query_projectile_targets(
@@ -881,7 +919,8 @@ impl EntityIndex {
         registry: Arc<Registry>,
         area: BoundingBox,
     ) -> impl Iterator<Item = Arc<dyn EntityBase>> + use<> {
-        self.query_members(registry, area, true, |_| true)
+        let slots = self.with_index(&registry, |index| index.candidates(&area, true, |_| true));
+        slots.into_iter().map(move |slot| registry[slot].clone())
     }
 
     pub(super) fn query_flight_targets(
@@ -898,19 +937,6 @@ impl EntityIndex {
                 }
             }
             slots
-        });
-        slots.into_iter().map(move |slot| registry[slot].clone())
-    }
-
-    fn query_members<F: Fn(&'static EntityType) -> bool>(
-        &self,
-        registry: Arc<Registry>,
-        area: BoundingBox,
-        projectile_targets_only: bool,
-        matches: F,
-    ) -> impl Iterator<Item = Arc<dyn EntityBase>> + use<F> {
-        let slots = self.with_index(&registry, |index| {
-            index.candidates(&area, projectile_targets_only, matches)
         });
         slots.into_iter().map(move |slot| registry[slot].clone())
     }
@@ -2364,6 +2390,73 @@ mod tests {
                 assert_eq!(actors.any_intersects(&probe, ignored), expected);
                 assert_eq!(players.any_intersects(&probe, ignored), expected);
             }
+        }
+    }
+
+    #[test]
+    fn type_queries_match_a_full_scan_and_test_each_type_once() {
+        use rand::{RngExt, SeedableRng, rngs::StdRng};
+
+        const TYPES: [&EntityType; 4] = [
+            &EntityType::ZOMBIE,
+            &EntityType::VILLAGER,
+            &EntityType::ARROW,
+            &EntityType::IRON_GOLEM,
+        ];
+        let mut random = StdRng::seed_from_u64(7);
+        let mut bounds = |spread: f64, sizes: [f64; 4]| {
+            let corner = Vector3::new(
+                random.random_range(-spread..spread),
+                random.random_range(0.0..32.0),
+                random.random_range(-spread..spread),
+            );
+            let size = sizes[random.random_range(0..4)];
+            BoundingBox::new(corner, corner.add_raw(size, size, size))
+        };
+        let mut index = Index::default();
+        for slot in 0..400 {
+            // Many zombies, a few of the others, and no golem.
+            let entity_type = match slot % 80 {
+                0 => TYPES[1],
+                40 => TYPES[2],
+                _ => TYPES[0],
+            };
+            let area = bounds(64.0, [0.6, 2.0, 5.0, 200.0]);
+            let range = Index::entity_range(&area);
+            index.types.push(entity_type);
+            index.by_type.entry(entity_type).or_default().push(slot);
+            index.bounds.push(AtomicCell::new(area));
+            index.excluded_projectiles.push(false);
+            index.ranges.push(range);
+            index.insert(slot, range);
+        }
+
+        let everywhere = BoundingBox::new(
+            Vector3::new(f64::NEG_INFINITY, f64::NEG_INFINITY, f64::NEG_INFINITY),
+            Vector3::new(f64::INFINITY, f64::INFINITY, f64::INFINITY),
+        );
+        let mut areas = vec![everywhere];
+        areas.extend((0..60).map(|_| bounds(80.0, [1.0, 8.0, 40.0, 150.0])));
+        for area in areas {
+            for wanted in [&TYPES[..1], &TYPES[1..2], &TYPES[1..3], &TYPES[3..], &TYPES] {
+                let expected: Vec<usize> = (0..index.types.len())
+                    .filter(|&slot| {
+                        wanted.contains(&index.types[slot]) && index.intersects(slot, &area)
+                    })
+                    .collect();
+                assert_eq!(
+                    index.candidates_of_types(&area, |found| wanted.contains(&found)),
+                    expected
+                );
+            }
+            // Searching for a type that is not in the world must not visit the others.
+            let tested = LocalCell::new(0);
+            let golems = index.candidates_of_types(&area, |found| {
+                tested.set(tested.get() + 1);
+                found == &EntityType::IRON_GOLEM
+            });
+            assert!(golems.is_empty());
+            assert_eq!(tested.get(), 3);
         }
     }
 
