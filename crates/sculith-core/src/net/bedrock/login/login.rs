@@ -110,6 +110,12 @@ impl BedrockClient {
             ));
         }
 
+        // The issuer vouches for the token, not for whoever sent it. The rest of the login has
+        // to be signed with the key which that token names.
+        if server.advanced_config.networking.bedrock.online_mode {
+            verify_client_data(server, packet.raw_token, login_public_key).await?;
+        }
+
         if !self.can_complete_login(&profile, server).await {
             return Ok(PacketHandlerResult::Stop);
         }

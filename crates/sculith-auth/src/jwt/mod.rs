@@ -393,6 +393,26 @@ pub fn verify_oidc_token_self_signed(token: &str) -> Result<PlayerClaims, AuthEr
     Ok(extract_oidc_player_claims(&v))
 }
 
+/// Checks that `token` is an ES384 JWS signed by `public_key`.
+///
+/// Bedrock signs its client data with the key which its login token carries as `cpk`.
+pub fn verify_client_signature(token: &str, public_key: &PublicKey) -> Result<(), AuthError> {
+    let (signing_input, signature) = token
+        .rsplit_once('.')
+        .ok_or(AuthError::InvalidTokenFormat)?;
+    let (header, payload) = signing_input
+        .split_once('.')
+        .ok_or(AuthError::InvalidTokenFormat)?;
+    if payload.contains('.') {
+        return Err(AuthError::InvalidTokenFormat);
+    }
+    let header: Value = serde_json::from_slice(&decode_b64_url_nopad(header)?)?;
+    if header.get("alg").and_then(Value::as_str) != Some("ES384") {
+        return Err(AuthError::InvalidSignature);
+    }
+    verify_es384_signature(public_key, signing_input, signature)
+}
+
 fn verify_es384_signature(
     public_key: &PublicKey,
     signing_input: &str,
@@ -547,4 +567,53 @@ pub fn extract_cpk_from_token(token: &str) -> Result<PublicKey, AuthError> {
         .ok_or_else(|| AuthError::PublicKeyBuild("OIDC payload missing cpk".into()))?;
 
     build_public_key_from_b64(cpk_b64)
+}
+
+#[cfg(test)]
+mod tests {
+    use p384::ecdsa::{SigningKey, signature::Signer};
+
+    use super::*;
+
+    fn sign(key: &SigningKey, header: &str, payload: &str) -> String {
+        let encode = |part: &[u8]| general_purpose::URL_SAFE_NO_PAD.encode(part);
+        let input = format!(
+            "{}.{}",
+            encode(header.as_bytes()),
+            encode(payload.as_bytes())
+        );
+        let signature: p384::ecdsa::Signature = key.sign(input.as_bytes());
+        format!("{input}.{}", encode(&signature.to_bytes()))
+    }
+
+    #[test]
+    fn client_data_needs_the_signature_of_the_token_key() -> Result<(), Box<dyn std::error::Error>>
+    {
+        let key = SigningKey::from_slice(&[7; 48])?;
+        let public_key = PublicKey::from(key.verifying_key());
+        let payload = r#"{"DeviceOS":7}"#;
+        let token = sign(&key, r#"{"alg":"ES384"}"#, payload);
+        verify_client_signature(&token, &public_key)?;
+
+        let other = SigningKey::from_slice(&[9; 48])?;
+        let forged = sign(&other, r#"{"alg":"ES384"}"#, payload);
+        let mut edited = token.split('.').collect::<Vec<_>>();
+        let changed = general_purpose::URL_SAFE_NO_PAD.encode(r#"{"DeviceOS":1}"#);
+        edited[1] = &changed;
+        let unsigned = sign(&key, r#"{"alg":"none"}"#, payload);
+        for refused in [
+            forged.as_str(),
+            &edited.join("."),
+            &unsigned,
+            &format!("{token}.extra"),
+            token.rsplit_once('.').ok_or("token")?.0,
+            "",
+        ] {
+            assert!(
+                verify_client_signature(refused, &public_key).is_err(),
+                "{refused}"
+            );
+        }
+        Ok(())
+    }
 }

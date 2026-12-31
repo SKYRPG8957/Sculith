@@ -27,6 +27,18 @@ use super::{
     state::NetherNetState,
 };
 
+const fn requires_identity(online_mode: bool, direct_ip: bool, peer: IpAddr) -> bool {
+    online_mode && (direct_ip || !is_local_network(peer))
+}
+
+/// Whether the address can only belong to this machine or its local network.
+const fn is_local_network(ip: IpAddr) -> bool {
+    match ip.to_canonical() {
+        IpAddr::V4(ip) => ip.is_loopback() || ip.is_private() || ip.is_link_local(),
+        IpAddr::V6(ip) => ip.is_loopback() || ip.is_unique_local() || ip.is_unicast_link_local(),
+    }
+}
+
 pub(super) async fn negotiate(
     state: &NetherNetState,
     address: SocketAddr,
@@ -77,7 +89,10 @@ async fn negotiate_inner(
     let direct_ip = candidates.is_none();
     let (offer, client_public_key) = {
         let offer = offer.to_string();
-        let require_identity = direct_ip && state.require_client_identity;
+        // Clients on the local network join without an identity assertion. Discovery signals
+        // also arrive on the public game port, where anyone could claim to be such a client.
+        let require_identity =
+            requires_identity(state.require_client_identity, direct_ip, address.ip());
         let server = state.server.upgrade();
         let oidc_verifier = if require_identity {
             if !offer.lines().any(|line| line.starts_with("a=identity:")) {
@@ -380,6 +395,30 @@ fn remove_component_two_candidates(sdp: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_local_discovery_peers_may_join_without_an_identity() {
+        for local in [
+            "127.0.0.1",
+            "192.168.0.7",
+            "10.1.2.3",
+            "172.16.0.9",
+            "169.254.1.1",
+            "::1",
+            "fe80::1",
+            "fd00::2",
+            "::ffff:192.168.0.7",
+        ] {
+            let ip = local.parse().unwrap();
+            assert!(!requires_identity(true, false, ip), "{local}");
+            assert!(requires_identity(true, true, ip), "{local}");
+        }
+        for remote in ["203.0.113.5", "172.32.0.1", "2001:db8::1", "::ffff:8.8.8.8"] {
+            let ip = remote.parse().unwrap();
+            assert!(requires_identity(true, false, ip), "{remote}");
+            assert!(!requires_identity(false, false, ip), "{remote}");
+        }
+    }
 
     #[tokio::test]
     async fn local_close_releases_the_session_without_a_peer_callback()
