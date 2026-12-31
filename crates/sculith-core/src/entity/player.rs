@@ -2146,11 +2146,12 @@ impl Player {
         );
 
         let pos = hit.get_entity().pos.load();
+        let living_target = victim.get_living_entity().is_some();
         let attack_type = AttackType::for_weapon(
             self,
             attack_cooldown_progress as f32,
             &item_stack,
-            hit.get_living_entity().is_some(),
+            living_target,
         );
 
         let is_mace_smash = item_stack.item.id == sculith_data::item::Item::MACE.id
@@ -2199,7 +2200,7 @@ impl Player {
             self.trigger_advancement(crate::entity::player::advancement::trigger::AdvancementTrigger::DealtOverkillDamage);
         }
 
-        let is_mace_smash_living = is_mace_smash && victim.get_living_entity().is_some();
+        let is_mace_smash_living = is_mace_smash && living_target;
         if is_mace_smash_living {
             let attacker = &self.living_entity.entity;
             let velocity = attacker.velocity.load();
@@ -2257,7 +2258,7 @@ impl Player {
             std::sync::atomic::Ordering::Relaxed,
         );
 
-        if victim.get_living_entity().is_some() {
+        if living_target {
             // Vanilla `Player.attack` adds `LivingEntity.getKnockback()` - ATTACK_KNOCKBACK
             // plus the Knockback enchantment, halved - plus 0.5 for a sprint attack, on top
             // of the base knockback the victim's damage handling applies. A plain hit adds
