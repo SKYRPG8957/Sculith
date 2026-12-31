@@ -14,6 +14,8 @@ enum BorrowKind {
 struct GoalSlot {
     value: Option<PrioritizedGoal>,
     borrowed: Option<BorrowKind>,
+    /// Threads inside [`RegisteredGoal::wait_until_returned`].
+    waiting: usize,
 }
 
 struct RegisteredGoal {
@@ -40,13 +42,33 @@ impl Drop for BorrowedGoal<'_> {
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         slot.value = self.value.take();
         slot.borrowed = None;
-        self.entry.available.notify_all();
+        // Every mob returns each goal several times a tick, and a notification enters the
+        // kernel even without a listener. A waiter registers under this lock first.
+        let waiting = slot.waiting != 0;
+        drop(slot);
+        if waiting {
+            self.entry.available.notify_all();
+        }
     }
 }
 
 impl RegisteredGoal {
     fn is_running(&self) -> bool {
         self.registered.load(Relaxed) && self.running.load(Relaxed)
+    }
+
+    /// Releases `slot` until a borrower returns the goal. Callers check the state again.
+    fn wait_until_returned<'a>(
+        &self,
+        mut slot: MutexGuard<'a, GoalSlot>,
+    ) -> MutexGuard<'a, GoalSlot> {
+        slot.waiting += 1;
+        let mut slot = self
+            .available
+            .wait(slot)
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        slot.waiting -= 1;
+        slot
     }
 
     fn borrow(&self, kind: BorrowKind) -> Option<BorrowedGoal<'_>> {
@@ -65,10 +87,7 @@ impl RegisteredGoal {
             if kind == BorrowKind::Reach {
                 return None;
             }
-            slot = self
-                .available
-                .wait(slot)
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            slot = self.wait_until_returned(slot);
         }
         if !self.registered.load(Relaxed) {
             return None;
@@ -91,12 +110,7 @@ impl RegisteredGoal {
                 // The gameplay callback completes its own stop after returning.
                 Some(BorrowKind::Callback) => return,
                 // Reporting must not invoke gameplay callbacks, including stop.
-                Some(BorrowKind::Reach) => {
-                    slot = self
-                        .available
-                        .wait(slot)
-                        .unwrap_or_else(std::sync::PoisonError::into_inner);
-                }
+                Some(BorrowKind::Reach) => slot = self.wait_until_returned(slot),
                 None => break,
             }
         }
@@ -148,6 +162,7 @@ impl GoalSelector {
             goal: Mutex::new(GoalSlot {
                 value: Some(goal),
                 borrowed: None,
+                waiting: 0,
             }),
             available: Condvar::new(),
         }));
@@ -800,6 +815,50 @@ mod tests {
             assert_eq!(counts.stops.load(Ordering::Relaxed), 1);
         }
         world.level.shutdown().await;
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn returning_a_goal_wakes_every_thread_waiting_for_it()
+    -> Result<(), Box<dyn std::error::Error>> {
+        const TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
+        let folder = tempfile::tempdir()?;
+        let (world, mob) = probe(&folder);
+        mob.0.add_goal(0, count_goal(Arc::default()));
+        let entry = GoalSelector::lock(&mob.0.goals_selector).goals[0].clone();
+        let waiting = || {
+            entry
+                .goal
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .waiting
+        };
+        let borrowed = entry
+            .borrow(BorrowKind::Callback)
+            .ok_or("goal was not available")?;
+        let (done, finished) = std::sync::mpsc::channel();
+        let (waited, woken) = std::thread::scope(|scope| {
+            for _ in 0..2 {
+                let done = done.clone();
+                let entry = &entry;
+                scope.spawn(move || done.send(entry.borrow(BorrowKind::Callback).is_some()));
+            }
+            let deadline = std::time::Instant::now() + TIMEOUT;
+            while waiting() < 2 && std::time::Instant::now() < deadline {
+                std::thread::yield_now();
+            }
+            let waited = waiting();
+            drop(borrowed);
+            let woken = [(); 2].map(|()| finished.recv_timeout(TIMEOUT));
+            // Lets threads that were not woken leave the scope, so the assertions report them.
+            entry.available.notify_all();
+            (waited, woken)
+        });
+        world.level.shutdown().await;
+
+        assert_eq!(waited, 2);
+        assert_eq!(woken, [Ok(true), Ok(true)]);
+        assert_eq!(waiting(), 0);
         Ok(())
     }
 
