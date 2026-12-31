@@ -19,7 +19,54 @@ from mixed_profile import COLUMNS, diagnostic_outputs, read_arrow_groups, read_c
 from mixed_series import (
     cleanup_transition, command, endpoint_costs, failure_detail, main, motion_timeline, schedule, validate, world_hash,
 )
+from spawn_timing import summarize as spawn_summary
 from world_ticks import WorldTick, measure
+
+
+class SpawnTimingTests(unittest.TestCase):
+    def setUp(self):
+        self.record = {
+            "play_start_unix_ns": 9_000_000, "players": 2,
+            "arrow_receipts": {
+                "identical_ids": True, "expected_per_viewer": 2, "common_runtime_ids": [8, 16],
+                "arrivals": [
+                    {"viewer": 0, "viewer_runtime_id": 55, "count": 2, "first_ms": 25, "last_ms": 45},
+                    {"viewer": 1, "viewer_runtime_id": 99, "count": 2, "first_ms": 30, "last_ms": 70},
+                ],
+            },
+        }
+        self.log = [
+            "Bedrock spawn queued connection=32 runtime_id=8 queued_ns=14000000",
+            "Bedrock spawn queued connection=16 runtime_id=8 queued_ns=10000000",
+            "Bedrock spawn batch sent connection=16 viewer_runtime_id=99 first_runtime_id=8 "
+            "last_runtime_id=16 packet_count=10 bytes=1200 batch_ns=12000000 prepared_ns=13000000 "
+            "accepted_ns=15000000 pending_including_batch_bytes=1620 outstanding_bytes=310",
+        ]
+
+    def test_join_uses_connection_and_actor_then_viewer_runtime_id(self):
+        # An unrelated seed batch is not a child delivery.
+        rows = spawn_summary(self.record, self.log + [
+            self.log[2].replace("first_runtime_id=8", "first_runtime_id=48")
+        ])
+        self.assertEqual(len(rows["batches"]), 1)
+        self.assertEqual(rows["viewers"], [{
+            "viewer": 1, "batches": 1, "first_queued_ms": 1.0, "last_accepted_ms": 6.0,
+            "first_receipt_ms": 30, "last_receipt_ms": 70,
+        }])
+        batch = rows["batches"][0]
+        self.assertEqual((batch["queue_ms"], batch["prepare_ms"], batch["send_ms"]), (2, 1, 2))
+        self.assertEqual(batch["outstanding_bytes"], 310)
+
+    def test_rejects_incomplete_reordered_and_ambiguous_samples(self):
+        for lines in ([], self.log[:1] + self.log[2:], self.log + [self.log[1]],
+                      [*self.log[:2], self.log[2].replace("15000000", "10000000")],
+                      [*self.log, self.log[2].replace("connection=16", "connection=32")]):
+            with self.subTest(lines=lines), self.assertRaises(ValueError):
+                spawn_summary(self.record, lines)
+        self.record["arrow_receipts"]["arrivals"][1]["viewer_runtime_id"] = 55
+        with self.assertRaises(ValueError):
+            spawn_summary(self.record, self.log)
+
 
 
 class MixedSeriesTests(unittest.TestCase):

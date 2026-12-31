@@ -242,10 +242,13 @@ parser.add_argument(
 parser.add_argument("--require-budgets", action="store_true", help="exit with status 2 if any measured latency or delivery budget is missed")
 parser.add_argument("--encounter", action="store_true", help="grant XP, damage every player and verify a synchronized heal")
 parser.add_argument("--arrow-wave", type=int, choices=(256, 1024), help="time one repeating command-block arrow wave during play")
+parser.add_argument("--trace-spawn-queue", action="store_true", help="trace sampled server delivery for a diagnostic arrow run")
 parser.add_argument("--threshold", type=int, default=256)
 parser.add_argument("--compression-level", type=int, choices=range(10), default=4)
 parser.add_argument("--output", type=Path, required=True)
 args = parser.parse_args()
+if args.trace_spawn_queue and not args.arrow_wave:
+    parser.error("--trace-spawn-queue requires --arrow-wave")
 if args.flat_copy and not args.world:
     parser.error("--flat-copy requires --world")
 if args.distant_terrain and not args.required_pack:
@@ -289,6 +292,8 @@ with tempfile.TemporaryDirectory(prefix="sculith-burst-") as tmp:
     server_cmd = ([str(args.wine.resolve())] if args.wine else []) + [str(args.server.resolve())]
     env = dict(os.environ, RUST_LOG="info", NO_COLOR="1", RUST_BACKTRACE="1", SCULITH_NO_UPDATE="1")
     env["RUST_LOG"] += ",sculith::benchmark=trace"
+    if args.trace_spawn_queue:
+        env["RUST_LOG"] += ",sculith::bedrock_outgoing=trace"
     subprocess.run(server_cmd + ["--init-settings"], cwd=root, env=env, check=True, stdout=subprocess.DEVNULL, timeout=90)
     changes = {
         ("", "allow_nether"): "false", ("", "allow_end"): "false", ("", "default_gamemode"): '"Survival"',
