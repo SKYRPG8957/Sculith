@@ -420,6 +420,10 @@ impl Mob for EndermanEntity {
         true
     }
 
+    fn reaction_reach(&self) -> f64 {
+        f64::from(MAX_TELEPORT_RADIUS)
+    }
+
     fn projectile_receives_side_effects_on_hit(&self, was_hurt: bool) -> bool {
         was_hurt
     }

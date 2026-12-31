@@ -19,6 +19,7 @@ use crate::entity::{
 };
 
 const EFFECT_INTERVAL: i32 = 1200;
+const EFFECT_RANGE: f64 = 50.0;
 
 pub struct ElderGuardianEntity {
     pub mob_entity: MobEntity,
@@ -67,6 +68,10 @@ impl Mob for ElderGuardianEntity {
         &self.mob_entity
     }
 
+    fn player_tick_range(&self) -> f64 {
+        EFFECT_RANGE
+    }
+
     fn custom_server_ai_step(&self, _caller: &dyn EntityBase) {
         let entity = &self.mob_entity.living_entity.entity;
         if !entity.is_alive() {
@@ -76,7 +81,7 @@ impl Mob for ElderGuardianEntity {
         if (entity.tick_count.load(Ordering::Relaxed) + entity.entity_id) % EFFECT_INTERVAL == 0 {
             let pos = entity.pos.load();
             let world = entity.world.load();
-            let players = world.get_nearby_players(pos, 50.0);
+            let players = world.get_nearby_players(pos, EFFECT_RANGE);
             let packet = CGameEvent::new(GameEvent::PlayElderGuardianMobAppearance, 1.0);
 
             for player in players {

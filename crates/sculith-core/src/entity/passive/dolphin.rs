@@ -446,12 +446,13 @@ mod tests {
     fn conservative_body(
         dolphin: &DolphinEntity,
     ) -> Result<sculith_util::math::boundingbox::BoundingBox, Box<dyn std::error::Error>> {
-        let crate::world::entity_islands::EntityReach::Conservative(reach) =
-            crate::world::entity_islands::EntityReach::of(
-                dolphin,
-                &sculith_config::world::EntityIslandsConfig::default(),
-            )
-        else {
+        use crate::world::entity_islands::{EntityReach, Outliers};
+
+        let EntityReach::Conservative(reach) = EntityReach::of(
+            dolphin,
+            &Outliers::default(),
+            &sculith_config::world::EntityIslandsConfig::default(),
+        ) else {
             return Err("dolphin unexpectedly has audited reach".into());
         };
         Ok(reach.body)

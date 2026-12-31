@@ -1641,7 +1641,7 @@ pub fn ride_tick(entity: &dyn EntityBase) {
 }
 
 /// Vanilla `rideTick` for every rider of a root vehicle, top-down once all entities have
-/// ticked, so riders in other tick islands never race their vehicle.
+/// ticked, so riders ticking on other threads never race their vehicle.
 pub fn ride_tick_riders(vehicle: &dyn EntityBase) {
     let passengers = vehicle
         .get_entity()

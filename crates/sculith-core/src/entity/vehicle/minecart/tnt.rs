@@ -118,6 +118,11 @@ impl TntMinecart {
         world.run_explosion(&explosion);
     }
 
+    /// Commands can make the blast stronger than any vanilla one.
+    pub(super) fn has_custom_blast(&self) -> bool {
+        self.explosion_power.load() != 4.0 || self.explosion_speed_factor.load() != 1.0
+    }
+
     pub(super) fn set_fuse(&self, fuse: i32) {
         self.fuse.store(fuse, Ordering::Relaxed);
     }

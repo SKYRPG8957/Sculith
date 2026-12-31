@@ -134,6 +134,15 @@ impl MinecartEntity {
         }
     }
 
+    /// Whether a tick can act anywhere in the world.
+    pub(crate) fn has_global_tick_reach(&self) -> bool {
+        match &self.kind {
+            MinecartKind::CommandBlock(_) => true,
+            MinecartKind::Tnt(minecart) => minecart.has_custom_blast(),
+            _ => false,
+        }
+    }
+
     #[must_use]
     pub const fn command_block(&self) -> Option<&CommandBlockMinecart> {
         match &self.kind {

@@ -2114,13 +2114,20 @@ pub trait Mob: EntityBase + Send + Sync {
         Vec::new()
     }
 
-    /// Additional player search range for the conservative island bound.
+    /// Player search range when it can exceed the bound for unaudited ticks.
     fn player_tick_range(&self) -> f64 {
         0.0
     }
 
-    /// Movement before normal travel that the conservative island bound must include.
+    /// Movement before normal travel that the bound for unaudited ticks must include.
     fn additional_tick_movement(&self) -> f64 {
+        0.0
+    }
+
+    /// How far from itself it can act at once when another entity's tick hurts it. Only needed
+    /// beyond the 16 blocks that a game event carries. Points of interest that a villager frees
+    /// do not count: another one only claims them a tick later.
+    fn reaction_reach(&self) -> f64 {
         0.0
     }
 

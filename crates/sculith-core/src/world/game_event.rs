@@ -234,7 +234,7 @@ impl World {
                 {
                     return;
                 }
-                entity_islands::check_reached(entity.get_entity().entity_id);
+                entity_islands::check_reached(entity.get_entity());
                 listener.handle_game_event(self, event, context, position);
             });
         }

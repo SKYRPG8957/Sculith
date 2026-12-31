@@ -247,7 +247,7 @@ and repeat the measurement.
 
 Set `SCULITH_BENCH_ENTITY_PHASES_OUTPUT` to a new path to also record detailed
 entity timings. Match the rows by world UUID and tick. The elapsed times are
-in nanoseconds for entity selection, regional assignment, island planning,
+in nanoseconds for entity selection, regional assignment, parallel planning,
 entity execution, rider updates, and spawn ordering. Each row includes the
 number of tickable entities and whether planning and parallel execution ran.
 

@@ -99,7 +99,7 @@ impl TargetMatch {
                     .filter(|player| {
                         let accepted = accept(player.as_ref());
                         if accepted && area.players_anywhere {
-                            entity_islands::check_reached(player.entity_id());
+                            entity_islands::check_reached(player.get_entity());
                         }
                         accepted
                     })

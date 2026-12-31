@@ -1,11 +1,14 @@
-//! Splits a tick's entities into islands that touch disjoint state. Each island ticks in list
-//! order on its own thread, which gives the same result as ticking the whole list in order.
+//! Works out what each entity can touch in its next tick and orders the ticks that can touch the
+//! same things. The others run in parallel, which gives the same result as ticking the whole list
+//! in order.
+//!
+//! A tick claims 16-block columns that contain the centre of every body it can touch. Ticks that
+//! can meet, or that can both touch a third entity, player or block, share a column. The later
+//! one in the list then waits for the earlier one.
 
-use std::collections::VecDeque;
+use std::{sync::Arc, time::Duration};
 
-#[cfg(debug_assertions)]
-use std::sync::Arc;
-
+use rayon::prelude::*;
 use rustc_hash::FxHashMap;
 use sculith_data::{Block, attributes::Attributes, entity::EntityType, tag, tag::Taggable};
 use sculith_util::math::{
@@ -16,8 +19,15 @@ use sculith_util::math::{
 use sculith_config::world::EntityIslandsConfig;
 use sculith_world::chunk::CHUNK_WIDTH;
 
+use super::tick_graph::{GraphBuilder, TickGraph};
 use crate::block::blocks::redstone::SIGNAL_MAX;
-use crate::entity::{DelayedLeash, EntityBase, PUSH_STRENGTH, tnt::TNTEntity};
+use crate::entity::{
+    DelayedLeash, Entity, EntityBase, PUSH_STRENGTH,
+    mob::{Mob, neutral::DEATH_NOTICE_RANGE_XZ},
+    player::Player,
+    tnt::TNTEntity,
+    vehicle::minecart::MinecartEntity,
+};
 use crate::plugin::api::events::entity::{
     entity_breed::EntityBreedEvent, entity_target::EntityTargetEvent,
     entity_toggle_sit::EntityToggleSitEvent, pig_zombie_anger::PigZombieAngerEvent,
@@ -31,10 +41,15 @@ use crate::world::World;
 /// Reach of same-tick neighbour updates: a full wire line, the powered block and one component.
 const BLOCK_UPDATE_REACH: f64 = SIGNAL_MAX as f64 + 2.0;
 
-/// Grid cell size for large boxes.
-const CELL_SIZE: f64 = 16.0;
-const SMALL_CELL_SIZE: f64 = 4.0;
-const MIN_COLUMN_DENSITY: usize = 32;
+/// How far a victim can act when a tick hurts it: game events reach listeners this far away.
+/// [`Mob::reaction_reach`] reports mobs that act further.
+const REACTION_REACH: f64 = 16.0;
+
+/// Distance from the edge to the centre of the widest body that claims cover without help.
+const BODY_MARGIN: f64 = 4.0;
+
+/// Every tick checks each wider body, so more of them are not worth planning for.
+const MAX_WIDE_BODIES: usize = 64;
 
 /// Largest speed one `Entity.push` adds.
 const PUSH_SPEED: f64 = PUSH_STRENGTH * std::f64::consts::SQRT_2;
@@ -42,90 +57,66 @@ const PUSH_SPEED: f64 = PUSH_STRENGTH * std::f64::consts::SQRT_2;
 /// Extra motion covered by the contact block scan.
 const SCAN_SLACK: f64 = 0.5;
 
-/// Minimum probe margin for conservative neighbour effects.
-const PUSH_SLACK: f64 = 3.0 * PUSH_SPEED;
-
 // Larger regions retain the conservative contact-write fallback.
 const MAX_CONTACT_SECTIONS: i64 = 64;
 const MAX_CONTACT_BLOCKS: usize = 4096;
 
-// Cell operations and candidate visits allowed in each planning phase.
-const MAX_PLANNING_WORK: usize = 262_144;
-
-struct PlanningBudget {
-    remaining: usize,
-}
-
-impl Default for PlanningBudget {
-    fn default() -> Self {
-        Self {
-            remaining: MAX_PLANNING_WORK,
-        }
-    }
-}
-
-impl PlanningBudget {
-    fn spend(&mut self, work: usize) -> Option<()> {
-        self.remaining = self.remaining.checked_sub(work)?;
-        Some(())
-    }
-
-    fn cells(
-        &mut self,
-        area: &BoundingBox,
-        size: f64,
-    ) -> Option<[std::ops::RangeInclusive<i32>; 2]> {
-        // Block reads intentionally span all Y levels.
-        if area.min.y.is_nan() || area.max.y.is_nan() || area.min.y > area.max.y {
-            return None;
-        }
-        let x = cells_of(area.min.x, area.max.x, size)?;
-        let z = cells_of(area.min.z, area.max.z, size)?;
-        self.spend(cell_count(&x)?.checked_mul(cell_count(&z)?)?)?;
-        Some([x, z])
-    }
-}
-
 const MIN_PARALLEL_ENTITIES: usize = 16;
-const SERIAL_PROBE_INTERVAL: u8 = 20;
-const PARALLEL_SHARE_DIVISOR: usize = 4;
 
-const fn dominant_island_size(entity_count: usize) -> usize {
-    entity_count - entity_count / PARALLEL_SHARE_DIVISOR
-}
+/// Failed plans in a row that can be chance, like a tick that the system interrupted.
+const TOLERATED_FAILURES: u32 = 2;
+/// Entities tick without plans for this many times as long as the last one wasted.
+const PAUSE_PER_LOSS: u32 = 500;
+/// A plan has to finish in this share of the time its ticks took altogether. They would take less
+/// one after another, because threads slow each other down: about 1.4 times with three of them.
+const MAX_SHARE: f64 = 0.7;
 
+/// Rough cost of a mob's tick compared to that of an item, orb or projectile.
+const MOB_COST: u64 = 8;
+
+/// Side of a claimed column in blocks.
+const COLUMN_SIZE: f64 = 16.0;
+/// Columns along a side of a tile, so that a 64-bit mask holds a tile.
+const TILE_COLUMNS: i32 = 8;
+/// Largest number of tiles in one claim. A tick that needs more runs alone.
+const MAX_TILES: i64 = 64;
+/// Shared claims a tile keeps. Later ones exclude each other, which bounds the planning work.
+const MAX_SHARED_CLAIMS: usize = 64;
+
+/// Stops planning for a while when it does not pay off, as for ticks that all touch each other or
+/// that take less time than planning them.
 #[derive(Default)]
 pub(super) struct Schedule {
-    entity_count: usize,
-    ticks_until_probe: u8,
+    /// Plans in a row that did not pay off.
+    failures: u32,
+    /// How long entities still tick one after another before the next plan.
+    pause: Duration,
 }
 
 impl Schedule {
-    pub(super) const fn should_plan(&mut self, entity_count: usize) -> bool {
-        if self.entity_count != entity_count {
-            self.entity_count = entity_count;
-            self.ticks_until_probe = 0;
-        }
-        if entity_count < MIN_PARALLEL_ENTITIES {
-            return false;
-        }
-        if self.ticks_until_probe > 0 {
-            self.ticks_until_probe -= 1;
-            return false;
-        }
-        true
+    pub(super) const fn should_plan(&self, entity_count: usize) -> bool {
+        entity_count >= MIN_PARALLEL_ENTITIES && self.pause.is_zero()
     }
 
-    pub(super) const fn record_plan(&mut self, largest_island: usize) -> bool {
-        // A dominant island leaves too little parallel work to pay for planning.
-        let parallel = largest_island < dominant_island_size(self.entity_count);
-        // Only the serial preference is cached; parallel ticks always use a fresh plan.
-        self.ticks_until_probe = if parallel {
-            0
-        } else {
-            SERIAL_PROBE_INTERVAL - 1
-        };
-        parallel
+    /// Records a tick without a plan and the time its entities took.
+    pub(super) const fn record_pause(&mut self, elapsed: Duration) {
+        self.pause = self.pause.saturating_sub(elapsed);
+    }
+
+    /// Records the time spent on a plan, and if it was worth running, how long that took and how
+    /// long its ticks took altogether.
+    pub(super) fn record_plan(&mut self, planning: Duration, run: Option<(Duration, Duration)>) {
+        let (elapsed, ticks) = run.unwrap_or_default();
+        let elapsed = planning + elapsed;
+        if elapsed < ticks.mul_f64(MAX_SHARE) {
+            *self = Self::default();
+            return;
+        }
+        self.failures = self.failures.saturating_add(1);
+        if self.failures > TOLERATED_FAILURES {
+            let loss = planning.max(elapsed.saturating_sub(ticks));
+            self.pause = loss.saturating_mul(PAUSE_PER_LOSS);
+        }
     }
 }
 
@@ -140,15 +131,13 @@ pub fn plugins_observe_entity_ticks(server: &Server) -> bool {
         || plugins.has_handlers::<EntityToggleSitEvent>()
 }
 
-/// What one entity can read or change next tick.
+/// What one entity can read or change next tick. Heights are not used: claims cover whole columns.
 #[derive(Clone, Debug)]
 pub struct TickReach {
     /// Space it can occupy during the tick.
     pub body: BoundingBox,
-    /// Touches entities whose body overlaps this.
+    /// Touches entities and players whose body overlaps this.
     pub entities: BoundingBox,
-    /// Touches players whose body overlaps this.
-    pub players: BoundingBox,
     pub block_reads: BoundingBox,
     pub block_writes: Option<BoundingBox>,
     /// Can act anywhere in the world.
@@ -161,12 +150,11 @@ impl TickReach {
     /// Anything within `radius` of the box.
     #[must_use]
     pub fn conservative(bounding_box: &BoundingBox, radius: f64, links: Vec<i32>) -> Self {
-        let body = bounding_box.expand(radius, radius, radius);
-        let block_writes = body.expand(BLOCK_UPDATE_REACH, BLOCK_UPDATE_REACH, BLOCK_UPDATE_REACH);
+        let body = bounding_box.expand_all(radius);
+        let block_writes = body.expand_all(BLOCK_UPDATE_REACH);
         Self {
             body,
             entities: body,
-            players: body,
             block_reads: block_writes,
             block_writes: Some(block_writes),
             global: false,
@@ -276,122 +264,51 @@ pub enum EntityReach {
     Conservative(TickReach),
 }
 
-/// Check the minimum reach before constructing link lists or sampling velocity.
-/// For a non-mob without an audited reach, motion and attributes can only
-/// enlarge this box. If the whole tail overlaps its last member, the full
-/// planner would join at least that many actors into one island.
-#[must_use]
-pub(super) fn dense_tail<'a>(
-    actors: impl DoubleEndedIterator<Item = &'a dyn EntityBase> + ExactSizeIterator,
-    config: &EntityIslandsConfig,
-) -> bool {
-    let radius = config.unaudited_reach;
-    if !radius.is_finite() || radius < 0.0 || actors.len() < MIN_PARALLEL_ENTITIES {
-        return false;
-    }
-    let bounds = |actor: &dyn EntityBase| {
-        if actor.get_mob().is_some() || actor.audited_reach().is_some() {
-            return None;
-        }
-        let body = actor.get_entity().bounding_box.load();
-        Some(body.expand(radius, radius, radius))
-    };
-    let count = dominant_island_size(actors.len());
-    let mut tail = actors.rev().take(count);
-    let Some(last) = tail.next().and_then(bounds) else {
-        return false;
-    };
-    tail.all(|actor| bounds(actor).is_some_and(|body| overlaps(&last, &body)))
-}
-
-/// Newly spawned groups are appended in tick order. Conservative bodies and
-/// entity queries survive resolution and block pruning unchanged, so each hit
-/// here would be joined to the last entity by `partition`. On the first miss
-/// leave the decision to the full planner.
-#[must_use]
-pub(super) fn has_dominant_tail(reports: &[EntityReach]) -> bool {
-    let Some(EntityReach::Conservative(last)) = reports.last() else {
-        return false;
-    };
-    reports
-        .iter()
-        .rev()
-        .take(dominant_island_size(reports.len()))
-        .all(|report| {
-            matches!(report, EntityReach::Conservative(reach) if overlaps(&last.entities, &reach.body))
-        })
-}
-
-#[derive(Clone, Copy)]
-pub(crate) enum BlockWriteCheck {
-    Unconditional,
-    Contact,
-    DetectorRail(BlockPos),
-}
-
 impl EntityReach {
     #[must_use]
-    pub(crate) fn block_write_check(&self, entity: &dyn EntityBase) -> BlockWriteCheck {
-        match self {
-            Self::Audited(audited) if !audited.changes_blocks => BlockWriteCheck::Contact,
-            Self::Conservative(reach)
-                if entity.get_entity().entity_type == &EntityType::CHEST_MINECART
-                    && entity
-                        .cast_any()
-                        .is::<crate::entity::vehicle::minecart::MinecartEntity>()
-                    && reach.links.is_empty() =>
-            {
-                let base = entity.get_entity();
-                let world = base.world.load();
-                if world.server.upgrade().is_some_and(|server| {
-                    server.plugin_manager.has_handlers::<VehicleUpdateEvent>()
-                        || server.plugin_manager.has_handlers::<PacketSentEvent>()
-                }) {
-                    return BlockWriteCheck::Unconditional;
-                }
-                // Chest carts only activate the rail inspected before movement. Their tick
-                // does not run Entity's general contact callbacks.
-                BlockWriteCheck::DetectorRail(BlockPos::floored_v(base.pos.load()))
-            }
-            _ => BlockWriteCheck::Unconditional,
-        }
-    }
-
-    #[must_use]
-    pub fn of(entity: &dyn EntityBase, config: &EntityIslandsConfig) -> Self {
+    pub fn of(entity: &dyn EntityBase, outliers: &Outliers, config: &EntityIslandsConfig) -> Self {
         if let Some(reach) = entity.audited_reach() {
             return Self::Audited(reach);
         }
         let base = entity.get_entity();
-        let movement = base.velocity.load().length()
-            + entity
-                .get_mob()
-                .map_or(0.0, crate::entity::mob::Mob::additional_tick_movement);
-        let radius = movement
-            + config.unaudited_reach
-            + entity.get_living_entity().map_or(0.0, |living| {
-                living
-                    .get_attribute_value(&Attributes::FOLLOW_RANGE)
-                    .max(0.0)
-            });
-        let mut reach =
-            TickReach::conservative(&base.bounding_box.load(), radius, links_of(entity));
-        if let Some(mob) = entity.get_mob() {
-            let player_radius = radius.max(mob.player_tick_range() + movement);
-            reach.players =
-                base.bounding_box
-                    .load()
-                    .expand(player_radius, player_radius, player_radius);
-        }
-        // Blast power and chained block effects can exceed the configured margins.
-        reach.global = entity
-            .get_mob()
-            .is_some_and(crate::entity::mob::Mob::has_global_tick_reach)
-            || entity
-                .cast_any()
+        let mob = entity.get_mob();
+        let body = base.bounding_box.load();
+        let movement =
+            base.velocity.load().length() + mob.map_or(0.0, Mob::additional_tick_movement);
+        let hits = movement + config.unaudited_reach;
+        let follow_range = entity.get_living_entity().map_or(0.0, |living| {
+            living
+                .get_attribute_value(&Attributes::FOLLOW_RANGE)
+                .max(0.0)
+        });
+        let radius = hits + follow_range;
+        let mut reach = TickReach::conservative(&body, radius, links_of(entity));
+        // Block changes already claim the room for a shorter reaction.
+        let reaction =
+            if follow_range + BLOCK_UPDATE_REACH < outliers.furthest_reaction + BODY_MARGIN {
+                outliers.reaction_near(&body, hits)
+            } else {
+                REACTION_REACH
+            };
+        let players = mob.map_or(0.0, |mob| movement + mob.player_tick_range());
+        reach.entities = body.expand_all(radius.max(hits + reaction).max(players));
+        // Commands, blast power and chained block effects can exceed the configured margins.
+        let any = entity.cast_any();
+        reach.global = mob.is_some_and(Mob::has_global_tick_reach)
+            || any
                 .downcast_ref::<TNTEntity>()
-                .is_some_and(TNTEntity::is_about_to_explode);
+                .is_some_and(TNTEntity::is_about_to_explode)
+            || any
+                .downcast_ref::<MinecartEntity>()
+                .is_some_and(MinecartEntity::has_global_tick_reach);
         Self::Conservative(reach)
+    }
+
+    fn links(&self) -> &[i32] {
+        match self {
+            Self::Audited(reach) => &reach.links,
+            Self::Conservative(reach) => &reach.links,
+        }
     }
 }
 
@@ -455,141 +372,504 @@ pub fn links_of(entity: &dyn EntityBase) -> Vec<i32> {
     links
 }
 
-/// Turns reports into reaches.
-///
-/// Audited bodies grow by the pushes they can receive, and by
-/// `knockback_reach` within reach of an unaudited entity.
-/// Returns `None` when the tick needs serial execution or planning exceeds its budget.
-#[must_use]
-pub fn resolve(reports: Vec<EntityReach>, config: &EntityIslandsConfig) -> Option<Vec<TickReach>> {
-    if reports.iter().any(|report| match report {
-        EntityReach::Audited(reach) => reach.global,
-        EntityReach::Conservative(reach) => reach.global,
-    }) {
-        return None;
-    }
-    let mut budget = PlanningBudget::default();
-    budget.spend(reports.len())?;
-    let mut pushers = Grid::default();
-    let mut threats = Grid::default();
-    for report in &reports {
-        if let EntityReach::Conservative(reach) = report {
-            pushers.insert(pushers.boxes.len(), reach.body, &mut budget)?;
-            threats.insert(threats.boxes.len(), reach.entities, &mut budget)?;
-        }
-    }
-    let mut query = Query::new(reports.len());
-    let mut reaches = Vec::with_capacity(reports.len());
-    for report in reports {
-        match report {
-            EntityReach::Conservative(reach) => reaches.push(reach),
-            EntityReach::Audited(audited) => {
-                let mut count = 0;
-                pushers.for_each_overlapping(
-                    &mut query,
-                    &audited.bounding_box,
-                    &mut budget,
-                    |_| count += 1,
-                )?;
-                let pushes = PUSH_SPEED * count as f64;
-                let probe = grown_body(&audited, pushes + config.knockback_reach.max(PUSH_SLACK));
-                let mut threatened = false;
-                threats
-                    .for_each_overlapping(&mut query, &probe, &mut budget, |_| threatened = true)?;
-                let extra = pushes
-                    + if threatened {
-                        config.knockback_reach
-                    } else {
-                        0.0
-                    };
-                let reach = finish(audited, extra);
-                // Travel precedes pushing. Later audited turns can only change this body's
-                // velocity for the next tick, so they do not grow its current movement bound.
-                pushers.insert(pushers.boxes.len(), reach.body, &mut budget)?;
-                reaches.push(reach);
-            }
-        }
-    }
-    Some(reaches)
+/// Entities and players, ticking or not, that need more room than the usual margins.
+#[derive(Default)]
+pub struct Outliers {
+    /// Furthest reaction to a hit among the bodies centred in each column.
+    reactions: FxHashMap<(i32, i32), f64>,
+    furthest_reaction: f64,
+    /// Bodies whose centre can lie more than [`BODY_MARGIN`] behind their edge.
+    wide: Vec<BoundingBox>,
 }
 
-/// Removes contact-write fallbacks that no writer can make necessary.
-pub(crate) fn prune_block_writes(
+impl Outliers {
+    pub(super) fn among(entities: &[Arc<dyn EntityBase>], players: &[Arc<Player>]) -> Self {
+        let found: Vec<_> = entities
+            .par_iter()
+            .filter_map(|entity| {
+                let reaction = entity.get_mob().map_or(0.0, Mob::reaction_reach);
+                let body = entity.get_entity().bounding_box.load();
+                (reaction > REACTION_REACH || is_wide(&body)).then_some((body, reaction))
+            })
+            .collect();
+        let mut outliers = Self::default();
+        for (body, reaction) in found {
+            outliers.add(body, reaction);
+        }
+        for player in players {
+            // Neutral mobs forget a player that dies.
+            outliers.add(
+                player.get_entity().bounding_box.load(),
+                DEATH_NOTICE_RANGE_XZ,
+            );
+        }
+        outliers
+    }
+
+    fn add(&mut self, body: BoundingBox, reaction: f64) {
+        if is_wide(&body) {
+            self.wide.push(body);
+        }
+        if reaction > REACTION_REACH {
+            let furthest = self.reactions.entry(center_column(&body)).or_default();
+            *furthest = furthest.max(reaction);
+            self.furthest_reaction = self.furthest_reaction.max(reaction);
+        }
+    }
+
+    /// How far a body within `distance` of `area` can act when it is hurt.
+    fn reaction_near(&self, area: &BoundingBox, distance: f64) -> f64 {
+        let area = area.expand_all(distance + BODY_MARGIN);
+        Columns::under(&area, COLUMN_SIZE).map_or(self.furthest_reaction, |columns| {
+            columns
+                .iter()
+                .filter_map(|column| self.reactions.get(&column))
+                .copied()
+                .fold(REACTION_REACH, f64::max)
+        })
+    }
+}
+
+fn width(body: &BoundingBox) -> f64 {
+    (body.max.x - body.min.x).max(body.max.z - body.min.z)
+}
+
+fn is_wide(body: &BoundingBox) -> bool {
+    width(body) > 2.0 * BODY_MARGIN
+}
+
+/// An entity's reach and the surroundings that bound it, read before any entity moves.
+pub(super) struct Report {
+    #[cfg(debug_assertions)]
+    entity_id: i32,
+    reach: EntityReach,
+    /// Room around each linked body, or the id of one that is not in the world.
+    links: Vec<Result<BoundingBox, i32>>,
+    /// The tick changes no blocks unless an earlier one places a detector rail here.
+    rail: Option<BoundingBox>,
+    living: bool,
+    cost: u64,
+}
+
+impl Report {
+    pub(super) fn of(
+        world: &World,
+        entity: &dyn EntityBase,
+        outliers: &Outliers,
+        config: &EntityIslandsConfig,
+    ) -> Self {
+        let reach = EntityReach::of(entity, outliers, config);
+        let links = reach
+            .links()
+            .iter()
+            .map(|&id| {
+                let linked = world.get_entity_by_id(id).ok_or(id)?;
+                let linked = linked.get_entity();
+                let margin = config.unaudited_reach + linked.velocity.load().length();
+                Ok(linked.bounding_box.load().expand_all(margin))
+            })
+            .collect();
+        Self {
+            #[cfg(debug_assertions)]
+            entity_id: entity.get_entity().entity_id,
+            links,
+            rail: missing_rail(world, entity, &reach),
+            living: entity.get_living_entity().is_some(),
+            cost: if entity.get_mob().is_some() {
+                MOB_COST
+            } else {
+                1
+            },
+            reach,
+        }
+    }
+}
+
+/// Where a chest cart would have to find a detector rail to change blocks. Its tick does not run
+/// Entity's general contact callbacks and only activates the rail inspected before movement.
+fn missing_rail(
     world: &World,
-    reaches: &mut [TickReach],
-    checks: &[BlockWriteCheck],
-) -> Option<()> {
-    if reaches.iter().any(|reach| reach.global) {
-        return Some(());
+    entity: &dyn EntityBase,
+    reach: &EntityReach,
+) -> Option<BoundingBox> {
+    let base = entity.get_entity();
+    if base.entity_type != &EntityType::CHEST_MINECART
+        || !entity.cast_any().is::<MinecartEntity>()
+        || !reach.links().is_empty()
+        || world.server.upgrade().is_some_and(|server| {
+            server.plugin_manager.has_handlers::<VehicleUpdateEvent>()
+                || server.plugin_manager.has_handlers::<PacketSentEvent>()
+        })
+    {
+        return None;
     }
-    let mut budget = PlanningBudget::default();
-    budget.spend(reaches.len())?;
-    let mut candidates = Vec::new();
-    let mut contacts = Grid::default();
-    let mut sections = FxHashMap::default();
-    let mut active: Vec<bool> = reaches
-        .iter()
-        .map(|reach| reach.block_writes.is_some())
-        .collect();
-    for (slot, reach) in reaches.iter().enumerate() {
-        if !active[slot] {
-            continue;
-        }
-        let contact = match checks[slot] {
-            BlockWriteCheck::Unconditional => continue,
-            BlockWriteCheck::Contact => {
-                let area = reach.body.expand_towards(0.0, -1.0, 0.0);
-                let contact = BoundingBox::new(
-                    area.min_block_pos().0.to_f64(),
-                    area.max_block_pos().0.to_f64() + Vector3::new(1.0, 1.0, 1.0),
-                );
-                if contact_may_change_blocks(world, &contact, &mut sections) {
-                    continue;
-                }
-                contact
-            }
-            BlockWriteCheck::DetectorRail(pos) => {
-                if !world.level.is_chunk_loaded(&pos.chunk_position())
-                    || [pos, pos.down()]
-                        .iter()
-                        .any(|pos| world.get_block(pos).id == Block::DETECTOR_RAIL.id)
-                {
-                    continue;
-                }
-                BoundingBox::from_block(&pos).expand_towards(0.0, -1.0, 0.0)
-            }
+    let pos = BlockPos::floored_v(base.pos.load());
+    let inactive = world.level.is_chunk_loaded(&pos.chunk_position())
+        && [pos, pos.down()]
+            .iter()
+            .all(|pos| world.get_block(pos).id != Block::DETECTOR_RAIL.id);
+    inactive.then(|| BoundingBox::from_block(&pos))
+}
+
+/// Orders the ticks behind `reports`, which are in list order. `None` if running them one after
+/// another is not much slower.
+pub(super) fn plan(
+    world: &World,
+    reports: Vec<Report>,
+    outliers: &Outliers,
+    config: &EntityIslandsConfig,
+) -> Option<TickPlan> {
+    if outliers.wide.len() > MAX_WIDE_BODIES {
+        return None;
+    }
+    let mut planner = Planner::new(world, outliers, config);
+    for report in reports {
+        planner.add(report);
+    }
+    let plan = planner.finish();
+    plan.graph.is_worth_running().then_some(plan)
+}
+
+pub(super) struct TickPlan {
+    graph: TickGraph,
+    #[cfg(debug_assertions)]
+    claims: Vec<Arc<TickClaims>>,
+}
+
+impl TickPlan {
+    /// Calls `tick` with each index into the planned list. Returns how long the calls took
+    /// altogether.
+    pub(super) fn run(self, tick: impl Fn(usize) + Sync) -> Duration {
+        #[cfg(debug_assertions)]
+        let tick = |index: usize| {
+            let outer = TICKING.replace(Some(self.claims[index].clone()));
+            tick(index);
+            TICKING.set(outer);
         };
-        active[slot] = false;
-        contacts.insert(candidates.len(), contact, &mut budget)?;
-        candidates.push(slot);
+        self.graph.run(tick)
     }
-    if candidates.is_empty() {
-        return Some(());
+}
+
+struct Planner<'a> {
+    world: &'a World,
+    outliers: &'a Outliers,
+    config: &'a EntityIslandsConfig,
+    graph: GraphBuilder,
+    tiles: FxHashMap<(i32, i32), Tile>,
+    /// Last tick with a link to each id that is not in the world.
+    absent: FxHashMap<i32, u32>,
+    herd: Herd,
+    /// Chunk sections seen so far, and whether contact with their blocks can change blocks.
+    sections: FxHashMap<(i32, i32, i32), bool>,
+    /// Number of ticks so far that run alone, each of which can have done anything.
+    alone: u32,
+    /// Columns of the tick being added.
+    claims: Vec<(Columns, Access)>,
+    #[cfg(debug_assertions)]
+    recorded: Vec<Arc<TickClaims>>,
+}
+
+/// How a tick uses columns. Ticks that change blocks exclude all others. The rest exclude each
+/// other only around the entities they touch.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Access {
+    ChangeBlocks,
+    ReadBlocks,
+    TouchEntities,
+}
+
+/// The claims on a tile's columns that a later tick may have to wait for.
+#[derive(Default)]
+struct Tile {
+    /// Value of [`Planner::alone`] when the claims were made.
+    era: u32,
+    blocks: Claims,
+    entities: Claims,
+    /// Columns where unaudited ticks touch entities, and how many such ticks touch the tile.
+    unaudited: u64,
+    unaudited_ticks: u32,
+}
+
+/// Masks of columns, each with the tick that claimed them.
+#[derive(Default)]
+struct Claims {
+    /// The last exclusive claim of each column, so the masks do not overlap.
+    exclusive: Vec<(u64, u32)>,
+    /// Shared claims since then.
+    shared: Vec<(u64, u32)>,
+}
+
+impl Claims {
+    fn clear(&mut self) {
+        self.exclusive.clear();
+        self.shared.clear();
     }
-    let mut pending: VecDeque<_> = active
-        .iter()
-        .enumerate()
-        .filter_map(|(slot, active)| active.then_some(slot))
-        .collect();
-    let mut query = Query::new(candidates.len());
-    while let Some(slot) = pending.pop_front() {
-        let Some(writes) = reaches[slot].block_writes else {
-            continue;
-        };
-        contacts.for_each_overlapping(&mut query, &writes, &mut budget, |candidate| {
-            let slot = candidates[candidate];
-            if !active[slot] {
-                active[slot] = true;
-                pending.push_back(slot);
+
+    fn exclude(&mut self, columns: u64, tick: u32, graph: &mut GraphBuilder) {
+        for claims in [&mut self.exclusive, &mut self.shared] {
+            claims.retain_mut(|(claimed, earlier)| {
+                if *claimed & columns != 0 {
+                    graph.wait_for(*earlier);
+                }
+                *claimed &= !columns;
+                *claimed != 0
+            });
+        }
+        self.exclusive.push((columns, tick));
+    }
+
+    fn share(&mut self, columns: u64, tick: u32, graph: &mut GraphBuilder) {
+        if self.shared.len() >= MAX_SHARED_CLAIMS {
+            self.exclude(columns, tick, graph);
+            return;
+        }
+        for &(claimed, earlier) in &self.exclusive {
+            if claimed & columns != 0 {
+                graph.wait_for(earlier);
             }
-        })?;
+        }
+        self.shared.push((columns, tick));
     }
-    for slot in candidates {
-        if !active[slot] {
-            reaches[slot].block_writes = None;
+}
+
+impl<'a> Planner<'a> {
+    fn new(world: &'a World, outliers: &'a Outliers, config: &'a EntityIslandsConfig) -> Self {
+        Self {
+            world,
+            outliers,
+            config,
+            graph: GraphBuilder::default(),
+            tiles: FxHashMap::default(),
+            absent: FxHashMap::default(),
+            herd: Herd::default(),
+            sections: FxHashMap::default(),
+            alone: 0,
+            claims: Vec::new(),
+            #[cfg(debug_assertions)]
+            recorded: Vec::new(),
         }
     }
-    Some(())
+
+    fn add(&mut self, report: Report) {
+        let (reach, unaudited) = match report.reach {
+            EntityReach::Conservative(mut reach) => {
+                if report.rail.is_some_and(|rail| !self.changed_before(&rail)) {
+                    reach.block_writes = None;
+                }
+                (reach, true)
+            }
+            EntityReach::Audited(audited) => (self.bound(&audited, report.living), false),
+        };
+        if reach.global || self.collect_claims(&reach, &report.links).is_none() {
+            self.claims.clear();
+            self.graph.push_alone(report.cost);
+            self.alone += 1;
+        } else {
+            let tick = self.graph.push(report.cost);
+            for id in report.links.iter().filter_map(|link| link.as_ref().err()) {
+                if let Some(earlier) = self.absent.insert(*id, tick) {
+                    self.graph.wait_for(earlier);
+                }
+            }
+            for index in 0..self.claims.len() {
+                let (columns, access) = self.claims[index];
+                self.claim(tick, columns, access, unaudited);
+            }
+        }
+        #[cfg(debug_assertions)]
+        self.recorded.push(Arc::new(TickClaims {
+            entity_id: report.entity_id,
+            columns: self
+                .claims
+                .iter()
+                .filter(|(_, access)| *access != Access::ReadBlocks)
+                .map(|(columns, _)| *columns)
+                .collect(),
+            absent: report.links.into_iter().filter_map(Result::err).collect(),
+        }));
+    }
+
+    /// Bounds an audited tick by what earlier ones can have done to the entity. They can push it,
+    /// and an unaudited one can throw it. What later ticks do changes only its next tick.
+    fn bound(&mut self, audited: &AuditedReach, living: bool) -> TickReach {
+        let throws = self.unaudited_before(&audited.bounding_box);
+        let mut extra = if throws > 0 {
+            self.config.knockback_reach
+        } else {
+            0.0
+        };
+        if living {
+            let pushes = self.herd.touching(&audited.bounding_box);
+            extra += PUSH_SPEED * f64::from(pushes.saturating_add(throws));
+        }
+        let body = grown_body(audited, extra);
+        if living {
+            self.herd.add(&body);
+        }
+        let contact = contact_blocks(&body);
+        let changes_blocks = audited.changes_blocks
+            || self.changed_before(&contact)
+            || (extra > SCAN_SLACK
+                && contact_may_change_blocks(self.world, &contact, &mut self.sections));
+        let block_reads = body.expand_all(audited.block_reads);
+        TickReach {
+            entities: body.expand_all(audited.entities.max(audited.players)),
+            block_reads: audited
+                .route
+                .as_ref()
+                .map_or(block_reads, |route| union(&block_reads, route)),
+            block_writes: changes_blocks.then(|| body.expand_all(BLOCK_UPDATE_REACH)),
+            global: audited.global,
+            links: Vec::new(),
+            body,
+        }
+    }
+
+    /// Lists the columns `reach` needs. `None` if there are too many.
+    fn collect_claims(
+        &mut self,
+        reach: &TickReach,
+        links: &[Result<BoundingBox, i32>],
+    ) -> Option<()> {
+        self.claims.clear();
+        let bodies = reach.entities.expand(BODY_MARGIN, 0.0, BODY_MARGIN);
+        let entities = Columns::under(&bodies, COLUMN_SIZE)?;
+        // Also covers the entities, to meet the ticks that claim only blocks.
+        let reads = entities.merge(Columns::under(&reach.block_reads, COLUMN_SIZE)?)?;
+        let (main, access) = if let Some(writes) = &reach.block_writes {
+            let writes = Columns::under(writes, COLUMN_SIZE)?;
+            (entities.merge(writes)?, Access::ChangeBlocks)
+        } else {
+            (entities, Access::TouchEntities)
+        };
+        self.claims.push((main, access));
+        if access == Access::TouchEntities || !main.contains(reads) {
+            self.claims.push((reads, Access::ReadBlocks));
+        }
+        let wide = self
+            .outliers
+            .wide
+            .iter()
+            .filter(|body| overlaps(&bodies, body));
+        for body in links
+            .iter()
+            .filter_map(|link| link.as_ref().ok())
+            .chain(wide)
+        {
+            let columns = Columns::under(body, COLUMN_SIZE)?;
+            if !main.contains(columns) {
+                self.claims.push((columns, access));
+                if access == Access::TouchEntities {
+                    self.claims.push((columns, Access::ReadBlocks));
+                }
+            }
+        }
+        Some(())
+    }
+
+    fn claim(&mut self, tick: u32, columns: Columns, access: Access, unaudited: bool) {
+        for position in columns.tiles() {
+            let mask = columns.mask(position);
+            let tile = self.tiles.entry(position).or_default();
+            if tile.era != self.alone {
+                // The tick that ran alone since then already waits for these.
+                tile.era = self.alone;
+                tile.blocks.clear();
+                tile.entities.clear();
+            }
+            match access {
+                Access::ChangeBlocks => tile.blocks.exclude(mask, tick, &mut self.graph),
+                Access::ReadBlocks => tile.blocks.share(mask, tick, &mut self.graph),
+                Access::TouchEntities => tile.entities.exclude(mask, tick, &mut self.graph),
+            }
+            if unaudited && access != Access::ReadBlocks {
+                tile.unaudited |= mask;
+                tile.unaudited_ticks += 1;
+            }
+        }
+    }
+
+    /// Upper bound of earlier unaudited ticks that touch entities in `area`.
+    fn unaudited_before(&self, area: &BoundingBox) -> u32 {
+        Columns::under(area, COLUMN_SIZE).map_or(u32::MAX, |columns| {
+            let ticks = columns.tiles().filter_map(|position| {
+                let tile = self.tiles.get(&position)?;
+                (tile.unaudited & columns.mask(position) != 0).then_some(tile.unaudited_ticks)
+            });
+            self.alone + ticks.sum::<u32>()
+        })
+    }
+
+    /// Whether an earlier tick can have changed blocks in `area`.
+    fn changed_before(&self, area: &BoundingBox) -> bool {
+        self.alone > 0
+            || Columns::under(area, COLUMN_SIZE).is_none_or(|columns| {
+                columns.tiles().any(|position| {
+                    let mask = columns.mask(position);
+                    self.tiles.get(&position).is_some_and(|tile| {
+                        let mut claims = tile.blocks.exclusive.iter();
+                        claims.any(|(claimed, _)| claimed & mask != 0)
+                    })
+                })
+            })
+    }
+
+    fn finish(self) -> TickPlan {
+        TickPlan {
+            graph: self.graph.finish(),
+            #[cfg(debug_assertions)]
+            claims: self.recorded,
+        }
+    }
+}
+
+/// How many audited animals can push others in each column.
+#[derive(Default)]
+struct Herd {
+    /// Counts for columns of [`Self::COLUMN_SIZE`].
+    near: FxHashMap<(i32, i32), u32>,
+    /// Counts for full columns, which keep animals cheap that a crowd can push far.
+    far: FxHashMap<(i32, i32), u32>,
+}
+
+impl Herd {
+    const COLUMN_SIZE: f64 = 4.0;
+
+    fn add(&mut self, body: &BoundingBox) {
+        let (counts, size) = if width(body) > 2.0 * COLUMN_SIZE {
+            (&mut self.far, COLUMN_SIZE)
+        } else {
+            (&mut self.near, Self::COLUMN_SIZE)
+        };
+        // An animal that needs too many columns runs alone, which counts as a push anyway.
+        for column in Columns::under(body, size)
+            .into_iter()
+            .flat_map(Columns::iter)
+        {
+            *counts.entry(column).or_default() += 1;
+        }
+    }
+
+    /// Upper bound of the animals added so far that can touch `body`.
+    fn touching(&self, body: &BoundingBox) -> u32 {
+        let count = |counts: &FxHashMap<(i32, i32), u32>, size| {
+            Columns::under(body, size)
+                .into_iter()
+                .flat_map(Columns::iter)
+                .filter_map(|column| counts.get(&column))
+                .sum::<u32>()
+        };
+        count(&self.near, Self::COLUMN_SIZE) + count(&self.far, COLUMN_SIZE)
+    }
+}
+
+/// Blocks a body can touch, stand on or land on.
+fn contact_blocks(body: &BoundingBox) -> BoundingBox {
+    let area = body.expand_towards(0.0, -1.0, 0.0);
+    BoundingBox::new(
+        area.min_block_pos().0.to_f64(),
+        area.max_block_pos().0.to_f64() + Vector3::new(1.0, 1.0, 1.0),
+    )
 }
 
 fn contact_may_change_blocks(
@@ -678,47 +958,14 @@ fn grown_body(audited: &AuditedReach, extra: f64) -> BoundingBox {
         .expand(horizontal + extra, vertical + extra, horizontal + extra)
 }
 
-fn finish(audited: AuditedReach, extra: f64) -> TickReach {
-    let body = grown_body(&audited, extra);
-    let around = |distance: f64| body.expand(distance, distance, distance);
-    // Player pickup range in `World::tick`.
-    let players = body.expand(
-        audited.players.max(1.0),
-        audited.players.max(0.5),
-        audited.players.max(1.0),
-    );
-    let changes_blocks = audited.changes_blocks || extra > SCAN_SLACK;
-    let block_writes = changes_blocks.then(|| around(BLOCK_UPDATE_REACH));
-    let mut block_reads = around(if changes_blocks {
-        audited.block_reads.max(BLOCK_UPDATE_REACH)
-    } else {
-        audited.block_reads
-    });
-    if let Some(route) = audited.route {
-        block_reads = union(&block_reads, &route);
-    }
-    // Searches follow water columns down to the bottom of the world.
-    block_reads.min.y = f64::NEG_INFINITY;
-    block_reads.max.y = f64::INFINITY;
-    TickReach {
-        body,
-        entities: around(audited.entities),
-        players,
-        block_reads,
-        block_writes,
-        global: audited.global,
-        links: audited.links,
-    }
-}
-
 const fn union(a: &BoundingBox, b: &BoundingBox) -> BoundingBox {
     BoundingBox::new(
-        sculith_util::math::vector3::Vector3::new(
+        Vector3::new(
             a.min.x.min(b.min.x),
             a.min.y.min(b.min.y),
             a.min.z.min(b.min.z),
         ),
-        sculith_util::math::vector3::Vector3::new(
+        Vector3::new(
             a.max.x.max(b.max.x),
             a.max.y.max(b.max.y),
             a.max.z.max(b.max.z),
@@ -726,128 +973,43 @@ const fn union(a: &BoundingBox, b: &BoundingBox) -> BoundingBox {
     )
 }
 
-pub struct Islands {
-    /// Node indices in list order.
-    pub islands: Vec<Vec<usize>>,
-    #[cfg(debug_assertions)]
-    pub island_of: Arc<IslandMap>,
-}
-
-/// Island of each entity and player.
-pub type IslandMap = FxHashMap<i32, usize>;
-
-/// Splits `nodes` (ticking entities in list order) into islands. Idle entities and players only
-/// connect islands.
-/// Returns `None` when the tick needs serial execution or planning exceeds its budget.
-#[must_use]
-pub fn partition(
-    nodes: &[(i32, TickReach)],
-    idle_entities: &[(i32, BoundingBox)],
-    players: &[(i32, BoundingBox)],
-) -> Option<Islands> {
-    if nodes.iter().any(|(_, reach)| reach.global) {
-        return None;
-    }
-    let mut budget = PlanningBudget::default();
-    budget.spend(nodes.len())?;
-    budget.spend(idle_entities.len())?;
-    budget.spend(players.len())?;
-
-    let mut sets = DisjointSets::new(nodes.len() + idle_entities.len() + players.len());
-    let mut slots: FxHashMap<i32, usize> = FxHashMap::default();
-    let bodies = nodes
-        .iter()
-        .map(|(id, reach)| (*id, reach.body))
-        .chain(idle_entities.iter().copied());
-    let mut entity_grid = Grid::default();
-    for (slot, (id, body)) in bodies.enumerate() {
-        slots.insert(id, slot);
-        entity_grid.insert(slot, body, &mut budget)?;
-    }
-    let first_player = nodes.len() + idle_entities.len();
-    for (offset, (id, _)) in players.iter().enumerate() {
-        slots.insert(*id, first_player + offset);
-    }
-
-    let mut query = Query::new(sets.len());
-    for (slot, (_, reach)) in nodes.iter().enumerate() {
-        entity_grid.union_overlapping(&mut sets, &mut query, slot, &reach.entities, &mut budget)?;
-        budget.spend(players.len())?;
-        for (offset, (_, body)) in players.iter().enumerate() {
-            if overlaps(&reach.players, body) {
-                sets.union(slot, first_player + offset);
-            }
-        }
-        budget.spend(reach.links.len())?;
-        for link in &reach.links {
-            let other = *slots.entry(*link).or_insert_with(|| sets.push());
-            sets.union(slot, other);
-        }
-    }
-
-    let writers: Vec<_> = nodes
-        .iter()
-        .enumerate()
-        .filter_map(|(slot, (_, reach))| reach.block_writes.map(|writes| (slot, writes)))
-        .collect();
-    if !writers.is_empty() {
-        let mut block_grid = Grid::default();
-        for (slot, (_, reach)) in nodes.iter().enumerate() {
-            block_grid.insert(slot, reach.block_reads, &mut budget)?;
-        }
-        let mut query = Query::new(sets.len());
-        for (slot, writes) in writers {
-            block_grid.union_overlapping(&mut sets, &mut query, slot, &writes, &mut budget)?;
-        }
-    }
-
-    let mut island_of_root: FxHashMap<usize, usize> = FxHashMap::default();
-    let mut islands: Vec<Vec<usize>> = Vec::new();
-    for slot in 0..nodes.len() {
-        let root = sets.find(slot);
-        let island = *island_of_root.entry(root).or_insert_with(|| {
-            islands.push(Vec::new());
-            islands.len() - 1
-        });
-        islands[island].push(slot);
-    }
-    #[cfg(debug_assertions)]
-    let island_of = slots
-        .into_iter()
-        .filter_map(|(id, slot)| {
-            island_of_root
-                .get(&sets.find(slot))
-                .map(|island| (id, *island))
-        })
-        .collect();
-    Some(Islands {
-        islands,
-        #[cfg(debug_assertions)]
-        island_of: Arc::new(island_of),
-    })
+#[cfg(debug_assertions)]
+struct TickClaims {
+    entity_id: i32,
+    /// Empty if the tick runs alone.
+    columns: Vec<Columns>,
+    absent: Vec<i32>,
 }
 
 #[cfg(debug_assertions)]
 thread_local! {
-    static TICKING: std::cell::RefCell<Option<(i32, Arc<IslandMap>)>> =
+    /// Claims of the tick running on this thread as part of a plan.
+    static TICKING: std::cell::RefCell<Option<Arc<TickClaims>>> =
         const { std::cell::RefCell::new(None) };
 }
 
+/// The entity ticking on this thread if its tick did not claim the column of this body.
 #[cfg(debug_assertions)]
-static REPORTED_ESCAPES: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
-
-/// Marks `entity_id` as ticking on this thread until [`leave`].
-#[cfg(debug_assertions)]
-pub fn enter(islands: &Islands, entity_id: i32) {
-    TICKING.set(Some((entity_id, islands.island_of.clone())));
+fn escaped_tick(entity_id: i32, body: &BoundingBox) -> Option<i32> {
+    let (x, z) = center_column(body);
+    let column = Columns {
+        min: [x, z],
+        max: [x, z],
+    };
+    TICKING.with_borrow(|ticking| {
+        let claims = ticking.as_ref()?;
+        let covered = claims.columns.is_empty()
+            || claims.entity_id == entity_id
+            || claims.absent.contains(&entity_id)
+            || claims
+                .columns
+                .iter()
+                .any(|columns| columns.contains(column));
+        (!covered).then_some(claims.entity_id)
+    })
 }
 
-#[cfg(debug_assertions)]
-pub fn leave() {
-    TICKING.set(None);
-}
-
-/// Warns in debug builds when the ticking entity reaches `entity_id` in another island.
+/// Warns in debug builds when the ticking entity reaches one outside the columns it claimed.
 #[cfg_attr(
     not(debug_assertions),
     expect(
@@ -855,628 +1017,477 @@ pub fn leave() {
         reason = "The debug implementation accesses thread-local state"
     )
 )]
-pub fn check_reached(entity_id: i32) {
+pub fn check_reached(entity: &Entity) {
     #[cfg(debug_assertions)]
     {
-        let escaped = TICKING.with_borrow(|ticking| {
-            ticking.as_ref().and_then(|(ticking, island_of)| {
-                let own = island_of.get(ticking)?;
-                let other = island_of.get(&entity_id)?;
-                (own != other).then_some(*ticking)
-            })
-        });
-        if let Some(ticking) = escaped
-            && REPORTED_ESCAPES.fetch_add(1, std::sync::atomic::Ordering::Relaxed) < 20
+        use std::sync::atomic::{AtomicU32, Ordering};
+
+        static REPORTED: AtomicU32 = AtomicU32::new(0);
+
+        let body = entity.bounding_box.load();
+        if let Some(ticking) = escaped_tick(entity.entity_id, &body)
+            && REPORTED.fetch_add(1, Ordering::Relaxed) < 20
         {
             tracing::warn!(
-                "Entity {ticking} reached entity {entity_id} outside its tick island; its tick reach is too small"
+                "Entity {ticking} reached {} {} at {:?} outside the columns its tick claimed; its tick reach is too small",
+                entity.entity_type.resource_name,
+                entity.entity_id,
+                body.get_center(),
             );
         }
     }
     #[cfg(not(debug_assertions))]
-    let _ = entity_id;
+    let _ = entity;
 }
 
-/// Touching faces count as overlapping.
+/// Touching faces count as overlapping. Heights are ignored.
 fn overlaps(a: &BoundingBox, b: &BoundingBox) -> bool {
-    a.min.x <= b.max.x
-        && a.max.x >= b.min.x
-        && a.min.y <= b.max.y
-        && a.max.y >= b.min.y
-        && a.min.z <= b.max.z
-        && a.max.z >= b.min.z
+    a.min.x <= b.max.x && a.max.x >= b.min.x && a.min.z <= b.max.z && a.max.z >= b.min.z
 }
 
 fn cells_of(min: f64, max: f64, size: f64) -> Option<std::ops::RangeInclusive<i32>> {
     if !min.is_finite() || !max.is_finite() || min > max {
         return None;
     }
-    Some(((min / size).floor() as i32)..=((max / size).floor() as i32))
+    Some(column_of(min, size)..=column_of(max, size))
+}
+
+fn column_of(at: f64, size: f64) -> i32 {
+    (at / size).floor() as i32
+}
+
+fn center_column(body: &BoundingBox) -> (i32, i32) {
+    let center = body.get_center();
+    (
+        column_of(center.x, COLUMN_SIZE),
+        column_of(center.z, COLUMN_SIZE),
+    )
 }
 
 fn cell_count(range: &std::ops::RangeInclusive<i32>) -> Option<usize> {
     usize::try_from(i64::from(*range.end()) - i64::from(*range.start()) + 1).ok()
 }
 
-struct Cell {
-    members: Vec<usize>,
-    lowest_top: f64,
-    highest_bottom: f64,
-    /// Every member is already in one set.
-    merged: bool,
+/// A rectangle of columns on the X and Z axes, including both ends.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+struct Columns {
+    min: [i32; 2],
+    max: [i32; 2],
 }
 
-/// Boxes bucketed by column. Slots are inserted in order from zero.
-#[derive(Default)]
-struct Grid {
-    refined: bool,
-    small_cells: FxHashMap<(i32, i32), Cell>,
-    cells: FxHashMap<(i32, i32), Cell>,
-    boxes: Vec<BoundingBox>,
-}
-
-impl Grid {
-    fn insert(
-        &mut self,
-        slot: usize,
-        area: BoundingBox,
-        budget: &mut PlanningBudget,
-    ) -> Option<()> {
-        debug_assert_eq!(slot, self.boxes.len());
-        self.insert_cells(slot, area, budget)?;
-        self.boxes.push(area);
-        if !self.refined
-            && !self.cells.is_empty()
-            && self.boxes.len() / MIN_COLUMN_DENSITY >= self.cells.len()
-        {
-            // Sparse grids retain the cheaper coarse-only query path.
-            self.refined = true;
-            self.cells.clear();
-            for slot in 0..self.boxes.len() {
-                self.insert_cells(slot, self.boxes[slot], budget)?;
-            }
+impl Columns {
+    /// Columns of `size` blocks that `area` touches. `None` if it is not a finite box or needs
+    /// more than [`MAX_TILES`].
+    fn under(area: &BoundingBox, size: f64) -> Option<Self> {
+        let x = cells_of(area.min.x, area.max.x, size)?;
+        let z = cells_of(area.min.z, area.max.z, size)?;
+        Self {
+            min: [*x.start(), *z.start()],
+            max: [*x.end(), *z.end()],
         }
-        Some(())
+        .within_limit()
     }
 
-    fn insert_cells(
-        &mut self,
-        slot: usize,
-        area: BoundingBox,
-        budget: &mut PlanningBudget,
-    ) -> Option<()> {
-        let (cells, size) = if self.refined
-            && area.max.x - area.min.x <= SMALL_CELL_SIZE
-            && area.max.z - area.min.z <= SMALL_CELL_SIZE
-        {
-            (&mut self.small_cells, SMALL_CELL_SIZE)
-        } else {
-            (&mut self.cells, CELL_SIZE)
+    /// The smallest rectangle around both. `None` if it needs more than [`MAX_TILES`].
+    fn merge(self, other: Self) -> Option<Self> {
+        Self {
+            min: [0, 1].map(|axis| self.min[axis].min(other.min[axis])),
+            max: [0, 1].map(|axis| self.max[axis].max(other.max[axis])),
+        }
+        .within_limit()
+    }
+
+    fn within_limit(self) -> Option<Self> {
+        let tiles = |axis: usize| {
+            let tile = |column: i32| i64::from(column.div_euclid(TILE_COLUMNS));
+            tile(self.max[axis]) - tile(self.min[axis]) + 1
         };
-        let [xs, zs] = budget.cells(&area, size)?;
-        for x in xs {
-            for z in zs.clone() {
-                let cell = cells.entry((x, z)).or_insert_with(|| Cell {
-                    members: Vec::new(),
-                    lowest_top: f64::INFINITY,
-                    highest_bottom: f64::NEG_INFINITY,
-                    merged: false,
-                });
-                cell.members.push(slot);
-                cell.lowest_top = cell.lowest_top.min(area.max.y);
-                cell.highest_bottom = cell.highest_bottom.max(area.min.y);
-            }
-        }
-        Some(())
+        (tiles(0) * tiles(1) <= MAX_TILES).then_some(self)
     }
 
-    fn for_each_overlapping(
-        &self,
-        query: &mut Query,
-        area: &BoundingBox,
-        budget: &mut PlanningBudget,
-        mut visit: impl FnMut(usize),
-    ) -> Option<()> {
-        query.next();
-        for (cells, size) in [
-            (&self.small_cells, SMALL_CELL_SIZE),
-            (&self.cells, CELL_SIZE),
-        ] {
-            if cells.is_empty() {
-                continue;
-            }
-            let [xs, zs] = budget.cells(area, size)?;
-            for x in xs {
-                for z in zs.clone() {
-                    if let Some(cell) = cells.get(&(x, z)) {
-                        budget.spend(cell.members.len())?;
-                        for &member in &cell.members {
-                            if query.visit(member) && overlaps(area, &self.boxes[member]) {
-                                visit(member);
-                            }
-                        }
-                    }
-                }
-            }
-        }
-        Some(())
+    fn contains(self, other: Self) -> bool {
+        (0..2).all(|axis| self.min[axis] <= other.min[axis] && self.max[axis] >= other.max[axis])
     }
 
-    fn union_overlapping(
-        &mut self,
-        sets: &mut DisjointSets,
-        query: &mut Query,
-        slot: usize,
-        area: &BoundingBox,
-        budget: &mut PlanningBudget,
-    ) -> Option<()> {
-        query.next();
-        for (cells, size) in [
-            (&mut self.small_cells, SMALL_CELL_SIZE),
-            (&mut self.cells, CELL_SIZE),
-        ] {
-            if cells.is_empty() {
-                continue;
-            }
-            let [xs, zs] = budget.cells(area, size)?;
-            for x in xs {
-                for z in zs.clone() {
-                    let Some(cell) = cells.get_mut(&(x, z)) else {
-                        continue;
-                    };
-                    let (min_x, min_z) = (f64::from(x) * size, f64::from(z) * size);
-                    // `area` spans the column and every member's height, so all members overlap it.
-                    let covered = area.min.x <= min_x
-                        && area.max.x >= min_x + size
-                        && area.min.z <= min_z
-                        && area.max.z >= min_z + size
-                        && area.min.y <= cell.lowest_top
-                        && area.max.y >= cell.highest_bottom;
-                    if covered {
-                        if cell.merged {
-                            budget.spend(1)?;
-                            sets.union(slot, cell.members[0]);
-                        } else {
-                            budget.spend(cell.members.len())?;
-                            for &member in &cell.members {
-                                sets.union(slot, member);
-                            }
-                            cell.merged = true;
-                        }
-                        continue;
-                    }
-                    budget.spend(cell.members.len())?;
-                    for &member in &cell.members {
-                        if query.visit(member) && overlaps(area, &self.boxes[member]) {
-                            sets.union(slot, member);
-                        }
-                    }
-                }
-            }
-        }
-        Some(())
+    fn iter(self) -> impl Iterator<Item = (i32, i32)> {
+        (self.min[0]..=self.max[0])
+            .flat_map(move |x| (self.min[1]..=self.max[1]).map(move |z| (x, z)))
     }
-}
 
-/// Visits each member once per query.
-struct Query {
-    stamps: Vec<u32>,
-    current: u32,
-}
-
-impl Query {
-    fn new(len: usize) -> Self {
+    fn tiles(self) -> impl Iterator<Item = (i32, i32)> {
         Self {
-            stamps: vec![0; len],
-            current: 0,
+            min: self.min.map(|column| column.div_euclid(TILE_COLUMNS)),
+            max: self.max.map(|column| column.div_euclid(TILE_COLUMNS)),
         }
+        .iter()
     }
 
-    const fn next(&mut self) {
-        self.current += 1;
-    }
-
-    fn visit(&mut self, member: usize) -> bool {
-        let stamp = &mut self.stamps[member];
-        let first = *stamp != self.current;
-        *stamp = self.current;
-        first
-    }
-}
-
-pub(super) struct DisjointSets {
-    parent: Vec<usize>,
-}
-
-impl DisjointSets {
-    pub(super) fn new(len: usize) -> Self {
-        Self {
-            parent: (0..len).collect(),
-        }
-    }
-
-    const fn len(&self) -> usize {
-        self.parent.len()
-    }
-
-    fn push(&mut self) -> usize {
-        self.parent.push(self.parent.len());
-        self.parent.len() - 1
-    }
-
-    pub(super) fn find(&mut self, mut index: usize) -> usize {
-        while self.parent[index] != index {
-            self.parent[index] = self.parent[self.parent[index]];
-            index = self.parent[index];
-        }
-        index
-    }
-
-    pub(super) fn union(&mut self, a: usize, b: usize) {
-        let a = self.find(a);
-        let b = self.find(b);
-        if a != b {
-            // Keep the lower index as root so it does not depend on union order.
-            self.parent[a.max(b)] = a.min(b);
-        }
+    /// The bits of a tile's columns that are part of the rectangle.
+    fn mask(self, tile: (i32, i32)) -> u64 {
+        const ROW: u64 = 0xFF;
+        const FIRST_COLUMN: u64 = 0x0101_0101_0101_0101;
+        let span = |axis: usize, tile: i32| {
+            let origin = i64::from(tile) * i64::from(TILE_COLUMNS);
+            let last = i64::from(TILE_COLUMNS) - 1;
+            let from = (i64::from(self.min[axis]) - origin).max(0);
+            let to = (i64::from(self.max[axis]) - origin).min(last);
+            (from <= to).then_some((from, last - to))
+        };
+        let (Some((x, x_unused)), Some((z, z_unused))) = (span(0, tile.0), span(1, tile.1)) else {
+            return 0;
+        };
+        let row = (ROW >> (x + x_unused)) << x;
+        let rows = (FIRST_COLUMN >> (8 * (z + z_unused))) << (8 * z);
+        row * rows
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use sculith_util::math::vector3::Vector3;
+    use crate::entity::{
+        ai::test_support::world as test_world,
+        experience_orb::ExperienceOrbEntity,
+        mob::{enderman::EndermanEntity, zombie::zombie::ZombieEntity},
+        projectile::arrow::ArrowEntity,
+    };
+    use sculith_nbt::compound::NbtCompound;
+    use sculith_util::Difficulty;
+    use sculith_world::chunk::ChunkData;
+
+    type TestResult = Result<(), Box<dyn std::error::Error>>;
 
     #[test]
-    fn serial_schedule_retries_after_twenty_ticks_or_a_count_change() {
+    fn plans_pause_when_they_do_not_pay_off() {
+        const MS: Duration = Duration::from_millis(1);
         let mut schedule = Schedule::default();
-        assert!(!schedule.should_plan(1));
-        assert!(schedule.should_plan(64));
-        assert!(!schedule.record_plan(64));
-        for _ in 0..19 {
-            assert!(!schedule.should_plan(64));
-        }
-        assert!(schedule.should_plan(64));
-        assert!(!schedule.record_plan(48));
-        assert!(!schedule.should_plan(64));
-        assert!(schedule.should_plan(65));
-        assert!(!schedule.record_plan(49));
-        assert!(!schedule.should_plan(65));
-        assert!(schedule.should_plan(66));
-        assert!(schedule.record_plan(32));
-        assert!(schedule.should_plan(66));
-        assert!(schedule.should_plan(66));
-        assert!(!schedule.should_plan(1));
-        assert!(!schedule.should_plan(1));
-        assert!(schedule.should_plan(65));
-        assert!(schedule.record_plan(48));
-        assert!(schedule.should_plan(65));
-    }
-
-    #[expect(
-        clippy::expect_used,
-        reason = "Ordinary fixtures must fit the planning budget."
-    )]
-    fn islands(
-        nodes: &[(i32, TickReach)],
-        idle_entities: &[(i32, BoundingBox)],
-        players: &[(i32, BoundingBox)],
-    ) -> Vec<Vec<usize>> {
-        partition(nodes, idle_entities, players)
-            .expect("ordinary fixture exceeded the planning budget")
-            .islands
-    }
-
-    fn cube(x: f64, size: f64) -> BoundingBox {
-        BoundingBox::new(
-            Vector3::new(x, 64.0, 0.0),
-            Vector3::new(x + size, 64.0 + size, size),
-        )
-    }
-
-    #[test]
-    fn dominant_tail_agrees_with_partition_at_the_serial_threshold() -> Result<(), &'static str> {
-        let config = EntityIslandsConfig::default();
-        for (count, together, dominant) in [
-            (16, 0, false),
-            (16, 11, false),
-            (16, 12, true),
-            (17, 12, false),
-            (17, 13, true),
+        // How long entities tick without a plan before the next one.
+        let pause = |schedule: &mut Schedule| {
+            (0..10_000)
+                .take_while(|_| {
+                    let paused = !schedule.should_plan(MIN_PARALLEL_ENTITIES);
+                    schedule.record_pause(MS);
+                    paused
+                })
+                .count()
+        };
+        assert!(!schedule.should_plan(MIN_PARALLEL_ENTITIES - 1));
+        for (run, expected) in [
+            // Not worth running.
+            (None, 1000),
+            // Slower than one after another.
+            (Some((14 * MS, 10 * MS)), 3000),
+            // No gain without the time the threads cost each other.
+            (Some((8 * MS, 14 * MS)), 1000),
         ] {
-            let reports: Vec<_> = (0..count)
+            for expected in [0, 0, expected, expected] {
+                schedule.record_plan(2 * MS, run);
+                assert_eq!(pause(&mut schedule), expected, "{run:?}");
+            }
+            schedule.record_plan(2 * MS, Some((8 * MS, 15 * MS)));
+            assert_eq!(pause(&mut schedule), 0);
+        }
+    }
+
+    /// Body in the middle of its row of chunks.
+    fn cube(x: f64) -> BoundingBox {
+        BoundingBox::new(Vector3::new(x, 64.0, 8.0), Vector3::new(x + 1.0, 65.0, 9.0))
+    }
+
+    /// Touches entities within `range` and changes no blocks.
+    fn reader(x: f64, range: f64) -> TickReach {
+        let body = cube(x);
+        TickReach {
+            body,
+            entities: body.expand_all(range),
+            block_reads: body,
+            block_writes: None,
+            global: false,
+            links: Vec::new(),
+        }
+    }
+
+    fn animal(x: f64) -> AuditedReach {
+        AuditedReach {
+            bounding_box: cube(x),
+            motion: (0.25, 0.5),
+            entities: 0.0,
+            players: 0.0,
+            block_reads: 0.0,
+            route: None,
+            changes_blocks: false,
+            global: false,
+            links: Vec::new(),
+        }
+    }
+
+    const fn report(reach: EntityReach) -> Report {
+        Report {
+            #[cfg(debug_assertions)]
+            entity_id: 0,
+            reach,
+            links: Vec::new(),
+            rail: None,
+            living: true,
+            cost: 1,
+        }
+    }
+
+    fn graph(
+        world: &World,
+        outliers: &Outliers,
+        reports: impl IntoIterator<Item = Report>,
+    ) -> TickGraph {
+        let config = EntityIslandsConfig::default();
+        let mut planner = Planner::new(world, outliers, &config);
+        for report in reports {
+            planner.add(report);
+        }
+        planner.finish().graph
+    }
+
+    /// Pairs of ticks that keep their order.
+    fn ordered(world: &World, reaches: &[TickReach]) -> Vec<(usize, usize)> {
+        let reports = reaches
+            .iter()
+            .map(|reach| report(EntityReach::Conservative(reach.clone())));
+        let graph = graph(world, &Outliers::default(), reports);
+        (0..reaches.len())
+            .flat_map(|later| (0..later).map(move |earlier| (earlier, later)))
+            .filter(|&(earlier, later)| graph.keeps_order(earlier, later))
+            .collect()
+    }
+
+    fn unaudited(
+        entity: &dyn EntityBase,
+        outliers: &Outliers,
+    ) -> Result<TickReach, Box<dyn std::error::Error>> {
+        match EntityReach::of(entity, outliers, &EntityIslandsConfig::default()) {
+            EntityReach::Conservative(reach) => Ok(reach),
+            EntityReach::Audited(_) => Err("unexpected audited reach".into()),
+        }
+    }
+
+    fn load_empty_chunk(world: &World, x: i32) -> Arc<ChunkData> {
+        let chunk = ChunkData::empty_sync(x, 0);
+        world
+            .level
+            .loaded_chunks
+            .insert(Vector2::new(x, 0), chunk.clone());
+        chunk
+    }
+
+    /// One tick of the fixture below, with the bodies it is linked to.
+    struct Fixture {
+        reach: TickReach,
+        linked: Vec<BoundingBox>,
+        absent: Vec<i32>,
+    }
+
+    impl Fixture {
+        fn touches(&self, body: &BoundingBox) -> bool {
+            overlaps(&self.reach.entities, body)
+                || self
+                    .linked
+                    .iter()
+                    .any(|linked| (linked.min, linked.max) == (body.min, body.max))
+        }
+
+        fn changes_blocks_of(&self, other: &Self) -> bool {
+            self.reach.block_writes.is_some_and(|writes| {
+                overlaps(&writes, &other.reach.block_reads)
+                    || other
+                        .reach
+                        .block_writes
+                        .is_some_and(|others| overlaps(&writes, &others))
+            })
+        }
+
+        fn conflicts_with(&self, other: &Self, bystanders: &[BoundingBox]) -> bool {
+            self.reach.global
+                || other.reach.global
+                || self.touches(&other.reach.body)
+                || other.touches(&self.reach.body)
+                || bystanders
+                    .iter()
+                    .any(|body| self.touches(body) && other.touches(body))
+                || self.changes_blocks_of(other)
+                || other.changes_blocks_of(self)
+                || self.absent.iter().any(|id| other.absent.contains(id))
+        }
+    }
+
+    #[tokio::test]
+    async fn ticks_that_can_touch_the_same_things_keep_list_order() -> TestResult {
+        use rand::{RngExt, SeedableRng, rngs::StdRng, seq::IndexedRandom};
+
+        fn body(random: &mut StdRng, sizes: &[f64]) -> BoundingBox {
+            let [x, z] = [(); 2].map(|()| random.random_range(-300.0..300.0));
+            let size = sizes.choose(random).copied().unwrap_or_default();
+            let min = Vector3::new(x, 0.0, z);
+            BoundingBox::new(min, min.add_raw(size, 1.0, size))
+        }
+
+        let folder = tempfile::tempdir()?;
+        let world = test_world(&folder);
+        let mut random = StdRng::seed_from_u64(42);
+        let (mut conflicts, mut free) = (0, 0);
+        for _ in 0..24 {
+            let bystanders: Vec<_> = (0..60)
+                .map(|_| body(&mut random, &[0.25, 1.0, 8.0, 8.5, 50.0]))
+                .collect();
+            let mut outliers = Outliers::default();
+            for body in &bystanders {
+                outliers.add(*body, 0.0);
+            }
+            let ticks: Vec<_> = (0..120)
                 .map(|index| {
-                    let x = if index < count - together {
-                        -128.0 * f64::from(index + 1)
-                    } else {
-                        0.0
+                    let body = body(&mut random, &[0.25, 2.0, 8.0]);
+                    let mut around = || {
+                        let ranges: [f64; 4] = [0.0, 3.0, 20.0, 50.0];
+                        body.expand_all(ranges.choose(&mut random).copied().unwrap_or_default())
                     };
-                    EntityReach::Conservative(TickReach::conservative(&cube(x, 0.5), 1.0, vec![]))
+                    let reach = TickReach {
+                        body,
+                        entities: around(),
+                        block_reads: around(),
+                        block_writes: (index % 3 == 0).then(around),
+                        global: index % 50 == 49,
+                        links: Vec::new(),
+                    };
+                    Fixture {
+                        reach,
+                        linked: (index % 10 == 1)
+                            .then(|| bystanders.choose(&mut random).copied())
+                            .flatten()
+                            .into_iter()
+                            .collect(),
+                        absent: (index % 10 == 0)
+                            .then(|| random.random_range(0..3))
+                            .into_iter()
+                            .collect(),
+                    }
                 })
                 .collect();
-            assert_eq!(has_dominant_tail(&reports), dominant);
-
-            let mut schedule = Schedule::default();
-            assert!(schedule.should_plan(reports.len()));
-            let reaches = resolve(reports, &config).ok_or("resolution refused")?;
-            let nodes: Vec<_> = (0..).zip(reaches).collect();
-            let largest = islands(&nodes, &[], &[])
-                .iter()
-                .map(Vec::len)
-                .max()
-                .ok_or("missing islands")?;
-            assert_eq!(schedule.record_plan(largest), !dominant);
+            let graph = graph(
+                &world,
+                &outliers,
+                ticks.iter().map(|tick| Report {
+                    links: tick
+                        .linked
+                        .iter()
+                        .map(|body| Ok(*body))
+                        .chain(tick.absent.iter().map(|id| Err(*id)))
+                        .collect(),
+                    ..report(EntityReach::Conservative(tick.reach.clone()))
+                }),
+            );
+            for later in 0..ticks.len() {
+                for earlier in 0..later {
+                    let conflict = ticks[earlier].conflicts_with(&ticks[later], &bystanders);
+                    let keeps_order = graph.keeps_order(earlier, later);
+                    assert!(
+                        keeps_order || !conflict,
+                        "{:?} and {:?} can overlap",
+                        ticks[earlier].reach,
+                        ticks[later].reach
+                    );
+                    conflicts += u32::from(conflict);
+                    free += u32::from(!keeps_order);
+                }
+            }
         }
+        world.level.shutdown().await;
+        // The fixture is only useful with plenty of both.
+        assert!(conflicts > 10_000 && free > 10_000, "{conflicts} {free}");
         Ok(())
     }
 
     #[tokio::test]
-    async fn minimum_reach_only_shortcuts_a_confirmed_dominant_island() -> std::io::Result<()> {
-        use crate::entity::{Entity, projectile::arrow::ArrowEntity};
-
+    async fn ticks_out_of_reach_do_not_wait() -> TestResult {
         let folder = tempfile::tempdir()?;
-        let world = crate::entity::ai::test_support::world(&folder);
-        let arrow = |x| {
-            ArrowEntity::new(
-                Entity::new(
-                    world.clone(),
-                    Vector3::new(x, 64.0, 0.0),
-                    &EntityType::ARROW,
-                ),
-                None,
-            )
-        };
-        let config = EntityIslandsConfig::default();
-        for count in [15, 16, 17, 63, 64] {
-            let split = count - dominant_island_size(count);
-            for outside in [0, split, split + 1] {
-                let arrows: Vec<_> = (0..count)
-                    .map(|i| {
-                        arrow(if i < outside {
-                            512.0
-                        } else {
-                            9.0 + (i % 2) as f64
-                        })
-                    })
-                    .collect();
-                let actors = || arrows.iter().map(|arrow| arrow as &dyn EntityBase);
-                let shortcut = dense_tail(actors(), &config);
-                let full: Vec<_> = actors().map(|a| EntityReach::of(a, &config)).collect();
-                assert_eq!(shortcut, count >= MIN_PARALLEL_ENTITIES && outside <= split);
-                assert_eq!(
-                    shortcut,
-                    count >= MIN_PARALLEL_ENTITIES && has_dominant_tail(&full)
-                );
+        let world = test_world(&folder);
+        let near = [0.0, 100.0, 1.5, 200.0].map(|x| reader(x, 0.5));
+        assert_eq!(ordered(&world, &near), [(0, 2)]);
+        // It is enough that one of them reaches the other.
+        assert_eq!(
+            ordered(&world, &[reader(0.0, 60.0), reader(55.0, 0.0)]),
+            [(0, 1)]
+        );
+        // Two ticks can read the same blocks, but not while one changes them.
+        let mut ticks = [reader(0.0, 0.0), reader(60.0, 0.0)];
+        ticks[1].block_reads = ticks[1].body.expand_all(50.0);
+        assert!(ordered(&world, &ticks).is_empty());
+        ticks[0].block_writes = Some(ticks[0].body.expand_all(BLOCK_UPDATE_REACH));
+        assert_eq!(ordered(&world, &ticks), [(0, 1)]);
+        world.level.shutdown().await;
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn global_and_unbounded_ticks_run_alone() -> TestResult {
+        let folder = tempfile::tempdir()?;
+        let world = test_world(&folder);
+        let mut ticks = [0.0, 300.0, 600.0, 900.0].map(|x| reader(x, 0.0));
+        assert!(ordered(&world, &ticks).is_empty());
+        let around_the_second = [(0, 1), (0, 2), (1, 2), (0, 3), (1, 3)];
+        ticks[1].global = true;
+        assert_eq!(ordered(&world, &ticks), around_the_second);
+        for range in [2000.0, 1.0e20, f64::INFINITY, f64::NAN] {
+            let unbounded = ticks[1].body.expand_all(range);
+            for tick in [
+                TickReach {
+                    entities: unbounded,
+                    ..reader(300.0, 0.0)
+                },
+                TickReach {
+                    block_reads: unbounded,
+                    ..reader(300.0, 0.0)
+                },
+                TickReach {
+                    block_writes: Some(unbounded),
+                    ..reader(300.0, 0.0)
+                },
+            ] {
+                ticks[1] = tick;
+                assert_eq!(ordered(&world, &ticks), around_the_second, "{range}");
             }
         }
         world.level.shutdown().await;
         Ok(())
     }
 
-    #[test]
-    fn arrow_wave_requires_confirmed_overlap_across_the_whole_tail() {
-        let config = EntityIslandsConfig::default();
-        let mut reports: Vec<_> = (0..2048)
-            .map(|index| {
-                let x = if index < 1024 { 9.0 } else { 11.0 };
-                EntityReach::Conservative(TickReach::conservative(
-                    &cube(x, 0.5),
-                    config.unaudited_reach,
-                    vec![],
-                ))
-            })
+    #[tokio::test]
+    async fn writers_wait_for_more_readers_than_a_tile_keeps() -> TestResult {
+        let folder = tempfile::tempdir()?;
+        let world = test_world(&folder);
+        let shared = cube(0.0);
+        let writer = TickReach {
+            block_writes: Some(shared),
+            ..reader(0.0, 0.0)
+        };
+        let readers = (0..2 * MAX_SHARED_CLAIMS).map(|index| TickReach {
+            block_reads: shared,
+            ..reader(500.0 + 40.0 * index as f64, 0.0)
+        });
+        let ticks: Vec<_> = std::iter::once(writer.clone())
+            .chain(readers)
+            .chain([writer])
             .collect();
-        assert!(has_dominant_tail(&reports));
-        reports[511] = audited(9.0);
-        assert!(has_dominant_tail(&reports));
-        reports[512] = audited(9.0);
-        assert!(!has_dominant_tail(&reports));
-        reports[512] = EntityReach::Conservative(TickReach::conservative(
-            &cube(512.0, 0.5),
-            config.unaudited_reach,
-            vec![],
-        ));
-        assert!(!has_dominant_tail(&reports));
-    }
-
-    fn node(id: i32, x: f64, range: f64) -> (i32, TickReach) {
-        let body = cube(x, 1.0);
-        let area = body.expand(range, range, range);
-        (
-            id,
-            TickReach {
-                body,
-                entities: area,
-                players: area,
-                block_reads: body,
-                block_writes: None,
-                global: false,
-                links: Vec::new(),
-            },
-        )
-    }
-
-    #[test]
-    fn incremental_grid_queries_match_all_inserted_boxes() -> Result<(), &'static str> {
-        let mut grid = Grid::default();
-        let mut query = Query::new(128);
-        let mut budget = PlanningBudget::default();
-        for slot in 0..128 {
-            let min = if slot < 32 {
-                Vector3::new(
-                    f64::from(slot % 8) * 0.5 - 8.0,
-                    f64::from(slot % 3) * 16.0,
-                    f64::from(slot / 8) * 0.5 - 8.0,
-                )
-            } else {
-                Vector3::new(
-                    f64::from(slot % 19) * 4.0 - 36.0,
-                    f64::from(slot % 5) * 16.0,
-                    f64::from(slot / 19) * 4.0 - 16.0,
-                )
-            };
-            let size = if slot == 0 {
-                4.25
-            } else if slot < 32 {
-                0.25
-            } else {
-                [0.0, 0.25, 4.0, 4.25, 17.0][slot as usize % 5]
-            };
-            let mut body = BoundingBox::new(min, min + Vector3::new(size, 2.0, size));
-            if slot % 9 == 0 {
-                body.min.y = f64::NEG_INFINITY;
-                body.max.y = f64::INFINITY;
-            }
-            grid.insert(slot as usize, body, &mut budget)
-                .ok_or("grid budget exhausted")?;
-            for area in [body, body.expand(16.0, 0.0, 16.0)] {
-                let expected: Vec<_> = grid
-                    .boxes
-                    .iter()
-                    .enumerate()
-                    .filter_map(|(slot, body)| overlaps(&area, body).then_some(slot))
-                    .collect();
-                let mut found = Vec::new();
-                grid.for_each_overlapping(&mut query, &area, &mut budget, |slot| found.push(slot))
-                    .ok_or("query budget exhausted")?;
-                found.sort_unstable();
-                assert_eq!(found, expected);
-            }
+        let last = ticks.len() - 1;
+        let ordered = ordered(&world, &ticks);
+        for index in 1..last {
+            assert!(ordered.contains(&(0, index)));
+            assert!(ordered.contains(&(index, last)));
         }
+        world.level.shutdown().await;
         Ok(())
     }
 
-    #[test]
-    fn partition_matches_pairwise_connected_components() {
-        use rand::{RngExt, SeedableRng, rngs::StdRng};
-
-        fn bounds(random: &mut StdRng) -> BoundingBox {
-            let min = Vector3::new(
-                f64::from(random.random_range(-16..16)) * 4.0,
-                f64::from(random.random_range(-4..4)) * 16.0,
-                f64::from(random.random_range(-16..16)) * 4.0,
-            );
-            let size = [0.25, 4.0, 4.25, 16.0, 32.0][random.random_range(0..5)];
-            BoundingBox::new(min, min + Vector3::new(size, 2.0, size))
-        }
-
-        let mut random = StdRng::seed_from_u64(42);
-        for _ in 0..32 {
-            let nodes: Vec<_> = (0..64)
-                .map(|id| {
-                    let body = if id < 48 {
-                        let min = Vector3::new(
-                            f64::from(id % 6) * 0.5,
-                            f64::from(id / 24) * 16.0,
-                            f64::from(id / 6) * 0.5,
-                        );
-                        BoundingBox::new(min, min + Vector3::new(0.25, 2.0, 0.25))
-                    } else {
-                        bounds(&mut random)
-                    };
-                    let mut reads = bounds(&mut random);
-                    reads.min.y = f64::NEG_INFINITY;
-                    reads.max.y = f64::INFINITY;
-                    (
-                        id,
-                        TickReach {
-                            body,
-                            entities: body.expand(0.5, 0.5, 0.5),
-                            players: body.expand(4.0, 4.0, 4.0),
-                            block_reads: reads,
-                            block_writes: (id % 4 == 0).then(|| bounds(&mut random)),
-                            global: false,
-                            links: if id % 7 == 0 { vec![1000] } else { Vec::new() },
-                        },
-                    )
-                })
-                .collect();
-            let idle: Vec<_> = (100..104).map(|id| (id, bounds(&mut random))).collect();
-            let players: Vec<_> = (200..203).map(|id| (id, bounds(&mut random))).collect();
-            let bodies: Vec<_> = nodes
-                .iter()
-                .map(|(id, reach)| (*id, reach.body))
-                .chain(idle.iter().copied())
-                .chain(players.iter().copied())
-                .collect();
-            // The extra vertex represents an external link shared by several nodes.
-            let mut edges = vec![vec![false; bodies.len() + 1]; bodies.len() + 1];
-            for (slot, (_, reach)) in nodes.iter().enumerate() {
-                for (other, (_, body)) in bodies.iter().enumerate() {
-                    let area = if other < nodes.len() + idle.len() {
-                        &reach.entities
-                    } else {
-                        &reach.players
-                    };
-                    if overlaps(area, body) {
-                        edges[slot][other] = true;
-                        edges[other][slot] = true;
-                    }
-                }
-                if !reach.links.is_empty() {
-                    edges[slot][bodies.len()] = true;
-                    edges[bodies.len()][slot] = true;
-                }
-                if let Some(writes) = reach.block_writes {
-                    for (other, (_, reader)) in nodes.iter().enumerate() {
-                        if overlaps(&writes, &reader.block_reads) {
-                            edges[slot][other] = true;
-                            edges[other][slot] = true;
-                        }
-                    }
-                }
-            }
-            let mut visited = vec![false; edges.len()];
-            let mut expected = Vec::new();
-            for start in 0..nodes.len() {
-                if visited[start] {
-                    continue;
-                }
-                let mut pending = VecDeque::from([start]);
-                let mut component = Vec::new();
-                visited[start] = true;
-                while let Some(slot) = pending.pop_front() {
-                    if slot < nodes.len() {
-                        component.push(slot);
-                    }
-                    for (other, connected) in edges[slot].iter().enumerate() {
-                        if *connected && !visited[other] {
-                            visited[other] = true;
-                            pending.push_back(other);
-                        }
-                    }
-                }
-                component.sort_unstable();
-                expected.push(component);
-            }
-            assert_eq!(islands(&nodes, &idle, &players), expected);
-        }
-    }
-
-    #[test]
-    fn entities_out_of_reach_tick_apart_in_original_order() {
-        let nodes = [
-            node(10, 0.0, 0.5),
-            node(11, 100.0, 0.5),
-            node(12, 1.5, 0.5),
-            node(13, 200.0, 0.5),
-        ];
-        assert_eq!(islands(&nodes, &[], &[]), [vec![0, 2], vec![1], vec![3]]);
-    }
-
-    #[test]
-    fn one_sided_reach_joins_both_entities() {
-        let nodes = [node(10, 0.0, 30.0), node(11, 25.0, 0.0)];
-        assert_eq!(islands(&nodes, &[], &[]), [vec![0, 1]]);
-    }
-
     #[tokio::test]
-    async fn detonating_tnt_preserves_world_tick_order() -> Result<(), Box<dyn std::error::Error>> {
-        use crate::entity::{Entity, tnt::TNTEntity};
-        use sculith_nbt::compound::NbtCompound;
-
+    async fn detonating_tnt_runs_alone() -> TestResult {
         let folder = tempfile::tempdir()?;
-        let world = crate::entity::ai::test_support::world(&folder);
+        let world = test_world(&folder);
         let tnt = TNTEntity::new(
             Entity::new(
                 world.clone(),
@@ -1486,485 +1497,306 @@ mod tests {
             TNTEntity::DEFAULT_POWER,
             TNTEntity::DEFAULT_FUSE,
         );
-        let config = EntityIslandsConfig::default();
-        for fuse in [2, 1, 0] {
+        for (fuse, alone) in [(2, false), (1, true), (0, true)] {
             let mut nbt = NbtCompound::new();
             nbt.put_short("fuse", fuse);
             nbt.put_float("explosion_power", 128.0);
             tnt.read_custom_nbt(&nbt);
-            let reaches = resolve(vec![EntityReach::of(&tnt, &config)], &config);
-            if fuse <= 1 {
-                assert!(reaches.is_none());
-                continue;
-            }
-            let reaches = reaches.ok_or("unexpected serial fallback")?;
-            let nodes = [
-                (tnt.get_entity().entity_id, reaches[0].clone()),
-                node(-1, 150.0, 0.0),
-                node(-2, 400.0, 0.0),
-            ];
-            assert_eq!(islands(&nodes, &[], &[]), [vec![0], vec![1], vec![2]]);
-        }
-        world.level.shutdown().await;
-        Ok(())
-    }
-
-    #[tokio::test]
-    async fn unaudited_living_motion_joins_entities_at_the_destination()
-    -> Result<(), Box<dyn std::error::Error>> {
-        use crate::entity::{Entity, mob::zombie::zombie::ZombieEntity};
-
-        let folder = tempfile::tempdir()?;
-        let world = crate::entity::ai::test_support::world(&folder);
-        let zombie = ZombieEntity::new(Entity::new(
-            world.clone(),
-            Vector3::new(0.0, 64.0, 0.0),
-            &EntityType::ZOMBIE,
-        ));
-        assert!(zombie.audited_reach().is_none());
-        let config = EntityIslandsConfig::default();
-        for speed in [0.0, -96.0, 96.0] {
-            zombie
-                .get_entity()
-                .velocity
-                .store(Vector3::new(speed, 0.0, 0.0));
-            let reaches = resolve(vec![EntityReach::of(zombie.as_ref(), &config)], &config)
-                .ok_or("unexpected serial fallback")?;
-            let nodes = [
-                (zombie.get_entity().entity_id, reaches[0].clone()),
-                node(-1, 96.0, 0.0),
-                node(-2, -96.0, 0.0),
-            ];
-            if speed == 0.0 {
-                assert_eq!(islands(&nodes, &[], &[]), [vec![0], vec![1], vec![2]]);
+            let reach = unaudited(&tnt, &Outliers::default())?;
+            let ordered = ordered(&world, &[reader(150.0, 0.0), reach, reader(400.0, 0.0)]);
+            if alone {
+                assert_eq!(ordered, [(0, 1), (0, 2), (1, 2)]);
             } else {
-                let destination = if speed > 0.0 { 1 } else { 2 };
-                assert!(islands(&nodes, &[], &[])[0].contains(&destination));
+                assert!(ordered.is_empty());
             }
         }
         world.level.shutdown().await;
         Ok(())
     }
 
-    #[test]
-    fn cells_covered_by_a_large_reach_still_respect_height() {
-        let mut low = node(10, 0.0, 0.0);
-        low.1.body = BoundingBox::new(Vector3::new(1.0, 0.0, 1.0), Vector3::new(2.0, 1.0, 2.0));
-        let mut wide = node(11, 40.0, 0.0);
-        wide.1.entities = BoundingBox::new(
-            Vector3::new(-64.0, 60.0, -64.0),
-            Vector3::new(64.0, 70.0, 64.0),
-        );
-        assert_eq!(islands(&[low, wide], &[], &[]), [vec![0], vec![1]]);
-    }
-
-    #[test]
-    fn idle_entities_players_and_links_bridge_islands() {
-        let nodes = [node(10, 0.0, 1.0), node(11, 4.0, 1.0)];
-        assert_eq!(islands(&nodes, &[], &[]), [vec![0], vec![1]]);
-        assert_eq!(islands(&nodes, &[(20, cube(2.0, 1.0))], &[]), [vec![0, 1]]);
-        assert_eq!(islands(&nodes, &[], &[(30, cube(2.0, 1.0))]), [vec![0, 1]]);
-        let mut linked = nodes;
-        linked[0].1.links.push(40);
-        linked[1].1.links.push(40);
-        assert_eq!(islands(&linked, &[], &[]), [vec![0, 1]]);
-    }
-
-    #[test]
-    fn block_changes_join_entities_reading_those_blocks() {
-        let mut nodes = [node(10, 0.0, 0.0), node(11, 30.0, 0.0)];
-        assert_eq!(islands(&nodes, &[], &[]), [vec![0], vec![1]]);
-        nodes[0].1.block_writes = Some(nodes[0].1.body.expand(17.0, 17.0, 17.0));
-        nodes[1].1.block_reads = nodes[1].1.body.expand(10.0, 10.0, 10.0);
-        assert_eq!(islands(&nodes, &[], &[]), [vec![0], vec![1]]);
-        nodes[1].1.block_reads = nodes[1].1.body.expand(15.0, 15.0, 15.0);
-        assert_eq!(islands(&nodes, &[], &[]), [vec![0, 1]]);
-    }
-
-    #[test]
-    fn a_global_entity_serializes_the_tick() {
-        let mut nodes = [node(10, 0.0, 0.0), node(11, 300.0, 0.0)];
-        nodes[1].1.global = true;
-        assert!(partition(&nodes, &[], &[]).is_none());
-    }
-
-    fn assert_box(actual: &BoundingBox, expected: &BoundingBox) {
-        assert_eq!((actual.min, actual.max), (expected.min, expected.max));
-    }
-
-    fn audited(x: f64) -> EntityReach {
-        EntityReach::Audited(AuditedReach {
-            bounding_box: cube(x, 1.0),
-            motion: (0.25, 0.5),
-            entities: 0.0,
-            players: 0.0,
-            block_reads: 0.0,
-            route: None,
-            changes_blocks: false,
-            global: false,
-            links: Vec::new(),
-        })
-    }
-
     #[tokio::test]
-    async fn large_contact_scans_request_serial_ticking() -> Result<(), Box<dyn std::error::Error>>
-    {
+    async fn carts_that_can_act_anywhere_run_alone() -> TestResult {
         let folder = tempfile::tempdir()?;
-        let world = crate::entity::ai::test_support::world(&folder);
-        let EntityReach::Audited(mut reach) = audited(0.0) else {
-            return Err("expected audited reach".into());
-        };
-        for motion in [8.0, f64::INFINITY, f64::NAN] {
-            reach.motion = (motion, motion);
-            reach.global = false;
-            reach.scan_contact_blocks(&world);
-            assert!(reach.global);
-            assert!(
-                resolve(
-                    vec![EntityReach::Audited(reach.clone())],
-                    &EntityIslandsConfig::default()
-                )
-                .is_none()
-            );
+        let world = test_world(&folder);
+        for (entity_type, power, alone) in [
+            (&EntityType::MINECART, 4.0, false),
+            (&EntityType::COMMAND_BLOCK_MINECART, 4.0, true),
+            (&EntityType::TNT_MINECART, 4.0, false),
+            (&EntityType::TNT_MINECART, 128.0, true),
+        ] {
+            let cart = MinecartEntity::new(Entity::new(
+                world.clone(),
+                Vector3::new(0.0, 64.0, 8.0),
+                entity_type,
+            ));
+            let mut nbt = NbtCompound::new();
+            nbt.put_float("explosion_power", power);
+            cart.read_custom_nbt(&nbt);
+            let reach = unaudited(&cart, &Outliers::default())?;
+            let ordered = ordered(&world, &[reach, reader(400.0, 0.0)]);
+            assert_eq!(!ordered.is_empty(), alone, "{}", entity_type.resource_name);
         }
         world.level.shutdown().await;
         Ok(())
     }
 
     #[tokio::test]
-    async fn large_follow_ranges_exhaust_planning_without_changing_attributes()
-    -> Result<(), Box<dyn std::error::Error>> {
-        use crate::entity::{
-            Entity,
-            mob::{Mob, zombie::zombie::ZombieEntity},
-        };
-
+    async fn orbs_keep_order_with_ticks_around_a_player_they_can_follow() -> TestResult {
         let folder = tempfile::tempdir()?;
-        let world = crate::entity::ai::test_support::world(&folder);
+        let world = test_world(&folder);
+        load_empty_chunk(&world, 0);
+        let position = Vector3::new(8.0, 64.0, 8.0);
+        let orb = ExperienceOrbEntity::new(
+            Entity::new(world.clone(), position, &EntityType::EXPERIENCE_ORB),
+            1,
+        );
+        let (outliers, config) = (Outliers::default(), EntityIslandsConfig::default());
+        // The player can stand at the start of the next column.
+        for (x, waits) in [(20.5, true), (36.5, false)] {
+            let ticks = [
+                Report::of(&world, &orb, &outliers, &config),
+                report(EntityReach::Conservative(reader(x, 0.0))),
+            ];
+            assert_eq!(graph(&world, &outliers, ticks).keeps_order(0, 1), waits);
+        }
+        world.level.shutdown().await;
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn unaudited_motion_claims_the_destination() -> TestResult {
+        let folder = tempfile::tempdir()?;
+        let world = test_world(&folder);
         let zombie = ZombieEntity::new(Entity::new(
             world.clone(),
-            Vector3::new(0.0, 64.0, 0.0),
+            Vector3::new(0.0, 64.0, 8.0),
             &EntityType::ZOMBIE,
         ));
-        zombie
-            .get_mob_entity()
-            .living_entity
-            .set_attribute_base(&Attributes::FOLLOW_RANGE, 1000.0);
-        let config = EntityIslandsConfig::default();
-        let reports = (0..16)
-            .map(|_| EntityReach::of(zombie.as_ref(), &config))
-            .collect();
-        assert!(resolve(reports, &config).is_none());
+        for speed in [0.0, 96.0, -96.0] {
+            let velocity = Vector3::new(speed, 0.0, 0.0);
+            zombie.get_entity().velocity.store(velocity);
+            let reach = unaudited(zombie.as_ref(), &Outliers::default())?;
+            let ordered = ordered(&world, &[reach, reader(160.0, 0.0), reader(-160.0, 0.0)]);
+            if speed == 0.0 {
+                assert!(ordered.is_empty());
+            } else {
+                assert_eq!(ordered, [(0, 1), (0, 2)]);
+            }
+        }
+        world.level.shutdown().await;
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn a_huge_follow_range_runs_alone_and_is_not_changed() -> TestResult {
+        let folder = tempfile::tempdir()?;
+        let world = test_world(&folder);
+        let zombie = ZombieEntity::new(Entity::new(
+            world.clone(),
+            Vector3::new(0.0, 64.0, 8.0),
+            &EntityType::ZOMBIE,
+        ));
+        let living = &zombie.get_mob_entity().living_entity;
+        living.set_attribute_base(&Attributes::FOLLOW_RANGE, 1000.0);
+        let reach = unaudited(zombie.as_ref(), &Outliers::default())?;
+        assert_eq!(ordered(&world, &[reach, reader(20_000.0, 0.0)]), [(0, 1)]);
         assert_eq!(
-            zombie
-                .get_mob_entity()
-                .living_entity
-                .get_attribute_value(&Attributes::FOLLOW_RANGE),
+            living.get_attribute_value(&Attributes::FOLLOW_RANGE),
             1000.0
         );
         world.level.shutdown().await;
         Ok(())
     }
 
-    #[test]
-    fn broad_queries_exhaust_the_budget_without_clipping_the_query() -> Result<(), &'static str> {
-        let mut grid = Grid::default();
-        let mut budget = PlanningBudget::default();
-        for slot in 0..64 {
-            grid.insert(slot, cube((slot % 8) as f64 * 0.5, 0.25), &mut budget)
-                .ok_or("insertion refused")?;
-        }
-        grid.insert(64, cube(900.0, 1.0), &mut budget)
-            .ok_or("distant insertion refused")?;
-        assert!(grid.refined);
-        let mut query = Query::new(65);
-        let area = cube(0.0, 1.0).expand(1000.0, 0.0, 1000.0);
-        let mut found = Vec::new();
-        grid.for_each_overlapping(&mut query, &area, &mut budget, |slot| found.push(slot))
-            .ok_or("first query refused")?;
-        found.sort_unstable();
-        assert_eq!(found, (0..65).collect::<Vec<_>>());
-        assert!(
-            grid.for_each_overlapping(&mut query, &area, &mut budget, |_| {})
-                .is_none()
-        );
-        Ok(())
-    }
-
-    #[test]
-    fn oversized_and_nonfinite_partition_bounds_request_serial_ticking() {
-        for bound in [1.0e20, f64::INFINITY, f64::NAN] {
-            let mut nodes = [node(0, 0.0, 0.0), node(1, 20.0, 0.0)];
-            nodes[0].1.entities = nodes[0].1.entities.expand(bound, 0.0, bound);
-            assert!(partition(&nodes, &[], &[]).is_none());
-            nodes[0].1.entities = nodes[0].1.body;
-            nodes[0].1.block_reads = nodes[0].1.body.expand(bound, 0.0, bound);
-            nodes[1].1.block_writes = Some(nodes[1].1.body);
-            assert!(partition(&nodes, &[], &[]).is_none());
-        }
-        let nodes: Vec<_> = (0..2000)
-            .map(|id| node(id, f64::from(id) * 4.0, 0.5))
-            .collect();
-        assert!(partition(&nodes, &[], &[]).is_some());
-    }
-
     #[tokio::test]
-    async fn oversized_write_queries_leave_pruning_results_unused()
-    -> Result<(), Box<dyn std::error::Error>> {
+    async fn a_hit_claims_the_room_its_victim_reacts_in() -> TestResult {
         let folder = tempfile::tempdir()?;
-        let world = crate::entity::ai::test_support::world(&folder);
-        world.level.loaded_chunks.insert(
-            Vector2::new(0, 0),
-            sculith_world::chunk::ChunkData::empty_sync(0, 0),
-        );
-        let mut reaches = vec![node(0, 1.0, 0.0).1, node(1, 32.0, 0.0).1];
-        reaches[0].block_writes = Some(reaches[0].body);
-        reaches[1].block_writes = Some(reaches[1].body.expand(10_000.0, 0.0, 10_000.0));
-        assert!(
-            prune_block_writes(
-                &world,
-                &mut reaches,
-                &[BlockWriteCheck::Contact, BlockWriteCheck::Unconditional]
-            )
-            .is_none()
-        );
-        assert!(reaches.iter().all(|reach| reach.block_writes.is_some()));
-        world.level.shutdown().await;
-        Ok(())
-    }
-
-    #[test]
-    fn only_earlier_pushers_grow_current_turn() -> Result<(), &'static str> {
-        let alone = resolve(vec![audited(0.0)], &EntityIslandsConfig::default())
-            .ok_or("unexpected serial fallback")?;
-        assert_box(&alone[0].body, &cube(0.0, 1.0).expand(0.25, 0.5, 0.25));
-        let crowded = resolve(
-            vec![audited(0.0), audited(0.0), audited(0.0)],
-            &EntityIslandsConfig::default(),
-        )
-        .ok_or("unexpected serial fallback")?;
-        assert_box(&crowded[0].body, &alone[0].body);
-        assert!(crowded[1].body.min.x < crowded[0].body.min.x);
-        assert!(crowded[2].body.min.x < crowded[1].body.min.x);
-        assert!(crowded[2].body.max.x > crowded[1].body.max.x);
-        Ok(())
-    }
-
-    #[test]
-    fn unaudited_neighbours_can_throw_audited_entities_around() -> Result<(), &'static str> {
-        let zombie =
-            EntityReach::Conservative(TickReach::conservative(&cube(10.0, 1.0), 10.0, Vec::new()));
-        let reaches = resolve(
-            vec![audited(0.0), zombie, audited(40.0)],
-            &EntityIslandsConfig::default(),
-        )
-        .ok_or("unexpected serial fallback")?;
-        // The zombie can both hit and push it.
-        let thrown = EntityIslandsConfig::default().knockback_reach + PUSH_SPEED;
-        assert_box(
-            &reaches[0].body,
-            &cube(0.0, 1.0).expand(0.25 + thrown, 0.5 + thrown, 0.25 + thrown),
-        );
-        assert!(reaches[0].block_writes.is_some());
-        assert_box(&reaches[2].body, &cube(40.0, 1.0).expand(0.25, 0.5, 0.25));
-        Ok(())
-    }
-
-    #[tokio::test]
-    async fn contact_writers_propagate_through_a_reverse_ordered_chain()
-    -> Result<(), Box<dyn std::error::Error>> {
-        let folder = tempfile::tempdir()?;
-        let world = crate::entity::ai::test_support::world(&folder);
-        for x in 0..=4 {
-            world.level.loaded_chunks.insert(
-                Vector2::new(x, 0),
-                sculith_world::chunk::ChunkData::empty_sync(x, 0),
-            );
-        }
-        let mut reaches: Vec<_> = [30.0, 20.0, 10.0, 60.0]
-            .into_iter()
-            .map(|x| node(0, x, 0.0).1)
-            .collect();
-        // The seed reaches the second candidate, whose writes reach the first.
-        reaches[0].block_writes = Some(cube(30.0, 1.0));
-        reaches[1].block_writes = Some(cube(30.0, 1.0));
-        reaches[2].block_writes = Some(cube(20.0, 1.0));
-        reaches[3].block_writes = Some(cube(60.0, 1.0));
-        let body = reaches[3].body;
-        let reads = reaches[3].block_reads;
-        prune_block_writes(
-            &world,
-            &mut reaches,
-            &[
-                BlockWriteCheck::Contact,
-                BlockWriteCheck::Contact,
-                BlockWriteCheck::Unconditional,
-                BlockWriteCheck::Contact,
-            ],
-        )
-        .ok_or("unexpected pruning budget exhaustion")?;
-        assert!(
-            reaches[..3]
-                .iter()
-                .all(|reach| reach.block_writes.is_some())
-        );
-        assert!(reaches[3].block_writes.is_none());
-        assert_box(&reaches[3].body, &body);
-        assert_box(&reaches[3].block_reads, &reads);
-        world.level.shutdown().await;
-        Ok(())
-    }
-
-    #[tokio::test]
-    async fn final_contact_region_keeps_hazards_and_missing_chunks_conservative()
-    -> Result<(), Box<dyn std::error::Error>> {
-        let folder = tempfile::tempdir()?;
-        let world = crate::entity::ai::test_support::world(&folder);
-        let chunk = sculith_world::chunk::ChunkData::empty_sync(0, 0);
-        world
-            .level
-            .loaded_chunks
-            .insert(Vector2::new(0, 0), chunk.clone());
-        let mut reach = node(0, 10.0, 0.0).1;
-        reach.body = BoundingBox::new(Vector3::new(10.0, 64.0, 1.0), Vector3::new(18.0, 65.0, 2.0));
-        reach.block_writes = Some(reach.body.expand(
-            BLOCK_UPDATE_REACH,
-            BLOCK_UPDATE_REACH,
-            BLOCK_UPDATE_REACH,
-        ));
-        let original = reach.clone();
-        prune_block_writes(
-            &world,
-            std::slice::from_mut(&mut reach),
-            &[BlockWriteCheck::Contact],
-        )
-        .ok_or("unexpected pruning budget exhaustion")?;
-        assert!(reach.block_writes.is_some());
-        let neighbor = sculith_world::chunk::ChunkData::empty_sync(1, 0);
-        world
-            .level
-            .loaded_chunks
-            .insert(Vector2::new(1, 0), neighbor.clone());
-        neighbor.set_block_absolute_y(1, 63, 1, Block::STONE_PRESSURE_PLATE.default_state.id);
-        prune_block_writes(
-            &world,
-            std::slice::from_mut(&mut reach),
-            &[BlockWriteCheck::Contact],
-        )
-        .ok_or("unexpected pruning budget exhaustion")?;
-        assert!(reach.block_writes.is_some());
-        neighbor.set_block_absolute_y(1, 63, 1, Block::AIR.default_state.id);
-        prune_block_writes(
-            &world,
-            std::slice::from_mut(&mut reach),
-            &[BlockWriteCheck::Contact],
-        )
-        .ok_or("unexpected pruning budget exhaustion")?;
-        assert!(reach.block_writes.is_none());
-        assert_box(&reach.body, &original.body);
-        world.level.shutdown().await;
-        Ok(())
-    }
-
-    #[tokio::test]
-    async fn chest_cart_writes_only_bridge_elevated_readers_when_a_rail_can_activate()
-    -> Result<(), Box<dyn std::error::Error>> {
-        use crate::entity::{Entity, vehicle::minecart::MinecartEntity};
-
-        let folder = tempfile::tempdir()?;
-        let world = crate::entity::ai::test_support::world(&folder);
-        let chunk = sculith_world::chunk::ChunkData::empty_sync(0, 0);
-        world
-            .level
-            .loaded_chunks
-            .insert(Vector2::new(0, 0), chunk.clone());
-        let pos = BlockPos::new(8, 40, 8);
-        let cart = MinecartEntity::new(Entity::new(
-            world.clone(),
-            Vector3::new(8.5, 40.0, 8.5),
-            &EntityType::CHEST_MINECART,
-        ));
-        let config = EntityIslandsConfig::default();
-        let custom = Entity::new(
-            world.clone(),
-            cart.get_entity().pos.load(),
-            &EntityType::CHEST_MINECART,
-        );
-        assert!(matches!(
-            EntityReach::of(&custom, &config).block_write_check(&custom),
-            BlockWriteCheck::Unconditional
-        ));
-        let report = EntityReach::of(&cart, &config);
-        assert!(matches!(report, EntityReach::Conservative(_)));
-        let check = report.block_write_check(&cart);
-        let mut reader = node(1, 8.0, 0.0).1;
-        reader.body =
-            BoundingBox::new(Vector3::new(8.0, 200.0, 8.0), Vector3::new(9.0, 201.0, 9.0));
-        reader.entities = reader.body;
-        reader.players = reader.body;
-        reader.block_reads = reader.body;
-        reader.block_reads.min.y = f64::NEG_INFINITY;
-        reader.block_reads.max.y = f64::INFINITY;
-        let mut original = resolve(vec![report], &config).ok_or("unexpected serial fallback")?;
-        original.push(reader);
-        let partitioned = |reaches: &[TickReach]| {
-            let nodes: Vec<_> = reaches
-                .iter()
-                .cloned()
-                .enumerate()
-                .map(|(id, reach)| (id as i32, reach))
-                .collect();
-            islands(&nodes, &[], &[])
+        let world = test_world(&folder);
+        let at = |x: f64, entity_type| {
+            Entity::new(world.clone(), Vector3::new(x, 64.0, 8.0), entity_type)
         };
-        assert_eq!(partitioned(&original), [vec![0, 1]]);
-        let mut reaches = original.clone();
-        prune_block_writes(
-            &world,
-            &mut reaches,
-            &[check, BlockWriteCheck::Unconditional],
-        )
-        .ok_or("unexpected pruning budget exhaustion")?;
-        assert_eq!(partitioned(&reaches), [vec![0], vec![1]]);
-        assert_box(&reaches[0].body, &original[0].body);
-        assert_box(&reaches[0].entities, &original[0].entities);
-        assert_box(&reaches[0].block_reads, &original[0].block_reads);
+        let zombie = ZombieEntity::new(at(10.0, &EntityType::ZOMBIE));
+        zombie
+            .get_mob_entity()
+            .living_entity
+            .set_attribute_base(&Attributes::SPAWN_REINFORCEMENTS, 0.1);
+        let zombie: Arc<dyn EntityBase> = zombie;
+        let enderman = EndermanEntity::new(at(-10.0, &EntityType::ENDERMAN));
+        let far_enderman = EndermanEntity::new(at(-60.0, &EntityType::ENDERMAN));
+        let arrow = ArrowEntity::new(at(0.0, &EntityType::ARROW), None);
+        let hits = EntityIslandsConfig::default().unaudited_reach;
+        let expect_reaction = |victims: &[Arc<dyn EntityBase>], reaction: f64| -> TestResult {
+            let reach = unaudited(&arrow, &Outliers::among(victims, &[]))?;
+            let body = arrow.get_entity().bounding_box.load();
+            assert_eq!(body.min.x - reach.entities.min.x, hits + reaction);
+            Ok(())
+        };
+        let set_difficulty = |difficulty| {
+            let mut info = world.level_info.load().as_ref().clone();
+            info.difficulty = difficulty;
+            world.level_info.store(Arc::new(info));
+        };
+        set_difficulty(Difficulty::Normal);
+        expect_reaction(&[], REACTION_REACH)?;
+        expect_reaction(std::slice::from_ref(&zombie), REACTION_REACH)?;
+        expect_reaction(&[far_enderman], REACTION_REACH)?;
+        expect_reaction(&[zombie.clone(), enderman.clone()], 32.0)?;
+        // Reinforcements appear up to 40 blocks away.
+        set_difficulty(Difficulty::Hard);
+        expect_reaction(&[enderman, zombie], 41.0)?;
+        world.level.shutdown().await;
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn oversized_contact_scans_run_alone() -> TestResult {
+        let folder = tempfile::tempdir()?;
+        let world = test_world(&folder);
+        for motion in [8.0, f64::INFINITY, f64::NAN] {
+            let mut fast = animal(0.0);
+            fast.motion = (motion, motion);
+            fast.scan_contact_blocks(&world);
+            let ticks = [fast, animal(1000.0)].map(|reach| report(EntityReach::Audited(reach)));
+            assert!(graph(&world, &Outliers::default(), ticks).keeps_order(0, 1));
+        }
+        world.level.shutdown().await;
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn only_earlier_animals_push_this_tick() -> TestResult {
+        let folder = tempfile::tempdir()?;
+        let world = test_world(&folder);
+        let (outliers, config) = (Outliers::default(), EntityIslandsConfig::default());
+        let mut planner = Planner::new(&world, &outliers, &config);
+        for (x, pushes) in [(1.0, 0), (1.0, 1), (1.0, 2), (40.0, 0)] {
+            let extra = PUSH_SPEED * f64::from(pushes);
+            let expected = cube(x).expand(0.25 + extra, 0.5 + extra, 0.25 + extra);
+            let body = planner.bound(&animal(x), true).body;
+            assert_eq!((body.min, body.max), (expected.min, expected.max));
+        }
+        world.level.shutdown().await;
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn earlier_unaudited_neighbours_can_throw_animals() -> TestResult {
+        let folder = tempfile::tempdir()?;
+        let world = test_world(&folder);
+        let (outliers, config) = (Outliers::default(), EntityIslandsConfig::default());
+        let mut planner = Planner::new(&world, &outliers, &config);
+        let expect = |planner: &mut Planner<'_>, x: f64, extra: f64, changes_blocks: bool| {
+            let expected = cube(x).expand(0.25 + extra, 0.5 + extra, 0.25 + extra);
+            let reach = planner.bound(&animal(x), true);
+            assert_eq!(
+                (reach.body.min, reach.body.max),
+                (expected.min, expected.max)
+            );
+            assert_eq!(reach.block_writes.is_some(), changes_blocks);
+        };
+        expect(&mut planner, 30.0, 0.0, false);
+        let zombie = TickReach::conservative(&cube(40.0), 10.0, Vec::new());
+        planner.add(report(EntityReach::Conservative(zombie)));
+        // Pushed by the zombie and the first animal, and hit by the zombie.
+        let thrown = config.knockback_reach + PUSH_SPEED * 2.0;
+        expect(&mut planner, 30.0, thrown, true);
+        expect(&mut planner, 400.0, 0.0, false);
+        world.level.shutdown().await;
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn thrown_animals_change_blocks_only_where_contact_can() -> TestResult {
+        let folder = tempfile::tempdir()?;
+        let world = test_world(&folder);
+        let (outliers, config) = (Outliers::default(), EntityIslandsConfig::default());
+        let changes_blocks = || {
+            let mut planner = Planner::new(&world, &outliers, &config);
+            planner.add(report(EntityReach::Conservative(reader(12.0, 0.0))));
+            planner.bound(&animal(12.0), true).block_writes.is_some()
+        };
+        // It can land in the next chunk.
+        load_empty_chunk(&world, 0);
+        assert!(changes_blocks());
+        let neighbor = load_empty_chunk(&world, 1);
+        assert!(!changes_blocks());
+        neighbor.set_block_absolute_y(0, 63, 8, Block::STONE_PRESSURE_PLATE.default_state.id);
+        assert!(changes_blocks());
+        neighbor.set_block_absolute_y(0, 63, 8, Block::AIR.default_state.id);
+        assert!(!changes_blocks());
+        world.level.shutdown().await;
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn chest_carts_change_blocks_only_where_a_rail_can_activate() -> TestResult {
+        let folder = tempfile::tempdir()?;
+        let world = test_world(&folder);
+        let chunk = load_empty_chunk(&world, 0);
+        let pos = Vector3::new(8.5, 40.0, 8.5);
+        let entity = Entity::new(world.clone(), pos, &EntityType::CHEST_MINECART);
+        let cart =
+            MinecartEntity::new(Entity::new(world.clone(), pos, &EntityType::CHEST_MINECART));
+        let (outliers, config) = (Outliers::default(), EntityIslandsConfig::default());
+        let report_of = |entity: &dyn EntityBase| Report::of(&world, entity, &outliers, &config);
+        // Whether a tick that only reads blocks near the cart has to wait for it.
+        let reader_waits = |before: Option<Report>, cart: Report| {
+            let mut distant = reader(60.0, 0.0);
+            distant.block_reads = distant.body.expand_all(20.0);
+            let distant = report(EntityReach::Conservative(distant));
+            let index = usize::from(before.is_some());
+            let reports = before.into_iter().chain([cart, distant]);
+            graph(&world, &outliers, reports).keeps_order(index, index + 1)
+        };
+        assert!(!reader_waits(None, report_of(&cart)));
+        // Another kind of entity with the same type keeps the usual reach.
+        assert!(reader_waits(None, report_of(&entity)));
 
         chunk.set_block_absolute_y(8, 39, 8, Block::DETECTOR_RAIL.default_state.id);
-        let mut reaches = original.clone();
-        prune_block_writes(
-            &world,
-            &mut reaches,
-            &[check, BlockWriteCheck::Unconditional],
-        )
-        .ok_or("unexpected pruning budget exhaustion")?;
-        assert_eq!(partitioned(&reaches), [vec![0, 1]]);
-
+        assert!(reader_waits(None, report_of(&cart)));
         chunk.set_block_absolute_y(8, 39, 8, Block::AIR.default_state.id);
-        let mut reaches = original.clone();
-        let mut writer = node(2, 100.0, 0.0).1;
-        writer.block_writes = Some(BoundingBox::from_block(&pos.down()));
-        reaches.push(writer);
-        prune_block_writes(
-            &world,
-            &mut reaches,
-            &[
-                check,
-                BlockWriteCheck::Unconditional,
-                BlockWriteCheck::Unconditional,
-            ],
-        )
-        .ok_or("unexpected pruning budget exhaustion")?;
-        assert!(reaches[0].block_writes.is_some());
+
+        // An earlier tick can place the rail first.
+        let writer = TickReach {
+            block_writes: Some(cube(8.0)),
+            ..reader(8.0, 0.0)
+        };
+        let writer = report(EntityReach::Conservative(writer));
+        assert!(reader_waits(Some(writer), report_of(&cart)));
 
         world.level.loaded_chunks.remove(&Vector2::new(0, 0));
-        let mut reaches = original;
-        prune_block_writes(
-            &world,
-            &mut reaches,
-            &[check, BlockWriteCheck::Unconditional],
-        )
-        .ok_or("unexpected pruning budget exhaustion")?;
-        assert!(reaches[0].block_writes.is_some());
+        assert!(reader_waits(None, report_of(&cart)));
+        world.level.shutdown().await;
+        Ok(())
+    }
+
+    #[cfg(debug_assertions)]
+    #[tokio::test]
+    async fn plans_notice_ticks_that_leave_their_columns() -> TestResult {
+        let folder = tempfile::tempdir()?;
+        let world = test_world(&folder);
+        let (outliers, config) = (Outliers::default(), EntityIslandsConfig::default());
+        let mut planner = Planner::new(&world, &outliers, &config);
+        for id in [7, 8] {
+            planner.add(Report {
+                entity_id: id,
+                links: vec![Err(9)],
+                ..report(EntityReach::Conservative(TickReach {
+                    global: id == 8,
+                    ..reader(0.0, 1.0)
+                }))
+            });
+        }
+        let (near, far) = (cube(3.0), cube(300.0));
+        assert_eq!(escaped_tick(1, &far), None);
+        planner.finish().run(|index| {
+            assert_eq!(escaped_tick(1, &near), None);
+            assert_eq!(escaped_tick(1, &far), (index == 0).then_some(7));
+            // Itself, and an entity it is linked to that was not in the world.
+            assert_eq!(escaped_tick(7, &far), None);
+            assert_eq!(escaped_tick(9, &far), None);
+        });
+        assert_eq!(escaped_tick(1, &far), None);
         world.level.shutdown().await;
         Ok(())
     }

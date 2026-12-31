@@ -28,7 +28,7 @@ pub struct LevelConfig {
     /// Number of ticks between autosave checks. If 0, autosave is disabled.
     #[serde(default = "default_autosave_ticks")]
     pub autosave_ticks: u64,
-    /// Margins for ticking entities in parallel islands.
+    /// Margins for ticking entities in parallel.
     #[serde(default)]
     pub entity_islands: EntityIslandsConfig,
     // TODO: More options
@@ -45,8 +45,8 @@ pub enum WorldPreset {
     Flat,
 }
 
-/// Safety margins for ticking entities in parallel islands. Lower values tick more entities in
-/// parallel but can let interactions run out of tick order.
+/// Safety margins for ticking entities in parallel. Lower values tick more of them at the same
+/// time but can let interactions run out of tick order.
 #[derive(Deserialize, Serialize, Clone, Copy)]
 #[serde(default)]
 pub struct EntityIslandsConfig {

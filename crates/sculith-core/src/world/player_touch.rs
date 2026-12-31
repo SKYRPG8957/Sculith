@@ -9,7 +9,7 @@ use crate::entity::{EntityBase, player::Player};
 use super::World;
 
 /// Player box, joined with a live vehicle's box; `true` when mounted.
-pub(super) fn pickup_body(player: &Player) -> (BoundingBox, bool) {
+fn pickup_body(player: &Player) -> (BoundingBox, bool) {
     let entity = player.get_entity();
     let hitbox = entity.bounding_box.load();
     match entity.get_vehicle() {

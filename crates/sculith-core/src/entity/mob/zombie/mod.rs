@@ -388,16 +388,19 @@ impl ZombieEntityBase {
         }
     }
 
-    /// Hard difficulty can call reinforcements from up to 40 blocks away when hurt.
+    /// Vanilla `Zombie.hurtServer` places reinforcements on Hard difficulty.
     #[must_use]
-    pub fn has_global_tick_reach(&self) -> bool {
-        let world = self.mob_entity.living_entity.entity.world.load();
-        world.level_info.load().difficulty == Difficulty::Hard
-            && self
-                .mob_entity
-                .living_entity
-                .get_attribute_value(&Attributes::SPAWN_REINFORCEMENTS)
-                > 0.0
+    pub fn reaction_reach(&self) -> f64 {
+        let living = &self.mob_entity.living_entity;
+        let calls_reinforcements = living.entity.world.load().level_info.load().difficulty
+            == Difficulty::Hard
+            && living.get_attribute_value(&Attributes::SPAWN_REINFORCEMENTS) > 0.0;
+        if calls_reinforcements {
+            // The spot is measured from the zombie's block.
+            f64::from(REINFORCEMENT_RANGE_MAX) + 1.0
+        } else {
+            0.0
+        }
     }
 
     pub fn summon_reinforcements(&self, mob: &dyn Mob, attacker: Option<&dyn EntityBase>) {
@@ -776,8 +779,8 @@ macro_rules! zombie_mob_hooks {
             self.$base.killed_entity(self, killed)
         }
 
-        fn has_global_tick_reach(&self) -> bool {
-            self.$base.has_global_tick_reach()
+        fn reaction_reach(&self) -> f64 {
+            self.$base.reaction_reach()
         }
 
         fn on_offspring_spawned_from_egg(

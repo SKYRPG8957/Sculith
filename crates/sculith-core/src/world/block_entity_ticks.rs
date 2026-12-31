@@ -12,7 +12,6 @@ use rustc_hash::{FxBuildHasher, FxHashMap};
 use sculith_data::{BlockId, BlockStateId, block_properties::HopperLikeProperties};
 use sculith_util::math::position::BlockPos;
 
-use super::entity_islands::DisjointSets;
 use crate::block::{
     blocks::chests::ChestLink,
     entities::{
@@ -123,6 +122,35 @@ impl BlockEntityTicks {
         PlannedTicks {
             actors: self.actors,
             batches,
+        }
+    }
+}
+
+struct DisjointSets {
+    parent: Vec<usize>,
+}
+
+impl DisjointSets {
+    fn new(len: usize) -> Self {
+        Self {
+            parent: (0..len).collect(),
+        }
+    }
+
+    fn find(&mut self, mut index: usize) -> usize {
+        while self.parent[index] != index {
+            self.parent[index] = self.parent[self.parent[index]];
+            index = self.parent[index];
+        }
+        index
+    }
+
+    fn union(&mut self, a: usize, b: usize) {
+        let a = self.find(a);
+        let b = self.find(b);
+        if a != b {
+            // Keep the lower index as root so it does not depend on union order.
+            self.parent[a.max(b)] = a.min(b);
         }
     }
 }

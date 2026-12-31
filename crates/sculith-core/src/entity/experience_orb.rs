@@ -331,7 +331,7 @@ impl EntityBase for ExperienceOrbEntity {
                 velocity.y.abs() + self.get_gravity() + SURFACE_UPWARD_ACCELERATION + fluid_push,
             ),
             entities: 0.0,
-            players: 0.0,
+            players: Self::FOLLOW_RANGE,
             block_reads: 1.0,
             route: None,
             changes_blocks: false,

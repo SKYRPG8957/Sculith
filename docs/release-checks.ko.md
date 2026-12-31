@@ -385,7 +385,7 @@ cargo test --locked -p sculith-core --lib -- \
   failed_move_save_preserves_the_last_source_image_on_shutdown \
   pending_checkpoint_does_not_park_shutdown_on_a_cold_column \
   unreadable_entity_column_keeps_live_actors_and_fails_the_save \
-  minimum_reach_only_shortcuts_a_confirmed_dominant_island \
+  ticks_that_can_touch_the_same_things_keep_list_order \
   full_storage_preserves_the_cursor_and_one_deferred_offer
 cargo test --locked -p sculith-world --lib -- temple shipwreck swamp_hut connections:: generation_cache_does_not_wrap portal_columns cold_fortress_lookup saved_starts
 cargo test --locked -p sculith-world --lib -- \

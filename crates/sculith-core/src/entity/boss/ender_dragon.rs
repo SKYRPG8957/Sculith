@@ -1098,6 +1098,11 @@ impl Mob for EnderDragonEntity {
         &self.mob_entity
     }
 
+    /// It looks for players and crystals across the whole arena.
+    fn has_global_tick_reach(&self) -> bool {
+        true
+    }
+
     fn mob_write_nbt(&self, nbt: &mut NbtCompound) {
         let phase = self.current_phase();
         nbt.put_int("DragonPhase", phase.network_id());

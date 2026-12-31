@@ -14,6 +14,12 @@ pub fn set_entity_order(first: Option<u64>) {
     NEXT_ORDER.set(first);
 }
 
+/// Resets like `set_entity_order(None)` and returns where to resume.
+#[must_use]
+pub fn take_entity_order() -> Option<u64> {
+    NEXT_ORDER.take()
+}
+
 /// Next order of the entity ticking on this thread, if any.
 #[must_use]
 pub fn next_entity_order() -> Option<u64> {
@@ -33,6 +39,12 @@ mod tests {
         assert_eq!(next_entity_order(), None);
         set_entity_order(Some(2 * ORDERS_PER_ENTITY));
         assert_eq!(next_entity_order(), Some(2 * ORDERS_PER_ENTITY));
+        // Another entity ticks in between.
+        let outer = take_entity_order();
+        assert_eq!(next_entity_order(), None);
+        set_entity_order(Some(5 * ORDERS_PER_ENTITY));
+        assert_eq!(next_entity_order(), Some(5 * ORDERS_PER_ENTITY));
+        set_entity_order(outer);
         assert_eq!(next_entity_order(), Some(2 * ORDERS_PER_ENTITY + 1));
         set_entity_order(None);
         assert_eq!(next_entity_order(), None);

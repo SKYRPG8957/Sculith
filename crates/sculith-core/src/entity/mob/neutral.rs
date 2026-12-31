@@ -307,7 +307,7 @@ pub trait NeutralMob: Mob {
 }
 
 /// Vanilla `tellNeutralMobsThatIDied` range.
-const DEATH_NOTICE_RANGE_XZ: f64 = 32.0;
+pub(crate) const DEATH_NOTICE_RANGE_XZ: f64 = 32.0;
 const DEATH_NOTICE_RANGE_Y: f64 = 10.0;
 
 /// Neutral mobs near a dead player drop the grudge, when `forgive_dead_players` is on.

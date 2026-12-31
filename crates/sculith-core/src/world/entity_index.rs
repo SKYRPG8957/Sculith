@@ -888,7 +888,7 @@ impl EntityIndex {
                 let entity = &registry[slot];
                 let distance = entity.get_entity().pos.load().squared_distance_to_vec(&pos);
                 (distance <= limit).then(|| {
-                    super::entity_islands::check_reached(entity.get_entity().entity_id);
+                    super::entity_islands::check_reached(entity.get_entity());
                     (entity, distance)
                 })
             })
