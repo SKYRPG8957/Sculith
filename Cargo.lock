@@ -3713,7 +3713,7 @@ checksum = "94143f37725109f92c262ed2cf5e59bce7498c01bcc1502d7b9afe439a4e9f49"
 
 [[package]]
 name = "sculith"
-version = "0.2.7"
+version = "0.2.8"
 dependencies = [
  "console-subscriber",
  "rayon",
@@ -3733,7 +3733,7 @@ dependencies = [
 
 [[package]]
 name = "sculith-api-macros"
-version = "0.2.7"
+version = "0.2.8"
 dependencies = [
  "proc-macro-error2",
  "proc-macro2",
@@ -3743,7 +3743,7 @@ dependencies = [
 
 [[package]]
 name = "sculith-auth"
-version = "0.2.7"
+version = "0.2.8"
 dependencies = [
  "base64 0.23.1",
  "crypto-bigint",
@@ -3763,7 +3763,7 @@ dependencies = [
 
 [[package]]
 name = "sculith-codecs"
-version = "0.2.7"
+version = "0.2.8"
 dependencies = [
  "serde_json",
  "tracing",
@@ -3771,7 +3771,7 @@ dependencies = [
 
 [[package]]
 name = "sculith-codegen"
-version = "0.2.7"
+version = "0.2.8"
 dependencies = [
  "base64 0.23.1",
  "flate2",
@@ -3794,7 +3794,7 @@ dependencies = [
 
 [[package]]
 name = "sculith-command"
-version = "0.2.7"
+version = "0.2.8"
 dependencies = [
  "rustc-hash",
  "sculith-codecs",
@@ -3809,7 +3809,7 @@ dependencies = [
 
 [[package]]
 name = "sculith-config"
-version = "0.2.7"
+version = "0.2.8"
 dependencies = [
  "rand 0.10.3",
  "sculith-util",
@@ -3821,7 +3821,7 @@ dependencies = [
 
 [[package]]
 name = "sculith-core"
-version = "0.2.7"
+version = "0.2.8"
 dependencies = [
  "aes 0.9.4",
  "async-trait",
@@ -3886,7 +3886,7 @@ dependencies = [
 
 [[package]]
 name = "sculith-data"
-version = "0.2.7"
+version = "0.2.8"
 dependencies = [
  "crc32c",
  "criterion",
@@ -3904,7 +3904,7 @@ dependencies = [
 
 [[package]]
 name = "sculith-fuzzer"
-version = "0.2.7"
+version = "0.2.8"
 dependencies = [
  "clap",
  "colored",
@@ -3914,7 +3914,7 @@ dependencies = [
 
 [[package]]
 name = "sculith-gametest"
-version = "0.2.7"
+version = "0.2.8"
 dependencies = [
  "async-trait",
  "sculith-data",
@@ -3943,7 +3943,7 @@ dependencies = [
 
 [[package]]
 name = "sculith-inventory"
-version = "0.2.7"
+version = "0.2.8"
 dependencies = [
  "rand 0.10.3",
  "rustc-hash",
@@ -3957,7 +3957,7 @@ dependencies = [
 
 [[package]]
 name = "sculith-macros"
-version = "0.2.7"
+version = "0.2.8"
 dependencies = [
  "heck",
  "proc-macro-error2",
@@ -3968,7 +3968,7 @@ dependencies = [
 
 [[package]]
 name = "sculith-nbt"
-version = "0.2.7"
+version = "0.2.8"
 dependencies = [
  "bytes",
  "criterion",
@@ -3982,7 +3982,7 @@ dependencies = [
 
 [[package]]
 name = "sculith-packs"
-version = "0.2.7"
+version = "0.2.8"
 dependencies = [
  "aes 0.9.4",
  "anyhow",
@@ -4004,7 +4004,7 @@ dependencies = [
 
 [[package]]
 name = "sculith-plugin-api"
-version = "0.2.7"
+version = "0.2.8"
 dependencies = [
  "postcard",
  "serde_json",
@@ -4015,7 +4015,7 @@ dependencies = [
 
 [[package]]
 name = "sculith-plugin-runtime"
-version = "0.2.7"
+version = "0.2.8"
 dependencies = [
  "futures",
  "thiserror 2.0.21",
@@ -4027,7 +4027,7 @@ dependencies = [
 
 [[package]]
 name = "sculith-plugin-utils"
-version = "0.2.7"
+version = "0.2.8"
 dependencies = [
  "ed25519-dalek",
  "hex",
@@ -4045,7 +4045,7 @@ dependencies = [
 
 [[package]]
 name = "sculith-protocol"
-version = "0.2.7"
+version = "0.2.8"
 dependencies = [
  "aes 0.9.4",
  "base64 0.23.1",
@@ -4069,7 +4069,7 @@ dependencies = [
 
 [[package]]
 name = "sculith-scheduler"
-version = "0.2.7"
+version = "0.2.8"
 dependencies = [
  "futures",
  "thiserror 2.0.21",
@@ -4079,7 +4079,7 @@ dependencies = [
 
 [[package]]
 name = "sculith-tester"
-version = "0.2.7"
+version = "0.2.8"
 dependencies = [
  "bytes",
  "rayon",
@@ -4099,7 +4099,7 @@ dependencies = [
 
 [[package]]
 name = "sculith-util"
-version = "0.2.7"
+version = "0.2.8"
 dependencies = [
  "bytes",
  "colored",
@@ -4122,7 +4122,7 @@ dependencies = [
 
 [[package]]
 name = "sculith-wasm-host"
-version = "0.2.7"
+version = "0.2.8"
 dependencies = [
  "rayon",
  "sculith-core",
@@ -4141,7 +4141,7 @@ dependencies = [
 
 [[package]]
 name = "sculith-wasm-host-common"
-version = "0.2.7"
+version = "0.2.8"
 dependencies = [
  "ed25519-dalek",
  "hex",
@@ -4169,7 +4169,7 @@ dependencies = [
 
 [[package]]
 name = "sculith-wasm-host-v0_1"
-version = "0.2.7"
+version = "0.2.8"
 dependencies = [
  "bytes",
  "rand 0.10.3",
@@ -4194,7 +4194,7 @@ dependencies = [
 
 [[package]]
 name = "sculith-wasm-host-v0_2"
-version = "0.2.7"
+version = "0.2.8"
 dependencies = [
  "bytes",
  "rand 0.10.3",
@@ -4219,7 +4219,7 @@ dependencies = [
 
 [[package]]
 name = "sculith-world"
-version = "0.2.7"
+version = "0.2.8"
 dependencies = [
  "bitflags 2.13.2",
  "bytes",
