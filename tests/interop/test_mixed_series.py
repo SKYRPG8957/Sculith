@@ -123,6 +123,28 @@ class MixedSeriesTests(unittest.TestCase):
                 with self.subTest(last=broken), self.assertRaises(ValueError):
                     endpoint_costs(log, "w", ticks, phases, gaps={})
 
+    def test_command_costs_require_one_matching_tick_and_keep_movement_separate(self):
+        ticks = [WorldTick(n, n * 100, n * 100 + 45, 100, 1024, False, (1, 2, 3, 4), 9)
+                 for n in (10, 11, 12)]
+        phases = {"play": {"first_tick": 10, "last_tick": 12}}
+        with tempfile.TemporaryDirectory() as folder:
+            log = Path(folder) / "server.log"
+            lines = [f"SCULITH_BENCH_WORLD_TICK world=w command_block_tick={tick.number} elapsed_ns=54 "
+                     "chunk_ns=1 player_ns=2 entity_ns=3 block_entity_ns=4 players=100 "
+                     "entities=1024 coordinated=false player_setup_ns=2 entity_setup_ns=3 "
+                     "velocity_ns=5 finish_ns=7" for tick in ticks]
+            log.write_text("\n".join(lines))
+            gaps = {}
+            parts = endpoint_costs(log, "w", ticks, phases, gaps=gaps, command_tick=11)
+            self.assertEqual(sum(parts[11].values()), 45)
+            self.assertEqual(sum(gaps[11].values()), parts[11]["other"])
+            self.assertEqual(gaps[11]["tracker_handoff"], 8)
+            self.assertEqual(set(endpoint_costs(log, "w", ticks, phases, command_tick=10)), {10, 12})
+            for invalid in (lines[::2], [*lines, lines[1]], [lines[0], lines[1].replace("=54 ", "=53 "), lines[2]]):
+                with self.subTest(records=invalid), self.assertRaises(ValueError):
+                    log.write_text("\n".join(invalid))
+                    endpoint_costs(log, "w", ticks, phases, gaps={}, command_tick=11)
+
     def test_motion_timeline_keeps_boundaries_and_uses_the_command_world_clock(self):
         origin = 1_800_000_000_000_000_000
         ticks = [WorldTick(i, origin + i * 1_000_000, origin + i * 1_000_000 + 501, 100, 2048, False)
@@ -237,6 +259,10 @@ class MixedSeriesTests(unittest.TestCase):
         self.assertFalse(result["passed"])
         self.assertFalse(result["all_checks_passed"])
         self.assertEqual(result["failed_checks"], {"hold-01-base": ["arrow_wave_world_tick_within_50_ms"]})
+        self.assertEqual(sum(rows[0]["timing"]["command_body_ns"].values()), 75_512_705)
+        self.assertEqual(rows[0]["timing"]["command_movement_ns"], 0)
+        self.assertNotIn("command_other_ns", rows[0]["timing"])
+        self.assertNotIn("command_body_ns", rows[1]["timing"])
         self.assertEqual(report.count("arrow_wave_world_tick_within_50_ms"), 1)
         self.assertIn("Series passed **No**", report)
 

@@ -133,12 +133,14 @@ def motion_timeline(ticks, record):
     return result
 
 
-def endpoint_costs(log, world, ticks, phases, *, gaps=None):
-    """Match world phase logs to the exact completion-rate endpoints once per run."""
+def endpoint_costs(log, world, ticks, phases, *, gaps=None, command_tick=None):
+    """Read the completion endpoints and optional arrow tick in one pass over the log."""
     endpoints = {metrics[edge] for metrics in phases.values() for edge in ("first_tick", "last_tick")}
+    if command_tick is not None:
+        endpoints.add(command_tick)
     selected = {tick.number: tick for tick in ticks if tick.number in endpoints}
     if selected.keys() != endpoints:
-        raise ValueError("missing completion endpoint")
+        raise ValueError("missing completion endpoint or command tick")
     times = log_times(log, world, selected, gaps=gaps)
     if gaps and gaps.keys() != endpoints:
         raise ValueError("incomplete endpoint gap timings")
@@ -344,7 +346,9 @@ def main():
             details = {key: timing_breakdown(profile, metrics, wave["command_block_tick"])
                        for key, metrics in phases.items()}
             gaps = {}
-            endpoints = endpoint_costs(path.with_suffix(".server.log"), wave["world"], profile, phases, gaps=gaps)
+            command_tick = wave["command_block_tick"]
+            endpoints = endpoint_costs(path.with_suffix(".server.log"), wave["world"], profile, phases,
+                                       gaps=gaps, command_tick=command_tick)
             seen.add(record["ticks_sha256"])
             for phase, metrics in phases.items():
                 row = result_row(name, record, phase, metrics)
@@ -355,6 +359,14 @@ def main():
                     row["timing"]["first_other_ns"] = gaps[metrics["first_tick"]]
                     row["timing"]["last_other_ns"] = gaps[metrics["last_tick"]]
                 if phase == "play":
+                    # The command runs inside the chunk phase. Record that phase
+                    # unchanged and keep pre-tick movement outside the body.
+                    row["timing"]["command_body_ns"] = endpoints[command_tick]
+                    row["timing"]["command_movement_ns"] = next(
+                        tick.movement_ns for tick in profile if tick.number == command_tick
+                    )
+                    if gaps:
+                        row["timing"]["command_other_ns"] = gaps[command_tick]
                     # A hold and its enclosing play interval share one set of
                     # workload checks. A failed budget is still a valid trial.
                     if not row["all_checks_passed"]:
