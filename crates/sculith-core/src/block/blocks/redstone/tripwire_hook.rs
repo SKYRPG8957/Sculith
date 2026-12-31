@@ -83,7 +83,7 @@ impl BlockBehaviour for TripwireHookBlock {
     }
 
     fn on_state_replaced(&self, args: OnStateReplacedArgs<'_>) {
-        if args.moved || Block::from_state_id(args.old_state_id) == args.block {
+        if args.moved {
             return;
         }
         let props = TripwireHookProperties::from_state_id(args.old_state_id);
@@ -268,15 +268,15 @@ impl TripwireHookBlock {
                 let current_wire_pos =
                     start_hook_pos.offset_dir(start_hook_props.facing.to_offset(), l);
                 if let Some(mut lv8) = wires_props[l as usize] {
-                    let current_block = world.get_block(&current_wire_pos);
-                    if current_block == &Block::TRIPWIRE || current_block == &Block::TRIPWIRE_HOOK {
-                        lv8.attached = future_attached;
-                        world.set_block_state(
-                            &current_wire_pos,
-                            lv8.to_state_id(&Block::TRIPWIRE),
-                            BlockFlags::NOTIFY_ALL,
-                        );
-                    }
+                    // The triggering wire may already have been removed. A hook
+                    // or any other replacement must never become a wire.
+                    lv8.attached = future_attached;
+                    world.set_block_state_if(
+                        &current_wire_pos,
+                        lv8.to_state_id(&Block::TRIPWIRE),
+                        BlockFlags::NOTIFY_ALL,
+                        |state| state.to_block() == &Block::TRIPWIRE,
+                    );
                 }
             }
         }

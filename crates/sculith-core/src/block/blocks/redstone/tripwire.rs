@@ -1,6 +1,5 @@
 use std::sync::Arc;
 
-use sculith_data::item::Item;
 use sculith_data::{Block, BlockDirection, BlockStateId, block_properties::HorizontalFacing};
 use sculith_macros::sculith_block;
 use sculith_util::math::{boundingbox::BoundingBox, position::BlockPos, vector3::Vector3};
@@ -8,7 +7,7 @@ use sculith_world::{tick::TickPriority, world::BlockFlags};
 
 use crate::{
     block::{
-        BlockBehaviour, BrokenArgs, GetInsideCollisionShapeArgs, GetStateForNeighborUpdateArgs,
+        BlockBehaviour, GetInsideCollisionShapeArgs, GetStateForNeighborUpdateArgs,
         OnEntityCollisionArgs, OnPlaceArgs, OnScheduledTickArgs, OnStateReplacedArgs, PlacedArgs,
     },
     entity::EntityBase,
@@ -91,24 +90,6 @@ impl BlockBehaviour for TripwireBlock {
         Self::update(args.world, args.position, args.state_id);
     }
 
-    fn broken(&self, args: BrokenArgs<'_>) {
-        let has_shears = args.player.inventory().held_item().get_item() == &Item::SHEARS;
-        if has_shears {
-            let mut props = TripwireProperties::from_state_id(args.state.id);
-            props.disarmed = true;
-            args.world.set_block_state(
-                args.position,
-                props.to_state_id(args.block),
-                BlockFlags::empty(),
-            );
-            args.world.emit_game_event(
-                sculith_data::game_event::GameEvent::Shear.name(),
-                args.position.to_centered_f64(),
-            );
-            // TODO: Deduct 1 durability from held shears (skip in Creative mode).
-        }
-    }
-
     fn get_state_for_neighbor_update(
         &self,
         args: GetStateForNeighborUpdateArgs<'_>,
@@ -159,10 +140,19 @@ impl BlockBehaviour for TripwireBlock {
     }
 
     fn on_state_replaced(&self, args: OnStateReplacedArgs<'_>) {
-        if args.moved || Block::from_state_id(args.old_state_id) == args.block {
+        // The registry passes the old block and calls this only after a
+        // material change. The wire no longer occupies this position.
+        if args.moved {
             return;
         }
         let mut props = TripwireProperties::from_state_id(args.old_state_id);
+        if args.flags.contains(BlockFlags::DISARM_TRIPWIRE) {
+            props.disarmed = true;
+            args.world.emit_game_event(
+                sculith_data::game_event::GameEvent::Shear.name(),
+                args.position.to_centered_f64(),
+            );
+        }
         props.powered = true;
         let removed_state_id = props.to_state_id(args.block);
         Self::update(args.world, args.position, removed_state_id);
@@ -170,6 +160,21 @@ impl BlockBehaviour for TripwireBlock {
 }
 
 impl TripwireBlock {
+    pub(crate) fn removal_flags(
+        block: &Block,
+        miner: Option<&Arc<crate::entity::player::Player>>,
+        mut flags: BlockFlags,
+    ) -> BlockFlags {
+        if block == &Block::TRIPWIRE
+            && miner.is_some_and(|player| {
+                player.inventory().held_item().item == &sculith_data::item::Item::SHEARS
+            })
+        {
+            flags.insert(BlockFlags::DISARM_TRIPWIRE);
+        }
+        flags
+    }
+
     fn update(world: &Arc<World>, pos: &BlockPos, state_id: BlockStateId) {
         for dir in [BlockDirection::South, BlockDirection::West] {
             for i in 1..42 {
@@ -210,5 +215,52 @@ impl TripwireBlock {
         } else {
             block == &Block::TRIPWIRE
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::entity::ai::test_support::world;
+    use sculith_world::chunk::ChunkData;
+
+    #[tokio::test]
+    async fn a_cut_wire_stays_gone_and_only_an_armed_break_pulses() -> std::io::Result<()> {
+        let folder = tempfile::tempdir()?;
+        let world = world(&folder);
+        let at = |x| BlockPos::new(x, 64, 8);
+        world
+            .level
+            .loaded_chunks
+            .insert(at(7).chunk_position(), ChunkData::empty_sync(0, 0));
+        let silent = BlockFlags::SKIP_BLOCK_ADDED_CALLBACK | BlockFlags::UPDATE_KNOWN_SHAPE;
+        for x in [5, 9] {
+            world.set_block_state(&at(x), Block::STONE.default_state.id, silent);
+        }
+        for disarm in [false, true] {
+            for (x, facing) in [(6, HorizontalFacing::East), (8, HorizontalFacing::West)] {
+                let mut hook = TripwireHookProperties::default(&Block::TRIPWIRE_HOOK);
+                hook.attached = true;
+                hook.facing = facing;
+                world.set_block_state(&at(x), hook.to_state_id(&Block::TRIPWIRE_HOOK), silent);
+            }
+            let mut wire = TripwireProperties::from_state_id(Block::TRIPWIRE.default_state.id);
+            wire.attached = true;
+            wire.east = true;
+            wire.west = true;
+            world.set_block_state(&at(7), wire.to_state_id(&Block::TRIPWIRE), silent);
+            let mut flags = BlockFlags::NOTIFY_ALL;
+            flags.set(BlockFlags::DISARM_TRIPWIRE, disarm);
+            world.set_block_state(&at(7), BlockStateId::AIR, flags);
+            assert_eq!(world.get_block(&at(7)), &Block::AIR);
+            for x in [6, 8] {
+                let state = world.get_block_state_id(&at(x));
+                assert_eq!(state.to_block(), &Block::TRIPWIRE_HOOK);
+                let hook = TripwireHookProperties::from_state_id(state);
+                assert_eq!(hook.powered, !disarm);
+                assert_eq!(hook.attached, !disarm);
+            }
+        }
+        Ok(())
     }
 }

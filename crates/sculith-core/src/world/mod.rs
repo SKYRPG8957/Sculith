@@ -7337,6 +7337,11 @@ impl World {
             Some(_) => flags | BlockFlags::SKIP_BLOCK_ENTITY_REPLACED_CALLBACK,
             None => flags,
         };
+        let flags = crate::block::blocks::redstone::tripwire::TripwireBlock::removal_flags(
+            broken_block,
+            miner,
+            flags,
+        );
         let broken_state_id = self.commit_block_removal(clicked, partner, cause, flags)?;
         if let Some(loot) = pending {
             loot.scatter(self, position);

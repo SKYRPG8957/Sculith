@@ -2608,7 +2608,14 @@ impl Player {
     }
 
     pub(crate) fn mining_tool_damage(stack: &ItemStack, state: &BlockState) -> i32 {
-        if state.hardness <= 0.0 {
+        // Shears pay the tool component's normal cost even on instant breaks,
+        // except when extinguishing fire. Creative skips this path entirely.
+        let exempt = if stack.item == &sculith_data::item::Item::SHEARS {
+            state.id.to_block().has_tag(&tag::Block::MINECRAFT_FIRE)
+        } else {
+            state.hardness <= 0.0
+        };
+        if exempt {
             return 0;
         }
         stack
@@ -10664,6 +10671,18 @@ mod tests {
     use sculith_protocol::bedrock::network_item::ContainerName;
     use sculith_util::math::{position::BlockPos, vector3::Vector3};
     use uuid::Uuid;
+
+    #[test]
+    fn shears_pay_once_on_instant_wire_breaks_but_not_fire() {
+        let shears = ItemStack::new(1, &Item::SHEARS);
+        let pick = ItemStack::new(1, &Item::IRON_PICKAXE);
+        let cost = super::Player::mining_tool_damage;
+        assert_eq!(cost(&shears, Block::TRIPWIRE.default_state), 1);
+        assert_eq!(cost(&shears, Block::FIRE.default_state), 0);
+        assert_eq!(cost(&shears, Block::SOUL_FIRE.default_state), 0);
+        assert_eq!(cost(&pick, Block::TRIPWIRE.default_state), 0);
+        assert_eq!(cost(&pick, Block::STONE.default_state), 1);
+    }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn dimension_and_spawn_hooks_can_read_chunk_readiness()

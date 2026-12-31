@@ -41,6 +41,9 @@ bitflags! {
         /// change. Used when a multi-block structure such as a nether portal is written in
         /// one go, so the blocks are not removed again while the structure is incomplete.
         const UPDATE_KNOWN_SHAPE                    = 0b001_0000_0000;
+        /// Carries the cutter's tool choice through one committed removal.
+        /// Do not write a temporary disarmed wire back into the world.
+        const DISARM_TRIPWIRE                       = 0b010_0000_0000;
     }
 }
 
