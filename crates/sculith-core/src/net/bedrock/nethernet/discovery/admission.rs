@@ -112,7 +112,7 @@ mod tests {
         let key = (3, 9);
         let attempt = table.reserve(key, ip.into(), now);
         assert!(attempt.is_some());
-        assert!(table.clone().reserve(key, ip.into(), now).is_none());
+        assert!(table.reserve(key, ip.into(), now).is_none());
         assert!(table.candidates(key, ip.to_ipv6_mapped().into()).is_some());
         assert!(table.candidates(key, remote).is_none());
         drop(attempt);

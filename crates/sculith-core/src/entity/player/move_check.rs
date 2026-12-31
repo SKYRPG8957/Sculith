@@ -300,15 +300,15 @@ mod tests {
     }
 
     #[test]
-    fn a_stalled_connection_may_catch_up() {
+    fn a_stalled_connection_may_catch_up() -> Result<(), &'static str> {
         let budget = MoveBudget::new();
         let start = budget.started;
-        let mut budget = walk(budget, start, 0.0, 1.0).unwrap();
+        let mut budget = walk(budget, start, 0.0, 1.0).ok_or("first step")?;
         let now = start + TICK * 20;
         // Falling at terminal velocity while a second of packets was held back.
         let mut x = 1.0;
         for _ in 0..20 {
-            budget = walk(budget, now, x, x + 3.92).unwrap();
+            budget = walk(budget, now, x, x + 3.92).ok_or("delayed step")?;
             x += 3.92;
         }
         // The held back second is all there is, however many packets follow.
@@ -318,6 +318,7 @@ mod tests {
             assert!(x < 1000.0);
         }
         assert!(x - 1.0 <= MAX_STEP_SQUARED.sqrt() * f64::from(MAX_STALLED_TICKS));
+        Ok(())
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -399,9 +400,16 @@ mod tests {
             let near = Vector3::new(7.6, 100.0, 4.5);
             let entity = player.get_entity();
             assert!(player.admits_client_step(entity, near, from));
-            let spent = player.move_budget.lock().unwrap().packets;
+            let spent = player
+                .move_budget
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .packets;
             assert!(!player.admits_client_step(entity, from, Vector3::new(8.5, 100.0, 4.5)));
-            let budget = *player.move_budget.lock().unwrap();
+            let budget = *player
+                .move_budget
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
             assert_eq!((budget.last, budget.packets), (from, spent));
 
             // Being buried must not trap the player.

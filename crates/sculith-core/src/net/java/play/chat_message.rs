@@ -122,25 +122,23 @@ impl JavaClient {
             return;
         }
 
-        {
-            let mut current = player
-                .chat_session
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
-            if current.session_id == session.session_id && current.public_key == session.public_key
-            {
-                return;
-            }
-            // The delivery index is scoped to the connection, independent of the player's signing key.
-            let mut next = ChatSession::new(
-                session.session_id,
-                session.expires_at,
-                session.public_key.clone(),
-                session.key_signature.clone(),
-            );
-            next.messages_received = current.messages_received;
-            *current = next
-        };
+        let mut current = player
+            .chat_session
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if current.session_id == session.session_id && current.public_key == session.public_key {
+            return;
+        }
+        // The delivery index is scoped to the connection, independent of the player's signing key.
+        let mut next = ChatSession::new(
+            session.session_id,
+            session.expires_at,
+            session.public_key.clone(),
+            session.key_signature.clone(),
+        );
+        next.messages_received = current.messages_received;
+        *current = next;
+        drop(current);
 
         server.broadcast_packet_all(&CPlayerInfoUpdate::new(
             PlayerInfoFlags::INITIALIZE_CHAT.bits(),

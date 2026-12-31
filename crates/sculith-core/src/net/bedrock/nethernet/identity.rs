@@ -431,31 +431,31 @@ mod tests {
     }
 
     #[test]
-    fn signed_offers_cannot_hide_another_fingerprint_from_the_verifier() {
-        let key = SigningKey::from_slice(&[7; 48]).unwrap();
+    fn signed_offers_cannot_hide_another_fingerprint_from_the_verifier()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let key = SigningKey::from_slice(&[7; 48])?;
         let sdp = "v=0\r\no=- 1 1 IN IP4 0.0.0.0\r\ns=-\r\nt=0 0\r\nm=application 9 UDP/DTLS/SCTP webrtc-datachannel\r\na=fingerprint:sha-256 AA:BB\r\n";
-        let mut signed = add_server_identity(sdp, &key).unwrap();
+        let mut signed = add_server_identity(sdp, &key)?;
         // Client tokens carry the key as DER instead of the server's JWK.
         let encoded = signed
             .lines()
             .find_map(|line| line.strip_prefix("a=identity:"))
-            .unwrap()
+            .ok_or("missing identity")?
             .to_string();
         let mut identity: Value =
-            serde_json::from_slice(&general_purpose::STANDARD.decode(&encoded).unwrap()).unwrap();
+            serde_json::from_slice(&general_purpose::STANDARD.decode(&encoded)?)?;
         let mut assertion: Value =
-            serde_json::from_str(identity["assertion"].as_str().unwrap()).unwrap();
-        let der = PublicKey::from(key.verifying_key())
-            .to_public_key_der()
-            .unwrap();
+            serde_json::from_str(identity["assertion"].as_str().ok_or("missing assertion")?)?;
+        let der = PublicKey::from(key.verifying_key()).to_public_key_der()?;
         assertion["token"] = json!(sign_jws(
-            &key, &json!({"alg": "ES384"}),
+            &key,
+            &json!({"alg": "ES384"}),
             &json!({"exp": unix_time() + 60, "cpk": general_purpose::STANDARD.encode(der.as_bytes())}),
-        ).unwrap());
+        )?);
         identity["assertion"] = json!(assertion.to_string());
         signed = signed.replace(
             &encoded,
-            &general_purpose::STANDARD.encode(serde_json::to_vec(&identity).unwrap()),
+            &general_purpose::STANDARD.encode(serde_json::to_vec(&identity)?),
         );
         assert!(authenticate_client_offer(&signed, true, None).is_ok());
 
@@ -472,5 +472,6 @@ mod tests {
                 "SDP offer has malformed lines"
             );
         }
+        Ok(())
     }
 }

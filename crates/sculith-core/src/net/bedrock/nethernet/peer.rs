@@ -397,7 +397,8 @@ mod tests {
     use super::*;
 
     #[test]
-    fn only_local_discovery_peers_may_join_without_an_identity() {
+    fn only_local_discovery_peers_may_join_without_an_identity()
+    -> Result<(), std::net::AddrParseError> {
         for local in [
             "127.0.0.1",
             "192.168.0.7",
@@ -409,15 +410,16 @@ mod tests {
             "fd00::2",
             "::ffff:192.168.0.7",
         ] {
-            let ip = local.parse().unwrap();
+            let ip = local.parse()?;
             assert!(!requires_identity(true, false, ip), "{local}");
             assert!(requires_identity(true, true, ip), "{local}");
         }
         for remote in ["203.0.113.5", "172.32.0.1", "2001:db8::1", "::ffff:8.8.8.8"] {
-            let ip = remote.parse().unwrap();
+            let ip = remote.parse()?;
             assert!(requires_identity(true, false, ip), "{remote}");
             assert!(!requires_identity(false, false, ip), "{remote}");
         }
+        Ok(())
     }
 
     #[tokio::test]
