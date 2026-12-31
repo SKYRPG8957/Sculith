@@ -179,13 +179,13 @@ def verify_gameplay(server, folder):
             assert result, (line, reply)
             return int(result[1])
 
+        def age():
+            return number("time query gametime", "The game time is ")
+
         def hopper():
             def count(y):
                 return number(f"data get block 8 {y} 8 Items[0].count 1",
                               f"on block 8, {y}, 8 after scale factor of 1.00 is ")
-
-            def age():
-                return number("time query gametime", "The game time is ")
 
             command(process, "setblock 8 80 8 minecraft:chest")
             command(process, "setblock 8 81 8 minecraft:hopper")
@@ -233,6 +233,42 @@ def verify_gameplay(server, folder):
             pushed = [1, 1, 2, 2, 3, 3]
             pulled = [0, 1, 1, 2, 2, 3]
             assert transfers == [pushed, pulled, pushed], transfers
+
+        def crafter():
+            # Keep one plank in the barrel so pre-craft counts are observable too.
+            def planks():
+                return number("data get block 12 208 8 Items[0].count 1",
+                              "on block 12, 208, 8 after scale factor of 1.00 is ")
+
+            def check_output(start, elapsed, expected):
+                actual = age() - start, planks()
+                assert actual == (elapsed, expected), (actual, (elapsed, expected))
+
+            def load_log():
+                command(process, "item replace block 11 208 8 container.0 with minecraft:oak_log")
+                check("data get block 11 208 8 Items[0].id", "minecraft:oak_log")
+
+            command(process, "setblock 12 208 8 minecraft:barrel")
+            command(process, "item replace block 12 208 8 container.0 with minecraft:oak_planks")
+            command(process, "setblock 11 208 8 minecraft:crafter[orientation=east_up]")
+            load_log()
+            for before in (1, 5):
+                command(process, "setblock 10 208 8 minecraft:redstone_block")
+                start = age()
+                check_output(start, 0, before)
+                sprint(3)
+                check_output(start, 3, before)
+                check("data get block 11 208 8 Items[0].id", "minecraft:oak_log")
+                sprint(1)
+                check_output(start, 4, before + 4)
+                load_log()
+                sprint(9)
+                check_output(start, 13, before + 4)
+                command(process, "setblock 10 208 8 minecraft:air")
+                sprint(7)
+                check_output(start, 20, before + 4)
+                check("data get block 11 208 8 Items[0].id", "minecraft:oak_log")
+            print("PASS crafter consumed one log on tick four of each rising edge")
 
         def sensor():
             # Power an actual trapdoor four blocks from the sensor. Its opening
@@ -438,7 +474,7 @@ def verify_gameplay(server, folder):
             sprint(1000)
 
         errors = []
-        for scenario in (hopper, sensor, daylight, powered_rails, activator_rail,
+        for scenario in (hopper, crafter, sensor, daylight, powered_rails, activator_rail,
                          death_selectors, floor_explosions, herd, playlist):
             try:
                 scenario()

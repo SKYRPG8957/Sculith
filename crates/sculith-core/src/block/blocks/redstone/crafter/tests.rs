@@ -169,10 +169,16 @@ async fn crafter_pulse_one_craft_per_rising_edge_and_returns_buckets() -> Check 
                 notify: true,
             });
         };
+        cake(source);
         for pulse in 1..=2 {
-            cake(source);
             place(world, POS.west(), Block::REDSTONE_BLOCK.default_state.id);
-            for delay in 0..=12 {
+            update();
+            assert!(source.is_triggered());
+            assert_eq!(source.count(&Item::MILK_BUCKET), 3);
+            assert_eq!(target.count(&Item::CAKE), pulse - 1);
+            assert_eq!(target.count(&Item::BUCKET), 3 * (pulse - 1));
+            // Power is applied at tick zero. The first step_tick completes tick one.
+            for elapsed in 1..=13 {
                 update();
                 for tick in chunk.block_ticks.step_tick() {
                     if tick.position == POS && tick.value == &Block::CRAFTER {
@@ -183,12 +189,19 @@ async fn crafter_pulse_one_craft_per_rising_edge_and_returns_buckets() -> Check 
                         });
                     }
                 }
-                let made = pulse - u8::from(delay < 4);
-                assert_eq!(target.count(&Item::CAKE), made, "delay {delay}");
+                let made = pulse - u8::from(elapsed < 4);
+                assert_eq!(
+                    target.count(&Item::CAKE),
+                    made,
+                    "pulse {pulse}, tick {elapsed}"
+                );
                 assert_eq!(target.count(&Item::BUCKET), 3 * made);
-                if delay == 4 {
+                if elapsed == 4 {
                     assert!(source.is_empty());
+                    // Reload while powered. Only the next rising edge may use this recipe.
                     cake(source);
+                } else {
+                    assert_eq!(source.count(&Item::MILK_BUCKET), 3);
                 }
                 source.tick(world);
             }
