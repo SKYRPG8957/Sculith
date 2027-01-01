@@ -103,9 +103,9 @@ def measure(ticks, start_ns, seconds, players, *, entities=None, wave_tick=None)
     )
     span = selected[-1].end_ns - selected[0].end_ns
     delta = span - (len(selected) - 1) * TICK
-    # The endpoints move with the work of the first and last tick, so a steady world
-    # is late about half of the time. It lost a tick only if it is a whole tick late.
-    rate_ok = delta < TICK
+    # Even a sub-tick overrun can reflect a sustained slowdown. Report whole
+    # tick periods separately from the exact, unrounded throughput gate.
+    rate_ok = delta <= 0
     return {
         "start_unix_ns": start_ns,
         "duration_seconds": seconds,
@@ -117,6 +117,7 @@ def measure(ticks, start_ns, seconds, players, *, entities=None, wave_tick=None)
         "completion_span_ns": span,
         "completion_tps": (len(selected) - 1) * SECOND / span,
         "completion_delta_ns": delta,
+        "whole_ticks_over_budget": max(delta, 0) // TICK,
         "worst_100_p95_ms": worst_ns / 1e6,
         "worst_window_first": selected[index].number,
         "worst_window_last": selected[index + WINDOW - 1].number,
