@@ -5,6 +5,10 @@ Sculith contains code from Pumpkin-MC/Pumpkin, revision
 that source on 2026-11-17. The server source is licensed under GPL-3.0, and the
 plugin SDK crates are dual-licensed under MIT OR Apache-2.0. [Upstream revision](https://github.com/Pumpkin-MC/Pumpkin/commit/87f8822ac36da62102350977be2f62f155a303dc) · [Server license](LICENSE)
 
+Linux builds targeting glibc link [mimalloc](https://crates.io/crates/libmimalloc-sys/3.7.3)
+for the server and its native plugins. Include the [MIT license](crates/sculith/LICENSE-MIMALLOC)
+when distributing a linked build.
+
 Bedrock terrain import uses the MIT-licensed pure Rust LevelDB implementation
 from bedrock-crustaceans, also used by bedrock-rs.
 [Pinned source](https://github.com/bedrock-crustaceans/leveldb/tree/d55e7aa10e74a7e81340812f63608dd2066aef45),
