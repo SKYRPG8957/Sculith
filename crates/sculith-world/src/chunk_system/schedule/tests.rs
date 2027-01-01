@@ -17,6 +17,7 @@ fn idle_schedule() -> GenerationSchedule {
         unload_chunks: HashSetType::default(),
         waiting_for_chunks: HashSetType::default(),
         failed_reads: HashSetType::default(),
+        generation_failure_logged: None,
         io_lock: Arc::default(),
         running_task_count: 0,
         running_gen_count: 0,
@@ -110,13 +111,10 @@ fn cancelled_read_stays_owned_until_the_worker_returns() -> Result<(), &'static 
     assert!(schedule.graph.nodes.contains_key(io));
     schedule.receive_chunk(ChunkCompletion {
         position: pos,
-        result: RecvChunk::GenerationFailure {
-            pos,
-            stage: StagedChunkEnum::Empty,
-            error: "read cancelled".into(),
-        },
+        result: RecvChunk::ReadFailure("read cancelled".into()),
         custom_data: None,
     });
+    schedule.retry_failed_reads();
     schedule.garbage_collect_dependencies();
     assert_eq!(schedule.running_task_count, 0);
     assert!(schedule.graph.nodes.is_empty());

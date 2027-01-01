@@ -753,7 +753,15 @@ fn ticket_limits_match_recursive_generation_dependencies() {
 }
 
 mod relighting {
-    use std::{io::Error, sync::Arc, sync::atomic::Ordering::Relaxed, time::Duration};
+    use std::{
+        collections::HashMap,
+        io::Error,
+        sync::{
+            Arc, Mutex as StdMutex, PoisonError,
+            atomic::{AtomicBool, Ordering::Relaxed},
+        },
+        time::{Duration, Instant},
+    };
 
     use sculith_config::{
         chunk::{AnvilChunkConfig, ChunkConfig},
@@ -779,13 +787,14 @@ mod relighting {
             io::{FileIO, LoadedData},
         },
         chunk_system::{
-            Chunk, ChunkPos, IOLock, StagedChunkEnum,
+            Cache, Chunk, ChunkPos, IOLock, StagedChunkEnum,
             worker_logic::{
                 ChunkCompletion, ChunkWriteBatch, RecvChunk, io_write_work, read_chunks,
             },
         },
         generation::{
-            generator::WorldGenerator, proto_chunk_test::stage_parity::TestBlockRegistry,
+            generator::{CustomChunkGenerator, WorldGenerator},
+            proto_chunk_test::stage_parity::TestBlockRegistry,
         },
         level::{Level, SyncChunk},
         tick::{ScheduledTick, TickPriority},
@@ -866,6 +875,85 @@ mod relighting {
         .await;
         level.shutdown().await;
         progress?;
+        Ok(())
+    }
+
+    /// Leaves its chunks without features until it is repaired, as the generator of a failed plugin does.
+    #[derive(Default)]
+    struct FailingGenerator {
+        repaired: AtomicBool,
+        attempts: StdMutex<HashMap<ChunkPos, u32>>,
+    }
+
+    impl CustomChunkGenerator for FailingGenerator {
+        fn dimension(&self) -> &Dimension {
+            &Dimension::OVERWORLD
+        }
+
+        fn seed(&self) -> u64 {
+            0
+        }
+
+        fn step_to_features(&self, cache: &mut Cache, _block_registry: &dyn WorldPortalExt) {
+            let middle = cache.chunks.len() / 2;
+            let chunk = cache.chunks[middle].get_proto_chunk_mut();
+            let pos = ChunkPos::new(chunk.x, chunk.z);
+            let mut attempts = self.attempts.lock().unwrap_or_else(PoisonError::into_inner);
+            *attempts.entry(pos).or_default() += 1;
+            if self.repaired.load(Relaxed) {
+                chunk.stage = StagedChunkEnum::Features;
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn a_failing_generator_is_retried_slowly_and_keeps_its_neighbours()
+    -> Result<(), Box<dyn std::error::Error>> {
+        use crate::chunk_system::ChunkLoading;
+
+        let folder = TempDir::new()?;
+        let level = flat_level(&folder, ChunkConfig::Pump)?;
+        let generator = Arc::new(FailingGenerator::default());
+        level.set_world_gen(Arc::new(WorldGenerator::Custom(generator.clone())));
+        let watch = || {
+            let mut loading = level
+                .chunk_loading
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner);
+            loading.add_ticket(CHUNK, ChunkLoading::get_level_from_view_distance(2));
+            loading.send_change();
+        };
+        watch();
+
+        let limit = Duration::from_secs(30);
+        let started = Instant::now();
+        let failed = timeout(limit, level.get_or_fetch_chunk(CHUNK, |_| ())).await?;
+        assert!(failed.is_err());
+        tokio::time::sleep(Duration::from_millis(1500)).await;
+        let attempts = generator
+            .attempts
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone();
+        let passes = started.elapsed().as_secs() as u32 + 2;
+        assert!(attempts.len() > 1);
+        for (pos, attempts) in attempts {
+            assert!(attempts <= passes, "{pos:?}: {attempts} in {passes} passes");
+            assert!(!level.is_chunk_loaded(&pos));
+        }
+
+        // Every chunk was also borrowed by its failing neighbours.
+        generator.repaired.store(true, Relaxed);
+        for x in -2..=2 {
+            for z in -2..=2 {
+                let pos = CHUNK.add_raw(x, z);
+                timeout(limit, async {
+                    while level.get_or_fetch_chunk(pos, |_| ()).await.is_err() {}
+                })
+                .await?;
+            }
+        }
+        level.shutdown().await;
         Ok(())
     }
 

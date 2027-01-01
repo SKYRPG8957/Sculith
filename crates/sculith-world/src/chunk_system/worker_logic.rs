@@ -19,11 +19,10 @@ use tracing::{debug, error, warn};
 pub enum RecvChunk {
     IO(Chunk),
     ReadFailure(String),
-    Generation(Cache),
-    GenerationFailure {
-        pos: ChunkPos,
-        stage: StagedChunkEnum,
-        error: String,
+    /// A worker always gives the chunks that it borrowed back, also after a failure.
+    Generation {
+        cache: Cache,
+        failure: Option<String>,
     },
 }
 
@@ -448,11 +447,9 @@ pub fn run_generation(
 ) -> RecvChunk {
     let portal = level.world_portal.load_full();
     let Some(portal_ref) = portal.as_deref() else {
-        error!("Chunk generation FAILED at {pos:?} ({stage:?}): World portal is not initialized");
-        return RecvChunk::GenerationFailure {
-            pos,
-            stage,
-            error: "World portal is not initialized".to_string(),
+        return RecvChunk::Generation {
+            cache,
+            failure: Some("World portal is not initialized".to_string()),
         };
     };
     let started =
@@ -465,8 +462,24 @@ pub fn run_generation(
             portal_ref,
             &level.lighting_config,
         );
-        cache // Return cache on success
     }));
+    let failure = match result {
+        Ok(()) if cache.chunks[cache.chunks.len() / 2].get_stage_id() >= stage as u8 => None,
+        // The generator of a plugin leaves the stage as it was when the plugin fails.
+        Ok(()) => Some("The world generator did not finish the stage".to_string()),
+        Err(payload) => Some(
+            payload
+                .downcast_ref::<&str>()
+                .copied()
+                .or_else(|| {
+                    payload
+                        .downcast_ref::<String>()
+                        .map(std::string::String::as_str)
+                })
+                .unwrap_or("Unknown panic payload")
+                .to_string(),
+        ),
+    };
     if let Some(started) = started {
         tracing::trace!(
             target: "sculith::terrain",
@@ -475,33 +488,11 @@ pub fn run_generation(
             z = pos.y,
             stage = ?stage,
             elapsed_us = started.elapsed().as_micros(),
-            succeeded = result.is_ok(),
+            succeeded = failure.is_none(),
             "Terrain generation stage"
         );
     }
-
-    match result {
-        Ok(cache) => RecvChunk::Generation(cache),
-        Err(payload) => {
-            let msg = payload
-                .downcast_ref::<&str>()
-                .copied()
-                .or_else(|| {
-                    payload
-                        .downcast_ref::<String>()
-                        .map(std::string::String::as_str)
-                })
-                .unwrap_or("Unknown panic payload");
-
-            error!("Chunk generation FAILED at {pos:?} ({stage:?}): {msg}");
-
-            RecvChunk::GenerationFailure {
-                pos,
-                stage,
-                error: msg.to_string(),
-            }
-        }
-    }
+    RecvChunk::Generation { cache, failure }
 }
 
 #[cfg(test)]

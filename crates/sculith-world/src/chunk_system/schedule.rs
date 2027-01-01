@@ -237,6 +237,8 @@ pub struct GenerationSchedule {
     waiting_for_chunks: HashSetType<NodeKey>,
     // The occupied node keeps the dependency chain intact until a later disk retry.
     failed_reads: HashSetType<ChunkPos>,
+    /// Chunks of a generator that stays broken fail again every second. One message a minute is enough.
+    generation_failure_logged: Option<Instant>,
 
     io_lock: IOLock,
     running_task_count: u16,
@@ -359,6 +361,7 @@ impl GenerationSchedule {
                     unload_chunks: HashSetType::default(),
                     waiting_for_chunks: HashSetType::default(),
                     failed_reads: HashSetType::default(),
+                    generation_failure_logged: None,
                     io_lock,
                     running_task_count: 0,
                     running_gen_count: 0,
@@ -1497,6 +1500,61 @@ impl GenerationSchedule {
         }
     }
 
+    /// Throws away a chunk whose generation failed and starts it again from its saved state.
+    ///
+    /// Like an unreadable chunk it stays owned until the next maintenance pass, so a generator that
+    /// keeps failing is not asked again right away.
+    fn restart_chunk(&mut self, pos: ChunkPos, error: &str) {
+        if self
+            .generation_failure_logged
+            .is_none_or(|logged| logged.elapsed() >= Duration::from_secs(60))
+        {
+            self.generation_failure_logged = Some(Instant::now());
+            error!(
+                "Cannot generate the chunk at {pos:?}, trying again every second without saving it: {error}"
+            );
+        }
+        self.proto_custom_data.remove(&pos);
+        let Some(mut holder) = self.chunk_map.remove(&pos) else {
+            return;
+        };
+        holder.current_stage = StagedChunkEnum::None;
+        holder.chunk = None;
+        let target = holder.target_stage.max(holder.dependency_stage) as usize;
+        for task in &mut holder.tasks[target + 1..] {
+            self.waiting_for_chunks.remove(task);
+            self.drop_node(*task);
+            *task = NodeKey::null();
+        }
+        if target > StagedChunkEnum::None as usize {
+            // Keep the tasks that are left, because other chunks wait for them.
+            let owner = self
+                .graph
+                .nodes
+                .insert(Node::new(pos, StagedChunkEnum::None));
+            let mut repeated = NodeKey::null();
+            for (stage, task) in holder.tasks[..=target].iter_mut().enumerate().skip(1) {
+                let previous = std::mem::replace(&mut repeated, NodeKey::null());
+                if let Some(node) = self.graph.nodes.get_mut(*task) {
+                    node.in_flight = false;
+                } else {
+                    let node = Node::new(pos, StagedChunkEnum::from(stage as u8));
+                    *task = self.graph.nodes.insert(node);
+                    repeated = *task;
+                }
+                self.graph.add_edge(previous, *task);
+                self.graph.add_edge(owner, *task);
+            }
+            let read = holder.tasks[StagedChunkEnum::Empty as usize];
+            if let Some(node) = self.graph.nodes.get_mut(read) {
+                node.in_flight = true;
+            }
+            holder.occupied = owner;
+            self.failed_reads.insert(pos);
+        }
+        self.store_scheduled_holder(pos, holder);
+    }
+
     #[expect(clippy::too_many_lines)]
     fn receive_chunk(&mut self, completion: ChunkCompletion) {
         let ChunkCompletion {
@@ -1565,7 +1623,10 @@ impl GenerationSchedule {
                 // A new chunk arrived — unblock any waiting generation tasks
                 self.check_waiting_tasks();
             }
-            RecvChunk::Generation(data) => {
+            RecvChunk::Generation {
+                cache: data,
+                failure,
+            } => {
                 let mut dx = 0;
                 let mut dy = 0;
                 for chunk in data.chunks {
@@ -1678,80 +1739,13 @@ impl GenerationSchedule {
                     }
                 }
 
+                if let Some(error) = failure {
+                    self.restart_chunk(pos, &error);
+                }
+
                 // Neighbor chunks returned to holders — unblock waiting tasks
                 self.check_waiting_tasks();
                 self.running_gen_count -= 1;
-            }
-            RecvChunk::GenerationFailure {
-                pos: fail_pos,
-                stage,
-                error,
-            } => {
-                if stage != StagedChunkEnum::Empty {
-                    self.running_gen_count -= 1;
-                }
-                error!(
-                    "Received generation failure notification for chunk {:?} at stage {:?}: {}",
-                    fail_pos, stage, error
-                );
-
-                self.proto_custom_data.remove(&pos);
-                if let Some(mut holder) = self.chunk_map.remove(&pos) {
-                    let target_stage = holder.target_stage;
-
-                    if !holder.occupied.is_null() {
-                        if self.graph.nodes.contains_key(holder.occupied) {
-                            self.drop_node(holder.occupied);
-                        }
-                        holder.occupied = NodeKey::null();
-                    }
-
-                    for i in 0..holder.tasks.len() {
-                        if !holder.tasks[i].is_null() {
-                            self.waiting_for_chunks.remove(&holder.tasks[i]);
-                            self.drop_node(holder.tasks[i]);
-                            holder.tasks[i] = NodeKey::null();
-                        }
-                    }
-
-                    holder.current_stage = StagedChunkEnum::None;
-                    holder.dependency_stage = StagedChunkEnum::None;
-                    holder.chunk = None;
-
-                    for i in (StagedChunkEnum::None as usize + 1)..=(target_stage as usize) {
-                        let stage_enum = StagedChunkEnum::from(i as u8);
-                        let task_node = Node::new(pos, stage_enum);
-                        holder.tasks[i] = self.graph.nodes.insert(task_node);
-
-                        if i > (StagedChunkEnum::None as usize + 1) {
-                            self.graph.add_edge(holder.tasks[i - 1], holder.tasks[i]);
-                        }
-                    }
-
-                    if target_stage > StagedChunkEnum::None {
-                        let first_task = holder.tasks[StagedChunkEnum::None as usize + 1];
-                        if let Some(node) = self.graph.nodes.get_mut(first_task) {
-                            node.in_queue = true;
-                        }
-                        let mut priority = Self::calc_priority(
-                            &self.last_level,
-                            &self.order,
-                            pos,
-                            StagedChunkEnum::from(1),
-                        );
-                        priority.eff_level = priority.eff_level.saturating_sub(50);
-                        self.queue.push(TaskHeapNode(priority, first_task));
-                    }
-
-                    self.store_scheduled_holder(pos, holder);
-
-                    warn!(
-                        "Chunk {:?} reset to None and re-queued for regeneration (target: {:?})",
-                        pos, target_stage
-                    );
-                } else {
-                    error!("Failed to find holder for failed chunk {:?}", pos);
-                }
             }
         }
         self.running_task_count -= 1;
