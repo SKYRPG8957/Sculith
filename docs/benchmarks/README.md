@@ -188,5 +188,5 @@ of the tick. They already count toward the tick duration.
 
 1. Check out the linked revision and follow the [candidate procedure](../../tests/interop/bedrock/README.md#repeat-a-candidate-run). Match the Java client set in the run log. Use `--java-protocol 779` for the 26.4.1 table and `--java-protocol 777 778` for the older two-version run. The [CI workflow](../../.github/workflows/rust.yml) records the build commands.
 2. Compare `MIXED_INPUT`, `MIXED_RESULT` and `MOVEMENT_RESULT` in the runner log to the CSV files. Each row records the commit. The mixed data also include the hash of the tick trace.
-3. Compute TPS as `(ticks - 1) × 1,000,000,000 / elapsed_ns`. A positive `delta_ns` means the interval missed 20 TPS, even if the display rounds to 20.0.
+3. Compute TPS as `(ticks - 1) × 1,000,000,000 / elapsed_ns`. Results up to `864653b` count a positive `delta_ns` as a miss, even if the display rounds to 20.0. That happens whenever the last tick takes slightly longer than the first, so later results pass an interval that is less than one tick (50 ms) behind.
 4. For each consecutive window of 100 ticks, sort the processing durations and take the 95th value. Move the window by one tick. The highest value across all windows must be at most 50 ms. The CSV records this result in `p95_ms`. Recomputing it requires the original tick trace or a fresh run.

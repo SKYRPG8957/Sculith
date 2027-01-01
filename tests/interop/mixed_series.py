@@ -337,8 +337,8 @@ def main():
         "A command block adds 1,024 arrows to 1,024 already in the world. "
         "Hold measures 60 seconds with both groups present in the same run.",
         "",
-        "Each interval requires at least 20 TPS and P95 ≤ 50 ms in every 100-tick window. "
-        "Positive elapsed time above budget fails even when the displayed TPS rounds to 20.",
+        "Each interval requires 20 TPS and P95 ≤ 50 ms in every 100-tick window. "
+        "An interval misses 20 TPS when it ends a whole tick (50 ms) or more over budget.",
         "",
         "| Trial | Interval | Tick targets | TPS | Elapsed − budget (ns) | Worst P95 (ms) | Spawn tick (ms) |",
         "|---|---|---|---:|---:|---:|---:|",

@@ -102,8 +102,10 @@ def measure(ticks, start_ns, seconds, players, *, entities=None, wave_tick=None)
         for i in range(len(durations) - WINDOW + 1)
     )
     span = selected[-1].end_ns - selected[0].end_ns
-    numerator = (len(selected) - 1) * SECOND
-    rate_ok = numerator >= 20 * span
+    delta = span - (len(selected) - 1) * TICK
+    # The endpoints move with the work of the first and last tick, so a steady world
+    # is late about half of the time. It lost a tick only if it is a whole tick late.
+    rate_ok = delta < TICK
     return {
         "start_unix_ns": start_ns,
         "duration_seconds": seconds,
@@ -113,8 +115,8 @@ def measure(ticks, start_ns, seconds, players, *, entities=None, wave_tick=None)
         "completed_ticks": len(selected),
         "completed_per_second": len(selected) / seconds,
         "completion_span_ns": span,
-        "completion_tps": numerator / span,
-        "completion_delta_ns": span - (len(selected) - 1) * TICK,
+        "completion_tps": (len(selected) - 1) * SECOND / span,
+        "completion_delta_ns": delta,
         "worst_100_p95_ms": worst_ns / 1e6,
         "worst_window_first": selected[index].number,
         "worst_window_last": selected[index + WINDOW - 1].number,

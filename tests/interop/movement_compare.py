@@ -419,7 +419,7 @@ def main():
         "## Bedrock movement · Sculith and Dragonfly",
         "",
         f"{args.players} protocol {protocol} clients ({REFERENCES[protocol].game_version}). "
-        "Tick targets are 20 TPS and worst rolling 100-tick P95 ≤ 50 ms. "
+        "Tick targets are 20 TPS (less than one tick behind) and worst rolling 100-tick P95 ≤ 50 ms. "
         "Peer delay measures input to packet receipt. The client does not render frames.",
         "",
         "Tick and CPU metrics use the middle 60 seconds. Packet metrics use all 66 seconds. "

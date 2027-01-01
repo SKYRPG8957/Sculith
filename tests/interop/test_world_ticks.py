@@ -105,7 +105,6 @@ class WorldTimingTests(unittest.TestCase):
         ticks[120] = replace(ticks[120], start_ns=ticks[120].start_ns + 1000, end_ns=ticks[120].end_ns + 1020)
         result = measure(ticks, TICK, 6, 100)
         info = timing_breakdown(ticks, result, 120)
-        self.assertFalse(result["passed"])
         self.assertEqual(info["start_delta_ns"], 1000)
         self.assertEqual(info["work_delta_ns"], 20)
         self.assertEqual(info["max_completion_gap_ms"], 50.00102)
@@ -123,16 +122,24 @@ class WorldTimingTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             timing_breakdown(ticks, dict(result, completion_delta_ns=0))
 
-    def test_exact_rate_is_not_rounded(self):
-        ticks = fixture()
-        result = measure(ticks, TICK, 6, 100)
-        self.assertTrue(result["passed"])
-        self.assertEqual(result["completed_ticks"], 120)
-        ticks[120] = replace(ticks[120], end_ns=ticks[120].end_ns + 1)
-        result = measure(ticks, TICK, 6, 100)
-        self.assertFalse(result["passed"])
-        self.assertEqual(result["completed_per_second"], 20)
-        self.assertEqual(result["completion_delta_ns"], 1)
+    def test_rate_fails_only_when_a_whole_tick_is_lost(self):
+        # A stall which the world never makes up for.
+        for late, count, passed in ((0, 120, True), (1, 120, True), (TICK - 1, 120, True), (TICK, 119, False)):
+            with self.subTest(late=late):
+                ticks = [replace(t, start_ns=t.start_ns + late, end_ns=t.end_ns + late) if t.number >= 60 else t
+                         for t in fixture()]
+                result = measure(ticks, TICK, 6, 100)
+                self.assertEqual(result["completed_ticks"], count)
+                self.assertEqual(result["completion_delta_ns"], late)
+                self.assertEqual(result["completion_tps"] < 20, late > 0)
+                self.assertEqual((result["tps_passed"], result["passed"]), (passed, passed))
+                self.assertTrue(result["p95_passed"])
+
+    def test_rate_detects_a_steady_slowdown(self):
+        for period, passed in ((TICK + TICK // 200, True), (TICK + TICK // 100, False)):
+            with self.subTest(period=period):
+                ticks = [WorldTick(i, i * period - 100, i * period, 100, 2048, False) for i in range(123)]
+                self.assertEqual(measure(ticks, period, 6, 100)["tps_passed"], passed)
 
     def test_last_sliding_window_and_threshold(self):
         ticks = fixture()

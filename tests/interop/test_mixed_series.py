@@ -193,14 +193,14 @@ class MixedSeriesTests(unittest.TestCase):
         self.assertEqual(cleanup_transition([unrelated, after], wave), {"command_round_trip_ms": 80.0})
         self.assertIsNone(cleanup_transition([before, after], {}))
 
-    def test_summary_preserves_a_missed_deadline_hidden_by_rounding(self):
-        row = dict(name="hold-01-base", phase="play", passed=False, tps=19.999999999,
+    def test_summary_shows_a_delay_hidden_by_rounding(self):
+        row = dict(name="hold-01-base", phase="play", passed=True, tps=19.999999999,
                    tick_delta_ns=1, p95_ms=40, spawn_ms=89.5)
-        self.assertIn("| Fail | 20.000000 | +1 | 40.000000 | 89.500 |", mixed_row(row))
-        row.update(phase="hold", passed=True, tps=20, tick_delta_ns=0)
-        self.assertIn("| Pass | 20.000000 | +0 | 40.000000 | — |", mixed_row(row))
+        self.assertIn("| Pass | 20.000000 | +1 | 40.000000 | 89.500 |", mixed_row(row))
+        row.update(phase="hold", passed=False, tps=19.98, tick_delta_ns=60_010_010)
+        self.assertIn("| Fail | 19.980000 | +60010010 | 40.000000 | — |", mixed_row(row))
 
-    def scored_hold(self, spawn_ns=50_000_000, *, motion_ok=True, status=0, hold_late_ns=0, cadence="pass"):
+    def scored_hold(self, spawn_ns=50_000_000, *, motion_ok=True, status=0, late_tick=1399, late_ns=0, cadence="pass"):
         # One slow command can miss its own deadline without moving any P95
         # or either completion-rate endpoint. Keep the subsequent tick ordered.
         ticks = []
@@ -208,8 +208,8 @@ class MixedSeriesTests(unittest.TestCase):
         for number in range(-1, 2241):
             start = max(end, number * 50_000_000)
             end = start + (spawn_ns if number == 150 else 1_000_000)
-            if number == 1399:
-                end += hold_late_ns
+            if number == late_tick:
+                end += late_ns
             ticks.append(WorldTick(number, start, end, 100, 2048, False))
         phases = {"play": measure(ticks, 0, 112, 100, wave_tick=150),
                   "hold": measure(ticks, 10_000_000_000, 60, 100, entities=2048)}
@@ -279,10 +279,16 @@ class MixedSeriesTests(unittest.TestCase):
         code, result, _, _ = self.scored_hold(motion_ok=False)
         self.assertEqual(code, 2)
         self.assertEqual(result["failed_checks"], {"hold-01-base": ["no_viewer_motion_gap_above_250_ms"]})
-        code, result, rows, _ = self.scored_hold(hold_late_ns=1)
+        # A longer last tick does not mean that the world fell behind.
+        code, result, rows, _ = self.scored_hold(late_ns=1)
+        self.assertEqual((code, result["passed"]), (0, True))
+        self.assertEqual([(r["passed"], r["tick_delta_ns"]) for r in rows], [(True, 0), (True, 1)])
+        # Here the hold ends one tick short. The world catches up during the rest of the play interval.
+        code, result, rows, _ = self.scored_hold(late_tick=1398, late_ns=98_000_000)
         self.assertEqual(code, 2)
         self.assertFalse(result["intervals_passed"])
-        self.assertEqual([(r["passed"], r["tick_delta_ns"]) for r in rows], [(True, 0), (False, 1)])
+        self.assertEqual([(r["passed"], r["ticks"], r["tick_delta_ns"]) for r in rows],
+                         [(True, 2240, 0), (False, 1199, 98_000_000)])
 
     def test_missing_cadence_is_invalid_but_a_measured_miss_is_scored(self):
         code, result, rows, _ = self.scored_hold(cadence="missing_ticks")
