@@ -296,7 +296,7 @@ mod tests {
     }
 
     fn tracked_group() -> Result<Arc<Spawns<Bytes>>, Box<dyn std::error::Error>> {
-        let frames: Arc<[Bytes]> = (0..96_u8)
+        let frames: Arc<[Bytes]> = (0..96u8)
             .rev()
             .map(|index| {
                 let mut data = vec![0; 96];
