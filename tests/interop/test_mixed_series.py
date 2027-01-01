@@ -222,11 +222,13 @@ class MixedSeriesTests(unittest.TestCase):
             "tick_phases": cadence_phases,
             "checks": checks, "ticks_sha256": "trial", "duration_s": 112, "host_intervals": {},
             "peer_skin_order": {"wire": 75, "decoded": 74, "wire_only": 1, "decoded_only": 0},
+            "initial_terrain_coverage": {"viewers_receiving_every_position": 75,
+                                         "expected_positions_per_viewer": 797, "maximum_missing_positions": 0},
             "bedrock_protocol": 2259, "server_content": "12 entities, 40 items, 0 modules",
             "java": {"protocol": 779, "viewers": [{"cpu_ns": 1, "sent": 2239}] * 25},
             "arrow_wave": {"world": "arena", "command_block_tick": 150, "world_tick_ms": spawn_ns / 1e6,
                            "dispatch_ns": 1, "entity_ns": 1, "player_ns": 1, "chunk_ns": 1, "block_entity_ns": 1},
-            "arrow_receipts": {"common_runtime_ids": list(range(1, 1025))},
+            "arrow_receipts": {"common_runtime_ids": list(range(1, 1025)), "complete_viewers": 75},
             "minimum_input_rate_percent": 99.95, "per_viewer_motion_p95": {}, "per_viewer_max_motion_gap": {},
         }
         with tempfile.TemporaryDirectory() as folder:
@@ -256,6 +258,8 @@ class MixedSeriesTests(unittest.TestCase):
         self.assertEqual(code, 2)
         self.assertEqual([(r["phase"], r["passed"]) for r in rows], [("play", True), ("hold", True)])
         self.assertEqual([r["peer_skin_order"]["wire_only"] for r in rows], [1, 1])
+        self.assertEqual([(r["terrain_complete"], r["bedrock_complete"]) for r in rows], [(75, 75)] * 2)
+        self.assertEqual([r["terrain_max_missing"] for r in rows], [0, 0])
         self.assertEqual(result["valid"], 1)
         self.assertTrue(result["intervals_passed"])
         self.assertFalse(result["passed"])
@@ -559,6 +563,23 @@ class MixedSeriesTests(unittest.TestCase):
             self.assertNotIn("logged_kills", partial)
             self.assertEqual(partial["wait_ms"], 8000)
 
+    def test_terrain_and_arrow_delivery_are_independent_even_on_invalid_trials(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "wave.json"
+            for terrain, arrows in ((2, 75), (75, 0)):
+                missing = 12 if terrain < 75 else 0
+                path.write_text(json.dumps({
+                    "initial_terrain_coverage": {"viewers_receiving_every_position": terrain,
+                                                 "expected_positions_per_viewer": 797,
+                                                 "maximum_missing_positions": missing},
+                    "arrow_receipts": {"complete_viewers": arrows},
+                }))
+                detail = failure_detail(path)
+                self.assertEqual(detail["terrain_complete"], terrain)
+                self.assertEqual(detail["terrain_positions"], 797)
+                self.assertEqual(detail["terrain_max_missing"], missing)
+                self.assertEqual(detail["bedrock_complete"], arrows)
+
     def test_invalid_workload_preserves_client_and_server_errors(self):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "wave.json"
@@ -579,6 +600,7 @@ class MixedSeriesTests(unittest.TestCase):
             self.assertEqual(detail["wave_error"], "missing response")
             self.assertEqual(detail["bedrock_errors"], ["timeout"])
             self.assertEqual(detail["bedrock_complete"], 74)
+            self.assertIsNone(detail["terrain_complete"])
             self.assertEqual(detail["peer_skin_order"]["decoded_only"], 1)
             self.assertEqual(detail["java_errors"], ["EOF"])
             self.assertEqual(detail["java_min_receipts"], 0)

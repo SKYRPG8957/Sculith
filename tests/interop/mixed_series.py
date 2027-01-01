@@ -213,6 +213,19 @@ def cleanup_detail(path, wave):
     return detail
 
 
+def bedrock_delivery(record):
+    """Keep initial terrain and arrow completion separate, including partial reports."""
+    terrain = record.get("initial_terrain_coverage") or {}
+    receipts = record.get("arrow_receipts") or {}
+    return {
+        "terrain_positions": terrain.get("expected_positions_per_viewer"),
+        "terrain_complete": terrain.get("viewers_receiving_every_position"),
+        "terrain_max_missing": terrain.get("maximum_missing_positions"),
+        "bedrock_complete": receipts.get("complete_viewers"),
+        "peer_skin_order": record.get("peer_skin_order"),
+    }
+
+
 def failure_detail(path):
     """Keep the reason visible even when the full JSON is larger than the log tail."""
     try:
@@ -222,7 +235,6 @@ def failure_detail(path):
     if not isinstance(record, dict):
         return {}
     java = record.get("java", {}).get("viewers", [])
-    receipts = record.get("arrow_receipts", {})
     wave = record.get("arrow_wave", {})
     return {
         "failed_checks": [key for key, ok in record.get("checks", {}).items() if ok is False],
@@ -233,10 +245,9 @@ def failure_detail(path):
         "cleanup": cleanup_detail(path, wave),
         "server_content": record.get("server_content"),
         "bedrock_alive": record.get("survived"),
-        "peer_skin_order": record.get("peer_skin_order"),
+        **bedrock_delivery(record),
         "bedrock_inputs_percent": record.get("minimum_input_rate_percent"),
         "bedrock_errors": list(record.get("client_errors", {}).values())[:2],
-        "bedrock_complete": receipts.get("complete_viewers"),
         "java_errors": [v["error"] for v in java if "error" in v][:2],
         "java_min_inputs": min((v.get("sent", 0) for v in java), default=None),
         "java_min_receipts": min((v.get("count", 0) for v in java), default=None),
@@ -280,7 +291,7 @@ def result_row(name, record, phase, metrics):
         "java_min_inputs": min(v["sent"] for v in record["java"]["viewers"]),
         "min_matched_percent": record.get("minimum_matched_peer_inputs_percent"),
         "peer_worst_p95_ms": record["per_viewer_motion_p95"].get("max_ms"),
-        "peer_skin_order": record.get("peer_skin_order"),
+        **bedrock_delivery(record),
         "arrow_ids": len(record["arrow_receipts"]["common_runtime_ids"]),
         "same_arrow_order": record["java"].get("order_matches_bedrock"),
         "tick_delta_ns": metrics["completion_delta_ns"],

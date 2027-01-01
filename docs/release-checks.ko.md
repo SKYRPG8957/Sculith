@@ -616,6 +616,13 @@ Bedrock은 전체 팩에서 `operator_intro.py`의 대량 블록 검사 뒤에 �
 * `MIXED_INVALID`는 측정 실패다. 인원 이탈, 화살 불일치, 기록 누락 등을 확인하고
   기존 결과를 보존한다. 평균이나 가장 빠른 회차로 실패를 덮지 않는다.
 
+`MIXED_RESULT`와 `MIXED_INVALID`에서 Bedrock 수신 인원은 두 항목으로 나뉜다.
+`terrain_complete`는 처음 시야의 청크 좌표를 전부 받은 인원이고,
+`bedrock_complete`는 새로 생성된 화살을 전부 받은 인원이다.
+`terrain_positions`는 한 명이 받아야 하는 청크 좌표 수이고
+`terrain_max_missing`은 한 명에게서 가장 많이 누락된 좌표 수다.
+수신 기록이 없으면 해당 값은 `null`이다. 이 경우 0명으로 집계하지 않는다.
+
 각 Bedrock 관찰자는 지정된 상대 한 명의 스킨 목록과 캐릭터 생성 순서를 확인한다.
 `peer_skin_order.wire`는 수신 시점에 같은 UUID의 `PlayerList` 추가가 매번
 `AddPlayer`보다 먼저 온 관찰자 수다. 목록에서 빠지면 다시 추가되어야 한다.
