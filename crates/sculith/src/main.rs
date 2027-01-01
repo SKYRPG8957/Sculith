@@ -69,6 +69,8 @@ static MAIN_THREAD: OnceLock<ThreadId> = OnceLock::new();
 )]
 #[tokio::main]
 async fn main() {
+    #[cfg(all(target_os = "linux", target_env = "gnu"))]
+    allocator::return_freed_memory_at_once();
     let _ = MAIN_THREAD.set(thread::current().id());
 
     match std::env::args_os()

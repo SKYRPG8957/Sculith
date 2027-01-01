@@ -30,7 +30,8 @@ console-subscriber = { workspace = true, optional = true }
 
 [target.'cfg(all(target_os = "linux", target_env = "gnu"))'.dependencies]
 # Huge pages would save a few percent more time but use at least twice as much extra memory.
-# `MIMALLOC_ALLOW_THP=2` in the environment turns them on.
+# `MIMALLOC_ALLOW_THP=2 MIMALLOC_PURGE_DELAY=1000` in the environment turns them on. The server
+# returns freed memory without a delay, which would split them up again.
 libmimalloc-sys = { version = "3.7.3", default-features = false, features = ["no_thp", "override"] }
 
 [features]

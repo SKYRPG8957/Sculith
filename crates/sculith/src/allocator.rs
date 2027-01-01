@@ -2,8 +2,17 @@
 //! copy of the engine and free what the server allocates, so a Rust `#[global_allocator]`, which
 //! only covers the server, would crash them.
 
-// Linking the crate is enough: the symbols of an executable win over those of its libraries.
-use libmimalloc_sys as _;
+// Linking the crate is enough to replace `malloc`: the symbols of an executable win over those of its
+// libraries.
+use libmimalloc_sys::{mi_option_purge_delay, mi_option_set_default};
+
+/// Returns freed memory to the system at once. With the default delay of mimalloc, the server uses
+/// about a quarter more memory for 100 moving players, and neither ticks nor terrain generation get
+/// any faster. If `MIMALLOC_PURGE_DELAY` is set in the environment, it still decides.
+pub fn return_freed_memory_at_once() {
+    // SAFETY: this only stores a number, and the allocator may read it at any time.
+    unsafe { mi_option_set_default(mi_option_purge_delay, 0) };
+}
 
 #[cfg(test)]
 mod tests {
@@ -16,12 +25,36 @@ mod tests {
 
     unsafe extern "C" {
         fn dlsym(handle: *mut c_void, symbol: *const c_char) -> *mut c_void;
+        fn mincore(start: *mut c_void, size: usize, pages: *mut u8) -> c_int;
     }
 
     /// Searches the executable and then its libraries, like the loader does for a plugin.
     fn symbol(name: &CStr) -> *const c_void {
         // SAFETY: the name is a C string, and a null handle stands for the default search order.
         unsafe { dlsym(ptr::null_mut(), name.as_ptr()) }
+    }
+
+    fn resident_pages(start: *mut c_void, size: usize) -> usize {
+        let mut pages = vec![0; size / 4096];
+        // SAFETY: the kernel checks the range and writes at most one byte for every 4 KiB of it.
+        assert_eq!(unsafe { mincore(start, size, pages.as_mut_ptr()) }, 0);
+        pages.iter().filter(|&page| page & 1 == 1).count()
+    }
+
+    #[test]
+    fn freed_memory_returns_to_the_system() {
+        // The largest page size there is. mimalloc itself returns blocks of 32 MiB or more at once.
+        const PAGE: usize = 64 << 10;
+        const SIZE: usize = 8 << 20;
+
+        super::return_freed_memory_at_once();
+        let mut block = vec![1u8; PAGE + SIZE];
+        let offset = block.as_ptr().align_offset(PAGE);
+        let start = block.as_mut_ptr().wrapping_add(offset).cast();
+        let used = resident_pages(start, SIZE);
+        drop(block);
+        // Another test may already have taken a part of it.
+        assert!(resident_pages(start, SIZE) < used / 2);
     }
 
     #[test]
