@@ -107,7 +107,7 @@ impl ArrowEntity {
 
     pub fn new(entity: Entity, owner: Option<&Entity>) -> Self {
         let item_stack = ItemStack::new(1, Self::default_item(entity.entity_type));
-        Self::new_with_item(entity, owner, &item_stack, ArrowPickup::Disallowed)
+        Self::with_owned_item(entity, owner, item_stack, ArrowPickup::Disallowed)
     }
 
     pub fn new_with_item(
@@ -116,10 +116,19 @@ impl ArrowEntity {
         item_stack: &ItemStack,
         pickup: ArrowPickup,
     ) -> Self {
+        Self::with_owned_item(entity, owner, item_stack.copy_with_count(1), pickup)
+    }
+
+    fn with_owned_item(
+        entity: Entity,
+        owner: Option<&Entity>,
+        item_stack: ItemStack,
+        pickup: ArrowPickup,
+    ) -> Self {
         Self {
             entity,
             owner: ProjectileOwner::new(owner),
-            item_stack: RwLock::new(item_stack.copy_with_count(1)),
+            item_stack: RwLock::new(item_stack),
             base_damage: AtomicU64::new(Self::ARROW_BASE_DAMAGE.to_bits()),
             pickup,
             is_critical: AtomicBool::new(false),

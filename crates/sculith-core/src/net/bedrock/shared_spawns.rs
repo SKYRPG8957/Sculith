@@ -82,11 +82,32 @@ pub(super) struct SpawnPacer {
 }
 
 impl SpawnPacer {
-    const INTERVAL: Duration = Duration::from_millis(32);
-    const MAX_AGE: Duration = Duration::from_millis(256);
+    const INTERVAL: Duration = Duration::from_millis(8);
+    const MAX_AGE: Duration = Duration::from_millis(96);
 
-    pub(super) async fn wait(&mut self, batch: &Spawns<Bytes>, connection: u64) {
-        let start = batch.queued + Duration::from_millis(24 + (connection.wrapping_mul(13) % 32));
+    /// If recv_writer already took a tail, it follows this group. Never
+    /// promote that tail or delay it behind another pacing interval.
+    pub(super) async fn poll_motion(
+        &mut self,
+        batch: &Spawns<Bytes>,
+        connection: u64,
+        receiver: &mut super::packet_queue::PacketReceiver<super::OutgoingPacket, Bytes>,
+        packets: &mut Vec<super::OutgoingPacket>,
+        own_id: Option<u64>,
+    ) -> bool {
+        if !packets.is_empty() {
+            return false;
+        }
+        tokio::select! {
+            () = receiver.gameplay_pending() => {}
+            () = self.wait(batch, connection) => {}
+        }
+        receiver.collect_older_poses(packets, own_id, batch);
+        !packets.is_empty()
+    }
+
+    async fn wait(&mut self, batch: &Spawns<Bytes>, connection: u64) {
+        let start = batch.queued + Duration::from_millis(24 + (connection.wrapping_mul(13) % 24));
         let due = self
             .next
             .map_or(start, |next| start.max(next))
@@ -338,6 +359,77 @@ mod tests {
         Ok(())
     }
 
+    #[tokio::test(start_paused = true)]
+    async fn gameplay_interrupts_a_dense_spawn_timer_without_promoting_its_own_actor()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let batch = tracked_group()?;
+        let (tx, mut rx) = packet_queue::channel::<OutgoingPacket, Bytes>();
+        let mut delivery = ActorDelivery::begin(batch.frames.len());
+        for _ in 0..8 {
+            tx.send_group(&batch.frames, Some(&batch), &mut delivery)?;
+        }
+        let mut group = None;
+        let mut out = Vec::new();
+        assert_eq!(
+            rx.recv_writer(&mut out, &mut group).await,
+            batch.frames.len()
+        );
+        let active = group.ok_or("missing initial group")?;
+        let mut pacer = SpawnPacer::default();
+        let start = Instant::now();
+        let (first, sent) = tokio::join!(
+            pacer.poll_motion(&active, 0, &mut rx, &mut out, Some(1)),
+            async {
+                tokio::time::sleep(Duration::from_millis(2)).await;
+                tx.send(OutgoingPacket::normal(player_pose(7)?))?;
+                tx.send(OutgoingPacket::normal(player_pose(32)?))?;
+                tx.send(OutgoingPacket::normal(player_pose(3)?))?;
+                Ok::<_, Box<dyn std::error::Error>>(())
+            }
+        );
+        sent?;
+        assert!(first);
+        assert!(start.elapsed() <= Duration::from_millis(3));
+        assert_eq!(out.len(), 1);
+        assert_eq!(out[0].data, player_pose(7)?);
+        out.clear();
+        let ready = Instant::now();
+        for _ in 1..8 {
+            let mut next = None;
+            rx.recv_writer(&mut out, &mut next).await;
+            let active = next.ok_or("lost spawn group")?;
+            assert!(
+                !pacer
+                    .poll_motion(&active, 0, &mut rx, &mut out, Some(1))
+                    .await
+            );
+        }
+        assert_eq!(ready.elapsed(), Duration::ZERO);
+        assert_eq!(out.len(), 2);
+        assert_eq!(out[0].data, player_pose(32)?);
+        assert_eq!(out[1].data, player_pose(3)?);
+        assert!(rx.is_empty());
+        Ok(())
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_pose_cannot_pass_its_spawn_while_the_writer_holds_the_only_group()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let (tx, mut rx) = packet_queue::channel::<OutgoingPacket, Bytes>();
+        let group = tracked_group()?;
+        let mut pacer = SpawnPacer::default();
+        let mut out = Vec::new();
+        tx.send(OutgoingPacket::normal(player_pose(32)?))?;
+        assert!(
+            !pacer
+                .poll_motion(&group, 0, &mut rx, &mut out, Some(1))
+                .await
+        );
+        assert!(out.is_empty());
+        assert_eq!(rx.recv().await.ok_or("lost pose")?.data, player_pose(32)?);
+        Ok(())
+    }
+
     #[tokio::test]
     async fn old_player_poses_pass_stationary_groups_but_never_cross_a_fence()
     -> Result<(), Box<dyn std::error::Error>> {
@@ -363,12 +455,12 @@ mod tests {
             tx.send(barrier)?;
             tx.send(OutgoingPacket::normal(player_pose(4)?))?;
             let mut poses = Vec::new();
-            rx.collect_older_poses(&mut poses, Some(1));
+            rx.collect_older_poses(&mut poses, Some(1), &batch);
             assert_eq!(poses.len(), 2);
             assert_eq!(poses[0].data, player_pose(3)?);
             assert_eq!(poses[1].data, player_pose(5)?);
             poses.clear();
-            rx.collect_older_poses(&mut poses, Some(1));
+            rx.collect_older_poses(&mut poses, Some(1), &batch);
             assert!(poses.is_empty());
             let mut next = None;
             assert_eq!(

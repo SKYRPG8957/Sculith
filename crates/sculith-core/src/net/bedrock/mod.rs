@@ -837,29 +837,15 @@ impl BedrockClient {
                 let own_id = client.player.load().as_deref()
                     .filter(|_| client.is_current_protocol())
                     .map(|p| p.entity_id() as u64);
+                let mut motion_first = false;
                 let mut may_refill = if let Some(batch) = &writer.spawns {
                     if own_id.is_some() && !receiver.is_closed() {
-                        // Give other sessions and this viewer's older actors a turn.
-                        // Closing interrupts the wait without abandoning reservations.
                         tokio::select! {
                             () = client.closing.wait() => receiver.close(),
-                            () = spawns.wait(batch, client.id) => {
-                                receiver.collect_older_poses(packets, own_id);
+                            ready = spawns.poll_motion(batch, client.id, receiver, packets, own_id) => {
+                                motion_first = ready;
                             }
                         }
-                    }
-                    let result = client.send_spawns(batch, own_id).await;
-                    decrement_pending_bytes(&client.pending_bytes, batch.byte_len);
-                    writer.spawns = None;
-                    if let Err(error) = result {
-                        drop(writer);
-                        warn!("Failed to send Bedrock spawn batch to {}: {error}", client.address);
-                        client.closing.close();
-                        client.finish_close().await;
-                        return;
-                    }
-                    if packets.is_empty() {
-                        continue;
                     }
                     // Do not delay the motion tail or expand the next group.
                     false
@@ -872,7 +858,22 @@ impl BedrockClient {
                     }
                     own_id.is_some() && packets.len() < MAX_BATCH_PACKETS
                 };
-                while writer.sent < packets.len() {
+                while writer.spawns.is_some() || writer.sent < packets.len() {
+                    if let Some(batch) = &writer.spawns
+                        && (!motion_first || writer.sent == packets.len())
+                    {
+                        let result = client.send_spawns(batch, own_id).await;
+                        decrement_pending_bytes(&client.pending_bytes, batch.byte_len);
+                        writer.spawns = None;
+                        if let Err(error) = result {
+                            drop(writer);
+                            warn!("Failed to send Bedrock spawn batch to {}: {error}", client.address);
+                            client.closing.close();
+                            client.finish_close().await;
+                            return;
+                        }
+                        continue;
+                    }
                     let next = writer.sent;
                     let (frame_len, queued) = outgoing_frame(&packets[next..]);
                     let end = next + frame_len;

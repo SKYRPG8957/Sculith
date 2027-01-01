@@ -1,5 +1,5 @@
 use crate::command::{CommandSender, context::command_source::CommandSource};
-use crate::entity::EntityBase;
+use crate::entity::{Entity, EntityBase};
 use sculith_data::{entity::EntityType, translation};
 use sculith_nbt::compound::NbtCompound;
 use sculith_util::PermissionLvl;
@@ -20,7 +20,9 @@ use crate::command::errors::error_types::CommandErrorType;
 use crate::command::node::dispatcher::CommandDispatcher;
 use crate::command::node::{CommandExecutor, CommandExecutorResult};
 use crate::entity::mob::spawn::{EntitySpawnReason, finalize_spawn};
-use crate::entity::r#type::{can_spawn_at_difficulty, from_type, load_entity, self_and_passengers};
+use crate::entity::r#type::{
+    can_spawn_at_difficulty, from_base, from_type, load_entity, self_and_passengers,
+};
 use crate::world::World;
 
 const DESCRIPTION: &str = "Spawns an entity at position.";
@@ -208,9 +210,24 @@ impl CommandExecutor for SummonExecutor {
         {
             return None;
         }
+        // All forks resolved to one block, with no supplied UUIDs or passengers.
+        // Share the terrain lookup only if the group is admitted. Each arrow
+        // still gets a distinct identity, independent NBT and normal tracking.
+        let biome = std::cell::OnceCell::new();
         world.try_spawn_arrow_group(server, sources.len(), || {
-            let entity = create_summoned_entity(kind, pos, nbt, world);
-            if nbt.is_none() {
+            let biome =
+                *biome.get_or_init(|| world.level.get_rough_biome(&BlockPos::floored_v(pos)));
+            let entity = from_base(Entity::from_identity_in_biome(
+                (Entity::reserve_ids(1), Uuid::new_v4()),
+                world.clone(),
+                pos,
+                kind,
+                biome,
+            ));
+            if let Some(tag) = nbt {
+                entity.read_nbt_non_mut(tag);
+                entity.get_entity().set_pos(pos);
+            } else {
                 finalize_spawn(&entity, world, EntitySpawnReason::Command, None);
             }
             entity

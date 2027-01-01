@@ -79,6 +79,49 @@ fn bedrock_fields(actor: &dyn EntityBase, current: bool) -> Result<BTreeMap<u32,
     Ok(fields)
 }
 
+fn check_fresh(actor: &dyn EntityBase) -> Result<()> {
+    let initialized = super::ArrowRecipients {
+        complete_tracker: true,
+        ..Default::default()
+    };
+    for version in VERSIONS {
+        let mut fresh = Vec::new();
+        initialized
+            .append_java(actor, version, &mut fresh)
+            .ok_or("missing initial metadata")?;
+        let mut normal = Vec::new();
+        super::ArrowRecipients::default()
+            .append_java(actor, version, &mut normal)
+            .ok_or("missing restored metadata")?;
+        assert_eq!((fresh.len(), normal.len()), (2, 3));
+        assert_eq!(fresh[0], normal[0]);
+        let fields = java_fields(&fresh[1], version)?;
+        assert_eq!(fields, java_fields(&normal[2], version)?);
+        for (key, value) in java_fields(&normal[1], version)? {
+            assert_eq!(fields.get(&key), Some(&value));
+        }
+    }
+    Ok(())
+}
+
+fn check_unmerged(actor: &dyn EntityBase) -> Result<()> {
+    let initialized = super::ArrowRecipients {
+        complete_tracker: true,
+        ..Default::default()
+    };
+    for version in VERSIONS {
+        let mut actual = Vec::new();
+        initialized
+            .append_java(actor, version, &mut actual)
+            .ok_or("missing changed arrow")?;
+        let expected = TrackedEntity::encode_restored_java_frames(actor, None, version)
+            .ok_or("missing ordinary arrow")?;
+        assert_eq!(actual.len(), 3);
+        assert_eq!(actual, expected);
+    }
+    Ok(())
+}
+
 fn check_pair(
     actual: &dyn EntityBase,
     ordinary: &dyn EntityBase,
@@ -156,6 +199,7 @@ async fn unpublished_arrow_metadata_matches_pairing_and_tracks_only_later_edits(
             };
             let mut arrow = create();
             assert!(initialize_unpublished_arrow(&mut arrow));
+            check_fresh(arrow.as_ref())?;
             let initial = if kind == &EntityType::ARROW { 4 } else { 3 };
             let count = initial + if input.is_some() { 3 } else { 0 };
             check_pair(arrow.as_ref(), create().as_ref(), count, colored)?;
@@ -163,7 +207,11 @@ async fn unpublished_arrow_metadata_matches_pairing_and_tracks_only_later_edits(
             let base = arrow.get_entity();
             assert!(!base.set_synced_data(arrow::PIERCE_LEVEL, pierce));
             assert!(!base.synched_data.is_dirty());
+            base.flags.store(0x40, Relaxed);
+            check_unmerged(arrow.as_ref())?;
+            base.flags.store(0, Relaxed);
             assert!(base.set_synced_data(arrow::PIERCE_LEVEL, 7u8));
+            check_unmerged(arrow.as_ref())?;
             for version in VERSIONS {
                 let mut expected = Vec::new();
                 Metadata::new(arrow::PIERCE_LEVEL, 7u8).write(&mut expected, &version)?;

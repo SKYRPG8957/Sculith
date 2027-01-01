@@ -150,15 +150,23 @@ pub(crate) const fn is_allowed_in_peaceful(kind: &EntityType) -> bool {
         || kind.id == EntityType::ENDER_DRAGON.id
 }
 
-#[expect(clippy::too_many_lines)]
 pub fn from_type(
     entity_type: &'static EntityType,
     position: Vector3<f64>,
     world: &Arc<World>,
     uuid: Uuid,
 ) -> Arc<dyn EntityBase> {
-    let entity = Entity::from_uuid(uuid, world.clone(), position, entity_type);
+    from_base(Entity::from_uuid(
+        uuid,
+        world.clone(),
+        position,
+        entity_type,
+    ))
+}
 
+#[expect(clippy::too_many_lines)]
+pub(crate) fn from_base(entity: Entity) -> Arc<dyn EntityBase> {
+    let entity_type = entity.entity_type;
     let mob: Arc<dyn EntityBase> = match entity_type.id {
         // Zombie
         id if id == EntityType::ZOMBIE.id => ZombieEntity::new(entity),

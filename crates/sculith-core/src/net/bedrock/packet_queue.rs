@@ -395,9 +395,40 @@ impl<T: From<A>, A: Clone> PacketReceiver<T, A> {
 }
 
 impl PacketReceiver<super::OutgoingPacket, Bytes> {
-    /// The current group will go first. While sending it, take one run of
-    /// independent poses from behind the next groups. Only pass full, unlinked
-    /// stationary spawns. Any other entry, completion or affected ID is a fence.
+    const LOOKAHEAD: usize = 16;
+
+    /// A pacing timer is optional. Do not keep sleeping when gameplay or
+    /// a close is waiting behind the burst. Use the same waker as recv_writer
+    /// so publication and registration remain atomic under the queue lock.
+    pub(super) async fn gameplay_pending(&self) {
+        poll_fn(|cx| {
+            let mut state = self.0.lock();
+            if state.closed
+                || state.frames.len() > Self::LOOKAHEAD
+                || state
+                    .frames
+                    .iter()
+                    .any(|item| !matches!(item, Entry::Spawns(_)))
+            {
+                return Poll::Ready(());
+            }
+            if state
+                .reader
+                .as_ref()
+                .is_none_or(|w| !w.will_wake(cx.waker()))
+            {
+                let previous = state.reader.replace(cx.waker().clone());
+                drop(state);
+                drop(previous);
+            }
+            Poll::Pending
+        })
+        .await;
+    }
+
+    /// Take one run of poses that predates every group it will pass,
+    /// including the one already held by this writer. A completion, affected
+    /// ID or other gameplay packet is a fence and stays in FIFO order.
     #[expect(
         clippy::needless_pass_by_ref_mut,
         reason = "only the exclusive writer can drain poses"
@@ -406,12 +437,13 @@ impl PacketReceiver<super::OutgoingPacket, Bytes> {
         &mut self,
         out: &mut Vec<super::OutgoingPacket>,
         own_id: Option<u64>,
+        current: &Spawns<Bytes>,
     ) {
-        const LOOKAHEAD: usize = 16;
         let mut state = self.0.lock();
-        let mut first_id = u64::MAX;
+        let reader = state.reader.take();
+        let mut first_id = current.first_id;
         let mut skip = 0;
-        for entry in state.frames.iter().take(LOOKAHEAD) {
+        for entry in state.frames.iter().take(Self::LOOKAHEAD) {
             let Entry::Spawns(group) = entry else { break };
             first_id = first_id.min(group.first_id);
             skip += 1;
@@ -428,6 +460,8 @@ impl PacketReceiver<super::OutgoingPacket, Bytes> {
                 }
             }
         }
+        drop(state);
+        drop(reader);
     }
 }
 
