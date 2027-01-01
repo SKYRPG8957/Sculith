@@ -8,17 +8,35 @@ use rayon::prelude::*;
 // work observed in this pass rather than the number or kind of entities.
 const LOCAL_TIME: Duration = Duration::from_micros(750);
 
+#[derive(Default)]
+struct TailCost {
+    previous_expensive: bool,
+}
+
+impl TailCost {
+    fn should_share(&mut self, elapsed: Duration, sampled: usize, remaining: usize) -> bool {
+        // A first pairing, lazy visibility cache or preemption can dominate a
+        // single sample. Only split when the next independent sample agrees.
+        let expensive = elapsed >= LOCAL_TIME
+            || (sampled >= 8
+                && elapsed.as_nanos() * remaining as u128
+                    >= LOCAL_TIME.as_nanos() * sampled as u128);
+        std::mem::replace(&mut self.previous_expensive, expensive) && expensive
+    }
+}
+
 pub(super) fn visit<T: Send>(rows: &mut [T], apply: impl Fn(usize, &mut T) + Sync) {
-    let start = Instant::now();
     let total = rows.len();
+    let mut cost = TailCost::default();
+    let mut start = Instant::now();
+    let mut offset = 0;
     visit_until(rows, apply, |done| {
-        let spent = start.elapsed();
-        // If a sample already predicts a long tail, start sharing it without
-        // paying the entire local budget first.
-        spent >= LOCAL_TIME
-            || (done >= 32
-                && spent.as_nanos() * (total - done) as u128
-                    >= LOCAL_TIME.as_nanos() * done as u128)
+        let now = Instant::now();
+        let elapsed = now.duration_since(start);
+        let sampled = done - offset;
+        start = now;
+        offset = done;
+        cost.should_share(elapsed, sampled, total - done)
     });
 }
 
@@ -36,8 +54,12 @@ fn visit_until<T: Send>(
         }
         offset += count;
         if offset < rows.len() && share(offset) {
-            rows[offset..]
-                .par_iter_mut()
+            // Avoid splitting short, cheap runs into individual work items.
+            // Leave at least four potential tasks per worker on a smaller tail.
+            let tail = &mut rows[offset..];
+            let grain = (tail.len() / rayon::current_num_threads() / 4).clamp(1, 16);
+            tail.par_iter_mut()
+                .with_min_len(grain)
                 .enumerate()
                 .for_each(|(index, row)| apply(offset + index, row));
             break;
@@ -48,6 +70,21 @@ fn visit_until<T: Send>(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn isolated_stalls_do_not_split_the_tail_of_a_cheap_pass() {
+        let mut cost = TailCost::default();
+        assert!(!cost.should_share(Duration::from_millis(3), 1, 2047));
+        assert!(!cost.should_share(Duration::from_micros(1), 2, 2045));
+        assert!(!cost.should_share(Duration::from_micros(15), 32, 2013));
+        assert!(!cost.should_share(Duration::from_micros(4), 32, 1981));
+        assert!(!cost.should_share(Duration::from_micros(22), 32, 1949));
+        assert!(cost.should_share(Duration::from_micros(21), 32, 1917));
+
+        let mut hooks = TailCost::default();
+        assert!(!hooks.should_share(LOCAL_TIME, 1, 100));
+        assert!(hooks.should_share(LOCAL_TIME, 2, 98));
+    }
 
     #[test]
     fn a_short_pass_stays_on_its_caller() {
