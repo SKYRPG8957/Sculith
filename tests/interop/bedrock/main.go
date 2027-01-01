@@ -30,12 +30,12 @@ func run() error {
 	survival := checkBlasts || (len(os.Args) == 3 && os.Args[2] == "--survival")
 	watchEnd := len(os.Args) == 3 && os.Args[2] == "--watch-end"
 	travel := len(os.Args) == 3 && os.Args[2] == "--watch-portals"
-	winterEvents := len(os.Args) == 3 && os.Args[2] == "--winter-events"
+	actorEvents := len(os.Args) == 3 && (os.Args[2] == "--winter-events" || os.Args[2] == "--arrow-events")
 	iceCaves := len(os.Args) >= 3 && os.Args[2] == "--ice-caves"
 	tradeMap := len(os.Args) == 3 && os.Args[2] == "--trade-map"
 	treasureChest := len(os.Args) == 3 && os.Args[2] == "--treasure-chest"
 	treasureMap := treasureChest || (len(os.Args) == 3 && os.Args[2] == "--treasure-map")
-	if single || sectionFill || survival || watchEnd || travel || treasureMap || tradeMap || iceCaves || winterEvents {
+	if single || sectionFill || survival || watchEnd || travel || treasureMap || tradeMap || iceCaves || actorEvents {
 		setting.SetIPFilter(loopbackOnly)
 	}
 	api := webrtc.NewAPI(webrtc.WithSettingEngine(setting))
@@ -105,6 +105,8 @@ func run() error {
 		os.Args[2] == "--op-restart" || os.Args[2] == "--op-revoked")
 	if len(os.Args) == 3 {
 		switch os.Args[2] {
+		case "--arrow-events":
+			d.IdentityData.DisplayName = fmt.Sprintf("Arrows%d", protocol.CurrentProtocol)
 		case "--winter-events":
 			d.IdentityData.DisplayName = fmt.Sprintf("Winter%d", protocol.CurrentProtocol)
 		case "--winter-live":
@@ -259,6 +261,8 @@ func run() error {
 	fmt.Printf("SPAWN id=%d position=%v hashed=%v\n", g.EntityRuntimeID, g.PlayerPosition, g.UseBlockNetworkIDHashes)
 	if len(os.Args) == 3 {
 		switch os.Args[2] {
+		case "--arrow-events":
+			return observeArrowEvents(c)
 		case "--winter-events":
 			return observeWinterEvents(c)
 		case "--winter-live", "--winter-late":

@@ -5,8 +5,8 @@ from contextlib import ExitStack
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
+from bedrock_pair import connect_pair, start_world
 from prepare_flat import command, running, wait
-from winter_views import connect_pair, start_world
 
 
 # Signed VARIANT values observed on BDS 1.26.71.1. The first section of
@@ -125,12 +125,12 @@ def main():
         parser.error("run without -O to check packet contents")
     with TemporaryDirectory(prefix="winter-events-") as tmp, ExitStack() as stack:
         root = Path(tmp)
-        port = start_world(root)
+        _, port = start_world(root)
         log = root / "server.log"
         server = stack.enter_context(running(args.server.resolve(strict=True), root, log))
         logs = []
         try:
-            clients = connect_pair(root, port, [(2225, args.legacy), (2259, args.current)], stack, "events", logs)
+            clients = connect_pair(root, port, [(2225, args.legacy), (2259, args.current)], stack, "winter-events", logs)
             for client, path, protocol in clients:
                 wait(client, path, f"WINTER_READY {protocol}", seconds=20)
             exercise(server, log)

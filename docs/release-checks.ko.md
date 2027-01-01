@@ -139,6 +139,7 @@ python3 tests/interop/java_item_wire.py target/release/sculith
 python3 tests/interop/java_zombie_wire.py target/release/sculith
 python3 tests/interop/java_falling_wire.py target/release/sculith
 python3 tests/interop/winter_events.py target/release/sculith /tmp/probe-2225 /tmp/probe-2259
+python3 tests/interop/arrow_order.py target/release/sculith /tmp/probe-2225 /tmp/probe-2259
 ```
 
 * 아이템 9종의 구성 요소를 Java 777·778·779에서 받은 바이트와 대조한다.
@@ -182,6 +183,7 @@ python3 tests/interop/winter_events.py target/release/sculith /tmp/probe-2225 /t
 | 월드와 플러그인 | 기본 월드와 같은 차원의 별도 월드 저장, 복원, 플레이어 재접속, Rust 플러그인 해제, Wasm 폼과 패킷 처리 확인 |
 | 같은 차원의 월드 | `WORLD_COMMAND_PASS`에서 같은 좌표의 서로 다른 블록을 재시작 전후로 확인. `WORLD_RESPAWN_PASS`에서 Java·Bedrock의 개인 리스폰 위치, 경험치와 소지품 확인 |
 | 아이템과 엔티티 | Java 순간 이동 후 목적지 9개 청크, Rust 추적·아이템·제작 콜백, Wasm 모델 재시작과 입자 처리 확인 |
+| 화살 제거 순서 | `ARROW_ORDER`에서 Java와 Bedrock 두 버전이 한 월드의 화살 512개를 관찰한다. 홀수 위치의 256개를 먼 곳부터 제거한 뒤 나머지 256개를 지운다. 세 클라이언트가 수신한 순서와 서버에 남은 수량을 대조한다. |
 | Bedrock 인벤토리 | 요청 ID가 일치하는 응답 뒤에 가방 36칸과 커서가 보정되는지 패킷 수신 순서로 확인. 장비 사용 취소 후에는 머리 장비 칸도 다시 조회한다. |
 | 상자 동시 사용 | 두 에디션이 같은 상자에서 아이템 하나를 동시에 가져가도 합계가 1개인지 확인. 월드 실행과 일시 정지 각각 검사 |
 | 장거리 이동 | `TRAVEL_PASS`에서 양방향 이동 중 5×5 청크 누락, 미해결 캐시 요청, 위치 되돌림 확인 |

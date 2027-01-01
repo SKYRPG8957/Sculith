@@ -355,6 +355,8 @@ jobs:
             "$RUNNER_TEMP/probe-2225" "$RUNNER_TEMP/probe-2259" || failure=1
           python3 tests/interop/winter_events.py "$server" \
             "$RUNNER_TEMP/probe-2225" "$RUNNER_TEMP/probe-2259" || failure=1
+          python3 tests/interop/arrow_order.py "$server" \
+            "$RUNNER_TEMP/probe-2225" "$RUNNER_TEMP/probe-2259" || failure=1
           for protocol in 2225 2259; do
             probe="$RUNNER_TEMP/probe-$protocol"
             python3 tests/interop/explorer_maps.py "$server" "$probe" "$protocol" || failure=1

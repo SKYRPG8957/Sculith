@@ -65,7 +65,15 @@ grids of 25 blocks against its own registry and the earlier block shapes.
 (cd tests/interop/bedrock/protocol-2259 && go build -mod=readonly -o /tmp/probe-2259 ..)
 python3 tests/interop/winter_views.py target/release/sculith /tmp/probe-2225 /tmp/probe-2259
 python3 tests/interop/winter_events.py target/release/sculith /tmp/probe-2225 /tmp/probe-2259
+python3 tests/interop/arrow_order.py target/release/sculith /tmp/probe-2225 /tmp/probe-2259
 ```
+
+`arrow_order.py` connects both Bedrock protocols and the latest supported Java
+protocol to one world. It spawns 512 arrows, removes the 256 odd positions from
+farthest to nearest, then clears the survivors. Each viewer maps its own entity
+IDs to the spawn coordinates. All three must receive the same ordered removals
+and the server must report 256 survivors after the first command and zero
+after the second.
 
 `winter_events.py` runs a second flat world with two concurrent observers.
 Each one sees 18 falling blocks and 18 pairs of impact particles and sounds.
