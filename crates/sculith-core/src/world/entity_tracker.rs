@@ -61,12 +61,12 @@ use crate::server::Server;
 use crate::world::World;
 use crate::world::chunker::{capped_view_distance, get_view_distance, view_distance_with_server};
 
+use super::entity_passes;
 use super::tick_phases::{self, Profile, ReadyChunks, TrackerPhases, TrackerVisibilityPhases};
 use visibility::{ChunkView, ChunkViews, ViewBounds};
 
 mod arrow_group;
 mod arrow_removal;
-mod passes;
 mod player_velocity;
 mod visibility;
 
@@ -3902,7 +3902,7 @@ impl EntityTracker {
         let snapshots_done = measure.then(Instant::now);
 
         let mut movement = vec![Movement::Stationary; tracked_entities.len()];
-        passes::visit(&mut movement, |index, moved| {
+        entity_passes::visit(&mut movement, |index, moved| {
             let tracked = &tracked_entities[index];
             let new_pos = chunk_section_from_pos(&tracked.entity.get_entity().block_pos.load());
             let old_pos = tracked.last_section_pos.load();
@@ -3939,7 +3939,7 @@ impl EntityTracker {
         } else {
             let subset = all_snapshots.moved_subset(&moved_player_ids);
             let moved_snapshots = subset.as_ref().unwrap_or(&all_snapshots);
-            passes::visit(&mut tracked_entities, |index, tracked| {
+            entity_passes::visit(&mut tracked_entities, |index, tracked| {
                 if matches!(movement[index], Movement::Stationary) {
                     tracked.update_players_from_snapshots(moved_snapshots, false);
                 }
@@ -3948,7 +3948,7 @@ impl EntityTracker {
         };
 
         let visibility_done = measure.then(Instant::now);
-        passes::visit(&mut tracked_entities, |_, tracked| {
+        entity_passes::visit(&mut tracked_entities, |_, tracked| {
             if tracked.entity.get_player().is_none() {
                 tracked.send_changes(world);
             } else {

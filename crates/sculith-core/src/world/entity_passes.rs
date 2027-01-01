@@ -2,10 +2,23 @@ use std::time::{Duration, Instant};
 
 use rayon::prelude::*;
 
-// Starting three parallel traversals on every tick makes even an idle tracker
-// wait for the slowest worker at each barrier. Finish cheap passes locally.
-// A real pairing or a packet hook can make the same roster expensive, so use
-// work observed in this pass rather than the number or kind of entities.
+// A chunk lookup is cheaper than queuing work for a second worker in
+// small worlds. Keep the filter stable: its order assigns entity tick IDs.
+const LOCAL_SELECTION: usize = 4096;
+
+pub(super) fn select<'a, T: Sync, U: Send>(
+    rows: &'a [T],
+    choose: impl Fn(&'a T) -> Option<U> + Sync + Send,
+) -> Vec<U> {
+    if rows.len() <= LOCAL_SELECTION {
+        rows.iter().filter_map(choose).collect()
+    } else {
+        rows.par_iter().filter_map(choose).collect()
+    }
+}
+
+// Finish cheap passes locally instead of waiting for the slowest worker.
+// A real pairing, mount or packet hook can make the same roster expensive.
 const LOCAL_TIME: Duration = Duration::from_micros(750);
 
 #[derive(Default)]
@@ -70,6 +83,36 @@ fn visit_until<T: Send>(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn selection_keeps_tick_order_and_visits_each_candidate_once()
+    -> Result<(), rayon::ThreadPoolBuildError> {
+        use std::sync::atomic::{AtomicU32, Ordering::Relaxed};
+
+        let pool = rayon::ThreadPoolBuilder::new().num_threads(2).build()?;
+        pool.install(|| {
+            for count in [
+                0,
+                1,
+                LOCAL_SELECTION,
+                LOCAL_SELECTION + 1,
+                2 * LOCAL_SELECTION,
+            ] {
+                let owner = std::thread::current().id();
+                let rows: Vec<_> = (0..count).map(|id| (id, AtomicU32::new(0))).collect();
+                let chosen = select(&rows, |(id, visits)| {
+                    if count <= LOCAL_SELECTION {
+                        assert_eq!(std::thread::current().id(), owner);
+                    }
+                    visits.fetch_add(1, Relaxed);
+                    (id % 3 == 1).then_some(id)
+                });
+                assert!(chosen.into_iter().copied().eq((1..count).step_by(3)));
+                assert!(rows.iter().all(|(_, visits)| visits.load(Relaxed) == 1));
+            }
+        });
+        Ok(())
+    }
 
     #[test]
     fn isolated_stalls_do_not_split_the_tail_of_a_cheap_pass() {

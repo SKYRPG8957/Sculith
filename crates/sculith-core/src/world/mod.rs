@@ -46,6 +46,7 @@ pub(crate) use entity_index::{EntityIndex, IsolatedMovement, with_registry_reuse
 pub mod cat_spawner;
 mod custom_data;
 pub mod entity_islands;
+mod entity_passes;
 pub mod explosion;
 pub mod game_event;
 pub mod generation_cache;
@@ -2361,23 +2362,20 @@ impl World {
         let active_dragon = dragon_fight::ActiveDragon::snapshot(self);
 
         let t_entities = std::time::Instant::now();
-        let tickable: Vec<_> = entities_to_tick
-            .par_iter()
-            .filter_map(|entity| {
-                let entity_chunk = entity.get_entity().chunk_pos.load();
-                if !active_chunks.contains(&entity_chunk)
-                    && !active_dragon
-                        .as_ref()
-                        .is_some_and(|fight| fight.includes(entity.as_ref(), entity_chunk))
-                {
-                    return None;
-                }
-                if !level_for_entities.is_chunk_loaded(&entity_chunk) {
-                    return None;
-                }
-                Some((entity, entity_chunk))
-            })
-            .collect();
+        let mut tickable = entity_passes::select(&entities_to_tick, |entity| {
+            let entity_chunk = entity.get_entity().chunk_pos.load();
+            if !active_chunks.contains(&entity_chunk)
+                && !active_dragon
+                    .as_ref()
+                    .is_some_and(|fight| fight.includes(entity.as_ref(), entity_chunk))
+            {
+                return None;
+            }
+            if !level_for_entities.is_chunk_loaded(&entity_chunk) {
+                return None;
+            }
+            Some((entity, entity_chunk))
+        });
         let selection_done = record_entity_phases.then(std::time::Instant::now);
         let actor_plan =
             self.assign_regional_actors(server, &tickable, !coordinated, &previous_actor_plan);
@@ -2476,8 +2474,9 @@ impl World {
         drop(schedule);
         let execution_done = record_entity_phases.then(std::time::Instant::now);
         // Vanilla `rideTick`: riders follow their vehicle's seat once it has moved
-        tickable.par_iter().for_each(|(entity, _)| {
-            if !entity.is_passenger() && entity.get_entity().has_passengers() {
+        entity_passes::visit(&mut tickable, |_, (entity, _)| {
+            // Most actors have no riders. Only lock the vehicle link for possible roots.
+            if entity.get_entity().has_passengers() && !entity.is_passenger() {
                 crate::entity::ride_tick_riders(entity.as_ref());
             }
         });
