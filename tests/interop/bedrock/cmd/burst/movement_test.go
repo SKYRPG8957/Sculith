@@ -22,11 +22,11 @@ func TestSpawnWaitsForAuthoritativePosition(t *testing.T) {
 
 func TestMotionUsesViewerIDsAndPartialCoordinates(t *testing.T) {
 	p := peerTracker{name: "Load007"}
-	p.add(&packet.AddPlayer{Username: "Load008", EntityRuntimeID: 1}, true)
+	p.add(&packet.AddPlayer{Username: "Load008", EntityRuntimeID: 1})
 	if p.moved(&packet.MovePlayer{EntityRuntimeID: 1, Position: mgl32.Vec3{1, 60, 2}}) {
 		t.Fatal("another player's movement was sampled")
 	}
-	p.add(&packet.AddPlayer{Username: p.name, EntityRuntimeID: 9, Position: mgl32.Vec3{1, 60, 2}}, true)
+	p.add(&packet.AddPlayer{Username: p.name, EntityRuntimeID: 9, Position: mgl32.Vec3{1, 60, 2}})
 	if p.moved(&packet.MoveActorDelta{EntityRuntimeID: 9, PositionY: protocol.Option(float32(12))}) {
 		t.Fatal("vertical update counted as horizontal movement")
 	}
@@ -43,8 +43,8 @@ func TestMotionUsesViewerIDsAndPartialCoordinates(t *testing.T) {
 	if !p.moved(&packet.MoveActorDelta{EntityRuntimeID: 9, PositionZ: protocol.Option(float32(8))}) || p.pos[0] != 2 || p.pos[2] != 8 {
 		t.Fatal("delta did not use last position")
 	}
-	p.add(&packet.AddPlayer{Username: p.name, EntityRuntimeID: 12}, false)
-	if p.listed || p.moved(&packet.MovePlayer{EntityRuntimeID: 9, Position: mgl32.Vec3{1, 60, 2}}) {
+	p.add(&packet.AddPlayer{Username: p.name, EntityRuntimeID: 12})
+	if p.moved(&packet.MovePlayer{EntityRuntimeID: 9, Position: mgl32.Vec3{1, 60, 2}}) {
 		t.Fatal("replaced actor was still tracked")
 	}
 	if !p.moved(&packet.MoveActorAbsolute{EntityRuntimeID: 12, Position: mgl32.Vec3{1, 60, 2}}) {

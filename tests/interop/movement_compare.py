@@ -197,6 +197,7 @@ def client_metrics(data, players=100, protocol=DEFAULT_PROTOCOL, *, archived=Fal
         "players": players,
         "bedrock_protocol": data["bedrock_protocol"],
         "bedrock_game_version": data.get("bedrock_game_version"),
+        "peer_skin_order": data.get("peer_skin_order"),
         "min_peer_updates": data["minimum_peer_motion_changes"],
         "input_percent": data["minimum_input_rate_percent"],
         "matched_percent": data["minimum_matched_peer_inputs_percent"],

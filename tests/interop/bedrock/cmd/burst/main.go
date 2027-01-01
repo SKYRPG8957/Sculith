@@ -68,6 +68,7 @@ type playerResult struct {
 	LODAdds, LODPeak, LODInvalid int
 	LODScales                    [3]bool
 	OrderedPeer                  bool
+	ReadOrderedPeer              bool
 	RosterAdds                   int
 	HealMS                       float64
 	SpawnMS                      float64
@@ -153,7 +154,8 @@ func (r *run) client(i int) {
 	if r.joinInterval > 0 {
 		time.Sleep(time.Until(dialAt))
 	}
-	d := minecraft.Dialer{ErrorLog: slog.New(slog.NewTextHandler(io.Discard, nil))}
+	roster := newRosterOrder()
+	d := minecraft.Dialer{ErrorLog: slog.New(slog.NewTextHandler(io.Discard, nil)), PacketFunc: roster.capture}
 	d.IdentityData.DisplayName = fmt.Sprintf("Load%03d", i)
 	ctx, cancel := context.WithDeadline(context.Background(), r.start.Add(r.spawn))
 	defer cancel()
@@ -170,6 +172,12 @@ func (r *run) client(i int) {
 		return
 	}
 	g := c.GameData()
+	for _, item := range g.Items {
+		if item.Name == "minecraft:shield" {
+			roster.shield = int32(item.RuntimeID)
+			break
+		}
+	}
 	initial := make(chan mgl32.Vec3, 1)
 	if r.walk || !resolvedSpawn(g.PlayerPosition) {
 		if err = c.WritePacket(&packet.ServerBoundLoadingScreen{Type: packet.LoadingScreenTypeEnd}); err == nil {
@@ -207,14 +215,12 @@ func (r *run) client(i int) {
 	incoming := make(chan sample, 1)
 	go func() {
 		var s sample
-		known := make(map[uuid.UUID]bool)
 		peer := (i + 1) % r.count
 		remote := peerTracker{name: fmt.Sprintf("Load%03d", peer)}
 		origin := g.PlayerPosition
 		if resolvedSpawn(origin) {
 			initial <- origin
 		}
-		rosterAdds := 0
 		terrain := initialTerrain{seen: make(map[protocol.ChunkPos]uint8)}
 		lod := make(map[uint64]float32)
 		var matched, received motionWindow
@@ -231,8 +237,9 @@ func (r *run) client(i int) {
 				matched.observe(&s.gap, r.playStart, end, time.Time{}, true)
 				received.observe(&s.received, r.playStart, end, time.Time{}, true)
 			}
-			result.OrderedPeer = remote.listed
-			result.RosterAdds = rosterAdds
+			result.OrderedPeer = roster.confirmed()
+			result.ReadOrderedPeer = roster.read.ordered()
+			result.RosterAdds = roster.wire.adds
 			incoming <- s
 		}()
 		for {
@@ -280,17 +287,14 @@ func (r *run) client(i int) {
 				} else if active.Load() && v.Timestamp > r.playStart.UnixNano() {
 					s.echo = append(s.echo, ms(now.Sub(time.Unix(0, v.Timestamp))))
 				}
-			case *packet.PlayerList:
-				for _, entry := range v.Entries {
-					if entry.ActionType == protocol.PlayerListActionAdd {
-						known[entry.UUID] = true
-						rosterAdds++
-					} else {
-						delete(known, entry.UUID)
-					}
+			case *packet.PlayerList, *packet.AddPlayer:
+				if err := roster.observe(pk, remote.name); err != nil {
+					s.err = err.Error()
+					return
 				}
-			case *packet.AddPlayer:
-				remote.add(v, known[v.UUID])
+				if player, ok := pk.(*packet.AddPlayer); ok {
+					remote.add(player)
+				}
 			case *packet.RemoveActor:
 				id := uint64(v.EntityUniqueID)
 				if id>>58 == 1 {
@@ -782,6 +786,7 @@ func main() {
 	fmt.Println("FINISHED")
 	var spawns, motion, echo, blocks, gaps, viewerP95, inputCoverage, heals []float64
 	var admitted, alive, peers, responded, allBlocks, sawMobs, sent, ordered, adds int
+	var readOrdered, wireOnly, readOnly int
 	var chunks, uniqueChunks, minChunks, maxChunks, fullView, minInputs int
 	errors := map[string]string{}
 	packCopies := map[string]int{}
@@ -816,6 +821,14 @@ func main() {
 		}
 		if p.OrderedPeer {
 			ordered++
+			if !p.ReadOrderedPeer {
+				wireOnly++
+			}
+		} else if p.ReadOrderedPeer {
+			readOnly++
+		}
+		if p.ReadOrderedPeer {
+			readOrdered++
 		}
 		adds += p.RosterAdds
 		if p.HealMS > 0 {
@@ -889,6 +902,9 @@ func main() {
 	report["per_viewer_motion_p95"] = stats(viewerP95)
 	report["rpg_heal_feedback"] = stats(heals)
 	report["known_peer_before_actor_spawn"] = ordered
+	report["peer_skin_order"] = map[string]int{
+		"wire": ordered, "decoded": readOrdered, "wire_only": wireOnly, "decoded_only": readOnly,
+	}
 	report["join_interval_ms"] = ms(r.joinInterval)
 	report["movement_only"] = r.movementOnly
 	if r.walk {

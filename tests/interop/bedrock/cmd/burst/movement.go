@@ -26,12 +26,11 @@ type peerTracker struct {
 	id      uint64
 	pos     mgl32.Vec3
 	present bool
-	listed  bool
 }
 
-func (p *peerTracker) add(player *packet.AddPlayer, listed bool) {
+func (p *peerTracker) add(player *packet.AddPlayer) {
 	if player.Username == p.name {
-		p.id, p.pos, p.present, p.listed = player.EntityRuntimeID, player.Position, true, listed
+		p.id, p.pos, p.present = player.EntityRuntimeID, player.Position, true
 	} else if p.present && p.id == player.EntityRuntimeID {
 		p.present = false
 	}

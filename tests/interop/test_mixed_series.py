@@ -221,6 +221,7 @@ class MixedSeriesTests(unittest.TestCase):
         record = {
             "tick_phases": cadence_phases,
             "checks": checks, "ticks_sha256": "trial", "duration_s": 112, "host_intervals": {},
+            "peer_skin_order": {"wire": 75, "decoded": 74, "wire_only": 1, "decoded_only": 0},
             "bedrock_protocol": 2259, "server_content": "12 entities, 40 items, 0 modules",
             "java": {"protocol": 779, "viewers": [{"cpu_ns": 1, "sent": 2239}] * 25},
             "arrow_wave": {"world": "arena", "command_block_tick": 150, "world_tick_ms": spawn_ns / 1e6,
@@ -254,6 +255,7 @@ class MixedSeriesTests(unittest.TestCase):
         code, result, rows, report = self.scored_hold(75_512_705)
         self.assertEqual(code, 2)
         self.assertEqual([(r["phase"], r["passed"]) for r in rows], [("play", True), ("hold", True)])
+        self.assertEqual([r["peer_skin_order"]["wire_only"] for r in rows], [1, 1])
         self.assertEqual(result["valid"], 1)
         self.assertTrue(result["intervals_passed"])
         self.assertFalse(result["passed"])
@@ -565,6 +567,7 @@ class MixedSeriesTests(unittest.TestCase):
             self.assertEqual(failure_detail(path), {})
             path.write_text(json.dumps({
                 "checks": {"movement": True, "ids": False, "timing": None},
+                "peer_skin_order": {"wire": 74, "decoded": 75, "wire_only": 0, "decoded_only": 1},
                 "shared_world_error": "missing tick", "arrow_wave": {"error": "missing response"},
                 "client_errors": {"4": "timeout"}, "arrow_receipts": {"complete_viewers": 74},
                 "java": {"viewers": [{"sent": 1200, "count": 1024}, {"error": "EOF"}]},
@@ -576,6 +579,7 @@ class MixedSeriesTests(unittest.TestCase):
             self.assertEqual(detail["wave_error"], "missing response")
             self.assertEqual(detail["bedrock_errors"], ["timeout"])
             self.assertEqual(detail["bedrock_complete"], 74)
+            self.assertEqual(detail["peer_skin_order"]["decoded_only"], 1)
             self.assertEqual(detail["java_errors"], ["EOF"])
             self.assertEqual(detail["java_min_receipts"], 0)
 

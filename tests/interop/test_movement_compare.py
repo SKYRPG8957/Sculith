@@ -285,7 +285,10 @@ class MovementComparison(TestCase):
             self.assertEqual(samples, {"server": [11], "client": [22]})
 
     def test_delivery_and_latency_are_distinct(self):
-        metrics = client_metrics(run_data())
+        record = run_data()
+        record["peer_skin_order"] = {"wire": 100, "decoded": 99, "wire_only": 1, "decoded_only": 0}
+        metrics = client_metrics(record)
+        self.assertEqual(metrics["peer_skin_order"], record["peer_skin_order"])
         self.assertEqual(metrics["peer_input_p95_ms"], 40)
         self.assertEqual(metrics["receipt_interval_p95_ms"], 55)
 
