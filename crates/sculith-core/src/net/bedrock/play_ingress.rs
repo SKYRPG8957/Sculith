@@ -2142,6 +2142,7 @@ pub(super) mod tests {
             // An unsolicited finish has zero mining progress and needs correction.
             queue_mining_action(&client, &player, PlayerActionType::StopDestroyBlock, pos);
             client.drain_world_input(&player, None, Some(&world), 1);
+            client.packets_seen().await;
             let barrel = Block::BARREL.default_state.id;
             assert_eq!(world.get_block_state_id(&pos), barrel);
             let current = world
@@ -5688,12 +5689,15 @@ pub(super) mod tests {
                     }
                     _ => self.accepted,
                 };
-                let ready = event
-                    .player
-                    .chunk_sender
-                    .try_lock()
-                    .ok()
-                    .map(|sender| sender.is_chunk_ready(&position));
+                // The test itself may use the sender for a moment. A callback that runs
+                // while its packet is sent under this lock would never get it.
+                let ready = (0..1_000).find_map(|_| {
+                    let sender = event.player.chunk_sender.try_lock().ok();
+                    if sender.is_none() {
+                        std::thread::sleep(Duration::from_millis(1));
+                    }
+                    sender.map(|sender| sender.is_chunk_ready(&position))
+                });
                 let _ = self.packets.send((packet, ready));
 
                 // Record the old locking bug without waiting on the held mutex.
@@ -5759,6 +5763,7 @@ pub(super) mod tests {
         client.set_player(java.clone());
 
         java.tick(&server);
+        client.packets_seen().await;
 
         let paired = world
             .entity_tracker
@@ -5824,6 +5829,7 @@ pub(super) mod tests {
             .is_chunk_ready(&accepted);
         java.clean_up_chunk_tickets(&world.level);
 
+        client.packets_seen().await;
         client.clear_player();
         client.close();
         bedrock_client.close().await;
@@ -6222,6 +6228,7 @@ pub(super) mod tests {
         java.get_entity().set_pos(Vector3::new(1024.5, 100.0, 8.5));
         for attempt in 1..=2 {
             chunker::update_position(&java);
+            client.packets_seen().await;
             assert!(java.watched_section.load() == old);
             assert_eq!(java.chunk_send_epoch.load(Relaxed), epoch);
             assert!(sender().is_chunk_ready(&old.center));
@@ -6319,6 +6326,7 @@ pub(super) mod tests {
             let before = client.queued_packets_for_test().ok_or("missing queue")?;
             java.get_entity().set_pos(Vector3::new(x, 100.0, 8.5));
             chunker::update_position(&java);
+            client.packets_seen().await;
             let view = java.watched_section.load();
             assert_eq!(view.center, target);
             assert_eq!(client.queued_packets_for_test(), Some(before + 1));
@@ -8184,6 +8192,7 @@ pub(super) mod tests {
         client.set_player(player.clone());
         verify_superseded_teleport(&world, &server, &player, &client);
         std::thread::scope(|scope| scope.spawn(|| player.set_exhaustion(1.0)).join().unwrap());
+        client.packets_seen().await;
         client.clear_player();
         assert!(observer.0.load(Relaxed));
 
@@ -8283,6 +8292,7 @@ pub(super) mod tests {
         assert!(client.chunk_view_published());
         assert_eq!(sender().pending_chunks.len(), 13);
         assert!(sender().pending_chunks.contains(&Vector2::new(20, -5)));
+        client.packets_seen().await;
         let mut updates = Vec::new();
         while let Ok(packet) = receiver.try_recv() {
             if let Some((id, payload)) = super::super::split_raw_packet(&packet.data)

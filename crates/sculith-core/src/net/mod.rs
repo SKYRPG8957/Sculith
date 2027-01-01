@@ -42,6 +42,8 @@ pub(crate) mod lifecycle;
 pub use lifecycle::ConnectionClose;
 pub mod packet_limiter;
 pub use packet_limiter::PacketRateLimiter;
+pub(crate) mod sent_events;
+pub use sent_events::PacketCallback;
 pub mod management;
 mod proxy;
 pub mod query;
@@ -195,6 +197,23 @@ pub enum ClientPlatform {
 }
 
 impl ClientPlatform {
+    /// Waits until plugins have looked at every packet sent so far.
+    #[cfg(test)]
+    pub(crate) async fn packets_seen(&self) {
+        match self {
+            Self::Java(client) => client.packets_seen().await,
+            Self::Bedrock(client) => client.packets_seen().await,
+        }
+    }
+
+    /// [`Self::packets_seen`] for synchronous parts of tests with several threads.
+    #[cfg(test)]
+    pub(crate) fn wait_for_packets(&self) {
+        tokio::task::block_in_place(|| {
+            tokio::runtime::Handle::current().block_on(self.packets_seen());
+        });
+    }
+
     pub fn address(&self) -> SocketAddr {
         match self {
             Self::Java(java) => java.address,

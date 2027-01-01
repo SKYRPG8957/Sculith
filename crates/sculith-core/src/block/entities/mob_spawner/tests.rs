@@ -329,6 +329,7 @@ async fn configured_spawner_does_not_announce_baby_traits_when_vetoed()
     let spawner = MobSpawnerBlockEntity::from_nbt(&villagers(), BlockPos::new(5, 96, 5));
     spawner.tick(&world);
     assert_eq!(world.entities.load().len(), 1);
+    client.packets_seen().await;
     let baseline = updates.0.load(Ordering::Relaxed);
     assert!(baseline > 0, "missing positive control for baby metadata");
 
@@ -342,6 +343,7 @@ async fn configured_spawner_does_not_announce_baby_traits_when_vetoed()
     spawner.tick(&world);
     assert_eq!(veto.0.load(Ordering::Relaxed), 1);
     assert_eq!(world.entities.load().len(), 1);
+    client.packets_seen().await;
     assert_eq!(updates.0.load(Ordering::Relaxed), baseline);
     world.players.store(Arc::default());
     client.clear_player();

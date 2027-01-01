@@ -5,7 +5,7 @@ use tokio::sync::{OwnedSemaphorePermit, Semaphore, mpsc};
 
 use crate::entity::player::Player;
 use crate::plugin::server::packet::PacketReceivedEvent;
-use crate::plugin::{HandlerMap, Payload, PluginManager};
+use crate::plugin::{HandlerMap, PacketType, Payload, PluginManager};
 use crate::server::Server;
 use crate::world::World;
 
@@ -113,12 +113,18 @@ impl BedrockClient {
         let Some(handlers) = snapshot.get(PacketReceivedEvent::get_name_static()) else {
             return Some(packet);
         };
-        if handlers.is_empty() {
+        let needed = PacketType::bedrock(packet.id);
+        if !handlers.iter().any(|handler| handler.needs_packet(needed)) {
             return Some(packet);
         }
         let mut event = PacketReceivedEvent::new(player.clone(), packet.id, packet.payload);
         PluginManager::apply_packet_filters(server, handlers, &mut event);
-        if handlers.iter().any(|handler| !handler.is_blocking()) {
+        // A filter can have changed the packet type.
+        let observed = PacketType::bedrock(event.packet_id);
+        if handlers
+            .iter()
+            .any(|handler| !handler.is_blocking() && handler.needs_packet(observed))
+        {
             self.activity
                 .packet_observers
                 .get_or_init(|| PacketObservers::start(self, player))

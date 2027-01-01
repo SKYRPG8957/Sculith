@@ -117,6 +117,13 @@ struct RegionalPose {
     grounded_move: bool,
 }
 
+/// Steps that the viewers of a player have not seen. See [`StepPacing`](crate::net::sent_events::StepPacing).
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(super) enum MissedSteps {
+    Moved,
+    Turned,
+}
+
 #[derive(Clone, Copy)]
 enum MovePublication<'a> {
     Delta,
@@ -1302,6 +1309,25 @@ impl Player {
         }
     }
 
+    /// Sends the steps that viewers have missed as one. `false` if there were none.
+    pub(crate) fn show_missed_steps(&self) -> bool {
+        let Some(missed) = self.missed_steps.take() else {
+            return false;
+        };
+        let entity = self.get_entity();
+        self.broadcast_absolute_move(
+            &entity.world.load_full(),
+            entity.pos.load(),
+            entity.on_ground.load(Ordering::Relaxed),
+            false,
+            (missed == MissedSteps::Turned)
+                .then(|| self.head_rotation_packet())
+                .as_ref(),
+            None,
+        );
+        true
+    }
+
     fn broadcast_client_move(
         &self,
         last_pos: Vector3<f64>,
@@ -1314,16 +1340,33 @@ impl Player {
         let entity = self.get_entity();
         let world = entity.world.load_full();
         let entity_id = entity.entity_id;
+        let missed = self.missed_steps.take();
         let received = match publication {
-            MovePublication::Committed(committed) => committed.received.as_deref(),
-            MovePublication::Delta => None,
+            MovePublication::Committed(committed) if missed.is_none() => {
+                committed.received.as_deref()
+            }
+            _ => None,
         };
         let outstanding =
             |viewer: &Self| received.is_none_or(|ids| !ids.contains(&viewer.entity_id()));
 
+        let rot_changed = rot_changed || missed == Some(MissedSteps::Turned);
+        if received.is_none() && world.step_pacing.withholds() {
+            let missed = if rot_changed {
+                MissedSteps::Turned
+            } else {
+                MissedSteps::Moved
+            };
+            self.missed_steps.store(Some(missed));
+            return;
+        }
+        // Viewers do not know `last_pos` after missed steps.
+        let pos_changed = pos_changed || missed.is_some();
         let long_move = (pos - last_pos).length_squared() >= 64.0;
         let relative = match publication {
-            MovePublication::Delta if pos_changed && !long_move => java_delta(last_pos, pos),
+            MovePublication::Delta if pos_changed && !long_move && missed.is_none() => {
+                java_delta(last_pos, pos)
+            }
             _ => None,
         };
         let head = rot_changed.then(|| self.head_rotation_packet());
@@ -1419,9 +1462,13 @@ fn dismount_if_riding(entity: &crate::entity::Entity) {
 mod tests {
     use std::sync::{Arc, mpsc};
 
-    use super::{Player, PlayerInput, PlayerInputEvent, PlayerToggleSneakEvent, Server};
+    use bytes::Bytes;
+    use sculith_data::packet::CURRENT_MC_VERSION;
+
+    use super::{Player, PlayerInput, PlayerInputEvent, PlayerToggleSneakEvent, Server, World};
     use crate::entity::EntityBase;
-    use crate::net::bedrock::play_input_session;
+    use crate::net::bedrock::{BedrockClient, mixed_block_session, play_input_session};
+    use crate::net::java::JavaClient;
     use crate::plugin::{BoxFuture, EventHandler, EventPriority};
 
     struct InputObserver(mpsc::Sender<(Arc<Player>, String, bool)>);
@@ -1676,6 +1723,7 @@ mod tests {
             let destination = Vector3::new(1280.5, 100.0, -1280.5);
             actor.teleport(destination, Some(45.0), Some(15.0), world.clone());
             assert_eq!(actor.position(), destination);
+            viewer.client.packets_seen().await;
             let sent: Vec<_> = rx
                 .try_iter()
                 .filter(|event| event.0 == viewer.gameprofile.id)
@@ -1704,6 +1752,7 @@ mod tests {
                 .register(Arc::new(CancelTeleport), EventPriority::Normal, true);
             actor.teleport(Vector3::new(8.5, 100.0, 8.5), None, None, world.clone());
             assert_eq!(actor.position(), destination);
+            viewer.client.packets_seen().await;
             assert!(
                 !rx.try_iter()
                     .any(|(uuid, packet, _)| uuid == viewer.gameprofile.id && packet == id)
@@ -1718,7 +1767,22 @@ mod tests {
         Ok(())
     }
 
-    struct PacketObserver(Arc<std::sync::Mutex<Vec<(String, i32)>>>);
+    /// The name of the receiver, the ID and the payload.
+    type SentPacket = (String, i32, Bytes);
+
+    #[derive(Clone, Default)]
+    struct PacketObserver(Arc<std::sync::Mutex<Vec<SentPacket>>>);
+
+    impl PacketObserver {
+        fn take(&self) -> Vec<SentPacket> {
+            std::mem::take(
+                &mut *self
+                    .0
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner),
+            )
+        }
+    }
 
     impl EventHandler<crate::plugin::server::packet::PacketSentEvent> for PacketObserver {
         fn handle_blocking<'a>(
@@ -1728,7 +1792,11 @@ mod tests {
         ) -> BoxFuture<'a, ()> {
             Box::pin(async move {
                 if let Ok(mut guard) = self.0.lock() {
-                    guard.push((event.player.gameprofile.name.clone(), event.packet_id));
+                    guard.push((
+                        event.player.gameprofile.name.clone(),
+                        event.packet_id,
+                        event.payload.clone(),
+                    ));
                 }
             })
         }
@@ -1745,27 +1813,24 @@ mod tests {
         }
     }
 
-    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-    async fn broadcast_client_move_fuses_java_head_rotation_and_keeps_packet_sent_events()
-    -> Result<(), Box<dyn std::error::Error>> {
-        use std::num::NonZeroU8;
-        use std::sync::Mutex;
-        use std::sync::atomic::Ordering::Relaxed;
+    /// A Bedrock and a Java player who see each other.
+    type FacingPlayers = (
+        Arc<Server>,
+        Arc<World>,
+        [Arc<Player>; 2],
+        Arc<BedrockClient>,
+    );
 
-        use sculith_data::packet::CURRENT_MC_VERSION;
-        use sculith_protocol::bedrock::client::CMovePlayer;
-        use sculith_protocol::java::client::play::{CHeadRot, CUpdateEntityPosRot};
-        use sculith_protocol::{ConnectionState, MultiVersionJavaPacket};
+    async fn facing_players(
+        directory: &tempfile::TempDir,
+    ) -> Result<FacingPlayers, Box<dyn std::error::Error>> {
+        use std::num::NonZeroU8;
+
+        use sculith_protocol::ConnectionState;
         use sculith_util::math::vector2::Vector2;
-        use sculith_util::math::vector3::Vector3;
         use sculith_world::cylindrical_chunk_iterator::Cylindrical;
 
-        use crate::net::bedrock::mixed_block_session;
-        use crate::net::java::JavaClient;
-
-        let directory = tempfile::tempdir()?;
-        let (server, world, [bedrock, java], bedrock_client) =
-            mixed_block_session(&directory).await;
+        let (server, world, [bedrock, java], bedrock_client) = mixed_block_session(directory).await;
         let java_client = java.client.java().ok_or("expected Java viewer")?;
         java_client.connection_state.store(ConnectionState::Play);
         java_client.set_player(java.clone());
@@ -1787,6 +1852,22 @@ mod tests {
         let java_base: Arc<dyn EntityBase> = java.clone();
         world.entity_tracker.add_entity(&bedrock_base, &world);
         world.entity_tracker.add_entity(&java_base, &world);
+        Ok((server, world, [bedrock, java], bedrock_client))
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn broadcast_client_move_fuses_java_head_rotation_and_keeps_packet_sent_events()
+    -> Result<(), Box<dyn std::error::Error>> {
+        use std::sync::atomic::Ordering::Relaxed;
+
+        use sculith_protocol::MultiVersionJavaPacket;
+        use sculith_protocol::bedrock::client::CMovePlayer;
+        use sculith_protocol::java::client::play::{CHeadRot, CUpdateEntityPosRot};
+        use sculith_util::math::vector3::Vector3;
+
+        let directory = tempfile::tempdir()?;
+        let (server, world, [bedrock, java], bedrock_client) = facing_players(&directory).await?;
+        let java_client = java.client.java().ok_or("expected Java viewer")?;
 
         let expected_java = JavaClient::serialize_packet_for_version(
             &CUpdateEntityPosRot::new(
@@ -1822,25 +1903,121 @@ mod tests {
             expected_bedrock
         );
 
-        let observed = Arc::new(Mutex::new(Vec::new()));
-        server.plugin_manager.register(
-            Arc::new(PacketObserver(observed.clone())),
-            EventPriority::Normal,
-            true,
-        );
+        let observer = PacketObserver::default();
+        server
+            .plugin_manager
+            .register(Arc::new(observer.clone()), EventPriority::Normal, true);
         bedrock.apply_client_move_for(&server, test_move(10.25, 90.0, 15.0));
-        let events = observed
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .clone();
-        assert!(events.contains(&(
-            java.gameprofile.name.clone(),
+        java_client.packets_seen().await;
+        let events = observer.take();
+        for packet in [
             CUpdateEntityPosRot::to_id(CURRENT_MC_VERSION),
-        )));
-        assert!(events.contains(&(
-            java.gameprofile.name.clone(),
             CHeadRot::to_id(CURRENT_MC_VERSION),
-        )));
+        ] {
+            assert!(
+                events
+                    .iter()
+                    .any(|(viewer, id, _)| *viewer == java.gameprofile.name && *id == packet)
+            );
+        }
+
+        java_client.clear_player();
+        bedrock_client.player.store(Arc::new(None));
+        world.players.store(Arc::default());
+        bedrock_client.close().await;
+        world.level.shutdown().await;
+        Ok(())
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn viewers_get_the_steps_they_missed_as_one_position()
+    -> Result<(), Box<dyn std::error::Error>> {
+        use std::sync::atomic::Ordering::Relaxed;
+
+        use sculith_data::bedrock_packet::MOVE_PLAYER;
+        use sculith_protocol::bedrock::client::CMovePlayer;
+        use sculith_protocol::java::client::play::{
+            CEntityPositionSync, CHeadRot, CUpdateEntityPos, CUpdateEntityPosRot, CUpdateEntityRot,
+        };
+        use sculith_protocol::{ClientPacket, MultiVersionJavaPacket, ser::NetworkReadExt};
+        use sculith_util::math::vector3::Vector3;
+
+        fn payload(packet: &impl ClientPacket) -> Result<Bytes, Box<dyn std::error::Error>> {
+            let frame = JavaClient::serialize_packet_for_version(packet, CURRENT_MC_VERSION)?;
+            let mut data = frame.as_ref();
+            data.get_var_int()?;
+            Ok(frame.slice_ref(data))
+        }
+
+        let directory = tempfile::tempdir()?;
+        let (server, world, [bedrock, java], bedrock_client) = facing_players(&directory).await?;
+        let java_client = java.client.java().ok_or("expected Java viewer")?;
+        let observer = PacketObserver::default();
+        let manager = &server.plugin_manager;
+        manager.register(Arc::new(observer.clone()), EventPriority::Normal, true);
+
+        let moves = [
+            CEntityPositionSync::to_id(CURRENT_MC_VERSION),
+            CHeadRot::to_id(CURRENT_MC_VERSION),
+            CUpdateEntityPos::to_id(CURRENT_MC_VERSION),
+            CUpdateEntityPosRot::to_id(CURRENT_MC_VERSION),
+            CUpdateEntityRot::to_id(CURRENT_MC_VERSION),
+        ];
+        let seen = async || {
+            world.packets_seen().await;
+            let mut packets = observer.take();
+            packets.retain(|(viewer, id, _)| {
+                if *viewer == java.gameprofile.name {
+                    moves.contains(id)
+                } else {
+                    *id == MOVE_PLAYER
+                }
+            });
+            // The connections of both viewers run on their own.
+            packets.sort_by_key(|(viewer, ..)| *viewer != java.gameprofile.name);
+            packets
+        };
+
+        let to_java =
+            |index: usize, payload| (java.gameprofile.name.clone(), moves[index], payload);
+
+        // Far behind, so only one of the two players gets a turn per tick.
+        let players = [bedrock.clone(), java.clone()];
+        let tick = || world.process_player_packets(&players, None, true, None);
+        manager.waiting_packets.store(1 << 20, Relaxed);
+        world.step_pacing.begin(manager);
+        for x in [10.0, 10.25, 10.5] {
+            bedrock.apply_client_move_for(&server, test_move(x, 45.0, 10.0));
+            java.apply_client_move_for(&server, test_move(x + 3.0, 0.0, 0.0));
+        }
+        assert!(seen().await.is_empty());
+        tick();
+        let position = |x| Vector3::new(x, 100.0, 10.5);
+        let absolute = payload(&bedrock.absolute_position_packet(position(10.5), true))?;
+        let head = payload(&bedrock.head_rotation_packet())?;
+        assert_eq!(seen().await, [to_java(0, absolute), to_java(1, head)]);
+        tick();
+        let java_move = java.bedrock_move_packet(CMovePlayer::MODE_NORMAL, true, 0);
+        let java_move = bedrock_client.serialize_packet(&java_move)?.slice(1..);
+        let to_bedrock = (bedrock.gameprofile.name.clone(), MOVE_PLAYER, java_move);
+        assert_eq!(seen().await, [to_bedrock]);
+
+        // Viewers know the position now, so the next step is relative to it again.
+        manager.waiting_packets.store(0, Relaxed);
+        tick();
+        let step =
+            CUpdateEntityPos::new(bedrock.entity_id().into(), Vector3::new(1024, 0, 0), true);
+        bedrock.apply_client_move_for(&server, test_move(10.75, 45.0, 10.0));
+        assert_eq!(seen().await, [to_java(2, payload(&step)?)]);
+
+        // The player missed the last turn, for instance in a change of worlds.
+        manager.waiting_packets.store(1 << 20, Relaxed);
+        world.step_pacing.begin(manager);
+        bedrock.apply_client_move_for(&server, test_move(11.0, 45.0, 10.0));
+        world.step_pacing.take_turns(manager, 0, |_| false);
+        bedrock.apply_client_move_for(&server, test_move(11.25, 45.0, 10.0));
+        let absolute = payload(&bedrock.absolute_position_packet(position(11.25), true))?;
+        assert_eq!(seen().await, [to_java(0, absolute)]);
 
         java_client.clear_player();
         bedrock_client.player.store(Arc::new(None));

@@ -79,13 +79,17 @@ use sculith_util::arc_cell::ArcCell;
 use crate::entity::player::Player;
 use crate::net::ConnectionClose;
 use crate::net::chunk_sender::{ChunkSendOutcome, DeliveryFailure};
+use crate::net::sent_events::{self, FilteredPacket, SentEvents};
 use crate::net::{
     ClientPlatform, GameProfile, MAX_PENDING_BYTES, PacketObserverHint, PacketRateLimiter,
     PlayerConfig, TERRAIN_QUEUE_BYTES, decrement_pending_bytes, try_reserve_pending_bytes,
 };
 use crate::plugin::api::events::world::chunk_send::ChunkSend;
 use crate::plugin::player::player_custom_payload::PlayerCustomPayloadEvent;
-use crate::plugin::server::packet::PacketSentEvent;
+use crate::plugin::{
+    PacketType,
+    server::packet::{PacketReceivedEvent, PacketSentEvent},
+};
 use crate::{
     error::SculithError,
     server::{
@@ -105,6 +109,31 @@ fn frame_packet(packet_id: i32, payload: &[u8]) -> Option<Bytes> {
 pub(crate) struct PreparedOutgoingPacket {
     packet: Option<Bytes>,
     extras: Vec<Bytes>,
+}
+
+impl PreparedOutgoingPacket {
+    const fn unchanged(packet: Bytes) -> Self {
+        Self {
+            packet: Some(packet),
+            extras: Vec::new(),
+        }
+    }
+}
+
+fn deliver_sent_events(player: &Arc<Player>) -> bool {
+    let Some(server) = player.world().server.upgrade() else {
+        return false;
+    };
+    let connection = player.client.clone();
+    connection.java().is_some_and(|client| {
+        let connection = connection.clone();
+        let delivery = async move {
+            if let Some(client) = connection.java() {
+                sent_events::deliver(client, &server).await;
+            }
+        };
+        client.spawn_task(delivery).is_some()
+    })
 }
 
 /// One lazy value per wire format. Sharing by raw client version would fragment
@@ -218,9 +247,11 @@ pub struct JavaClient {
     /// Per-connection FIFO of serialized packets (vanilla Netty eventLoop).
     /// Unbounded like vanilla; `MAX_PENDING_BYTES` is the limit.
     outgoing_packet_queue_send: UnboundedSender<OutgoingPacket>,
-    outgoing_packet_queue_recv: Option<UnboundedReceiver<OutgoingPacket>>,
     /// Tracks total buffered payload bytes in the outgoing queue.
     pub pending_bytes: Arc<AtomicUsize>,
+    /// Packets on their way to `outgoing_packet_queue_send` that wait for plugins.
+    sent_events: SentEvents<OutgoingPacket>,
+    outgoing_packet_queue_recv: Option<UnboundedReceiver<OutgoingPacket>>,
     /// The packet encoder for outgoing packets.
     network_writer: std::sync::Mutex<Option<TCPNetworkEncoder<BufWriter<JavaWriteHalf>>>>,
     /// The packet decoder for incoming packets.
@@ -271,6 +302,46 @@ const _: () = {
     );
 };
 
+impl sent_events::Connection for JavaClient {
+    type Packet = OutgoingPacket;
+
+    fn sent_events(&self) -> &SentEvents<OutgoingPacket> {
+        &self.sent_events
+    }
+
+    async fn run_callbacks(&self, data: Bytes) -> FilteredPacket {
+        // The plugin may have been unloaded since the packet was sent.
+        let Some((server, player)) = self.sent_event_target(&data, true, None) else {
+            return (Some(data), Vec::new());
+        };
+        let PreparedOutgoingPacket { packet, extras } = Self::filter(&server, player, data).await;
+        (packet, extras)
+    }
+
+    fn without_callbacks(&self, data: Bytes) -> Option<Bytes> {
+        self.version.load().is_native().then_some(data)
+    }
+
+    fn publish(&self, packet: OutgoingPacket, reserved: usize) {
+        self.publish_outgoing(packet, reserved);
+    }
+
+    fn publish_filtered(&self, (packet, extras): FilteredPacket) {
+        for frame in packet.into_iter().chain(extras) {
+            let published = self.reserve_bytes(frame.len()).is_some_and(|reserved| {
+                self.publish_outgoing(OutgoingPacket::normal(frame), reserved)
+            });
+            if !published {
+                return;
+            }
+        }
+    }
+
+    async fn closed(&self) {
+        self.await_close_interrupt().await;
+    }
+}
+
 impl JavaClient {
     #[must_use]
     pub fn from_pending(
@@ -282,6 +353,7 @@ impl JavaClient {
         let biomes = pending
             .biome_registry
             .unwrap_or_else(|| BiomeRegistry::vanilla(pending.version.load()));
+        let pending_bytes = Arc::new(AtomicUsize::new(0));
 
         Self {
             id: pending.id,
@@ -295,7 +367,8 @@ impl JavaClient {
             rt_handle: tokio::runtime::Handle::current(),
             outgoing_packet_queue_send: send,
             outgoing_packet_queue_recv: Some(recv),
-            pending_bytes: Arc::new(AtomicUsize::new(0)),
+            sent_events: SentEvents::new(pending_bytes.clone(), deliver_sent_events),
+            pending_bytes,
             version: pending.version,
             network_writer: std::sync::Mutex::new(Some(pending.network_writer)),
             network_reader: std::sync::Mutex::new(Some(pending.network_reader)),
@@ -330,6 +403,11 @@ impl JavaClient {
     }
 
     #[cfg(test)]
+    pub(crate) async fn packets_seen(&self) {
+        self.sent_events.passed().await;
+    }
+
+    #[cfg(test)]
     pub(crate) fn queued_packets_for_test(&self) -> Option<usize> {
         self.outgoing_packet_queue_recv
             .as_ref()
@@ -338,6 +416,9 @@ impl JavaClient {
 
     /// Flushes Channel even while suspended.
     pub fn flush_channel(&self) {
+        // What waits for plugins is flushed as soon as it is out. The next tick
+        // may have suspended flushing again by then.
+        self.sent_events.follow(OutgoingPacket::Flush, 0, |_| true);
         if self
             .outgoing_packet_queue_send
             .send(OutgoingPacket::Flush)
@@ -647,7 +728,7 @@ impl JavaClient {
         if !current() {
             return false;
         }
-        let Some(prepared) = self.prepare_outgoing_packet(data, true) else {
+        let Some(prepared) = self.prepare_in_turn(data).await else {
             return false;
         };
         let completion = {
@@ -664,25 +745,32 @@ impl JavaClient {
     }
 
     /// Runs the packet callbacks and version translation before the caller locks game state.
+    /// Blocks until the packets before this one have gone through their callbacks.
     pub(crate) fn prepare_outgoing_packet(
         &self,
         packet_data: Bytes,
         observe: bool,
     ) -> Option<PreparedOutgoingPacket> {
-        self.prepare_outgoing_packet_with_observer_hint(packet_data, observe, None)
-    }
-
-    fn prepare_outgoing_packet_with_observer_hint(
-        &self,
-        packet_data: Bytes,
-        observe: bool,
-        observers: Option<&PacketObserverHint<'_>>,
-    ) -> Option<PreparedOutgoingPacket> {
         if self.close_token.is_cancelled() {
             return None;
         }
-        let (packet, extras) = self.translate_outgoing(packet_data, observe, observers);
-        Some(PreparedOutgoingPacket { packet, extras })
+        let Some((server, player)) = self.sent_event_target(&packet_data, observe, None) else {
+            return Some(PreparedOutgoingPacket::unchanged(packet_data));
+        };
+        self.sent_events.wait_for_turn(&server);
+        Some(Self::filter_blocking(&server, player, packet_data))
+    }
+
+    /// [`Self::prepare_outgoing_packet`] for asynchronous code.
+    async fn prepare_in_turn(&self, packet_data: Bytes) -> Option<PreparedOutgoingPacket> {
+        if self.close_token.is_cancelled() {
+            return None;
+        }
+        let Some((server, player)) = self.sent_event_target(&packet_data, true, None) else {
+            return Some(PreparedOutgoingPacket::unchanged(packet_data));
+        };
+        self.sent_events.turn(&server).await;
+        Some(Self::filter(&server, player, packet_data).await)
     }
 
     fn reserve_prepared_bytes(
@@ -756,75 +844,106 @@ impl JavaClient {
         published && queued && !self.is_closed()
     }
 
+    /// The server and the player if plugins have to see this packet.
+    ///
     /// `PacketSentEvent` exposes each native version's ID and payload. A translation
     /// plugin admitting older clients rewrites both from the 26.3 format.
-    /// The packet is `None` when cancelled; the extra packets are sent either way.
-    ///
-    /// Current-version play packets use the same mutation and cancellation contract.
     /// `observe` is false for packets a plugin injected itself, to avoid echoing them back.
-    fn translate_outgoing(
+    fn sent_event_target(
         &self,
-        packet_data: Bytes,
+        packet_data: &Bytes,
         observe: bool,
         observers: Option<&PacketObserverHint<'_>>,
-    ) -> (Option<Bytes>, Vec<Bytes>) {
-        let current_version = self.version.load().is_native();
-        if current_version
+    ) -> Option<(Arc<Server>, Arc<Player>)> {
+        let version = self.version.load();
+        if version.is_native()
             && (!observe || !matches!(self.connection_state.load(), ConnectionState::Play))
         {
-            return (Some(packet_data), Vec::new());
+            return None;
         }
         let player_guard = self.player.load();
-        let Some(player) = (**player_guard).as_ref() else {
-            return (Some(packet_data), Vec::new());
-        };
-        let (server, known_observers) = {
-            let world = player.living_entity.entity.world.load();
-            // An earlier recipient's callback can move this player or add a listener.
-            let known_observers =
-                observers.and_then(|hint| hint.has_packet_observers(&world.server));
-            if known_observers == Some(false) {
-                return (Some(packet_data), Vec::new());
-            }
-            (world.server.upgrade(), known_observers)
-        };
-        let Some(server) = server else {
-            return (Some(packet_data), Vec::new());
-        };
-        if known_observers.is_none() && !server.plugin_manager.has_handlers::<PacketSentEvent>() {
-            return (Some(packet_data), Vec::new());
+        let player = (**player_guard).as_ref()?;
+        let world = player.living_entity.entity.world.load();
+        // An earlier recipient's callback can move this player or add a listener.
+        if observers.and_then(|hint| hint.has_packet_observers(&world.server)) == Some(false) {
+            return None;
         }
+        let server = world.server.upgrade()?;
+        let packet = PacketType::java(version, packet_data.as_ref().get_var_int().ok()?.0);
+        server
+            .plugin_manager
+            .observes_packet::<PacketSentEvent>(packet)
+            .then(|| (server, player.clone()))
+    }
 
+    fn sent_event(player: Arc<Player>, packet_data: &Bytes) -> Option<PacketSentEvent> {
         let mut reader = &packet_data[..];
-        let Ok(packet_id) = reader.get_var_int() else {
-            return (Some(packet_data), Vec::new());
-        };
+        let id = reader.get_var_int().ok()?.0;
         let payload = packet_data.slice(packet_data.len() - reader.len()..);
-        let mut event = PacketSentEvent::new_raw(player.clone(), packet_id.0, payload.clone());
-        drop(player_guard);
-        server.plugin_manager.fire_blocking(&server, &mut event);
+        Some(PacketSentEvent::new_raw(player, id, payload))
+    }
 
+    /// The packet is `None` when cancelled. The extra packets are sent either way.
+    fn finish_sent_event(packet_data: Bytes, event: &PacketSentEvent) -> PreparedOutgoingPacket {
         let extras = event
             .extra_packets
             .iter()
             .filter_map(|(id, payload)| frame_packet(*id, payload))
             .collect();
-        if event.cancelled {
-            return (None, extras);
-        }
-        if event.packet_id == packet_id.0 && event.payload == payload {
-            return (Some(packet_data), extras);
-        }
-        (frame_packet(event.packet_id, &event.payload), extras)
+        let packet = if event.cancelled {
+            None
+        } else {
+            let mut reader = &packet_data[..];
+            let id = reader.get_var_int().map(|id| id.0);
+            if id.is_ok_and(|id| id == event.packet_id) && event.payload == reader {
+                Some(packet_data)
+            } else {
+                frame_packet(event.packet_id, &event.payload)
+            }
+        };
+        PreparedOutgoingPacket { packet, extras }
+    }
+
+    async fn filter(
+        server: &Arc<Server>,
+        player: Arc<Player>,
+        packet_data: Bytes,
+    ) -> PreparedOutgoingPacket {
+        let Some(mut event) = Self::sent_event(player, &packet_data) else {
+            return PreparedOutgoingPacket::unchanged(packet_data);
+        };
+        server.plugin_manager.fire(server, &mut event).await;
+        Self::finish_sent_event(packet_data, &event)
+    }
+
+    fn filter_blocking(
+        server: &Arc<Server>,
+        player: Arc<Player>,
+        packet_data: Bytes,
+    ) -> PreparedOutgoingPacket {
+        let Some(mut event) = Self::sent_event(player, &packet_data) else {
+            return PreparedOutgoingPacket::unchanged(packet_data);
+        };
+        server.plugin_manager.fire_blocking(server, &mut event);
+        Self::finish_sent_event(packet_data, &event)
     }
 
     pub fn try_enqueue_packet(&self, packet_data: Bytes) {
         self.try_enqueue_packet_data(packet_data);
     }
 
-    /// `false` when the packet was dropped instead (cancelled, closed, buffer full).
+    /// `false` when the packet was dropped instead (closed, buffer full).
+    /// Packet callbacks run later, so the caller may hold any lock.
     pub fn try_enqueue_packet_data(&self, packet_data: Bytes) -> bool {
         self.try_enqueue_packet_data_with_observer_hint(packet_data, None)
+    }
+
+    /// Runs the packet callbacks right away. Also `false` when one of them
+    /// cancelled the packet. The caller must not hold a lock that a callback
+    /// can need.
+    pub(crate) fn try_enqueue_filtered(&self, packet_data: Bytes) -> bool {
+        self.prepare_outgoing_packet(packet_data, true)
+            .is_some_and(|packet| self.try_enqueue_prepared_packet(packet))
     }
 
     /// A listener can change the primary packet type while still sending a
@@ -854,8 +973,31 @@ impl JavaClient {
         packet_data: Bytes,
         observers: Option<&PacketObserverHint<'_>>,
     ) -> bool {
-        self.prepare_outgoing_packet_with_observer_hint(packet_data, true, observers)
-            .is_some_and(|packet| self.try_enqueue_prepared_packet(packet))
+        self.enqueue_with_callbacks(packet_data, true, observers)
+    }
+
+    fn enqueue_with_callbacks(
+        &self,
+        packet_data: Bytes,
+        observe: bool,
+        observers: Option<&PacketObserverHint<'_>>,
+    ) -> bool {
+        if self.close_token.is_cancelled() {
+            return false;
+        }
+        match self.sent_event_target(&packet_data, observe, observers) {
+            // Small packets also take up an entry while they wait.
+            Some((server, player)) => {
+                self.reserve_bytes(packet_data.len().max(64))
+                    .is_some_and(|reserved| {
+                        self.sent_events
+                            .defer(&server, &player, packet_data, reserved)
+                    })
+            }
+            None => {
+                self.try_enqueue_prepared_packet(PreparedOutgoingPacket::unchanged(packet_data))
+            }
+        }
     }
 
     /// Recheck the viewer after preparing a shared payload. A handler can
@@ -898,8 +1040,7 @@ impl JavaClient {
     /// Like [`Self::try_enqueue_packet_data`] but does not fire `PacketSentEvent` for
     /// current-version clients. For packets that a plugin already observed itself.
     pub fn try_enqueue_packet_data_unobserved(&self, packet_data: Bytes) -> bool {
-        self.prepare_outgoing_packet(packet_data, false)
-            .is_some_and(|packet| self.try_enqueue_prepared_packet(packet))
+        self.enqueue_with_callbacks(packet_data, false, None)
     }
 
     /// Enqueues an already observed packet and its extras without invoking the plugin again.
@@ -985,8 +1126,15 @@ impl JavaClient {
         self.queue_outgoing(OutgoingPacket::normal(packet_data), packet_len)
     }
 
-    /// `false` once the writer is gone. Then the connection is closed.
+    /// Keeps the order with packets that wait for plugins. `false` once the
+    /// writer is gone. Then the connection is closed.
     fn queue_outgoing(&self, packet: OutgoingPacket, packet_len: usize) -> bool {
+        self.sent_events.follow(packet, packet_len, |packet| {
+            self.publish_outgoing(packet, packet_len)
+        })
+    }
+
+    fn publish_outgoing(&self, packet: OutgoingPacket, packet_len: usize) -> bool {
         if self.outgoing_packet_queue_send.send(packet).is_ok() {
             return true;
         }
@@ -1056,10 +1204,14 @@ impl JavaClient {
     }
 
     pub fn try_kick(&self, reason: &TextComponent) {
-        if let Some(data) = self
-            .serialize_disconnect(reason)
-            .and_then(|data| self.translate_outgoing(data, false, None).0)
-        {
+        // Closing drops what still waits for plugins, so this packet does not wait behind it.
+        let data = self.serialize_disconnect(reason).and_then(|data| {
+            match self.sent_event_target(&data, false, None) {
+                Some((server, player)) => Self::filter_blocking(&server, player, data).packet,
+                None => Some(data),
+            }
+        });
+        if let Some(data) = data {
             let packet_len = data.len();
             let _ = self.pending_bytes.fetch_add(packet_len, Ordering::AcqRel);
             // The writer drains and flushes it after `close()`
@@ -1088,11 +1240,7 @@ impl JavaClient {
     pub async fn kick_explicit(&self, reason: &TextComponent, send_packet: bool) {
         if send_packet && let Some(data) = self.serialize_disconnect(reason) {
             // Stalled peer: never flushes -> Close anyway.
-            let _ = tokio::time::timeout(
-                DISCONNECT_FLUSH_TIMEOUT,
-                self.send_and_wait(data, OutgoingPacket::flushed),
-            )
-            .await;
+            let _ = tokio::time::timeout(DISCONNECT_FLUSH_TIMEOUT, self.send_last(data)).await;
         }
         let reason_text = reason.clone().get_text();
         warn!("Closing connection for {}: {reason_text}", self.id);
@@ -1107,21 +1255,41 @@ impl JavaClient {
     /// `write_frame`d into the `BufWriter`. Never waits for a TCP flush.
     /// `false` when the packet was dropped instead (cancelled, closed, buffer full).
     pub async fn send_packet_now_data(&self, packet: Bytes) -> bool {
-        self.send_and_wait(packet, OutgoingPacket::high_priority)
-            .await
+        if self.is_behind_caller() {
+            // The writer gets to this packet only after the caller has returned.
+            return self.try_enqueue_packet_data(packet);
+        }
+        let completion = self.prepare_in_turn(packet).await.and_then(|prepared| {
+            self.queue_for_completion(prepared, OutgoingPacket::high_priority)
+        });
+        self.wait_for_writer(completion).await
     }
 
-    /// Enqueue and wait for the writer's completion, `Framed` or `Flushed` per `make`.
-    /// `false` when the packet was dropped instead of queued.
-    async fn send_and_wait(
-        &self,
-        packet: Bytes,
-        make: fn(Bytes, oneshot::Sender<()>) -> OutgoingPacket,
-    ) -> bool {
-        let completion = self
-            .prepare_outgoing_packet(packet, true)
-            .and_then(|prepared| self.queue_for_completion(prepared, make));
+    /// Writes the disconnect packet ahead of everything that waits for plugins,
+    /// because closing the connection drops that.
+    async fn send_last(&self, packet: Bytes) -> bool {
+        let PreparedOutgoingPacket { packet, extras } =
+            match self.sent_event_target(&packet, true, None) {
+                Some((server, player)) => Self::filter(&server, player, packet).await,
+                None => PreparedOutgoingPacket::unchanged(packet),
+            };
+        let completion = packet.and_then(|packet| {
+            let reserved = self.reserve_bytes(packet.len())?;
+            let (sender, completion) = oneshot::channel();
+            self.publish_outgoing(OutgoingPacket::flushed(packet, sender), reserved)
+                .then_some(completion)
+        });
+        sent_events::Connection::publish_filtered(self, (None, extras));
         self.wait_for_writer(completion).await
+    }
+
+    /// Whether the packets ahead may wait for the plugin that is the caller here.
+    fn is_behind_caller(&self) -> bool {
+        self.sent_events.is_busy()
+            && (**self.player.load())
+                .as_ref()
+                .and_then(|player| player.world().server.upgrade())
+                .is_some_and(|server| self.sent_events.is_behind_caller(&server))
     }
 
     fn queue_for_completion(
@@ -1275,13 +1443,10 @@ impl JavaClient {
         let event_payload;
         let (packet_id, mut payload) = if server
             .plugin_manager
-            .has_handlers::<crate::plugin::server::packet::PacketReceivedEvent>(
-        ) {
-            let mut event = crate::plugin::server::packet::PacketReceivedEvent::new(
-                player.clone(),
-                packet.id,
-                packet.payload.clone(),
-            );
+            .observes_packet::<PacketReceivedEvent>(PacketType::java(version, packet.id))
+        {
+            let mut event =
+                PacketReceivedEvent::new(player.clone(), packet.id, packet.payload.clone());
             server.plugin_manager.fire_blocking(server, &mut event);
             if event.cancelled {
                 return Ok(());
@@ -1799,6 +1964,8 @@ mod tests {
     use std::num::NonZeroU8;
     use std::sync::{Mutex, PoisonError};
 
+    mod sent_events;
+
     struct ObservePacket<F>(F);
 
     impl<F> EventHandler<PacketSentEvent> for ObservePacket<F>
@@ -1892,6 +2059,15 @@ mod tests {
         frames
     }
 
+    /// The frames that left for the client, once plugins have seen them all.
+    async fn sent_frames(
+        viewer: &Player,
+        queue: &mut UnboundedReceiver<OutgoingPacket>,
+    ) -> Vec<Bytes> {
+        viewer.client.packets_seen().await;
+        packet_test_frames(queue)
+    }
+
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn cancelled_java_map_retries_pixels_before_sending_cursor_only()
     -> Result<(), Box<dyn std::error::Error>> {
@@ -1929,20 +2105,23 @@ mod tests {
             EventPriority::Normal,
             true,
         );
-        let mut send = |tick| {
+        let mut sent = Vec::new();
+        for tick in [1, 2, 3, 10] {
             viewer.tick_counter.store(tick, Ordering::Relaxed);
             viewer.tick_maps(&server);
-            packet_test_frames(&mut queue)
+            let lengths = sent_frames(&viewer, &mut queue)
+                .await
                 .into_iter()
                 .filter(|data| data.first().copied().map(i32::from) == Some(packet_id))
                 .map(|data| data.len())
-                .collect::<Vec<_>>()
-        };
-        assert!(send(1).is_empty());
+                .collect::<Vec<_>>();
+            sent.push(lengths);
+        }
         assert!(cancelled.load(Ordering::Relaxed));
-        assert!(matches!(send(2).as_slice(), [len] if *len > 128 * 128));
-        assert!(send(3).is_empty());
-        assert!(matches!(send(10).as_slice(), [len] if *len < 128 * 128));
+        assert!(sent[0].is_empty());
+        assert!(matches!(sent[1].as_slice(), [len] if *len > 128 * 128));
+        assert!(sent[2].is_empty());
+        assert!(matches!(sent[3].as_slice(), [len] if *len < 128 * 128));
 
         client.clear_player();
         server.shutdown().await;
@@ -2005,7 +2184,7 @@ mod tests {
                 };
                 expected.push(Bytes::from(vec![*id, 0xac, 2, 0, 0, flags, 0xff]));
             }
-            assert_eq!(packet_test_frames(queue), expected, "{version:?}");
+            assert_eq!(sent_frames(viewer, queue).await, expected, "{version:?}");
             viewer
                 .client
                 .java()
@@ -2467,7 +2646,7 @@ mod tests {
             true,
         );
         client.try_enqueue_shared_with_observer_hint(&pair, Some(&hint));
-        assert_eq!(packet_test_frames(&mut queue), frames[1..]);
+        assert_eq!(sent_frames(&player, &mut queue).await, frames[1..]);
         client.clear_player();
         server.shutdown().await;
         Ok(())
@@ -2716,49 +2895,38 @@ mod tests {
         );
         first_client.set_player(first.clone());
         later_client.set_player(later.clone());
-        first_world
-            .players
-            .store(Arc::new(vec![first.clone(), later.clone()]));
         drop(packet_test_frames(&mut first_queue));
         drop(packet_test_frames(&mut later_queue));
 
         assert_eq!(hint.has_packet_observers(&first_world.server), Some(true));
         assert!(!first_client.can_share_broadcast(Some(&hint)));
-        let after_registration = first_client.prepare_outgoing_packet_with_observer_hint(
-            velocity_data.clone(),
-            true,
-            Some(&hint),
-        );
+        let after_registration = first_client.sent_event_target(&velocity_data, true, Some(&hint));
+        let observed = after_registration.is_some();
+        drop(after_registration);
+        // The callback for the first viewer moves the other one to another server.
+        first_world.players.store(Arc::new(vec![first.clone()]));
         first_world.broadcast_to_chunk(Vector2::new(0, 0), &movement);
-
-        let first_packets = packet_test_frames(&mut first_queue);
-        let later_packets = packet_test_frames(&mut later_queue);
+        let first_packets = sent_frames(&first, &mut first_queue).await;
+        first_world.players.store(Arc::new(vec![later.clone()]));
+        first_world.broadcast_to_chunk(Vector2::new(0, 0), &movement);
+        let later_packets = sent_frames(&later, &mut later_queue).await;
         first_world.players.store(Arc::default());
         later_client.clear_player();
         first_server.shutdown().await;
         drop(first_server);
         let server_expired = first_world.server.upgrade().is_none();
-        let after_expiry = first_client.prepare_outgoing_packet_with_observer_hint(
-            velocity_data.clone(),
-            true,
-            Some(&hint),
-        );
+        let after_expiry = first_client.sent_event_target(&velocity_data, true, Some(&hint));
         first_client.clear_player();
         second_server.shutdown().await;
 
         assert!(server_expired);
-        for prepared in [after_registration, after_expiry] {
-            assert_eq!(
-                prepared.and_then(|packet| packet.packet).as_ref(),
-                Some(&velocity_data)
-            );
-        }
+        assert!(observed);
+        assert!(after_expiry.is_none());
         assert_eq!(first_packets, [movement_data, velocity_data.clone()]);
         assert_eq!(later_packets, [velocity_data]);
         assert_eq!(
             *seen.lock().unwrap_or_else(PoisonError::into_inner),
             [
-                (first_owner, first.gameprofile.id, velocity_id),
                 (first_owner, first.gameprofile.id, movement_id),
                 (second_owner, later.gameprofile.id, movement_id),
             ],

@@ -275,6 +275,7 @@ async fn mixed_horn_plays_the_authoritative_variant_once_and_never_consumes_the_
             assert_eq!(user.get_item_cooldown("goat_horn"), Some(1));
             play(&server, user, false, false);
             assert_eq!(stat(), before + 1);
+            world.packets_seen().await;
             observer.assert_horn_packets(version, instrument, aux, source, user, hand)?;
             if aux >= 6 {
                 stack = ItemStack::new(2, &Item::STONE);

@@ -77,7 +77,8 @@ impl EventHandler<PacketSentEvent> for Redirect {
             } else {
                 return;
             };
-            // Re-enter once for each packet and client, even on a regressing build.
+            // Once for each packet and client. The screen may still be changing on
+            // another thread, or the change is over and this one replaces it.
             if self.attempted.fetch_or(bit, Relaxed) & bit == 0
                 && let Some(other) = self.other.upgrade()
                 && event
@@ -93,7 +94,7 @@ impl EventHandler<PacketSentEvent> for Redirect {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn merchant_packet_hooks_cannot_replace_a_screen_mid_transition() -> Result {
+async fn merchant_packet_hooks_never_lose_or_copy_a_payment() -> Result {
     let dir = tempfile::tempdir()?;
     crate::content::install_for_test(&dir)?;
     let (server, world, [bedrock, java], client) = mixed_content_session(&dir, "all").await;
@@ -113,11 +114,17 @@ async fn merchant_packet_hooks_cannot_replace_a_screen_mid_transition() -> Resul
     server
         .plugin_manager
         .register::<PacketSentEvent, _>(hook.clone(), EventPriority::Normal, true);
-    for buyer in [&java, &bedrock] {
+    let trades_with = |accepted: bool| {
+        assert_eq!(merchant.is_trading.load(Relaxed), !accepted);
+        assert_eq!(other.is_trading.load(Relaxed), accepted);
+    };
+    for (buyer, open) in [(&java, 1), (&bedrock, 4)] {
         buyer
             .inventory
             .set_slot(0, ItemStack::new(12, &Item::EMERALD));
         assert!(merchant.mob_interact(buyer, &mut ItemStack::EMPTY.clone()));
+        world.packets_seen().await;
+        trades_with(hook.accepted.load(Relaxed) & open != 0);
         let mut image = ServerPlayerData::capture_backup(buyer)?.1;
         assert_eq!(
             restore(buyer, &mut image)
@@ -125,12 +132,14 @@ async fn merchant_packet_hooks_cannot_replace_a_screen_mid_transition() -> Resul
                 .count_item(&Item::EMERALD),
             12
         );
-        assert!(merchant.is_trading.load(Relaxed));
-        assert!(!other.is_trading.load(Relaxed));
         select(buyer);
         assert_eq!(buyer.inventory.count_item(&Item::EMERALD), 0);
         assert_eq!(screen(buyer, |h| h.inventory.get_stack(0).item_count)?, 12);
         buyer.close_handled_screen();
+        world.packets_seen().await;
+        // The hook had its turn for this packet too, so now the screen stays closed.
+        buyer.close_handled_screen();
+        world.packets_seen().await;
         assert!(!merchant.is_trading.load(Relaxed));
         assert!(!other.is_trading.load(Relaxed));
         assert_eq!(buyer.inventory.count_item(&Item::EMERALD), 12);
@@ -144,8 +153,8 @@ async fn merchant_packet_hooks_cannot_replace_a_screen_mid_transition() -> Resul
         assert!(buyer.open_handled_screen(other.as_ref(), None).is_some());
         buyer.close_handled_screen();
     }
+    world.packets_seen().await;
     assert_eq!(hook.attempted.load(Relaxed), 0b1111);
-    assert_eq!(hook.accepted.load(Relaxed), 0);
     java_client.clear_player();
     client.clear_player();
     world.players.store(Arc::default());

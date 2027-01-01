@@ -7,7 +7,7 @@ use crate::{
         self,
         plugin::{
             command::Command,
-            context::{Context as WitContext, MarketplaceMetadata},
+            context::{Context as WitContext, MarketplaceMetadata, PacketTypes},
             event::{EventPriority, EventType},
             permission::{Permission, PermissionDefault, PermissionLevel},
             server::Server,
@@ -1412,6 +1412,29 @@ fn register_hanging_event(
 
 impl sculith::plugin::context::Host for PluginHostState {}
 
+const fn from_wasm_priority(priority: EventPriority) -> sculith_core::plugin::EventPriority {
+    match priority {
+        EventPriority::Highest => sculith_core::plugin::EventPriority::Highest,
+        EventPriority::High => sculith_core::plugin::EventPriority::High,
+        EventPriority::Normal => sculith_core::plugin::EventPriority::Normal,
+        EventPriority::Low => sculith_core::plugin::EventPriority::Low,
+        EventPriority::Lowest => sculith_core::plugin::EventPriority::Lowest,
+    }
+}
+
+fn event_handler(
+    state: &PluginHostState,
+    handler_id: u32,
+) -> wasmtime::Result<Arc<WasmPluginEventHandler>> {
+    let plugin = state
+        .plugin
+        .as_ref()
+        .ok_or_else(|| wasmtime::Error::msg("Plugin state uninitialized"))?
+        .upgrade()
+        .ok_or_else(|| wasmtime::Error::msg("Plugin has been dropped"))?;
+    Ok(Arc::new(WasmPluginEventHandler { handler_id, plugin }))
+}
+
 impl sculith::plugin::context::HostContext for PluginHostState {
     #[allow(clippy::too_many_lines)]
     fn register_event(
@@ -1422,25 +1445,10 @@ impl sculith::plugin::context::HostContext for PluginHostState {
         event_priority: EventPriority,
         blocking: bool,
     ) -> wasmtime::Result<()> {
-        // Updated return type
-        let priority = match event_priority {
-            EventPriority::Highest => sculith_core::plugin::EventPriority::Highest,
-            EventPriority::High => sculith_core::plugin::EventPriority::High,
-            EventPriority::Normal => sculith_core::plugin::EventPriority::Normal,
-            EventPriority::Low => sculith_core::plugin::EventPriority::Low,
-            EventPriority::Lowest => sculith_core::plugin::EventPriority::Lowest,
-        };
-
+        let priority = from_wasm_priority(event_priority);
         // Use ? to trap if the plugin was dropped or the context handle is dead
-        let plugin = self
-            .plugin
-            .as_ref()
-            .ok_or_else(|| wasmtime::Error::msg("Plugin state uninitialized"))?
-            .upgrade()
-            .ok_or_else(|| wasmtime::Error::msg("Plugin has been dropped"))?;
-
+        let handler = event_handler(self, handler_id)?;
         let ctx = self.get(&context)?.as_ref();
-        let handler = Arc::new(WasmPluginEventHandler { handler_id, plugin });
 
         match event_type {
             event_type @ (EventType::PacketReceivedEvent
@@ -1664,6 +1672,38 @@ impl sculith::plugin::context::HostContext for PluginHostState {
         }
 
         Ok(())
+    }
+
+    fn register_packet_event(
+        &mut self,
+        context: Resource<WitContext>,
+        handler_id: u32,
+        event_type: EventType,
+        event_priority: EventPriority,
+        blocking: bool,
+        packets: PacketTypes,
+    ) -> wasmtime::Result<Result<(), String>> {
+        use sculith_core::plugin::{
+            PacketNames,
+            server::packet::{PacketReceivedEvent, PacketSentEvent},
+        };
+
+        let priority = from_wasm_priority(event_priority);
+        let handler = event_handler(self, handler_id)?;
+        let context = self.get(&context)?;
+        let packets = PacketNames {
+            java: packets.java,
+            bedrock: packets.bedrock,
+        };
+        Ok(match event_type {
+            EventType::PacketSentEvent => context
+                .register_packet_event::<PacketSentEvent, _>(handler, priority, blocking, &packets),
+            EventType::PacketReceivedEvent => context
+                .register_packet_event::<PacketReceivedEvent, _>(
+                    handler, priority, blocking, &packets,
+                ),
+            _ => Err("Only packet events have packet types".to_owned()),
+        })
     }
 
     fn register_command(

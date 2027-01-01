@@ -224,8 +224,12 @@ impl MapImage {
         let Ok(bytes) = client.serialize_packet(&packet) else {
             return false;
         };
-        // A rejected first image must not advance the per-hand revision.
-        client.try_enqueue_packet_data(bytes)
+        if self.colors.is_some() {
+            // A rejected first image must not advance the per-hand revision.
+            client.try_enqueue_filtered(bytes)
+        } else {
+            client.try_enqueue_packet_data(bytes)
+        }
     }
 }
 

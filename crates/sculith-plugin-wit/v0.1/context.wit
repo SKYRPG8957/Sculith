@@ -29,6 +29,15 @@ interface context {
         issued-at: string,
     }
 
+    /// The packet types that an event handler needs. It gets no packets of an
+    /// edition without names.
+    record packet-types {
+        /// Vanilla names of Java packets, such as `system_chat`.
+        java: list<string>,
+        /// Protocol names of Bedrock packets, such as `Text`.
+        bedrock: list<string>,
+    }
+
     /// A contextual handle for plugin-related operations.
     resource context {
         /// Registers a handler for a specific event.
@@ -38,6 +47,13 @@ interface context {
         /// * `event-priority`: When this handler should be called relative to others.
         /// * `blocking`: Whether the event should wait for this handler to finish.
         register-event: func(handler-id: u32, event-type: event-type, event-priority: event-priority, blocking: bool);
+
+        /// Registers a handler for `packet-sent-event` or `packet-received-event`
+        /// that only needs some packet types. All other packets skip the plugin,
+        /// which is much cheaper than looking at every packet.
+        ///
+        /// Returns an error for other event types and for unknown packet names.
+        register-packet-event: func(handler-id: u32, event-type: event-type, event-priority: event-priority, blocking: bool, packets: packet-types) -> result<_, string>;
 
         /// Registers a new command.
         ///

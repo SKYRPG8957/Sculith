@@ -84,6 +84,7 @@ async fn bedrock_bee_spawns_and_live_transitions_use_the_nectar_boolean()
             assert_eq!(props, [1, 0, 2 * u8::from(carrying), 0]);
         }
     }
+    world.packets_seen().await;
     let mut live = Vec::new();
     for payload in updates
         .0

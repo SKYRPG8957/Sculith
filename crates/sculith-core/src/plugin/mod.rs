@@ -10,13 +10,16 @@ use std::{
     ffi::OsStr,
     path::{Path, PathBuf},
     pin::Pin,
-    sync::{Arc, OnceLock, RwLock as SyncRwLock, RwLockReadGuard, atomic::AtomicBool},
+    sync::{
+        Arc, OnceLock, RwLock as SyncRwLock, RwLockReadGuard,
+        atomic::{AtomicBool, AtomicUsize},
+    },
     thread::ThreadId,
     time::Duration,
 };
 use thiserror::Error;
 use tokio::{
-    sync::{Notify, RwLock},
+    sync::{Notify, RwLock, Semaphore, SemaphorePermit},
     task::JoinHandle,
 };
 use tracing::{debug, error, info, warn};
@@ -25,6 +28,7 @@ pub mod api;
 pub mod cache;
 mod hot_reload;
 pub mod loader;
+mod packets;
 /// Constants for plugin permissions.
 ///
 /// Plugins can request these permissions in their metadata to access specific
@@ -38,6 +42,7 @@ use crate::{
     server::Server,
 };
 pub use api::*;
+pub use packets::{PacketEvent, PacketFilter, PacketNames, PacketType};
 
 pub type BoxFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
 
@@ -56,7 +61,7 @@ pub type BoxFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
 /// Version 93 adds a brewing snapshot to the server recipe registry.
 /// Version 94 tracks flight time per player and exposes the server flight setting.
 /// Version 95 changes how the world plans parallel entity ticks and adds `Mob::reaction_reach`.
-/// Version 96 loads a plugin again after an error has stopped it.
+/// Version 96 queues packets for `PacketSentEvent` per connection and adds packet filters and plugin restarts.
 pub const PLUGIN_API_VERSION: u32 = 96;
 
 pub(crate) const PLUGIN_DIR: &str = "./plugins";
@@ -101,6 +106,22 @@ pub trait DynEventHandler: Send + Sync {
     fn source(&self) -> Option<&str> {
         None
     }
+
+    /// The packet types this handler needs, or `None` for everything.
+    fn packets(&self) -> Option<&PacketFilter> {
+        None
+    }
+
+    /// Whether the plugin of this handler called the code that runs now and
+    /// takes no other call until that returns.
+    fn is_caller(&self) -> bool {
+        false
+    }
+
+    /// Whether all handlers that return `true` here take one call at a time between them.
+    fn is_serialized(&self) -> bool {
+        false
+    }
 }
 
 /// A trait for handling specific events.
@@ -125,6 +146,17 @@ pub trait EventHandler<E: Payload>: Send + Sync {
         _event: &'a mut E,
     ) -> BoxFuture<'a, ()> {
         Box::pin(async {})
+    }
+
+    /// Whether the plugin of this handler called the code that runs now and
+    /// takes no other call until that returns.
+    fn is_caller(&self) -> bool {
+        false
+    }
+
+    /// Whether all handlers that return `true` here take one call at a time between them.
+    fn is_serialized(&self) -> bool {
+        false
     }
 }
 
@@ -189,6 +221,14 @@ where
     fn source(&self) -> Option<&str> {
         self.source.as_deref()
     }
+
+    fn is_caller(&self) -> bool {
+        EventHandler::<E>::is_caller(&*self.handler)
+    }
+
+    fn is_serialized(&self) -> bool {
+        EventHandler::<E>::is_serialized(&*self.handler)
+    }
 }
 
 /// A type alias for a map of event handlers, where the key is a static string
@@ -234,6 +274,11 @@ pub struct PluginManager {
     choice_scan: tokio::sync::Mutex<()>,
     native_code_loaded: SyncRwLock<bool>,
     restarts: recovery::Restarts,
+    /// Sent packets on all connections whose `PacketSentEvent` has yet to run.
+    pub(crate) waiting_packets: AtomicUsize,
+    /// Set when a world withheld packets, because too many were waiting already.
+    pub(crate) packets_are_late: AtomicBool,
+    packet_turns: Semaphore,
     // Thread ID of the thread that created the plugin manager.
     // Permission prompts use rustyline, which is only safe on this thread.
     main_thread_id: ThreadId,
@@ -328,6 +373,9 @@ impl PluginManager {
             choice_scan: tokio::sync::Mutex::new(()),
             native_code_loaded: SyncRwLock::new(false),
             restarts: recovery::Restarts::default(),
+            waiting_packets: AtomicUsize::new(0),
+            packets_are_late: AtomicBool::new(false),
+            packet_turns: Semaphore::new(1),
             main_thread_id: std::thread::current().id(),
         }
     }
@@ -1817,6 +1865,56 @@ impl PluginManager {
             .is_some_and(|handlers| !handlers.is_empty())
     }
 
+    /// Whether a handler needs this packet.
+    pub(crate) fn observes_packet<E: PacketEvent + 'static>(&self, packet: PacketType) -> bool {
+        self.any_handler::<E>(|handler| handler.needs_packet(packet))
+    }
+
+    /// Whether a plugin that listens to `E` called the code that runs now. It
+    /// would never finish if that code waited for its next event.
+    pub(crate) fn is_caller_listening<E: Payload + 'static>(&self) -> bool {
+        self.any_handler::<E>(|handler| handler.is_caller())
+    }
+
+    /// Keeps the callbacks of `PacketSentEvent` with one connection until the
+    /// permit is dropped, if they have to take turns anyway.
+    ///
+    /// Without it the plugins would go to another connection after each packet.
+    /// To wake the thread of that one takes longer than most handlers run.
+    pub(crate) async fn packet_turn(&self) -> Option<SemaphorePermit<'_>> {
+        if self.any_handler::<server::packet::PacketSentEvent>(|handler| !handler.is_serialized()) {
+            return None;
+        }
+        self.packet_turns.acquire().await.ok()
+    }
+
+    fn any_handler<E: Payload + 'static>(
+        &self,
+        test: impl FnMut(&Arc<dyn DynEventHandler>) -> bool,
+    ) -> bool {
+        self.handlers
+            .load()
+            .get(E::get_name_static())
+            .is_some_and(|handlers| handlers.iter().any(test))
+    }
+
+    /// The plugins that listen to `E`. If some of them want every packet, only those.
+    pub(crate) fn packet_listeners<E: PacketEvent + 'static>(&self) -> Vec<String> {
+        let handlers = self.handlers.load();
+        let Some(handlers) = handlers.get(E::get_name_static()) else {
+            return Vec::new();
+        };
+        let all = handlers.iter().any(|handler| handler.packets().is_none());
+        let mut names: Vec<_> = handlers
+            .iter()
+            .filter(|handler| !all || handler.packets().is_none())
+            .filter_map(|handler| Some(handler.source()?.to_owned()))
+            .collect();
+        names.sort_unstable();
+        names.dedup();
+        names
+    }
+
     /// Fire an event to all registered handlers
     pub async fn fire<E: Payload + Send + Sync + 'static>(
         &self,
@@ -1981,7 +2079,7 @@ impl PluginManager {
         Self::wait_for_handlers(server, Self::dispatch_handlers(server, handlers, event));
     }
 
-    fn wait_for_handlers(server: &Server, callbacks: impl Future<Output = ()>) {
+    pub(crate) fn wait_for_handlers(server: &Server, callbacks: impl Future<Output = ()>) {
         if tokio::runtime::Handle::try_current().is_ok() {
             tokio::task::block_in_place(|| server.runtime.block_on(callbacks));
         } else {

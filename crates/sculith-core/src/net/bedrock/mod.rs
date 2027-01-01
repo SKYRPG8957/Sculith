@@ -123,9 +123,11 @@ use crate::{
         chunk_sender::{ChunkSendOutcome, DeliveryFailure, terrain_trace_start},
         decrement_pending_bytes,
         lifecycle::CloseSignal,
+        sent_events::{self, SentEvents},
         try_reserve_pending_bytes,
     },
     plugin::{
+        PacketType,
         api::events::world::chunk_send::ChunkSend,
         server::packet::{
             BedrockConnectionPacketReceivedEvent, BedrockConnectionPacketSentEvent, PacketSentEvent,
@@ -413,7 +415,7 @@ pub struct BedrockStreamingPack {
     pub data: Arc<[u8]>,
 }
 
-pub(crate) type TranslatedPacket = (Option<Bytes>, Vec<Bytes>);
+pub(crate) type TranslatedPacket = sent_events::FilteredPacket;
 
 pub(crate) struct DeferredPlayPacket {
     pub(crate) data: Bytes,
@@ -588,6 +590,60 @@ fn matches_player_spawn(frame: &Bytes, spawn: &CAddPlayer) -> bool {
     })
 }
 
+fn deliver_sent_events(player: &Arc<Player>) -> bool {
+    let Some(client) = player.client.bedrock().cloned() else {
+        return false;
+    };
+    let Some(server) = client.server.upgrade() else {
+        return false;
+    };
+    let connection = client.clone();
+    client
+        .spawn_task(async move { sent_events::deliver(connection.as_ref(), &server).await })
+        .is_some()
+}
+
+impl sent_events::Connection for BedrockClient {
+    type Packet = OutgoingPacket;
+
+    fn sent_events(&self) -> &SentEvents<OutgoingPacket> {
+        &self.sent_events
+    }
+
+    async fn run_callbacks(&self, data: Bytes) -> TranslatedPacket {
+        // The plugin may have been unloaded since the packet was sent.
+        let Some((server, mut event)) = self.prepare_play_sent_event(&data, true) else {
+            return (Some(data), Vec::new());
+        };
+        server.plugin_manager.fire(&server, &mut event).await;
+        Self::finish_play_sent_event(data, &event)
+    }
+
+    fn without_callbacks(&self, data: Bytes) -> Option<Bytes> {
+        self.is_current_protocol().then_some(data)
+    }
+
+    fn publish(&self, packet: OutgoingPacket, reserved: usize) {
+        self.send_outgoing(packet, reserved);
+    }
+
+    fn publish_filtered(&self, (packet, extras): TranslatedPacket) {
+        let packet = packet.map(|packet| self.encode_native_frame(packet));
+        for frame in packet.into_iter().chain(extras) {
+            let published = self.reserve_bytes(frame.len()).is_some_and(|reserved| {
+                self.send_outgoing(OutgoingPacket::normal(frame), reserved)
+            });
+            if !published {
+                return;
+            }
+        }
+    }
+
+    async fn closed(&self) {
+        self.await_close_interrupt().await;
+    }
+}
+
 struct CursorDrag {
     screen: Weak<std::sync::Mutex<dyn ScreenHandler>>,
     world: Weak<crate::world::World>,
@@ -653,6 +709,8 @@ pub struct BedrockClient {
 
     /// Tracks total buffered payload bytes in the outgoing queues.
     pub pending_bytes: Arc<AtomicUsize>,
+    /// Packets on their way to `outgoing_packet_queue_send` that wait for plugins.
+    sent_events: SentEvents<OutgoingPacket>,
     listed_players: std::sync::Mutex<HashMap<uuid::Uuid, Bytes>>,
 
     /// The packet encoder for outgoing packets.
@@ -720,6 +778,7 @@ impl BedrockClient {
         let (send, recv) = packet_queue::channel();
         let (incoming_send, incoming_recv) = tokio::sync::mpsc::channel(4096);
         let rt_handle = tokio::runtime::Handle::current();
+        let pending_bytes = Arc::new(AtomicUsize::new(0));
         Self {
             id,
             session,
@@ -736,7 +795,8 @@ impl BedrockClient {
             rt_handle,
             outgoing_packet_queue_send: send,
             outgoing_packet_queue_recv: Mutex::new(Some(recv)),
-            pending_bytes: Arc::new(AtomicUsize::new(0)),
+            sent_events: SentEvents::new(pending_bytes.clone(), deliver_sent_events),
+            pending_bytes,
             listed_players: std::sync::Mutex::default(),
             next_form_id: AtomicU32::new(0),
             inventory_opened: AtomicBool::new(false),
@@ -1113,11 +1173,12 @@ impl BedrockClient {
         if let Some(data) = self
             .serialize_packet(&packet)
             .ok()
-            .and_then(|data| self.translate_outgoing(data, false).0)
+            .and_then(|data| self.translate_blocking(data, false, false).0)
         {
             let packet_len = data.len();
             let _ = self.pending_bytes.fetch_add(packet_len, Ordering::AcqRel);
-            self.queue_outgoing(OutgoingPacket::normal(data), packet_len);
+            // Closing drops what still waits for plugins.
+            self.send_outgoing(OutgoingPacket::normal(data), packet_len);
         }
         self.closing.close();
     }
@@ -1125,7 +1186,7 @@ impl BedrockClient {
     pub async fn kick(&self, reason: DisconnectReason, message: String) {
         self.session.disconnect(reason);
         warn!("Closing connection for {}: {message}", self.address);
-        self.send_packet(&CDisconnect::new(reason as i32, message))
+        self.send_last(&CDisconnect::new(reason as i32, message))
             .await;
         let _ = self
             .session
@@ -1145,7 +1206,7 @@ impl BedrockClient {
         self.session.disconnect(reason);
         warn!("Closing connection for {}: {message}", self.address);
         if send_packet {
-            self.send_packet(&CDisconnect {
+            self.send_last(&CDisconnect {
                 reason: sculith_protocol::codec::var_int::VarInt(reason as i32),
                 skip_message,
                 message,
@@ -1847,11 +1908,12 @@ impl BedrockClient {
             .swap(false, Ordering::AcqRel)
     }
 
-    fn prepare_play_sent_event(
+    /// The server and the player if plugins have to see this packet.
+    fn sent_event_target(
         &self,
         packet_data: &Bytes,
         observe: bool,
-    ) -> Option<(Arc<Server>, PacketSentEvent)> {
+    ) -> Option<(Arc<Server>, Arc<Player>)> {
         let current_version = self.is_current_protocol();
         if current_version && !observe {
             return None;
@@ -1862,11 +1924,21 @@ impl BedrockClient {
             let world = player.living_entity.entity.world.load();
             world.server.upgrade().or_else(|| self.server.upgrade())
         }?;
-        if !server.plugin_manager.has_handlers::<PacketSentEvent>() {
-            return None;
-        }
+        let (packet_id, _) = split_raw_packet(packet_data)?;
+        server
+            .plugin_manager
+            .observes_packet::<PacketSentEvent>(PacketType::bedrock(packet_id.into()))
+            .then(|| (server, player.clone()))
+    }
+
+    fn prepare_play_sent_event(
+        &self,
+        packet_data: &Bytes,
+        observe: bool,
+    ) -> Option<(Arc<Server>, PacketSentEvent)> {
+        let (server, player) = self.sent_event_target(packet_data, observe)?;
         let (packet_id, payload) = split_raw_packet(packet_data)?;
-        let event = PacketSentEvent::new_raw(player.clone(), i32::from(packet_id), payload);
+        let event = PacketSentEvent::new_raw(player, i32::from(packet_id), payload);
         Some((server, event))
     }
 
@@ -1924,11 +1996,31 @@ impl BedrockClient {
         (frame_raw_packet(event.packet_id, &event.payload), extras)
     }
 
+    /// Runs the packet callbacks right away. The caller must not hold a lock
+    /// that one of them can need.
     fn translate_outgoing(&self, packet_data: Bytes, observe: bool) -> TranslatedPacket {
+        self.translate_blocking(packet_data, observe, true)
+    }
+
+    /// With `in_turn` the packets before this one go through their callbacks first.
+    fn translate_blocking(
+        &self,
+        packet_data: Bytes,
+        observe: bool,
+        in_turn: bool,
+    ) -> TranslatedPacket {
         if let Some((server, mut event)) = self.prepare_play_sent_event(&packet_data, observe) {
+            if in_turn {
+                self.sent_events.wait_for_turn(&server);
+            }
             server.plugin_manager.fire_blocking(&server, &mut event);
             return Self::finish_play_sent_event(packet_data, &event);
         }
+        self.translate_before_play(packet_data)
+    }
+
+    /// Runs the callbacks of a packet that is sent before the player exists.
+    fn translate_before_play(&self, packet_data: Bytes) -> TranslatedPacket {
         if let Some((server, mut event)) = self.prepare_connection_sent_event(&packet_data) {
             server.plugin_manager.fire_blocking(&server, &mut event);
             return Self::finish_connection_sent_event(&event);
@@ -1941,7 +2033,19 @@ impl BedrockClient {
         packet_data: Bytes,
         observe: bool,
     ) -> TranslatedPacket {
+        self.translate_async(packet_data, observe, true).await
+    }
+
+    async fn translate_async(
+        &self,
+        packet_data: Bytes,
+        observe: bool,
+        in_turn: bool,
+    ) -> TranslatedPacket {
         if let Some((server, mut event)) = self.prepare_play_sent_event(&packet_data, observe) {
+            if in_turn {
+                self.sent_events.turn(&server).await;
+            }
             server.plugin_manager.fire(&server, &mut event).await;
             return Self::finish_play_sent_event(packet_data, &event);
         }
@@ -1983,7 +2087,14 @@ impl BedrockClient {
         })
     }
 
+    /// Keeps the order with packets that wait for plugins.
     fn queue_outgoing(&self, packet: OutgoingPacket, packet_len: usize) -> bool {
+        self.sent_events.follow(packet, packet_len, |packet| {
+            self.send_outgoing(packet, packet_len)
+        })
+    }
+
+    fn send_outgoing(&self, packet: OutgoingPacket, packet_len: usize) -> bool {
         if outgoing_timing::enabled(self.id) {
             return self.queue_outgoing_sampled(packet, packet_len);
         }
@@ -2114,6 +2225,9 @@ impl BedrockClient {
 
     /// Queues a clientbound packet to be sent to the connected client.
     pub async fn enqueue_packet_data(&self, packet_data: Bytes) -> bool {
+        if self.player.load().is_some() {
+            return self.try_enqueue_packet_data(packet_data);
+        }
         if self.is_closed() {
             return false;
         }
@@ -2212,7 +2326,10 @@ impl BedrockClient {
         observers: Option<&PacketObserverHint<'_>>,
         scratch: &mut Vec<OutgoingPacket>,
     ) {
-        if !self.can_share_broadcast(observers) || outgoing_timing::enabled(self.id) {
+        if !self.can_share_broadcast(observers)
+            || outgoing_timing::enabled(self.id)
+            || self.sent_events.is_busy()
+        {
             for frame in frames {
                 self.try_enqueue_broadcast(frame, observers);
             }
@@ -2249,7 +2366,8 @@ impl BedrockClient {
             })
     }
 
-    /// `false` when the packet was dropped instead of queued.
+    /// `false` when the packet was dropped instead of queued. Packet callbacks
+    /// run later, so the caller may hold any lock.
     pub fn try_enqueue_packet_data(&self, packet_data: Bytes) -> bool {
         self.try_enqueue_packet_data_inner(packet_data, true)
     }
@@ -2471,7 +2589,10 @@ impl BedrockClient {
         group: &ActorBatch,
         delivery: &mut ActorDelivery,
     ) -> bool {
-        if !self.is_current_protocol() || group.winter_layout != self.uses_26_70_layout() {
+        if !self.is_current_protocol()
+            || group.winter_layout != self.uses_26_70_layout()
+            || self.sent_events.is_busy()
+        {
             return false;
         }
         let Some(bytes) = self.reserve_bytes(group.byte_len) else {
@@ -2520,11 +2641,18 @@ impl BedrockClient {
         if self.is_closed() {
             return false;
         }
-        let (packet_data, extras) = self.translate_outgoing(packet_data, observe);
-        match packet_data {
-            Some(packet_data) => self.queue_translated_packet(packet_data, extras),
-            None => self.queue_extra_packets(extras),
+        if let Some((server, player)) = self.sent_event_target(&packet_data, observe) {
+            // Small packets also take up an entry while they wait.
+            return self
+                .reserve_bytes(packet_data.len().max(64))
+                .is_some_and(|reserved| {
+                    self.sent_events
+                        .defer(&server, &player, packet_data, reserved)
+                });
         }
+        // Not `translate_outgoing`, which would run callbacks here if a plugin has just registered.
+        let translated = self.translate_before_play(packet_data);
+        self.queue_play_translation(translated)
     }
 
     pub fn write_raw_packet<P: BClientPacket>(
@@ -2587,7 +2715,11 @@ impl BedrockClient {
         }
     }
 
-    async fn send_and_wait_translated(&self, (packet_data, extras): (Option<Bytes>, Vec<Bytes>)) {
+    async fn send_and_wait_translated(
+        &self,
+        (packet_data, extras): TranslatedPacket,
+        queue: fn(&Self, OutgoingPacket, usize) -> bool,
+    ) {
         if self.is_closed() {
             return;
         }
@@ -2603,7 +2735,7 @@ impl BedrockClient {
             let Some(packet_len) = self.reserve_bytes(packet.len()) else {
                 return;
             };
-            if !self.queue_outgoing(OutgoingPacket::normal(packet), packet_len) {
+            if !queue(self, OutgoingPacket::normal(packet), packet_len) {
                 return;
             }
         }
@@ -2611,8 +2743,21 @@ impl BedrockClient {
             return;
         };
         let (tx, rx) = oneshot::channel();
-        if self.queue_outgoing(OutgoingPacket::priority(last_packet, tx), last_len) {
+        if queue(self, OutgoingPacket::priority(last_packet, tx), last_len) {
             let _ = rx.await;
+        }
+    }
+
+    /// Writes the disconnect packet ahead of everything that waits for plugins,
+    /// because closing the connection drops that.
+    async fn send_last(&self, packet: &CDisconnect) {
+        match self.serialize_packet(packet) {
+            Ok(data) => {
+                let translated = self.translate_async(data, true, false).await;
+                self.send_and_wait_translated(translated, Self::send_outgoing)
+                    .await;
+            }
+            Err(err) => error!("Failed to serialize Bedrock packet: {err}"),
         }
     }
 
@@ -2620,8 +2765,18 @@ impl BedrockClient {
         if self.is_closed() {
             return;
         }
+        if self
+            .server
+            .upgrade()
+            .is_some_and(|server| self.sent_events.is_behind_caller(&server))
+        {
+            // The writer gets to this packet only after the caller has returned.
+            self.try_enqueue_packet_data(packet_data);
+            return;
+        }
         let translated = self.translate_outgoing_async(packet_data, true).await;
-        self.send_and_wait_translated(translated).await;
+        self.send_and_wait_translated(translated, Self::queue_outgoing)
+            .await;
     }
 
     pub async fn close(&self) {
@@ -3128,6 +3283,11 @@ impl BedrockClient {
         }
     }
 
+    #[cfg(test)]
+    pub(crate) async fn packets_seen(&self) {
+        self.sent_events.passed().await;
+    }
+
     pub fn spawn_task<F>(&self, task: F) -> Option<JoinHandle<F::Output>>
     where
         F: Future + Send + 'static,
@@ -3145,6 +3305,8 @@ impl BedrockClient {
 mod tests {
     use super::*;
     use sculith_protocol::bedrock::client::biome_definition_list::CBiomeDefinitionList;
+
+    mod sent_events;
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn pairing_releases_equipment_before_sending_a_consistent_snapshot()
@@ -3167,10 +3329,12 @@ mod tests {
                 Box::pin(async move {
                     // A second observer or a plugin must be able to read the slots
                     // even while the first observer's hand packet is being sent.
-                    if event.packet_id == sculith_data::bedrock_packet::MOB_EQUIPMENT
-                        && let Ok(mut slots) = self.0.try_lock()
-                    {
-                        slots.equipment.clear();
+                    if event.packet_id == sculith_data::bedrock_packet::MOB_EQUIPMENT {
+                        self.0
+                            .lock()
+                            .unwrap_or_else(std::sync::PoisonError::into_inner)
+                            .equipment
+                            .clear();
                     }
                 })
             }
@@ -3224,6 +3388,7 @@ mod tests {
             true,
         );
         tracker.add_pairing(&player);
+        client.packets_seen().await;
         let packets: Vec<_> = std::iter::from_fn(|| queue.try_recv().ok())
             .map(|packet| packet.data)
             .filter(|data| expected.contains(data))
@@ -3297,6 +3462,7 @@ mod tests {
             .plugin_manager
             .register(Arc::new(CancelTime), EventPriority::Normal, true);
         world.broadcast_bedrock_all(&time);
+        later.packets_seen().await;
         assert_eq!(drain(&mut first_queue), [encoded]);
         assert!(drain(&mut later_queue).is_empty());
         world.players.store(Arc::default());
@@ -4520,6 +4686,7 @@ mod tests {
             .register(observer.clone(), EventPriority::Normal, true);
         assert!(!client.can_share_broadcast(hint.as_ref()));
         client.enqueue_watcher_velocities(frames.iter().cloned(), hint.as_ref(), &mut scratch);
+        client.packets_seen().await;
         assert_eq!(observer.0.load(Ordering::Relaxed), 3);
         for frame in [&frames[0], &frames[2]] {
             assert_eq!(rx.try_recv()?.data, *frame);

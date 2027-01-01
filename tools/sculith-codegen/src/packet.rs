@@ -180,6 +180,8 @@ fn generate_phase_modules(
     versions: &BTreeMap<JavaMinecraftVersion, Packets>,
     is_serverbound: bool,
 ) -> TokenStream {
+    // Vanilla name -> const name of the play packets
+    let mut play_names = BTreeMap::<String, String>::new();
     // phase -> const_name -> (ver -> id)
     let mut phase_packets =
         BTreeMap::<String, BTreeMap<String, BTreeMap<&JavaMinecraftVersion, i32>>>::new();
@@ -205,6 +207,9 @@ fn generate_phase_modules(
                     _ => name,
                 };
                 let sanitized_name = name.replace(['/', '-'], "_").to_uppercase();
+                if phase_module == "play" {
+                    play_names.insert(name.to_string(), sanitized_name.clone());
+                }
                 phase_packets
                     .entry(phase_module.to_string())
                     .or_default()
@@ -389,6 +394,23 @@ fn generate_phase_modules(
                     });
                 }
             }
+        }
+
+        if phase_name == "play" {
+            let arms = play_names.iter().map(|(name, constant)| {
+                let constant = format_ident!("{}", constant);
+                quote!(#name => #constant,)
+            });
+            consts_ts.extend(quote! {
+                /// Looks up a vanilla packet name without its namespace.
+                #[must_use]
+                pub fn by_name(name: &str) -> Option<super::super::PacketId> {
+                    Some(match name {
+                        #(#arms)*
+                        _ => return None,
+                    })
+                }
+            });
         }
 
         output.extend(quote! {

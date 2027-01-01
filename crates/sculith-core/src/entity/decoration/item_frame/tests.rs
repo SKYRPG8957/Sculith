@@ -134,7 +134,11 @@ struct FrameView {
 }
 
 impl Observer {
-    fn take(&self) -> std::result::Result<FrameView, Box<dyn std::error::Error>> {
+    async fn take(
+        &self,
+        world: &crate::world::World,
+    ) -> std::result::Result<FrameView, Box<dyn std::error::Error>> {
+        world.packets_seen().await;
         let mut view = FrameView::default();
         for (kind, packet) in
             std::mem::take(&mut *self.packets.lock().unwrap_or_else(PoisonError::into_inner))
@@ -271,7 +275,7 @@ async fn frames_pair_as_directional_bedrock_blocks_and_restore_the_world_on_unpa
                 .get_tracked_entity(frame.get_entity().entity_id)
                 .ok_or("missing frame")?;
             tracked.update_player(&bedrock, &world);
-            let view = observer.take()?;
+            let view = observer.take(&world).await?;
             assert_eq!(view.blocks, [state]);
             assert!(!view.bedrock_entity);
             let nbt = view.actors.last().ok_or("missing Bedrock frame")?;
@@ -283,7 +287,7 @@ async fn frames_pair_as_directional_bedrock_blocks_and_restore_the_world_on_unpa
             assert!(nbt.get_compound("Item").is_none());
             assert!(world.get_block_state(&POS).is_air());
             tracked.remove_player(&bedrock);
-            let view = observer.take()?;
+            let view = observer.take(&world).await?;
             assert_eq!(
                 view.blocks,
                 [BlockState::to_be_network_id(Block::AIR.default_state.id)]
@@ -296,7 +300,7 @@ async fn frames_pair_as_directional_bedrock_blocks_and_restore_the_world_on_unpa
     Ok(())
 }
 
-fn check_fill_and_rotation(
+async fn check_fill_and_rotation(
     observer: &Observer,
     id: i32,
     client: &BedrockClient,
@@ -304,7 +308,7 @@ fn check_fill_and_rotation(
     state: u32,
     frame: &ItemFrameEntity,
 ) -> Result {
-    let view = observer.take()?;
+    let view = observer.take(&bedrock.world()).await?;
     assert!(view.java.contains(&id));
     assert!(view.events.contains(&1040));
     let filled = view.actors.last().ok_or("no filled frame")?;
@@ -318,7 +322,7 @@ fn check_fill_and_rotation(
     );
     click(client, bedrock, state);
     assert_eq!(frame.get_rotation(), 1);
-    let view = observer.take()?;
+    let view = observer.take(&bedrock.world()).await?;
     assert!(view.events.contains(&1044));
     assert_eq!(
         view.actors
@@ -422,12 +426,12 @@ async fn bedrock_click_rotate_and_punch_share_one_elytra_with_java_and_honor_vet
         assert!(frame.get_item().is_empty());
         assert_eq!(bedrock.inventory.held_item().item.id, Item::ELYTRA.id);
         observer.cancel.store(false, Relaxed);
-        observer.take()?;
+        observer.take(&world).await?;
         click(&client, &bedrock, state);
         assert_eq!(frame.get_item().item.id, Item::ELYTRA.id);
         assert!(bedrock.inventory.held_item().is_empty());
         tracked.send_changes(&world);
-        check_fill_and_rotation(&observer, id, &client, &bedrock, state, &frame)?;
+        check_fill_and_rotation(&observer, id, &client, &bedrock, state, &frame).await?;
         tracked.remove_player(&bedrock);
         click(&client, &bedrock, state);
         assert_eq!(frame.get_rotation(), 1);
@@ -436,7 +440,8 @@ async fn bedrock_click_rotate_and_punch_share_one_elytra_with_java_and_honor_vet
         tracked.update_player(&bedrock, &world);
         assert_eq!(
             observer
-                .take()?
+                .take(&world)
+                .await?
                 .actors
                 .last()
                 .and_then(|nbt| nbt.get_float("ItemRotation")),
@@ -456,7 +461,7 @@ async fn bedrock_click_rotate_and_punch_share_one_elytra_with_java_and_honor_vet
         assert_eq!(dropped_elytras(&world), before + 1);
         assert!(frame.get_item().is_empty());
         assert!(!frame.get_entity().is_removed());
-        let view = observer.take()?;
+        let view = observer.take(&world).await?;
         assert!(view.events.contains(&1043));
         assert!(
             view.actors
@@ -465,7 +470,7 @@ async fn bedrock_click_rotate_and_punch_share_one_elytra_with_java_and_honor_vet
         );
         frame.get_entity().remove();
         assert_eq!(
-            observer.take()?.blocks.last(),
+            observer.take(&world).await?.blocks.last(),
             Some(&BlockState::to_be_network_id(Block::AIR.default_state.id))
         );
     }

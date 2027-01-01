@@ -14,7 +14,10 @@ use tracing::Level;
 
 use crate::{
     entity::player::Player,
-    plugin::{EventHandler, HandlerMap, PluginManager, TypedEventHandler},
+    plugin::{
+        DynEventHandler, EventHandler, HandlerMap, PacketEvent, PacketNames, PluginManager,
+        TypedEventHandler, packets::PacketEventHandler,
+    },
     server::{Server, recipe::DynamicRecipe},
 };
 
@@ -412,23 +415,57 @@ impl Context {
     ) where
         H: EventHandler<E> + 'static,
     {
-        let typed_handler = Arc::new(TypedEventHandler {
+        let handler = self.typed_handler(handler, priority, blocking);
+        self.add_handler(E::get_name_static(), &(Arc::new(handler) as _));
+    }
+
+    /// Registers a handler that only needs some packet types. The server builds
+    /// no event for other packets and does not hold them back for the plugin.
+    ///
+    /// # Errors
+    /// Returns the first name that no packet of this direction has.
+    pub fn register_packet_event<E: PacketEvent + 'static, H>(
+        &self,
+        handler: Arc<H>,
+        priority: EventPriority,
+        blocking: bool,
+        packets: &PacketNames,
+    ) -> Result<(), String>
+    where
+        H: EventHandler<E> + 'static,
+    {
+        let handler = self.typed_handler(handler, priority, blocking);
+        let handler = PacketEventHandler::new(handler, packets)?;
+        self.add_handler(E::get_name_static(), &(Arc::new(handler) as _));
+        Ok(())
+    }
+
+    fn typed_handler<E, H>(
+        &self,
+        handler: Arc<H>,
+        priority: EventPriority,
+        blocking: bool,
+    ) -> TypedEventHandler<E, H>
+    where
+        E: Payload + 'static,
+        H: EventHandler<E>,
+    {
+        TypedEventHandler {
             handler,
             priority,
             blocking,
             source: Some(self.metadata.name.clone()),
             _phantom: std::marker::PhantomData,
-        });
+        }
+    }
 
+    fn add_handler(&self, event: &'static str, handler: &Arc<dyn DynEventHandler>) {
         self.handlers.rcu(|handlers| {
             if self.is_closing() {
                 return Arc::clone(handlers);
             }
             let mut new_handlers = (**handlers).clone();
-            new_handlers
-                .entry(E::get_name_static())
-                .or_default()
-                .push(typed_handler.clone());
+            new_handlers.entry(event).or_default().push(handler.clone());
             Arc::new(new_handlers)
         });
     }

@@ -124,12 +124,14 @@ async fn section_updates_respect_packet_cancellation_and_block_actors() -> TestR
     assert!(!world.try_publish_bedrock_section(&changes, audience()));
     world.queue_block_updates(&changes);
     world.flush_block_updates();
+    client.packets_seen().await;
     assert_eq!(cancelled.load(Relaxed), changes.len() * 2);
     // A shared frame must pass the per-recipient hook for every enqueue.
     cancelled.store(0, Relaxed);
     for layer in [Layer::Blocks, Layer::Water] {
         world.publish_bedrock_layer(&changes[..3], [&client, &client].into_iter(), layer);
     }
+    client.packets_seen().await;
     assert_eq!(cancelled.load(Relaxed), 12);
     assert_eq!(client.pending_bytes.load(Relaxed), after);
     world.players.store(Arc::default());

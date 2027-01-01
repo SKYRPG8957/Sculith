@@ -955,6 +955,7 @@ pub struct Player {
     beacon_payment: beacon_payment::BeaconPayment,
     merchant_inputs: merchant_inputs::MerchantInputs,
     java_storage: storage_click::Queue,
+    missed_steps: AtomicCell<Option<client_move::MissedSteps>>,
 }
 
 // Packet listeners run synchronously before the open or close reaches the
@@ -1328,6 +1329,7 @@ impl Player {
             beacon_payment: beacon_payment::BeaconPayment::default(),
             merchant_inputs: merchant_inputs::MerchantInputs::default(),
             java_storage: storage_click::Queue::default(),
+            missed_steps: AtomicCell::new(None),
         }
     }
 

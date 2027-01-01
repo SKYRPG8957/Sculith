@@ -114,6 +114,7 @@ use crate::{
         ClientPlatform, PacketObserverHint,
         bedrock::BedrockClient,
         java::{JavaByVersion, JavaClient, SharedJavaPackets},
+        sent_events::StepPacing,
     },
     plugin::{
         block::block_break::BlockBreakEvent,
@@ -380,6 +381,7 @@ pub struct World {
     live_sensor_count: std::sync::atomic::AtomicUsize,
     hopper_order: std::sync::atomic::AtomicU64,
     command_block_tick: std::sync::atomic::AtomicU64,
+    pub(crate) step_pacing: StepPacing,
     /// Orders hopper mutations whose source or destination inventories can overlap.
     pub(crate) hopper_moves: std::sync::Mutex<()>,
     pub(crate) player_admission: std::sync::Mutex<bool>,
@@ -471,6 +473,14 @@ impl PlayerSpawnTransform {
 }
 
 impl World {
+    /// Waits until plugins have looked at every packet that players in this world got so far.
+    #[cfg(test)]
+    pub(crate) async fn packets_seen(&self) {
+        for player in self.players.load().iter() {
+            player.client.packets_seen().await;
+        }
+    }
+
     const TAB_LIST_ADD_FLAGS: u8 = PlayerInfoFlags::ADD_PLAYER.bits()
         | PlayerInfoFlags::UPDATE_LISTED.bits()
         | PlayerInfoFlags::UPDATE_GAME_MODE.bits()
@@ -720,6 +730,7 @@ impl World {
             live_sensor_count: std::sync::atomic::AtomicUsize::new(0),
             hopper_order: std::sync::atomic::AtomicU64::new(1),
             command_block_tick: std::sync::atomic::AtomicU64::new(0),
+            step_pacing: StepPacing::default(),
             hopper_moves: std::sync::Mutex::default(),
             player_admission: std::sync::Mutex::new(open),
             simulation: Arc::default(),
@@ -2233,6 +2244,10 @@ impl World {
         allow_owner_commands: bool,
         mut inputs: Option<&mut tick_phases::PlayerInputs>,
     ) {
+        let server = self.server.upgrade();
+        if let Some(server) = &server {
+            self.step_pacing.begin(&server.plugin_manager);
+        }
         let world_owner = allow_owner_commands.then_some(self);
         let commands = commands.map(
             |queue| crate::server::player_commands::PlayerCommandIngress { queue, world_owner },
@@ -2259,6 +2274,11 @@ impl World {
                     before != player.get_entity().chunk_pos.load(),
                 );
             }
+        }
+        if let Some(server) = &server {
+            let show = |index: usize| players[index].show_missed_steps();
+            self.step_pacing
+                .take_turns(&server.plugin_manager, players.len(), show);
         }
     }
 

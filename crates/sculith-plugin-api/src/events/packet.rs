@@ -40,3 +40,10 @@ impl FromIntoEvent for PacketSentEvent {
         Event::PacketSentEvent(data)
     }
 }
+
+/// An event about one network packet. Its handlers can name the packet types
+/// they need, see [`Context::register_packet_event_handler`](crate::Context::register_packet_event_handler).
+pub trait PacketEvent: FromIntoEvent {}
+
+impl PacketEvent for PacketReceivedEvent {}
+impl PacketEvent for PacketSentEvent {}

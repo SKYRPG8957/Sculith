@@ -151,6 +151,8 @@ async fn plugin_sounds_preserve_selectors_on_player_and_world_packets() -> Resul
             player.stop_sound(None, Some(CATEGORY));
             player.stop_sound(None, None);
         }
+        java.client.packets_seen().await;
+        bedrock.client.packets_seen().await;
         java_frames(&observer, version)?;
         bedrock_frames(&client, protocol)?;
     }
@@ -316,6 +318,7 @@ async fn frostbite_ice_ball_and_freezing_sounds_follow_the_listeners_version() -
         connection.version.store(version);
         client.protocol_version.store(protocol, Relaxed);
         trigger_ice_sounds(&world, &java)?;
+        java.client.packets_seen().await;
         ice_sound_frames(&observer, version)?;
         let mut queue = client.outgoing_packet_queue_recv.try_lock()?;
         let rx = queue.as_mut().ok_or("Bedrock receiver")?;

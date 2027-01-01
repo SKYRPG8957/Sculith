@@ -260,6 +260,7 @@ async fn full_pack_powder_snow_reload_and_thaw_preserve_equipment_and_timing() -
             .drop_chance(&EquipmentSlot::MAIN_HAND),
         chance
     );
+    world.packets_seen().await;
     assert_eq!(events.take(), [1056]);
 
     // Feet in water alone do not count. An interrupted tracker starts at -1.
@@ -285,6 +286,7 @@ async fn full_pack_powder_snow_reload_and_thaw_preserve_equipment_and_timing() -
         hand(thawed.get_mob().ok_or("thawed zombie")?).uid,
         before.uid
     );
+    world.packets_seen().await;
     assert_eq!(events.take(), [1057]);
     connection.clear_player();
     world.players.store(Arc::default());
@@ -351,6 +353,7 @@ async fn drowned_and_husk_require_powder_contact_without_leather_armor() -> Resu
         assert!(replacement.get_mob_entity().can_pick_up_loot());
         assert!(replacement.as_zombie().ok_or("zombie state")?.is_baby());
         assert_eq!(hand(replacement).item, &Item::LEATHER_BOOTS);
+        world.packets_seen().await;
         assert_eq!(events.take(), [sound]);
         warm.get_entity().remove();
     }
@@ -439,6 +442,7 @@ async fn veto_and_exposure_change_do_not_move_items_or_retry_every_tick() -> Res
         advance(&old, 20)?;
         assert_eq!(gate.transforms.load(Relaxed), attempt + 1);
         assert_eq!(gate.attempts.load(Relaxed), attempt);
+        world.packets_seen().await;
         assert!(events.take().is_empty());
         assert_conversion_flags(&old, false);
         assert!(!base.is_removed());
@@ -459,6 +463,7 @@ async fn veto_and_exposure_change_do_not_move_items_or_retry_every_tick() -> Res
     assert!(base.is_removed());
     assert_eq!(gate.transforms.load(Relaxed), 4);
     assert_eq!(gate.attempts.load(Relaxed), 3);
+    world.packets_seen().await;
     assert_eq!(events.take(), [1056]);
     let replacement = only(&world, &EntityType::FROSTBITE)?;
     let kept = hand(replacement.get_mob().ok_or("frostbite")?);
@@ -579,6 +584,7 @@ async fn overlapping_exposures_share_bedrock_flags_and_water_wins_a_tie() -> Res
     advance(&old, 1)?;
     assert!(old.get_entity().is_removed());
     let drowned = only(&world, &EntityType::DROWNED)?;
+    world.packets_seen().await;
     assert_eq!(events.take(), [1040]);
     assert_eq!(snapshot(&drowned).get_int("DrownedConversionTime"), None);
     assert_conversion_flags(&drowned, false);
@@ -604,6 +610,7 @@ async fn overlapping_exposures_share_bedrock_flags_and_water_wins_a_tie() -> Res
     advance(&husk, 1)?;
     assert!(husk.get_entity().is_removed());
     assert!(only(&world, &EntityType::ZOMBIE)?.get_entity().is_silent());
+    world.packets_seen().await;
     assert!(events.take().is_empty());
     connection.clear_player();
     world.players.store(Arc::default());

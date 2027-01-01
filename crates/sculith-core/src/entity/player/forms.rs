@@ -949,9 +949,11 @@ impl Player {
         // Keep the session installed, with its lock released, until delivery succeeds.
         let sent = match self.client.as_ref() {
             ClientPlatform::Java(client) => dialog.as_ref().is_some_and(|dialog| {
-                client.try_send_packet(&CPlayShowDialog::new(IdOr::Value(DialogNBT::from_nbt(
-                    dialog,
-                ))))
+                client
+                    .serialize_packet(&CPlayShowDialog::new(IdOr::Value(DialogNBT::from_nbt(
+                        dialog,
+                    ))))
+                    .is_ok_and(|data| client.try_enqueue_filtered(data))
             }),
             ClientPlatform::Bedrock(client) => {
                 native_json.is_none_or(|json| Self::queue_bedrock_form(client, id, json))

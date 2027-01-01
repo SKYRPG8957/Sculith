@@ -13,6 +13,8 @@ use std::{
 use rustc_hash::{FxHashMap, FxHashSet};
 use uuid::Uuid;
 
+use crate::net::sent_events::TickPause;
+
 use super::{
     PlayerCommands, Server, WorldStep,
     region_scheduler::{RegionSchedule, TickDeadline, TickRecovery},
@@ -112,6 +114,7 @@ pub(super) struct WorldScheduler {
     clocks: FxHashMap<Uuid, WorldClock>,
     deferred_player_saves: FxHashSet<Uuid>,
     poll_number: u64,
+    pause: TickPause,
     jobs: Arc<RunningJobs>,
 }
 
@@ -121,6 +124,7 @@ impl WorldScheduler {
             clocks: FxHashMap::default(),
             deferred_player_saves: FxHashSet::default(),
             poll_number: 0,
+            pause: TickPause::default(),
             jobs: Arc::new(RunningJobs {
                 ticker: thread::current(),
                 pending: AtomicUsize::new(0),
@@ -154,6 +158,11 @@ impl WorldScheduler {
     }
 
     pub(super) fn tick_coordinated(&mut self, server: &Arc<Server>) {
+        while let Some(retry) = self.pause.poll(&server.plugin_manager, Instant::now())
+            && !server.stop_token.is_cancelled()
+        {
+            thread::park_timeout(retry.saturating_duration_since(Instant::now()));
+        }
         let deferred = &mut self.deferred_player_saves;
         server.tick_with_player_commands(
             &self.jobs.player_commands,
@@ -207,6 +216,9 @@ impl WorldScheduler {
     /// work finishes. Ready regions and worlds can be dispatched in the meantime.
     pub(super) fn poll(&mut self, server: &Arc<Server>, period: Duration) -> Option<Instant> {
         let now = Instant::now();
+        if let Some(retry) = self.pause.poll(&server.plugin_manager, now) {
+            return Some(retry);
+        }
         let worlds = server.worlds.load();
         self.poll_number = self.poll_number.wrapping_add(1);
         let frozen = server.tick_rate_manager.is_frozen();

@@ -10,6 +10,7 @@ use std::{
     },
 };
 
+pub use crate::wit::sculith::plugin::context::PacketTypes;
 pub use crate::wit::sculith::plugin::event::{
     BedrockClientboundPacket, BedrockServerboundPacket, ClientboundPacket, Event, EventPriority,
     InteractAction, JavaClientboundPacket, JavaServerboundPacket, ServerboundPacket,
@@ -128,17 +129,55 @@ impl Context {
         event_priority: EventPriority,
         blocking: bool,
     ) -> Result<u32> {
-        let id = NEXT_HANDLER_ID.fetch_add(1, Ordering::Relaxed);
-        let wrapped = HandlerWrapper {
-            handler,
-            _phantom: PhantomData::<E>,
-        };
-        EVENT_HANDLERS
-            .lock()
-            .map_err(|e| e.to_string())?
-            .insert(id, Arc::new(wrapped));
-
+        let id = store_handler::<E, H>(handler)?;
         self.register_event(id, E::EVENT_TYPE, event_priority, blocking);
         Ok(id)
     }
+
+    /// Registers an event handler that only needs some packet types.
+    ///
+    /// All other packets skip the plugin. This is much cheaper than looking at
+    /// every packet, because players receive hundreds of them every second.
+    ///
+    /// Returns an error if one of the names is unknown.
+    pub fn register_packet_event_handler<
+        E: PacketEvent + Send + Sync + 'static,
+        H: EventHandler<E> + Send + Sync + 'static,
+    >(
+        &self,
+        handler: H,
+        event_priority: EventPriority,
+        blocking: bool,
+        packets: &PacketTypes,
+    ) -> Result<u32> {
+        let id = store_handler::<E, H>(handler)?;
+        let registered =
+            self.register_packet_event(id, E::EVENT_TYPE, event_priority, blocking, packets);
+        if let Err(error) = registered {
+            EVENT_HANDLERS
+                .lock()
+                .map_err(|e| e.to_string())?
+                .remove(&id);
+            return Err(error);
+        }
+        Ok(id)
+    }
+}
+
+fn store_handler<
+    E: FromIntoEvent + Send + Sync + 'static,
+    H: EventHandler<E> + Send + Sync + 'static,
+>(
+    handler: H,
+) -> Result<u32> {
+    let id = NEXT_HANDLER_ID.fetch_add(1, Ordering::Relaxed);
+    let wrapped = HandlerWrapper {
+        handler,
+        _phantom: PhantomData::<E>,
+    };
+    EVENT_HANDLERS
+        .lock()
+        .map_err(|e| e.to_string())?
+        .insert(id, Arc::new(wrapped));
+    Ok(id)
 }

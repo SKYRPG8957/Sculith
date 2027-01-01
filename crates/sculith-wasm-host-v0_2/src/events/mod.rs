@@ -12,6 +12,7 @@ use wasmtime::component::Resource;
 use crate::sculith;
 use sculith_core::{
     entity::player::Player,
+    net::PacketCallback,
     plugin::{BoxFuture, EventHandler, Payload},
     server::Server,
     world::World,
@@ -284,6 +285,7 @@ impl WasmPluginEventHandler {
         event: Box<dyn PendingWasmEvent>,
     ) -> wasmtime::Result<Box<dyn Any + Send>> {
         let handler_id = self.handler_id;
+        let packet_callback = PacketCallback::current();
         let function = self.plugin.instance::<crate::Plugin>().func_handle_event();
         self.plugin
             .store
@@ -302,8 +304,8 @@ impl WasmPluginEventHandler {
                     let dispatched_case = std::mem::discriminant(&wasm_event);
                     // The guest owns the input resources once lowered
                     // Only a successful return transfers the returned event's resources back to the host
-                    let (returned_event,) = guest
-                        .call(function, (handler_id, server_res, wasm_event))
+                    let (returned_event,) = packet_callback
+                        .scope(guest.call(function, (handler_id, server_res, wasm_event)))
                         .await?;
                     guest.with(|mut store| {
                         event.from_wasm(returned_event, dispatched_case, store.data_mut())
@@ -344,6 +346,15 @@ impl<E: Payload + ToFromWasmEvent + Clone + 'static> EventHandler<E> for WasmPlu
                 }
             }
         })
+    }
+
+    fn is_caller(&self) -> bool {
+        self.plugin.store.is_caller()
+    }
+
+    // `LegacySyncReentry` admits one call at a time for all Wasm plugins.
+    fn is_serialized(&self) -> bool {
+        true
     }
 }
 

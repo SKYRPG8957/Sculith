@@ -166,6 +166,7 @@ fn check_java(server: &Arc<Server>, player: &Arc<Player>) -> Result<()> {
         client.version.store(version);
         let window = pay_for_speed(server, player)?;
         pulse(player)?;
+        player.client.wait_for_packets();
 
         let mut frames = wire.0.try_lock().map_err(|_| "busy Java capture")?;
         assert!(
@@ -200,6 +201,9 @@ struct BedrockFrames {
 
 impl BedrockFrames {
     fn read(client: &BedrockClient) -> Result<Self> {
+        tokio::task::block_in_place(|| {
+            tokio::runtime::Handle::current().block_on(client.packets_seen());
+        });
         let mut queue = client.outgoing_packet_queue_recv.try_lock()?;
         let receiver = queue.as_mut().ok_or("missing Bedrock queue")?;
         let mut frames = Self::default();
@@ -458,6 +462,7 @@ async fn paid_beacon_pulses_after_cold_pump_restart_without_reopening() -> Resul
                 // construct it on demand and hide a missing chunk migration.
                 world.tick(&server);
                 assert_eq!(world.get_world_age(), 80);
+                java.client.packets_seen().await;
                 let frames = wire.0.try_lock().map_err(|_| "busy Java capture")?;
                 assert!(frames.iter().all(|(id, _)| *id != 61));
                 assert!(

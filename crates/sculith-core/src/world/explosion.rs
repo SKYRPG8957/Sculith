@@ -1056,6 +1056,8 @@ mod tests {
                     (&breeze, [0xb4, 0x38], "breeze_wind_charge.burst"),
                 ] {
                     assert_eq!(world.try_run_explosion(source, || true), !veto);
+                    bedrock.client.packets_seen().await;
+                    java.client.packets_seen().await;
                     let visible = !veto && distance <= 64.0;
                     assert_eq!(observer.java.swap(0, Relaxed), usize::from(visible));
                     if !visible {
