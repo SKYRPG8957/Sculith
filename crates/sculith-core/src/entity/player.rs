@@ -1,7 +1,7 @@
 pub mod advancement;
 mod beacon_payment;
 mod cartography;
-mod chunk_delivery;
+pub(crate) mod chunk_delivery;
 pub mod client_move;
 pub mod client_push;
 mod creative;

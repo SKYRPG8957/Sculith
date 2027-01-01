@@ -233,6 +233,9 @@ pub struct ChunkSender {
     /// Monotonic across resets, so a superseded dispatch can never match again.
     next_delivery_token: u64,
     pub in_flight_batches: u16,
+    /// A Java batch waits for plugins. Its chunks are still pending, so the next one
+    /// has to wait for it.
+    pub(crate) is_observed: bool,
     pub desired_rate: f32,
     pub send_quota: f32,
     pub max_in_flight: u16,
@@ -251,6 +254,7 @@ impl ChunkSender {
             batch_tick: 0,
             next_delivery_token: 0,
             in_flight_batches: 0,
+            is_observed: false,
             desired_rate: INITIAL_CHUNKS_PER_TICK,
             send_quota: 0.0,
             max_in_flight: 1,
@@ -966,9 +970,9 @@ impl ChunkSender {
         sent
     }
 
-    /// Queues Java terrain that can run a synchronous packet callback. The world
-    /// tick owns the batch, while its demand and ACKs share the sender lock.
-    pub(crate) fn commit_observed_java_batch(
+    /// Queues Java terrain that plugins look at. The demand and ACKs share the
+    /// sender lock, which is free while they do.
+    pub(crate) async fn commit_observed_java_batch(
         sender: &Mutex<Self>,
         batch: &PreparedBatch,
         encoded_chunks: &[EncodedChunk],
@@ -983,23 +987,24 @@ impl ChunkSender {
                 && matches!(client.connection_state.load(), ConnectionState::Play)
         };
         let current = || current_stream() && current_world() && current_view();
-        let mut state = lock();
-        if !current() {
-            return Vec::new();
-        }
-        state.settle_unencoded(batch, encoded_chunks);
-        drop(state);
-        if encoded_chunks.is_empty() {
+        let settle = || {
+            let mut state = lock();
+            let is_current = current();
+            if is_current {
+                state.settle_unencoded(batch, encoded_chunks);
+            }
+            is_current
+        };
+        if !settle() || encoded_chunks.is_empty() {
             return Vec::new();
         }
 
         let batched = batch.target_version >= JavaMinecraftVersion::V_1_20_2;
         if batched {
-            let Some(start) = client
-                .serialize_packet(&CChunkBatchStart)
-                .ok()
-                .and_then(|data| client.prepare_outgoing_packet(data, true))
-            else {
+            let Ok(start) = client.serialize_packet(&CChunkBatchStart) else {
+                return Vec::new();
+            };
+            let Some(start) = client.prepare_in_turn(start).await else {
                 return Vec::new();
             };
             let _state = lock();
@@ -1020,11 +1025,11 @@ impl ChunkSender {
             {
                 continue;
             }
-            let Some(packet) = client.prepare_outgoing_packet(chunk.payload.clone(), true) else {
+            let Some(packet) = client.prepare_in_turn(chunk.payload.clone()).await else {
                 break;
             };
 
-            // A callback can move the player or modify the column before it is queued.
+            // The player can move and the column can change before this is locked.
             let mut state = lock();
             if !current() {
                 break;
@@ -1048,13 +1053,9 @@ impl ChunkSender {
         }
 
         // Close an opened batch on the same play stream even if movement stopped it early.
-        let end = if batched && current_stream() {
-            client
-                .serialize_packet(&CChunkBatchEnd::new(sent.len() as u16))
-                .ok()
-                .and_then(|data| client.prepare_outgoing_packet(data, true))
-        } else {
-            None
+        let end = match client.serialize_packet(&CChunkBatchEnd::new(sent.len() as u16)) {
+            Ok(end) if batched && current_stream() => client.prepare_in_turn(end).await,
+            _ => None,
         };
         let mut state = lock();
         // The ACK handler also locks the sender, so count the end before it can be acknowledged.

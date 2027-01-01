@@ -2,10 +2,20 @@
 
 use std::{error::Error, time::Duration};
 
-use sculith_data::packet::clientbound::play::{DISCONNECT, INITIALIZE_BORDER, SET_ENTITY_MOTION};
+use sculith_data::packet::{
+    PacketId,
+    clientbound::play::{
+        CHUNK_BATCH_FINISHED, CHUNK_BATCH_START, DISCONNECT, FORGET_LEVEL_CHUNK, INITIALIZE_BORDER,
+        LEVEL_CHUNK_WITH_LIGHT, SET_CHUNK_CACHE_CENTER, SET_ENTITY_MOTION,
+    },
+};
+use sculith_world::chunk::ChunkData;
 
 use super::*;
-use crate::plugin::{Context, PacketNames, PluginMetadata};
+use crate::{
+    plugin::{Context, PacketNames, PluginMetadata},
+    world::chunker,
+};
 
 /// Stands for [`OutgoingPacket::Flush`].
 const FLUSH: Bytes = Bytes::new();
@@ -307,12 +317,12 @@ async fn a_kick_overtakes_what_waits_for_plugins_and_releases_it() -> Result<(),
     client.try_enqueue_packet(motion(1)?);
     client.try_enqueue_packet(motion(2)?);
     client.try_enqueue_packet_data_unobserved(movement(3)?);
-    assert_eq!(manager.waiting_packets.load(Ordering::Relaxed), 2);
+    assert_eq!(manager.sent_packets.waiting.load(Ordering::Relaxed), 2);
     assert!(client.pending_bytes.load(Ordering::Relaxed) > pending_bytes);
 
     client.try_kick(&TextComponent::text("Bye"));
     client.packets_seen().await;
-    assert_eq!(manager.waiting_packets.load(Ordering::Relaxed), 0);
+    assert_eq!(manager.sent_packets.waiting.load(Ordering::Relaxed), 0);
     assert!(!client.try_enqueue_packet_data(motion(4)?));
     let added_bytes = client.pending_bytes.load(Ordering::Relaxed) - pending_bytes;
     let sent = scene.sent_so_far();
@@ -347,5 +357,177 @@ async fn a_send_with_a_result_waits_for_the_packets_before_it() -> Result<(), Bo
     assert!(!client.try_enqueue_filtered(motion(3)?));
     assert_eq!(scene.sent().await?, [motion(1)?, motion(2)?]);
     drop(opener);
+    scene.end().await
+}
+
+/// Needs a while for every packet, and counts them.
+#[derive(Default)]
+struct Slow(AtomicUsize);
+
+impl EventHandler<PacketSentEvent> for Slow {
+    fn handle_blocking<'a>(
+        &'a self,
+        _server: &'a Arc<Server>,
+        _event: &'a mut PacketSentEvent,
+    ) -> BoxFuture<'a, ()> {
+        Box::pin(async move {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+            self.0.fetch_add(1, Ordering::Relaxed);
+        })
+    }
+}
+
+impl Slow {
+    /// Packets that keep a plugin busy for a tenth of a second.
+    const AHEAD: usize = 20;
+
+    fn with_packets_ahead(scene: &Scene) -> Result<Arc<Self>, Box<dyn Error>> {
+        let plugin = Arc::new(Self::default());
+        let manager = &scene.server.plugin_manager;
+        manager.register(plugin.clone(), EventPriority::Normal, true);
+        for _ in 0..Self::AHEAD {
+            scene.client()?.try_enqueue_packet(motion(1)?);
+        }
+        Ok(plugin)
+    }
+
+    fn has_packets_ahead(&self) -> bool {
+        self.0.load(Ordering::Relaxed) < Self::AHEAD
+    }
+}
+
+/// Somebody who walks into new chunks must not hold up the game.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_tick_does_not_wait_until_plugins_have_seen_a_view() -> Result<(), Box<dyn Error>> {
+    let mut scene = Scene::new().await?;
+    let viewer = scene.viewer.clone();
+    let world = viewer.world();
+    let old = viewer.watched_section.load();
+    *viewer
+        .registered_chunk_view
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner) = Some(old);
+    for column in old.all_chunks_within() {
+        viewer
+            .chunk_sender
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .mark_sent_out_of_band(column);
+    }
+    let next = Vector2::new(64, 0);
+    let chunk = ChunkData::empty_sync(next.x, next.y);
+    world.level.loaded_chunks.insert(next, chunk);
+    let plugin = Slow::with_packets_ahead(&scene)?;
+
+    let position = Vector3::new(1024.5, 100.0, 10.5);
+    viewer.get_entity().set_pos(position);
+    chunker::update_position(&viewer);
+    assert!(plugin.has_packets_ahead());
+    assert!(viewer.watched_section.load() == old);
+
+    // A new player gets the nearest chunk before all others, but not before its view.
+    let join = tokio::spawn({
+        let viewer = viewer.clone();
+        async move { world.send_center_chunk(&viewer).await }
+    });
+    let mut sent = Vec::new();
+    while sent.last() != Some(&CHUNK_BATCH_START.to_id(CURRENT_MC_VERSION)) {
+        let packet = tokio::time::timeout(Duration::from_secs(5), scene.queue.recv()).await?;
+        if let Some(OutgoingPacket::Data { data, .. }) = packet {
+            sent.push(data.as_ref().get_var_int()?.0);
+        }
+    }
+    let count = |packet: PacketId| {
+        let id = packet.to_id(CURRENT_MC_VERSION);
+        sent.iter().filter(|sent| **sent == id).count()
+    };
+    let view = count(SET_CHUNK_CACHE_CENTER);
+    let unloads = count(FORGET_LEVEL_CHUNK);
+    assert_eq!((view, unloads), (1, old.all_chunks_within().len()));
+    assert_eq!(
+        sent.get(Slow::AHEAD),
+        Some(&SET_CHUNK_CACHE_CENTER.to_id(CURRENT_MC_VERSION))
+    );
+    assert_eq!(viewer.watched_section.load().center, next);
+
+    scene.client()?.close();
+    join.await?;
+    viewer.clean_up_chunk_tickets(&viewer.world().level);
+    scene.end().await
+}
+
+/// Ticks go on while plugins look at a batch, and its chunks are still missing for them.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn chunks_that_wait_for_plugins_are_not_sent_twice() -> Result<(), Box<dyn Error>> {
+    let mut scene = Scene::new().await?;
+    let viewer = scene.viewer.clone();
+    let world = viewer.world();
+    let column = Vector2::new(0, 0);
+    let chunk = ChunkData::empty_sync(column.x, column.y);
+    world.level.loaded_chunks.insert(column, chunk);
+    viewer
+        .chunk_sender
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .enqueue_chunk(column);
+    let plugin = Slow::with_packets_ahead(&scene)?;
+
+    for _ in 0..3 {
+        viewer.tick(&scene.server);
+    }
+    assert!(plugin.has_packets_ahead());
+    let sent = scene.sent().await?;
+    let mut terrain = Vec::new();
+    for frame in &sent {
+        let id = frame.as_ref().get_var_int()?.0;
+        for packet in [
+            CHUNK_BATCH_START,
+            LEVEL_CHUNK_WITH_LIGHT,
+            CHUNK_BATCH_FINISHED,
+        ] {
+            if id == packet.to_id(CURRENT_MC_VERSION) {
+                terrain.push(packet);
+            }
+        }
+    }
+    assert_eq!(
+        terrain,
+        [
+            CHUNK_BATCH_START,
+            LEVEL_CHUNK_WITH_LIGHT,
+            CHUNK_BATCH_FINISHED
+        ]
+    );
+    scene.end().await
+}
+
+/// The view has to follow the player in the end, or the chunks around never arrive.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn plugins_that_answer_every_view_do_not_run_forever() -> Result<(), Box<dyn Error>> {
+    let scene = Scene::new().await?;
+    let viewer = scene.viewer.clone();
+    let world = viewer.world();
+    world.players.store(Arc::new(vec![viewer.clone()]));
+    let seen = Arc::new(AtomicUsize::new(0));
+    scene.observe({
+        let seen = seen.clone();
+        move |_, event| {
+            if event.packet_id == SET_CHUNK_CACHE_CENTER.to_id(CURRENT_MC_VERSION) {
+                let times = seen.fetch_add(1, Ordering::Relaxed) + 1;
+                let position = Vector3::new(1024.0 * times as f64, 100.0, 0.0);
+                event.player.request_teleport(position, 0.0, 0.0);
+            }
+        }
+    });
+    chunker::update_position(&viewer);
+    scene.client()?.packets_seen().await;
+    assert_eq!(seen.load(Ordering::Relaxed), 3);
+    assert_eq!(
+        viewer.watched_section.load().center,
+        Vector2::new(3 * 64, 0)
+    );
+
+    viewer.clean_up_chunk_tickets(&world.level);
+    world.players.store(Arc::default());
     scene.end().await
 }

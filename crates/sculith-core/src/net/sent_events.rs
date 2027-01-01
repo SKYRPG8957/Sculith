@@ -9,6 +9,7 @@ use std::{
     collections::VecDeque,
     future::Future,
     mem,
+    pin::pin,
     sync::{
         Arc, Mutex, MutexGuard, PoisonError,
         atomic::{AtomicBool, AtomicUsize, Ordering},
@@ -17,13 +18,15 @@ use std::{
 };
 
 use bytes::Bytes;
+use futures::FutureExt;
 use tokio::sync::Notify;
 use tracing::warn;
 
 use crate::{
-    entity::player::Player,
+    entity::player::{Player, chunk_delivery::ObservedTerrain},
     plugin::{PluginManager, server::packet::PacketSentEvent},
     server::Server,
+    world::chunker::ViewUpdate,
 };
 
 use super::decrement_pending_bytes;
@@ -43,12 +46,18 @@ const TURN_LIMIT: Duration = Duration::from_secs(5);
 const PACKETS_PER_TURN: u8 = 32;
 const TURN_TIME: Duration = Duration::from_millis(1);
 
-/// How many packets on all connections may wait for plugins before players
-/// take turns with their steps. Light handlers need most of a tick for them.
-const MANY_WAITING: usize = 8 * 1024;
+/// Players take turns with their steps once plugins need longer than this for
+/// the packets that wait on all connections.
+const TURNS_AFTER: Duration = Duration::from_millis(50);
 
-/// How many may wait before ticks are held back.
-const TOO_MANY_WAITING: usize = 4 * MANY_WAITING;
+/// How many packets may wait until then, whatever the speed of the plugins. Light
+/// handlers get about the higher number done. A player who joins gets some hundred
+/// packets at once, and others should not move differently because of that.
+const TURNS_LIMITS: [usize; 2] = [1024, 8 * 1024];
+
+/// Ticks are held back once plugins need this many times longer, which is a second.
+const PAUSE_TIMES: usize = 20;
+const PAUSE_LIMITS: [usize; 2] = [4 * 1024, 32 * 1024];
 
 /// How long ticks are held back at most. A plugin that hangs must not stop the server.
 const MAX_PAUSE: Duration = Duration::from_secs(1);
@@ -110,6 +119,22 @@ pub trait Connection: Sync {
     fn closed(&self) -> impl Future<Output = ()> + Send;
 }
 
+/// The rest of something that a tick began. It depends on what plugins do to its packets,
+/// and a tick must not wait until they have seen everything else that a player gets.
+pub enum Work {
+    View(ViewUpdate),
+    Terrain(ObservedTerrain),
+}
+
+impl Work {
+    async fn run(self) {
+        match self {
+            Self::View(update) => update.publish().await,
+            Self::Terrain(batch) => batch.send().await,
+        }
+    }
+}
+
 enum Entry<P> {
     Event {
         data: Bytes,
@@ -119,6 +144,10 @@ enum Entry<P> {
     Ready {
         packet: P,
         reserved: usize,
+    },
+    Work {
+        work: Box<Work>,
+        depth: u8,
     },
 }
 
@@ -255,14 +284,59 @@ impl<P> SentEvents<P> {
         data: Bytes,
         reserved: usize,
     ) -> bool {
-        let callback = self.callback();
+        let depth = self.depth();
         let entry = Entry::Event {
             data,
             reserved,
-            depth: callback.map_or(0, |callback| callback.depth.saturating_add(1)),
+            depth,
         };
-        let waiting = &server.plugin_manager.waiting_packets;
-        waiting.fetch_add(1, Ordering::Relaxed);
+        self.append(server, player, entry)
+    }
+
+    /// Does `work` once the packets sent so far are out. Everything sent later waits for it.
+    /// It is done when this returns if no plugin listens to packets.
+    pub(crate) fn in_turn(&self, player: &Arc<Player>, work: Work) {
+        let server = player.world().server.upgrade();
+        if let Some(server) = &server
+            && (self.is_busy() || server.plugin_manager.has_handlers::<PacketSentEvent>())
+        {
+            let work = Box::new(work);
+            let depth = self.depth();
+            self.append(server, player, Entry::Work { work, depth });
+            return;
+        }
+        let mut work = pin!(work.run());
+        let _runtime = server.as_ref().map(|server| server.runtime.enter());
+        if work.as_mut().now_or_never().is_none()
+            && let Some(server) = &server
+        {
+            // The first listener has been added in this moment.
+            PluginManager::wait_for_handlers(server, work);
+        }
+    }
+
+    /// How many callbacks in a row have led to what the caller sends.
+    fn depth(&self) -> u8 {
+        self.callback()
+            .map_or(0, |callback| callback.depth.saturating_add(1))
+    }
+
+    /// Whether plugins may not look at the packets of the work that runs now. See [`MAX_DEPTH`].
+    pub(crate) fn is_too_deep(&self) -> bool {
+        let too_deep = self.callback().is_some_and(|callback| {
+            callback.connection == self.id() && callback.depth >= MAX_DEPTH
+        });
+        if too_deep {
+            warn_about_loop();
+        }
+        too_deep
+    }
+
+    /// `false` if the connection is closed.
+    fn append(&self, server: &Server, player: &Arc<Player>, entry: Entry<P>) -> bool {
+        let callback = self.callback();
+        let load = &server.plugin_manager.sent_packets;
+        load.waiting.fetch_add(1, Ordering::Relaxed);
         let mut queue = self.lock();
         if self.is_busy() {
             if callback.is_some_and(|callback| callback.connection == self.id()) {
@@ -277,7 +351,7 @@ impl<P> SentEvents<P> {
         drop(queue);
         let started = (self.inner.start)(player);
         if !started {
-            self.discard(waiting, Vec::new());
+            self.discard(load, Vec::new());
         }
         started
     }
@@ -301,7 +375,7 @@ impl<P> SentEvents<P> {
     }
 
     /// Drops everything that waits, because the connection is closed.
-    fn discard(&self, waiting: &AtomicUsize, held: Vec<Held<P>>) {
+    fn discard(&self, load: &PacketLoad, held: Vec<Held<P>>) {
         let mut queue = self.lock();
         let mut entries = mem::take(&mut queue.nested);
         entries.append(&mut queue.waiting);
@@ -310,17 +384,18 @@ impl<P> SentEvents<P> {
         }
         let mut events = 0;
         let mut bytes = 0;
-        for entry in entries {
+        for entry in &entries {
             match entry {
                 Entry::Event { reserved, .. } => {
                     events += 1;
                     bytes += reserved;
                 }
                 Entry::Ready { reserved, .. } => bytes += reserved,
+                Entry::Work { .. } => events += 1,
             }
         }
         // The counters must be right once those who wait for these packets go on.
-        waiting.fetch_sub(events, Ordering::Relaxed);
+        load.finish(events);
         decrement_pending_bytes(&self.inner.pending_bytes, bytes);
         queue.advance();
         self.busy.store(false, Ordering::Release);
@@ -454,27 +529,43 @@ impl<P: Send> Delivery<'_, P> {
                 } => {
                     self.current = Some(reserved);
                     let packet = if depth < MAX_DEPTH {
-                        let callback = Callback {
-                            connection: self.events.id(),
-                            depth,
-                        };
-                        CALLBACK.scope(callback, client.run_callbacks(data)).await
+                        self.scope(depth, client.run_callbacks(data)).await
                     } else {
                         warn_about_loop();
                         (client.without_callbacks(data), Vec::new())
                     };
-                    self.release_current();
-                    let nested = mem::take(&mut self.events.lock().nested);
-                    if nested.is_empty() {
-                        client.publish_filtered(packet);
-                    } else {
-                        self.held.push(Held { nested, packet });
-                    }
+                    self.finish(client, packet);
+                }
+                Entry::Work { work, depth } => {
+                    self.current = Some(0);
+                    // Rare, so it should not make the task larger that runs for every packet.
+                    self.scope(depth, Box::pin(work.run())).await;
+                    self.finish(client, (None, Vec::new()));
                 }
             }
             if started.elapsed() >= TURN_TIME {
                 return;
             }
+        }
+    }
+
+    /// Packets that `call` sends to this connection do not wait behind the others.
+    async fn scope<F: Future>(&self, depth: u8, call: F) -> F::Output {
+        let callback = Callback {
+            connection: self.events.id(),
+            depth,
+        };
+        CALLBACK.scope(callback, call).await
+    }
+
+    /// Publishes `packet` after those that its callbacks sent.
+    fn finish<C: Connection<Packet = P>>(&mut self, client: &C, packet: FilteredPacket) {
+        self.release_current();
+        let nested = mem::take(&mut self.events.lock().nested);
+        if nested.is_empty() {
+            client.publish_filtered(packet);
+        } else {
+            self.held.push(Held { nested, packet });
         }
     }
 
@@ -494,7 +585,7 @@ impl<P: Send> Delivery<'_, P> {
 impl<P> Delivery<'_, P> {
     fn release_current(&mut self) {
         if let Some(reserved) = self.current.take() {
-            self.plugins.waiting_packets.fetch_sub(1, Ordering::Relaxed);
+            self.plugins.sent_packets.finish(1);
             decrement_pending_bytes(&self.events.inner.pending_bytes, reserved);
         }
     }
@@ -505,7 +596,7 @@ impl<P> Drop for Delivery<'_, P> {
         self.release_current();
         if !self.finished {
             self.events
-                .discard(&self.plugins.waiting_packets, mem::take(&mut self.held));
+                .discard(&self.plugins.sent_packets, mem::take(&mut self.held));
         }
     }
 }
@@ -521,11 +612,87 @@ fn warn_about_loop() {
     }
 }
 
+/// How far plugins are behind with the sent packets of all connections.
+pub struct PacketLoad {
+    /// Packets whose `PacketSentEvent` has yet to run.
+    pub(crate) waiting: AtomicUsize,
+    /// How many packets plugins get done in [`TURNS_AFTER`], as far as known.
+    speed: AtomicUsize,
+    /// How many packets are done since the speed was last measured.
+    finished: AtomicUsize,
+    /// Set when no packet was waiting any more in this time.
+    had_break: AtomicBool,
+    /// Set when a world withheld packets because plugins were behind.
+    is_late: AtomicBool,
+}
+
+impl Default for PacketLoad {
+    fn default() -> Self {
+        Self {
+            waiting: AtomicUsize::new(0),
+            speed: AtomicUsize::new(TURNS_LIMITS[1]),
+            finished: AtomicUsize::new(0),
+            had_break: AtomicBool::new(true),
+            is_late: AtomicBool::new(false),
+        }
+    }
+}
+
+impl PacketLoad {
+    fn finish(&self, packets: usize) {
+        self.finished.fetch_add(packets, Ordering::Relaxed);
+        if self.waiting.fetch_sub(packets, Ordering::Relaxed) == packets {
+            self.had_break.store(true, Ordering::Relaxed);
+        }
+    }
+
+    fn is_behind(&self) -> bool {
+        self.exceeds(1, TURNS_LIMITS)
+    }
+
+    fn is_far_behind(&self) -> bool {
+        self.exceeds(PAUSE_TIMES, PAUSE_LIMITS)
+    }
+
+    fn exceeds(&self, times: usize, [least, most]: [usize; 2]) -> bool {
+        let speed = self.speed.load(Ordering::Relaxed);
+        self.waiting.load(Ordering::Relaxed) >= (speed * times).clamp(least, most)
+    }
+
+    /// Measures the speed. `elapsed` is the time since the last call that
+    /// returned `true`, and `was_late` is about the same time.
+    fn measure(&self, elapsed: Duration, was_late: bool) -> bool {
+        // A plugin that hangs says nothing about its speed. It would not go on
+        // any sooner if ticks were held back earlier.
+        if elapsed < TURNS_AFTER || self.finished.load(Ordering::Relaxed) == 0 {
+            return false;
+        }
+        let finished = self.finished.swap(0, Ordering::Relaxed) as f64;
+        let mut speed = (finished * TURNS_AFTER.div_duration_f64(elapsed)) as usize;
+        if self.had_break.swap(false, Ordering::Relaxed) {
+            // They can do more than that, but how much more only shows once they get it.
+            let before = self.speed.load(Ordering::Relaxed);
+            speed = speed.max(if was_late {
+                before + before / 8
+            } else {
+                before
+            });
+        }
+        if self.waiting.load(Ordering::Relaxed) == 0 {
+            self.had_break.store(true, Ordering::Relaxed);
+        }
+        self.speed
+            .store(speed.min(TURNS_LIMITS[1]), Ordering::Relaxed);
+        true
+    }
+}
+
 /// Decides for one world when viewers see the steps of players.
 ///
 /// A step goes to everybody around, so in a crowd these are almost all packets.
 /// While plugins are behind, the players take turns. Viewers then only get the
 /// latest position of a player, and every tick as many as plugins can handle.
+/// How players push each other has to wait until everybody had a turn.
 #[derive(Default)]
 pub struct StepPacing {
     withholds: AtomicBool,
@@ -535,8 +702,8 @@ pub struct StepPacing {
 
 impl StepPacing {
     /// Called in every tick before players move.
-    pub(crate) fn begin(&self, plugins: &PluginManager) {
-        if plugins.waiting_packets.load(Ordering::Relaxed) >= MANY_WAITING {
+    pub(crate) fn begin(&self, load: &PacketLoad) {
+        if load.is_behind() {
             self.withholds.store(true, Ordering::Relaxed);
         }
     }
@@ -550,19 +717,19 @@ impl StepPacing {
     /// that viewers have missed, and returns whether there were any.
     pub(crate) fn take_turns(
         &self,
-        plugins: &PluginManager,
+        load: &PacketLoad,
         players: usize,
         mut show: impl FnMut(usize) -> bool,
     ) {
         if !self.withholds() {
             return;
         }
-        plugins.packets_are_late.store(true, Ordering::Relaxed);
+        load.is_late.store(true, Ordering::Relaxed);
         // Everybody gets a turn about once per second, however far behind plugins are.
         let mut due = players.div_ceil(20);
         let first = self.next.load(Ordering::Relaxed);
         for index in (first..).take(players).map(|index| index % players) {
-            if due == 0 && plugins.waiting_packets.load(Ordering::Relaxed) >= MANY_WAITING {
+            if due == 0 && load.is_behind() {
                 self.next.store(index, Ordering::Relaxed);
                 return;
             }
@@ -579,6 +746,8 @@ impl StepPacing {
 #[derive(Default)]
 pub struct TickPause {
     since: Option<Instant>,
+    measured: Option<Instant>,
+    was_late: bool,
     /// Start of the minute that the next two fields belong to.
     minute: Option<Instant>,
     last_late_second: Option<u64>,
@@ -588,10 +757,16 @@ pub struct TickPause {
 impl TickPause {
     /// When to ask again, or `None` if ticks may start.
     pub(crate) fn poll(&mut self, plugins: &PluginManager, now: Instant) -> Option<Instant> {
-        let too_many = plugins.waiting_packets.load(Ordering::Relaxed) >= TOO_MANY_WAITING;
-        if (plugins.packets_are_late.swap(false, Ordering::Relaxed) || too_many)
-            && self.is_late_again(now)
-        {
+        let load = &plugins.sent_packets;
+        let is_late = load.is_late.swap(false, Ordering::Relaxed);
+        self.was_late |= is_late;
+        let measured = *self.measured.get_or_insert(now);
+        if load.measure(now.duration_since(measured), self.was_late) {
+            self.measured = Some(now);
+            self.was_late = false;
+        }
+        let too_many = load.is_far_behind();
+        if (is_late || too_many) && self.is_late_again(now) {
             warn!(
                 "Plugins need too long for all the packets the server sends: {}. Players see \
                  each other move less often because of that. A handler that names its packet \
@@ -635,24 +810,60 @@ mod tests {
 
     #[test]
     fn ticks_wait_for_plugins_but_not_for_one_that_hangs() {
+        const TOO_MANY: usize = PAUSE_LIMITS[1];
         let plugins = PluginManager::new(Vec::new());
         let mut pause = TickPause::default();
         let start = Instant::now();
-        let mut may_tick = |waiting, millis| {
-            plugins.waiting_packets.store(waiting, Ordering::Relaxed);
+        let mut may_tick = |packets, millis| {
+            let waiting = &plugins.sent_packets.waiting;
+            waiting.store(packets, Ordering::Relaxed);
             let now = start + Duration::from_millis(millis);
             let retry = pause.poll(&plugins, now);
             assert!(retry.is_none_or(|retry| retry > now));
             retry.is_none()
         };
         assert!(may_tick(0, 0));
-        assert!(!may_tick(TOO_MANY_WAITING, 1));
-        assert!(may_tick(TOO_MANY_WAITING - 1, 50));
+        assert!(!may_tick(TOO_MANY, 1));
+        assert!(may_tick(TOO_MANY - 1, 50));
 
-        assert!(!may_tick(TOO_MANY_WAITING * 2, 100));
-        assert!(!may_tick(TOO_MANY_WAITING * 2, 1_099));
-        assert!(may_tick(TOO_MANY_WAITING * 2, 1_100));
-        assert!(!may_tick(TOO_MANY_WAITING * 3, 1_101));
+        assert!(!may_tick(TOO_MANY * 2, 100));
+        assert!(!may_tick(TOO_MANY * 2, 1_099));
+        assert!(may_tick(TOO_MANY * 2, 1_100));
+        assert!(!may_tick(TOO_MANY * 3, 1_101));
+        // No packet was done in all this time, so the speed is as unknown as before.
+        assert!(may_tick(TOO_MANY - 1, 9_000));
+    }
+
+    #[test]
+    fn slow_plugins_get_fewer_packets_ahead() {
+        let load = PacketLoad::default();
+        let limits = || {
+            let least = |is_reached: fn(&PacketLoad) -> bool| {
+                (0..=PAUSE_LIMITS[1]).step_by(8).find(|&packets| {
+                    load.waiting.store(packets, Ordering::Relaxed);
+                    is_reached(&load)
+                })
+            };
+            (
+                least(PacketLoad::is_behind),
+                least(PacketLoad::is_far_behind),
+            )
+        };
+        for (finished, limits_then) in [
+            // Only from now on all the time is for packets that wait.
+            (4_000, (8_192, 32_768)),
+            (4_000, (4_000, 32_768)),
+            (1_200, (1_200, 24_000)),
+            (400, (1_024, 8_000)),
+            (1, (1_024, 4_096)),
+        ] {
+            load.waiting.store(40_000, Ordering::Relaxed);
+            load.finish(finished);
+            assert!(!load.measure(TURNS_AFTER / 2, false));
+            assert!(load.measure(TURNS_AFTER, false));
+            let (turns, pause) = limits();
+            assert_eq!((turns, pause), (Some(limits_then.0), Some(limits_then.1)));
+        }
     }
 
     #[test]
@@ -674,43 +885,57 @@ mod tests {
     fn players_take_turns_with_as_many_steps_as_plugins_can_handle() {
         const PLAYERS: usize = 200;
         let plugins = PluginManager::new(Vec::new());
-        let waiting = &plugins.waiting_packets;
+        let load = &plugins.sent_packets;
+        let waiting = || load.waiting.load(Ordering::Relaxed);
         let pacing = StepPacing::default();
+        let mut pause = TickPause::default();
+        let start = Instant::now();
         let mut last_shown = [0; PLAYERS];
-        for tick in 1..=400 {
-            let handled = 2_500.min(waiting.load(Ordering::Relaxed));
-            waiting.fetch_sub(handled, Ordering::Relaxed);
-            pacing.begin(&plugins);
-            let mut show = |player: usize| {
-                last_shown[player] = tick;
-                waiting.fetch_add(PLAYERS - 1, Ordering::Relaxed);
-                true
-            };
-            if !pacing.withholds() {
-                assert_eq!(tick, 1);
-                (0..PLAYERS).for_each(|player| assert!(show(player)));
-            }
-            pacing.take_turns(&plugins, PLAYERS, &mut show);
-            if tick > 20 {
-                assert!(last_shown.iter().all(|shown| tick - shown <= 20));
-            }
-            if tick > 200 {
-                // No more than that wait, and plugins are still busy all the time.
-                let waiting = waiting.load(Ordering::Relaxed);
-                assert!((MANY_WAITING..MANY_WAITING + PLAYERS).contains(&waiting));
+        let mut tick = 0;
+        for speed in [2_500, 6_000, 2_200] {
+            for round in 1..=400 {
+                tick += 1;
+                load.finish(waiting().min(speed));
+                pause.poll(&plugins, start + TURNS_AFTER * tick);
+                pacing.begin(load);
+                let mut show = |player: usize| {
+                    last_shown[player] = tick;
+                    load.waiting.fetch_add(PLAYERS - 1, Ordering::Relaxed);
+                    true
+                };
+                if !pacing.withholds() {
+                    assert_eq!(tick, 1);
+                    (0..PLAYERS).for_each(|player| assert!(show(player)));
+                }
+                pacing.take_turns(load, PLAYERS, &mut show);
+                if tick > 20 {
+                    assert!(last_shown.iter().all(|shown| tick - shown <= 20));
+                }
+                if round > 200 {
+                    // No more than that wait, and plugins are still busy all the time.
+                    assert!((speed..speed * 4 / 3 + PLAYERS).contains(&waiting()));
+                }
             }
         }
 
-        // Nobody is left out once plugins have caught up.
-        waiting.store(0, Ordering::Relaxed);
-        pacing.begin(&plugins);
+        // Nobody is left out once plugins have caught up, and their speed is not forgotten.
+        let speed = load.speed.load(Ordering::Relaxed);
+        load.finish(waiting());
+        pacing.begin(load);
         let mut shown = Vec::new();
-        pacing.take_turns(&plugins, 3, |player| {
+        pacing.take_turns(load, 3, |player| {
             shown.push(player);
             true
         });
         shown.sort_unstable();
         assert_eq!(shown, [0, 1, 2]);
         assert!(!pacing.withholds());
+        for _ in 0..100 {
+            tick += 1;
+            load.waiting.fetch_add(10, Ordering::Relaxed);
+            load.finish(10);
+            pause.poll(&plugins, start + TURNS_AFTER * tick);
+        }
+        assert!(load.speed.load(Ordering::Relaxed) <= speed * 9 / 8);
     }
 }

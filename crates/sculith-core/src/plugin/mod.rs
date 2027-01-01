@@ -10,10 +10,7 @@ use std::{
     ffi::OsStr,
     path::{Path, PathBuf},
     pin::Pin,
-    sync::{
-        Arc, OnceLock, RwLock as SyncRwLock, RwLockReadGuard,
-        atomic::{AtomicBool, AtomicUsize},
-    },
+    sync::{Arc, OnceLock, RwLock as SyncRwLock, RwLockReadGuard, atomic::AtomicBool},
     thread::ThreadId,
     time::Duration,
 };
@@ -38,7 +35,7 @@ mod recovery;
 
 use crate::{
     LOGGER_IMPL,
-    net::{bedrock::BedrockVersions, java::JavaVersions},
+    net::{bedrock::BedrockVersions, java::JavaVersions, sent_events::PacketLoad},
     server::Server,
 };
 pub use api::*;
@@ -274,10 +271,7 @@ pub struct PluginManager {
     choice_scan: tokio::sync::Mutex<()>,
     native_code_loaded: SyncRwLock<bool>,
     restarts: recovery::Restarts,
-    /// Sent packets on all connections whose `PacketSentEvent` has yet to run.
-    pub(crate) waiting_packets: AtomicUsize,
-    /// Set when a world withheld packets, because too many were waiting already.
-    pub(crate) packets_are_late: AtomicBool,
+    pub(crate) sent_packets: PacketLoad,
     packet_turns: Semaphore,
     // Thread ID of the thread that created the plugin manager.
     // Permission prompts use rustyline, which is only safe on this thread.
@@ -373,8 +367,7 @@ impl PluginManager {
             choice_scan: tokio::sync::Mutex::new(()),
             native_code_loaded: SyncRwLock::new(false),
             restarts: recovery::Restarts::default(),
-            waiting_packets: AtomicUsize::new(0),
-            packets_are_late: AtomicBool::new(false),
+            sent_packets: PacketLoad::default(),
             packet_turns: Semaphore::new(1),
             main_thread_id: std::thread::current().id(),
         }

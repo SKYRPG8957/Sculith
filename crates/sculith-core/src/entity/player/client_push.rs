@@ -107,7 +107,9 @@ impl Player {
             self.send_hurt_velocity();
             return;
         }
-        if entity.velocity_dirty.swap(false, Ordering::SeqCst)
+        // While plugins are behind, viewers only see where a push has moved the player.
+        if !entity.world.load().step_pacing.withholds()
+            && entity.velocity_dirty.swap(false, Ordering::SeqCst)
             && entity.velocity_changed_since_sent()
         {
             // Vanilla `needsSync`: watchers only, Java clients predict their own pushes

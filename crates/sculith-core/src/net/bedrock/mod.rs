@@ -710,7 +710,7 @@ pub struct BedrockClient {
     /// Tracks total buffered payload bytes in the outgoing queues.
     pub pending_bytes: Arc<AtomicUsize>,
     /// Packets on their way to `outgoing_packet_queue_send` that wait for plugins.
-    sent_events: SentEvents<OutgoingPacket>,
+    pub(crate) sent_events: SentEvents<OutgoingPacket>,
     listed_players: std::sync::Mutex<HashMap<uuid::Uuid, Bytes>>,
 
     /// The packet encoder for outgoing packets.
@@ -2042,6 +2042,12 @@ impl BedrockClient {
         observe: bool,
         in_turn: bool,
     ) -> TranslatedPacket {
+        if self.sent_events.is_too_deep() {
+            return (
+                sent_events::Connection::without_callbacks(self, packet_data),
+                Vec::new(),
+            );
+        }
         if let Some((server, mut event)) = self.prepare_play_sent_event(&packet_data, observe) {
             if in_turn {
                 self.sent_events.turn(&server).await;
@@ -2237,7 +2243,7 @@ impl BedrockClient {
 
     /// Run packet callbacks before taking the sender lock. Even a cancelled
     /// publisher can carry extras which must still be queued in order.
-    pub(crate) fn prepare_chunk_publisher(
+    pub(crate) async fn prepare_chunk_publisher(
         &self,
         view: &CNetworkChunkPublisherUpdate,
     ) -> Option<(TranslatedPacket, bool)> {
@@ -2245,7 +2251,7 @@ impl BedrockClient {
             return None;
         }
         let packet = self.serialize_packet(view).ok()?;
-        let translated = self.translate_outgoing(packet.clone(), true);
+        let translated = self.translate_outgoing_async(packet.clone(), true).await;
         let mut frames = translated.0.iter().chain(&translated.1);
         let published = if self.is_current_protocol() {
             // A hook may replace the primary frame or append a second publisher.

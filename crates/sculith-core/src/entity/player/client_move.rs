@@ -1984,8 +1984,8 @@ mod tests {
         // Far behind, so only one of the two players gets a turn per tick.
         let players = [bedrock.clone(), java.clone()];
         let tick = || world.process_player_packets(&players, None, true, None);
-        manager.waiting_packets.store(1 << 20, Relaxed);
-        world.step_pacing.begin(manager);
+        manager.sent_packets.waiting.store(1 << 20, Relaxed);
+        world.step_pacing.begin(&manager.sent_packets);
         for x in [10.0, 10.25, 10.5] {
             bedrock.apply_client_move_for(&server, test_move(x, 45.0, 10.0));
             java.apply_client_move_for(&server, test_move(x + 3.0, 0.0, 0.0));
@@ -2003,7 +2003,7 @@ mod tests {
         assert_eq!(seen().await, [to_bedrock]);
 
         // Viewers know the position now, so the next step is relative to it again.
-        manager.waiting_packets.store(0, Relaxed);
+        manager.sent_packets.waiting.store(0, Relaxed);
         tick();
         let step =
             CUpdateEntityPos::new(bedrock.entity_id().into(), Vector3::new(1024, 0, 0), true);
@@ -2011,13 +2011,70 @@ mod tests {
         assert_eq!(seen().await, [to_java(2, payload(&step)?)]);
 
         // The player missed the last turn, for instance in a change of worlds.
-        manager.waiting_packets.store(1 << 20, Relaxed);
-        world.step_pacing.begin(manager);
+        manager.sent_packets.waiting.store(1 << 20, Relaxed);
+        world.step_pacing.begin(&manager.sent_packets);
         bedrock.apply_client_move_for(&server, test_move(11.0, 45.0, 10.0));
-        world.step_pacing.take_turns(manager, 0, |_| false);
+        world
+            .step_pacing
+            .take_turns(&manager.sent_packets, 0, |_| false);
         bedrock.apply_client_move_for(&server, test_move(11.25, 45.0, 10.0));
         let absolute = payload(&bedrock.absolute_position_packet(position(11.25), true))?;
         assert_eq!(seen().await, [to_java(0, absolute)]);
+
+        java_client.clear_player();
+        bedrock_client.player.store(Arc::new(None));
+        world.players.store(Arc::default());
+        bedrock_client.close().await;
+        world.level.shutdown().await;
+        Ok(())
+    }
+
+    /// In a crowd everybody is pushed all the time, and everybody around gets to know.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn viewers_get_pushes_once_plugins_have_caught_up()
+    -> Result<(), Box<dyn std::error::Error>> {
+        use std::sync::atomic::Ordering::Relaxed;
+
+        use sculith_data::packet::clientbound::play::SET_ENTITY_MOTION;
+        use sculith_util::math::vector3::Vector3;
+
+        let directory = tempfile::tempdir()?;
+        let (server, world, [bedrock, java], bedrock_client) = facing_players(&directory).await?;
+        let java_client = java.client.java().ok_or("expected Java viewer")?;
+        let observer = PacketObserver::default();
+        let manager = &server.plugin_manager;
+        manager.register(Arc::new(observer.clone()), EventPriority::Normal, true);
+        let motion = SET_ENTITY_MOTION.to_id(CURRENT_MC_VERSION);
+        let sent = async || {
+            bedrock.send_velocity_changes();
+            world.packets_seen().await;
+            let packets = observer.take();
+            let to_java = |viewer: &str| viewer == java.gameprofile.name;
+            packets
+                .iter()
+                .filter(|(viewer, id, _)| to_java(viewer) && *id == motion)
+                .count()
+        };
+        let entity = bedrock.get_entity();
+        let push = |x| {
+            entity.velocity.store(Vector3::new(x, 0.0, 0.0));
+            entity.velocity_dirty.store(true, Relaxed);
+        };
+
+        push(0.25);
+        assert_eq!(sent().await, 1);
+        manager.sent_packets.waiting.store(1 << 20, Relaxed);
+        world.step_pacing.begin(&manager.sent_packets);
+        push(0.5);
+        assert_eq!(sent().await, 0);
+        // A blow has to show at once.
+        entity.mark_hurt();
+        assert_eq!(sent().await, 1);
+        push(0.75);
+        assert_eq!(sent().await, 0);
+        manager.sent_packets.waiting.store(0, Relaxed);
+        world.process_player_packets(&[bedrock.clone(), java.clone()], None, true, None);
+        assert_eq!(sent().await, 1);
 
         java_client.clear_player();
         bedrock_client.player.store(Arc::new(None));

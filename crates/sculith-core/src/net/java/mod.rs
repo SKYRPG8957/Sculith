@@ -250,7 +250,7 @@ pub struct JavaClient {
     /// Tracks total buffered payload bytes in the outgoing queue.
     pub pending_bytes: Arc<AtomicUsize>,
     /// Packets on their way to `outgoing_packet_queue_send` that wait for plugins.
-    sent_events: SentEvents<OutgoingPacket>,
+    pub(crate) sent_events: SentEvents<OutgoingPacket>,
     outgoing_packet_queue_recv: Option<UnboundedReceiver<OutgoingPacket>>,
     /// The packet encoder for outgoing packets.
     network_writer: std::sync::Mutex<Option<TCPNetworkEncoder<BufWriter<JavaWriteHalf>>>>,
@@ -762,9 +762,16 @@ impl JavaClient {
     }
 
     /// [`Self::prepare_outgoing_packet`] for asynchronous code.
-    async fn prepare_in_turn(&self, packet_data: Bytes) -> Option<PreparedOutgoingPacket> {
+    pub(crate) async fn prepare_in_turn(
+        &self,
+        packet_data: Bytes,
+    ) -> Option<PreparedOutgoingPacket> {
         if self.close_token.is_cancelled() {
             return None;
+        }
+        if self.sent_events.is_too_deep() {
+            return sent_events::Connection::without_callbacks(self, packet_data)
+                .map(PreparedOutgoingPacket::unchanged);
         }
         let Some((server, player)) = self.sent_event_target(&packet_data, true, None) else {
             return Some(PreparedOutgoingPacket::unchanged(packet_data));

@@ -3,13 +3,16 @@ use std::sync::{
     atomic::Ordering::{Acquire, Relaxed},
 };
 
+use sculith_world::cylindrical_chunk_iterator::Cylindrical;
+
 use crate::{
     entity::EntityBase,
     net::{
         ChunkSender, ClientPlatform,
         bedrock::BedrockClient,
-        chunk_sender::{DispatchedChunk, terrain_trace_start},
+        chunk_sender::{DispatchedChunk, EncodedChunk, PreparedBatch, terrain_trace_start},
         java::JavaClient,
+        sent_events::Work,
     },
     plugin::{server::packet::PacketSentEvent, world::chunk_send::ChunkSend},
     server::{Server, TickDeadline},
@@ -17,6 +20,50 @@ use crate::{
 };
 
 use super::Player;
+
+/// Java terrain that plugins have to see first.
+pub struct ObservedTerrain {
+    player: Arc<Player>,
+    world: Arc<World>,
+    batch: PreparedBatch,
+    encoded: Vec<EncodedChunk>,
+    view: Cylindrical,
+}
+
+impl ObservedTerrain {
+    pub(crate) async fn send(self) {
+        let Self {
+            player,
+            world,
+            batch,
+            encoded,
+            view,
+        } = self;
+        let Some(client) = player.client.java() else {
+            return;
+        };
+        let current_view = || {
+            player.chunk_send_epoch.load(Relaxed) == batch.epoch_snapshot
+                && player.watched_section.load() == view
+        };
+        let current_world = || Arc::ptr_eq(&player.world(), &world);
+        let sent = ChunkSender::commit_observed_java_batch(
+            &player.chunk_sender,
+            &batch,
+            &encoded,
+            client,
+            current_view,
+            current_world,
+        )
+        .await;
+        player
+            .chunk_sender
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .is_observed = false;
+        player.pair_entities_in_chunks(&world, &sent);
+    }
+}
 
 impl Player {
     pub(super) fn enqueue_loaded_chunks(&self) {
@@ -101,6 +148,9 @@ impl Player {
         }
         let preparing = terrain_trace_start();
         let Some((mut batch, view)) = self.chunk_sender.try_lock().ok().and_then(|mut sender| {
+            if sender.is_observed {
+                return None;
+            }
             let epoch = self.chunk_send_epoch.load(Relaxed);
             let view = self.watched_section.load();
             sender
@@ -162,15 +212,25 @@ impl Player {
             {
                 sender.commit_current_java_batch(&batch, &encoded, client, current_epoch)
             } else {
+                let player = client.player.load_full();
+                let Some(player) = player
+                    .as_ref()
+                    .as_ref()
+                    .filter(|player| std::ptr::eq(player.as_ref(), self))
+                else {
+                    return;
+                };
+                sender.is_observed = true;
                 drop(sender);
-                ChunkSender::commit_observed_java_batch(
-                    &self.chunk_sender,
-                    &batch,
-                    &encoded,
-                    client,
-                    current,
-                    current_world,
-                )
+                let terrain = ObservedTerrain {
+                    player: player.clone(),
+                    world: world.clone(),
+                    batch,
+                    encoded,
+                    view,
+                };
+                client.sent_events.in_turn(player, Work::Terrain(terrain));
+                return;
             }
         };
         self.pair_entities_in_chunks(world, &sent);

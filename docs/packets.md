@@ -17,9 +17,10 @@ on. Packets to the same player that follow wait behind it, whether a handler
 wants them or not, so the client receives everything in the order in which it
 was sent. To undo an action, cancel the event of that action and not its packet.
 
-Terrain, maps, the recipe book, teleports and the packets that spawn a Bedrock
-player depend on the result of their callbacks. Here the server waits for the
-packets ahead and runs the callbacks at once. A packet that a callback sends to
+Maps, the recipe book, teleports and the packets that spawn a Bedrock player
+depend on the result of their callbacks. Here the server waits for the packets
+ahead and runs the callbacks at once. Terrain depends on it as well, but takes
+its turn in the queue while the game goes on. A packet that a callback sends to
 the same player goes out before the packet of the event. It has callbacks of its
 own. After three packets in a row that were sent this way, the next one goes out
 without callbacks, so that handlers cannot answer each other forever.
@@ -28,11 +29,13 @@ A player who is disconnected receives the disconnect packet next, and the
 packets that still wait are dropped.
 
 A crowd of players produces most packets, because everybody gets each step of
-everybody else. While more than eight thousand packets wait for plugins, the
-players take turns: viewers get only the latest position of a player, less often
-but still about once a second, and the game keeps its speed. If four times as
-many packets wait all the same, ticks pause for up to a second. The server log
-names plugins that are behind in more than four seconds of a minute.
+everybody else. The server measures how fast plugins handle them. Once they need
+longer than a tick for the packets that wait, the players take turns: viewers get
+only the latest position of a player, less often but still about once a second,
+and the game keeps its speed. They also get no velocity for players who bump into
+each other, only for knockback. If plugins still need more than a second for what
+waits, ticks pause, each time for a second at most. The server log names plugins
+that are behind in more than four seconds of a minute.
 
 ## Choosing packet types
 

@@ -5822,6 +5822,7 @@ pub(super) mod tests {
             .unwrap_or_else(PoisonError::into_inner) = Some(view);
         java.get_entity().set_pos(Vector3::new(1024.5, 100.0, 10.5));
         crate::world::chunker::update_position(&java);
+        client.packets_seen().await;
         let retired = !java
             .chunk_sender
             .lock()
@@ -5829,7 +5830,6 @@ pub(super) mod tests {
             .is_chunk_ready(&accepted);
         java.clean_up_chunk_tickets(&world.level);
 
-        client.packets_seen().await;
         client.clear_player();
         client.close();
         bedrock_client.close().await;
@@ -6238,6 +6238,7 @@ pub(super) mod tests {
         // Neither rotation nor movement is required to recover the queued center.
         for _ in 0..5 {
             java.tick(&server);
+            client.packets_seen().await;
             if java.watched_section.load().center == next {
                 break;
             }
@@ -6248,6 +6249,7 @@ pub(super) mod tests {
         assert!(!sender().is_chunk_ready(&old.center));
         assert!(sender().pending_chunks.contains(&next));
         chunker::update_position(&java);
+        client.packets_seen().await;
         assert_eq!(hook.0.load(Relaxed), 3);
         client.clear_player();
         client.close();
@@ -8269,6 +8271,7 @@ pub(super) mod tests {
                 .unwrap_or_else(PoisonError::into_inner)
         };
         crate::world::chunker::update_position(&player);
+        client.packets_seen().await;
         assert!(!client.chunk_view_published());
         assert!(sender().pending_chunks.is_empty());
         assert_eq!(
@@ -8278,6 +8281,7 @@ pub(super) mod tests {
 
         // Rewriting the publisher into an unrelated frame cannot admit terrain either.
         crate::world::chunker::update_position(&player);
+        client.packets_seen().await;
         assert!(!client.chunk_view_published());
         assert!(sender().pending_chunks.is_empty());
         let _ = receiver.try_recv()?;
@@ -8285,6 +8289,7 @@ pub(super) mod tests {
         // The stationary retry triggers a nested teleport in the callback.
         for _ in 0..5 {
             player.tick(&server);
+            client.packets_seen().await;
             if client.chunk_view_published() {
                 break;
             }
@@ -8292,7 +8297,6 @@ pub(super) mod tests {
         assert!(client.chunk_view_published());
         assert_eq!(sender().pending_chunks.len(), 13);
         assert!(sender().pending_chunks.contains(&Vector2::new(20, -5)));
-        client.packets_seen().await;
         let mut updates = Vec::new();
         while let Ok(packet) = receiver.try_recv() {
             if let Some((id, payload)) = super::super::split_raw_packet(&packet.data)

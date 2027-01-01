@@ -18,7 +18,9 @@ use crate::{
         EntityBase,
         player::{HeldChunkTickets, Player},
     },
-    net::{ChunkSender, ClientPlatform},
+    net::{
+        ChunkSender, ClientPlatform, bedrock::BedrockClient, java::JavaClient, sent_events::Work,
+    },
     server::Server,
     world::World,
 };
@@ -467,57 +469,127 @@ pub fn update_position(player: &Arc<Player>) {
         install_bedrock_view(player, new_cylindrical, demand, &watch.unloading);
     }
     *registered = Some(new_cylindrical);
+    let epoch = player.chunk_send_epoch.load(Relaxed);
     drop(registered);
 
-    if let Some(((client, revision), demand)) = publication.zip(demand) {
-        let packet = client.prepare_chunk_publisher(&bedrock_view_packet(new_cylindrical, pos));
-        let mut sender = player
-            .chunk_sender
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        // A packet callback can publish a newer view before this one resumes.
-        if client.chunk_view_revision() == revision && Arc::ptr_eq(&world, &player.world()) {
-            if let Some((frames, published)) = packet
-                && client.queue_play_translation(frames)
-                && published
-            {
-                enqueue_current_bedrock_columns(player, &world, &mut sender, &demand.loading);
-                client.publish_chunk_view(revision);
-                player.chunk_view_publication.store(ViewPublication::Ready);
-            } else {
-                player.chunk_view_publication.store(ViewPublication::Retry);
-            }
-        }
-    } else {
-        publish_java_view(player, &world, previous, new_cylindrical, watch);
+    let update = Work::View(ViewUpdate {
+        player: player.clone(),
+        world: world.clone(),
+        view: new_cylindrical,
+        epoch,
+        bedrock: publication
+            .zip(demand)
+            .map(|((_, revision), demand)| (revision, demand.loading)),
+    });
+    match player.client.as_ref() {
+        ClientPlatform::Java(client) => client.sent_events.in_turn(player, update),
+        ClientPlatform::Bedrock(client) => client.sent_events.in_turn(player, update),
     }
     changes.dispatch(&world);
 }
 
-fn publish_java_view(
-    player: &Player,
-    world: &World,
-    previous: Option<Cylindrical>,
+/// Tells the client about the view that [`update_position`] has registered.
+pub(crate) struct ViewUpdate {
+    player: Arc<Player>,
+    world: Arc<World>,
     view: Cylindrical,
-    mut demand: ColumnDelta,
-) {
-    let Some(client) = player.client.java() else {
-        return;
-    };
-    let packet = client
-        .serialize_packet(&CCenterChunk {
-            chunk_x: view.center.x.into(),
-            chunk_z: view.center.y.into(),
-        })
-        .ok()
-        .and_then(|center| {
-            let prepared = client.prepare_outgoing_packet(center.clone(), true)?;
-            Some((prepared, center))
-        });
+    epoch: u32,
+    /// Revision of a Bedrock view, and the columns to request for it.
+    bedrock: Option<(u64, Vec<Vector2<i32>>)>,
+}
 
-    // A callback can teleport again while the center packet is being prepared.
-    // The registered view owns world watches. Only the last published one owns
-    // Java's sender demand, so a nested move must start from that earlier view.
+impl ViewUpdate {
+    /// The player can have moved on since. Then this publishes the newest view, so that
+    /// even somebody who flies while plugins are far behind gets terrain.
+    pub(crate) async fn publish(self) {
+        let registered = *self
+            .player
+            .registered_chunk_view
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let Some(view) = registered else {
+            return;
+        };
+        // The view of a teleport must not overtake the teleport itself.
+        let teleported = self.player.chunk_send_epoch.load(Relaxed) != self.epoch;
+        if (teleported && view != self.view) || !Arc::ptr_eq(&self.world, &self.player.world()) {
+            return;
+        }
+        match (self.player.client.as_ref(), self.bedrock) {
+            (ClientPlatform::Java(client), _) => {
+                publish_java_view(&self.player, &self.world, client, view).await;
+            }
+            (ClientPlatform::Bedrock(client), Some(request)) => {
+                publish_bedrock_view(&self.player, &self.world, client, view, request).await;
+            }
+            (ClientPlatform::Bedrock(_), None) => {}
+        }
+    }
+}
+
+async fn publish_bedrock_view(
+    player: &Player,
+    world: &Arc<World>,
+    client: &BedrockClient,
+    view: Cylindrical,
+    (requested, mut columns): (u64, Vec<Vector2<i32>>),
+) {
+    let revision = client.chunk_view_revision();
+    if client.chunk_view_published() {
+        return;
+    }
+    if revision != requested {
+        columns = ColumnSet::BedrockTerrain.changes(None, view).loading;
+    }
+    let pos = player.get_entity().block_pos.load();
+    let packet = client
+        .prepare_chunk_publisher(&bedrock_view_packet(view, pos))
+        .await;
+
+    // The view can change until this is locked. A newer one has its own update.
+    let registered = player
+        .registered_chunk_view
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let mut sender = player
+        .chunk_sender
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    if *registered != Some(view)
+        || client.chunk_view_revision() != revision
+        || !Arc::ptr_eq(world, &player.world())
+    {
+        return;
+    }
+    if let Some((frames, published)) = packet
+        && client.queue_play_translation(frames)
+        && published
+    {
+        enqueue_current_bedrock_columns(player, world, &mut sender, &columns);
+        client.publish_chunk_view(revision);
+        player.chunk_view_publication.store(ViewPublication::Ready);
+    } else {
+        player.chunk_view_publication.store(ViewPublication::Retry);
+    }
+}
+
+async fn publish_java_view(player: &Player, world: &World, client: &JavaClient, view: Cylindrical) {
+    if player.chunk_view_publication.load() != ViewPublication::Preparing {
+        return;
+    }
+    let center = client.serialize_packet(&CCenterChunk {
+        chunk_x: view.center.x.into(),
+        chunk_z: view.center.y.into(),
+    });
+    let packet = match center {
+        Ok(center) => client
+            .prepare_in_turn(center.clone())
+            .await
+            .map(|packet| (packet, center)),
+        Err(_) => None,
+    };
+
+    // The view can change until this is locked. A newer one has its own update.
     let registered = player
         .registered_chunk_view
         .lock()
@@ -529,11 +601,11 @@ fn publish_java_view(
     {
         return;
     }
+    // The registered view owns world watches. Only the last published one owns
+    // Java's sender demand.
     let published = player.watched_section.load();
     let committed = (published.view_distance != NonZero::<u8>::MIN).then_some(published);
-    if previous != committed {
-        demand = ColumnSet::EntityWatch.changes(committed, view);
-    }
+    let mut demand = ColumnSet::EntityWatch.changes(committed, view);
     let mut sender = player
         .chunk_sender
         .lock()
@@ -598,29 +670,18 @@ fn queue_java_chunk_unloads(player: &Player, world: &World, unloading: &[Vector2
     let Some(client) = player.client.java() else {
         return;
     };
-    let current = || !client.is_closed() && std::ptr::eq(player.world().as_ref(), world);
+    let sender = player
+        .chunk_sender
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     for pos in unloading {
-        if !current() {
+        if client.is_closed() || !std::ptr::eq(player.world().as_ref(), world) {
             break;
         }
-        let Some(packet) = client
-            .serialize_packet(&CUnloadChunk::new(pos.x, pos.y))
-            .ok()
-            .and_then(|data| client.prepare_outgoing_packet(data, true))
-        else {
-            continue;
-        };
-        let sender = player
-            .chunk_sender
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        if !current() {
-            break;
-        }
-        // A same-world teleport can change the view during the callback. A column
-        // already sent again must stay, while a replacement queued later follows this unload.
+        // Another thread can have changed the view. A column already sent again must
+        // stay, while a replacement queued later follows this unload.
         if !sender.is_chunk_sent(pos) {
-            client.try_enqueue_prepared_packet(packet);
+            client.try_send_packet(&CUnloadChunk::new(pos.x, pos.y));
         }
     }
 }

@@ -2246,7 +2246,7 @@ impl World {
     ) {
         let server = self.server.upgrade();
         if let Some(server) = &server {
-            self.step_pacing.begin(&server.plugin_manager);
+            self.step_pacing.begin(&server.plugin_manager.sent_packets);
         }
         let world_owner = allow_owner_commands.then_some(self);
         let commands = commands.map(
@@ -2277,8 +2277,8 @@ impl World {
         }
         if let Some(server) = &server {
             let show = |index: usize| players[index].show_missed_steps();
-            self.step_pacing
-                .take_turns(&server.plugin_manager, players.len(), show);
+            let load = &server.plugin_manager.sent_packets;
+            self.step_pacing.take_turns(load, players.len(), show);
         }
     }
 
@@ -5870,6 +5870,10 @@ impl World {
         let ClientPlatform::Java(java_client) = player.client.as_ref() else {
             return;
         };
+        if let Some(server) = self.server.upgrade() {
+            // Plugins may still look at the view that this chunk belongs to.
+            java_client.sent_events.turn(&server).await;
+        }
         if player.chunk_view_publication.load() != chunker::ViewPublication::Ready {
             return;
         }
