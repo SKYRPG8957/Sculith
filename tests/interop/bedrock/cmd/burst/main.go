@@ -144,7 +144,7 @@ func (r *run) client(i int) {
 	name := fmt.Sprintf("burst%03d", i)
 	register.Lock()
 	minecraft.RegisterNetwork(name, func(log *slog.Logger) minecraft.Network {
-		return minecraft.NetherNet{Log: log, Dialer: nethernet.Dialer{API: api}, Signaling: sig}
+		return burstNetwork{minecraft.NetherNet{Log: log, Dialer: nethernet.Dialer{API: api}, Signaling: sig}}
 	})
 	register.Unlock()
 	r.configured.Done()
