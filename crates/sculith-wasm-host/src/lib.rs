@@ -7,9 +7,10 @@
 use std::{any::Any, path::Path, sync::Arc};
 
 use runtime::PluginRuntime;
+use sculith_config::PluginsConfig;
 use sculith_core::server::Server;
 use sculith_wasm_host_common::{
-    concurrent_store::{LegacySyncReentry, TokioSpawner},
+    concurrent_store::{CallLimits, LegacySyncReentry, TokioSpawner},
     plugin::{PluginInitError, WasmPlugin},
     scheduler::TaskScheduler,
     signature::is_wasm_signed,
@@ -24,16 +25,39 @@ use sculith_core::plugin::{
 mod runtime;
 mod scheduler;
 
+pub use sculith_plugin_runtime::serving_plugin;
+
 /// The plugin handed to the plugin manager for a loaded wasm plugin.
 struct WasmPluginHandle(Arc<WasmPlugin>);
+
+impl WasmPluginHandle {
+    /// Reports an error that ends the plugin after it has loaded.
+    fn watch(&self, context: &Arc<Context>) {
+        let mut driver = self.0.store.driver_join();
+        let runtime = context.server.runtime.clone();
+        let context = Arc::downgrade(context);
+        // Not a task of the server. It waits for those when it stops, and this one can last as long
+        // as the plugin.
+        runtime.spawn(async move {
+            if let Err(error) = driver.wait().await
+                && let Some(context) = context.upgrade()
+            {
+                let manager = &context.plugin_manager;
+                manager.recover_plugin(&context, &error.to_string()).await;
+            }
+        });
+    }
+}
 
 impl Plugin for WasmPluginHandle {
     fn on_load(&self, context: Arc<Context>) -> PluginFuture<'_, Result<(), String>> {
         Box::pin(async move {
-            runtime::on_load(&self.0, context)
+            runtime::on_load(&self.0, Arc::clone(&context))
                 .await
                 .map_err(|err| err.to_string())
-                .flatten()
+                .flatten()?;
+            self.watch(&context);
+            Ok(())
         })
     }
 
@@ -64,20 +88,23 @@ impl Plugin for WasmPluginHandle {
 
 pub struct WasmPluginLoader {
     verify_signatures: bool,
+    /// Apply until the name of the plugin, and with it its own settings, is known.
+    limits: CallLimits,
     legacy_sync_reentry: LegacySyncReentry,
     task_scheduler: Arc<TaskScheduler>,
 }
 
 impl WasmPluginLoader {
     #[must_use]
-    pub fn new(verify_signatures: bool) -> Self {
-        if !verify_signatures {
+    pub fn new(config: &PluginsConfig) -> Self {
+        if !config.verify_signatures {
             warn!(
                 "Wasm signature prechecks are disabled. Signatures are still required for plugins whose effective allow_unsigned policy is false."
             );
         }
         Self {
-            verify_signatures,
+            verify_signatures: config.verify_signatures,
+            limits: runtime::call_limits(config, None),
             legacy_sync_reentry: LegacySyncReentry::new(),
             task_scheduler: Arc::new(TaskScheduler::new()),
         }
@@ -91,13 +118,19 @@ impl PluginLoader for WasmPluginLoader {
             let legacy_sync_reentry = self.legacy_sync_reentry.clone();
             let task_scheduler = Arc::clone(&self.task_scheduler);
             let verify_signatures = self.verify_signatures;
+            let limits = self.limits;
             let spawner = Arc::new(TokioSpawner::new(tokio::runtime::Handle::current()));
 
             // A cold load can take seconds. Leave the network workers free while
             // preparing the engine, checking the file and populating its cache.
             let prepared = tokio::task::spawn_blocking(move || {
-                let runtime =
-                    PluginRuntime::new(&path, legacy_sync_reentry, task_scheduler, spawner)?;
+                let runtime = PluginRuntime::new(
+                    &path,
+                    legacy_sync_reentry,
+                    limits,
+                    task_scheduler,
+                    spawner,
+                )?;
                 let (component, hash, signature) =
                     runtime.prepare_plugin(&path, verify_signatures)?;
                 Ok::<_, PluginInitError>((runtime, component, hash, signature))
@@ -162,14 +195,14 @@ impl PluginLoader for WasmPluginLoader {
 
 #[cfg(test)]
 mod load_tests {
-    use super::{LoaderError, PluginLoader, WasmPluginLoader};
+    use super::{LoaderError, PluginLoader, PluginsConfig, WasmPluginLoader};
     use sculith_wasm_host_common::plugin::PluginInitError;
     use tokio::sync::oneshot;
 
     #[test]
     fn binding_language_survives_the_plugin_manager_unpacking_the_file() {
         use sculith_core::plugin::loader::{PluginFileData, SignatureCheck};
-        let loader = WasmPluginLoader::new(true);
+        let loader = WasmPluginLoader::new(&PluginsConfig::default());
         let file = PluginFileData {
             data: Box::new("rust".to_owned()),
             hash: String::new(),
@@ -202,7 +235,7 @@ mod load_tests {
                 let _ = go.blocking_recv();
             });
             running.await?;
-            let loader = WasmPluginLoader::new(true);
+            let loader = WasmPluginLoader::new(&PluginsConfig::default());
             let mut pending = loader.load(&path);
             let first = tokio::select! {
                 biased;

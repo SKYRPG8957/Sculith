@@ -62,7 +62,7 @@ impl CommandExecutor for WasmCommandExecutor {
         let consumed_args = build_consumed_args_from_context(context);
         let handler_id = self.handler_id;
         let function = {
-            let plugin = self.plugin.instance::<crate::Plugin>();
+            let plugin = self.plugin.instance::<crate::GuestExports>();
             plugin.func_handle_command()
         };
 
@@ -142,7 +142,7 @@ impl SuggestionProvider for WasmCommandSuggestionProvider {
         };
         let handler_id = self.handler_id;
         let function = {
-            let plugin = self.plugin.instance::<crate::Plugin>();
+            let plugin = self.plugin.instance::<crate::GuestExports>();
             *plugin.func_handle_command_suggestion().func()
         };
 
@@ -198,7 +198,8 @@ impl SuggestionProvider for WasmCommandSuggestionProvider {
                 {
                     Ok(suggestions) => suggestions,
                     Err(error) => {
-                        tracing::error!("Wasm command suggestion failed: {error}");
+                        self.plugin
+                            .report_error(&error, "Wasm command suggestion failed");
                         Suggestions::empty()
                     }
                 }

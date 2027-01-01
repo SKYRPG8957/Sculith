@@ -1,9 +1,13 @@
 mod chain;
+mod clock;
+mod contain;
 mod executor;
 mod lifecycle;
 mod policy;
 mod spawn;
 
+pub use clock::{CallClock, CallLimits, TimeLimitExceeded};
+pub use contain::serving_plugin;
 pub use executor::{
     LegacyGuestScope, LegacyStore, StoreDataMut, StoreExecutor, StoreFuture, StoreHandle, StoreMode,
 };
@@ -20,20 +24,21 @@ mod tests {
     use std::{
         ops::Deref,
         sync::{
-            Arc, Mutex, OnceLock,
+            Arc, Mutex, OnceLock, PoisonError,
             atomic::{AtomicBool, AtomicUsize, Ordering},
         },
     };
 
+    use futures::FutureExt as _;
     use tokio::{
         sync::Notify,
         time::{Duration, timeout},
     };
     use wasm_encoder::{
-        CodeSection, ComponentBuilder, ComponentExportKind, ComponentTypeRef, ComponentValType,
-        ConstExpr, EntityType, ExportKind, ExportSection, Function, FunctionSection, GlobalSection,
-        GlobalType, ImportSection, Instruction, Module, ModuleArg, PrimitiveValType, TypeBounds,
-        TypeSection, ValType,
+        BlockType, CodeSection, ComponentBuilder, ComponentExportKind, ComponentTypeRef,
+        ComponentValType, ConstExpr, EntityType, ExportKind, ExportSection, Function,
+        FunctionSection, GlobalSection, GlobalType, ImportSection, Instruction, Module, ModuleArg,
+        PrimitiveValType, TypeBounds, TypeSection, ValType,
     };
     use wasmtime::{
         Config, Engine, Store,
@@ -41,8 +46,8 @@ mod tests {
     };
 
     use super::{
-        DriverError, DriverState, LegacyStore, LegacySyncReentry, MAX_SYNC_REENTRY_DEPTH,
-        RuntimeSpawner, SpawnError, SpawnFuture, StoreMode,
+        CallClock, CallLimits, DriverError, DriverState, LegacyStore, LegacySyncReentry,
+        MAX_SYNC_REENTRY_DEPTH, RuntimeSpawner, SpawnError, SpawnFuture, StoreMode,
     };
 
     struct TestHostState;
@@ -62,6 +67,14 @@ mod tests {
 
     struct TestSpawner {
         runtime: tokio::runtime::Handle,
+    }
+
+    impl TestSpawner {
+        fn new() -> Arc<Self> {
+            Arc::new(Self {
+                runtime: tokio::runtime::Handle::current(),
+            })
+        }
     }
 
     impl RuntimeSpawner for TestSpawner {
@@ -122,6 +135,17 @@ mod tests {
         }
     }
 
+    async fn start<T: Send + 'static>(
+        mut store: Store<T>,
+        policy: LegacySyncReentry,
+        spawner: Arc<dyn RuntimeSpawner>,
+        mode: StoreMode,
+        limits: CallLimits,
+    ) -> wasmtime::Result<LegacyStore<T>> {
+        let clock = CallClock::attach(&mut store, limits);
+        LegacyStore::start(store, policy, spawner, mode, clock).await
+    }
+
     #[derive(Clone)]
     struct TestStore(Arc<LegacyStore<TestHostState>>);
 
@@ -135,10 +159,16 @@ mod tests {
             policy: LegacySyncReentry,
             mode: StoreMode,
         ) -> Self {
-            let spawner = Arc::new(TestSpawner {
-                runtime: tokio::runtime::Handle::current(),
-            });
-            let executor = LegacyStore::start(store, policy, spawner, mode)
+            Self::with_limits(store, policy, mode, CallLimits::default()).await
+        }
+
+        async fn with_limits(
+            store: Store<TestHostState>,
+            policy: LegacySyncReentry,
+            mode: StoreMode,
+            limits: CallLimits,
+        ) -> Self {
+            let executor = start(store, policy, TestSpawner::new(), mode, limits)
                 .await
                 .expect("start test Store driver");
             Self(Arc::new(executor))
@@ -162,6 +192,7 @@ mod tests {
             config.wasm_component_model_async(true);
         }
         config.concurrency_support(mode == StoreMode::Concurrent);
+        config.epoch_interruption(true);
         Engine::new(&config).expect("test engine")
     }
 
@@ -325,6 +356,7 @@ mod tests {
         }
     }
 
+    /// Exports `run`, which calls the import `host`, and `spin`, which never returns.
     fn sync_reentry_component() -> Vec<u8> {
         let mut module = Module::new();
         let mut types = TypeSection::new();
@@ -337,17 +369,25 @@ mod tests {
 
         let mut functions = FunctionSection::new();
         functions.function(0);
+        functions.function(0);
         module.section(&functions);
 
         let mut exports = ExportSection::new();
         exports.export("run", ExportKind::Func, 1);
+        exports.export("spin", ExportKind::Func, 2);
         module.section(&exports);
 
-        let mut body = Function::new([]);
-        body.instruction(&Instruction::Call(0));
-        body.instruction(&Instruction::End);
+        let mut run_body = Function::new([]);
+        run_body.instruction(&Instruction::Call(0));
+        run_body.instruction(&Instruction::End);
+        let mut spin_body = Function::new([]);
+        spin_body.instruction(&Instruction::Loop(BlockType::Empty));
+        spin_body.instruction(&Instruction::Br(0));
+        spin_body.instruction(&Instruction::End);
+        spin_body.instruction(&Instruction::End);
         let mut code = CodeSection::new();
-        code.function(&body);
+        code.function(&run_body);
+        code.function(&spin_body);
         module.section(&code);
 
         let mut component = ComponentBuilder::default();
@@ -369,6 +409,14 @@ mod tests {
             component.core_alias_export(Some("run-core"), guest_instance, "run", ExportKind::Func);
         let run = component.lift_func(Some("run"), run_core, function_type, []);
         component.export("run", ComponentExportKind::Func, run, None);
+        let spin_core = component.core_alias_export(
+            Some("spin-core"),
+            guest_instance,
+            "spin",
+            ExportKind::Func,
+        );
+        let spin = component.lift_func(Some("spin"), spin_core, function_type, []);
+        component.export("spin", ComponentExportKind::Func, spin, None);
         component.finish()
     }
 
@@ -603,13 +651,15 @@ mod tests {
     }
 
     async fn explicit_discard_drains_accepted_work(mode: StoreMode) {
-        let spawner = Arc::new(TestSpawner {
-            runtime: tokio::runtime::Handle::current(),
-        });
-        let executor =
-            LegacyStore::start(test_store(mode), LegacySyncReentry::new(), spawner, mode)
-                .await
-                .expect("start test Store driver");
+        let executor = start(
+            test_store(mode),
+            LegacySyncReentry::new(),
+            TestSpawner::new(),
+            mode,
+            CallLimits::default(),
+        )
+        .await
+        .expect("start test Store driver");
         let handle = executor.handle();
         let started = Arc::new(Notify::new());
         let release = Arc::new(Notify::new());
@@ -648,13 +698,15 @@ mod tests {
     }
 
     async fn owner_drop_drains_accepted_work(mode: StoreMode) {
-        let spawner = Arc::new(TestSpawner {
-            runtime: tokio::runtime::Handle::current(),
-        });
-        let executor =
-            LegacyStore::start(test_store(mode), LegacySyncReentry::new(), spawner, mode)
-                .await
-                .expect("start test Store driver");
+        let executor = start(
+            test_store(mode),
+            LegacySyncReentry::new(),
+            TestSpawner::new(),
+            mode,
+            CallLimits::default(),
+        )
+        .await
+        .expect("start test Store driver");
         let handle = executor.handle();
         let started = Arc::new(Notify::new());
         let release = Arc::new(Notify::new());
@@ -695,13 +747,12 @@ mod tests {
             "unexpected driver error: {error}"
         );
 
-        let executor = LegacyStore::start(
+        let executor = start(
             test_store(mode),
             LegacySyncReentry::new(),
-            Arc::new(TestSpawner {
-                runtime: tokio::runtime::Handle::current(),
-            }),
+            TestSpawner::new(),
             mode,
+            CallLimits::default(),
         )
         .await
         .expect("start test Store driver");
@@ -1318,6 +1369,163 @@ mod tests {
         .expect("legacy reentry routing scenarios timed out");
     }
 
+    /// What the import `host` waits for when the export `run` calls it.
+    #[derive(Clone, Copy)]
+    enum HostWork {
+        /// Something the plugin asked for, like a timer or an answer from the network.
+        Plugin(Duration),
+        /// An operation of the server.
+        Server(Duration),
+        /// A callback into the plugin, which cannot run before `host` returns.
+        OwnCallback,
+    }
+
+    /// Starts a plugin and returns it with its exports `run` and `spin`.
+    async fn limited_plugin(
+        policy: &LegacySyncReentry,
+        mode: StoreMode,
+        limit: Duration,
+        work: HostWork,
+    ) -> wasmtime::Result<(TestStore, TypedFunc<(), ()>, TypedFunc<(), ()>)> {
+        let engine = test_engine(mode);
+        let component = Component::new(&engine, sync_reentry_component())?;
+        let driver_slot = Arc::new(OnceLock::<TestStore>::new());
+        let driver_for_host = Arc::clone(&driver_slot);
+        let mut linker = Linker::<TestHostState>::new(&engine);
+        linker
+            .root()
+            .func_wrap_async("host", move |mut store, ()| {
+                let driver = driver_for_host.get().cloned();
+                Box::new(async move {
+                    let driver = driver.ok_or_else(|| wasmtime::Error::msg("missing driver"))?;
+                    match work {
+                        HostWork::Plugin(time) => tokio::time::sleep(time).await,
+                        HostWork::Server(time) => {
+                            driver
+                                .pump_reentry(&mut store, tokio::time::sleep(time))
+                                .await?;
+                        }
+                        HostWork::OwnCallback => {
+                            let call = driver.call_guest(|_| Box::pin(async { Ok(()) }));
+                            let Err(error) = call.await else {
+                                return Err(wasmtime::Error::msg("the plugin was not busy"));
+                            };
+                            assert!(error.to_string().contains("called back"), "{error}");
+                        }
+                    }
+                    Ok(())
+                })
+            })?;
+        let mut store = Store::new(&engine, TestHostState);
+        let instance = linker.instantiate_async(&mut store, &component).await?;
+        let run = instance.get_typed_func::<(), ()>(&mut store, "run")?;
+        let spin = instance.get_typed_func::<(), ()>(&mut store, "spin")?;
+        let limits = CallLimits {
+            call: Some(limit),
+            lifecycle: None,
+        };
+        let driver = TestStore::with_limits(store, policy.clone(), mode, limits).await;
+        assert!(driver_slot.set(driver.clone()).is_ok());
+        Ok((driver, run, spin))
+    }
+
+    async fn run_export(store: &TestStore, export: TypedFunc<(), ()>) -> wasmtime::Result<()> {
+        let call = store
+            .call_guest(move |mut guest| Box::pin(async move { guest.call(export, ()).await }));
+        timeout(Duration::from_secs(5), call).await?
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_call_past_its_limit_ends_only_its_own_plugin() -> wasmtime::Result<()> {
+        let limit = Duration::from_millis(50);
+        for (mode, spins) in [
+            (StoreMode::Sequential, true),
+            (StoreMode::Sequential, false),
+            (StoreMode::Concurrent, true),
+        ] {
+            let policy = LegacySyncReentry::new();
+            let other = legacy_store(test_store(mode), &policy, mode).await;
+            let work = HostWork::Plugin(Duration::MAX);
+            let (store, run, spin) = limited_plugin(&policy, mode, limit, work).await?;
+
+            let Err(error) = run_export(&store, if spins { spin } else { run }).await else {
+                return Err(wasmtime::Error::msg("the call did not reach its limit"));
+            };
+            let error = format!("{error:#}");
+            assert!(error.contains("limit of 50ms"), "{error}");
+            // Guest code that yields just before its limit is also stopped from outside.
+            assert!(spins || !error.contains("wasm backtrace"), "{error}");
+
+            let Err(retained) = store.driver_join().wait().await else {
+                return Err(wasmtime::Error::msg("the plugin kept running"));
+            };
+            assert!(retained.to_string().contains("limit of 50ms"), "{retained}");
+            other.call_guest(|_| Box::pin(async { Ok(()) })).await?;
+            other.shutdown(|_| Box::pin(async { Ok(()) })).await?;
+        }
+        Ok(())
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn waiting_for_the_server_does_not_use_up_the_limit() -> wasmtime::Result<()> {
+        // The rest of the call must fit into the limit, even on a busy machine.
+        let limit = Duration::from_millis(500);
+        let policy = LegacySyncReentry::new();
+        let work = HostWork::Server(limit + limit / 4);
+        let (store, run, _) = limited_plugin(&policy, StoreMode::Sequential, limit, work).await?;
+        for _ in 0..2 {
+            run_export(&store, run).await?;
+        }
+        store.shutdown(|_| Box::pin(async { Ok(()) })).await
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_callback_that_would_wait_for_itself_is_refused() -> wasmtime::Result<()> {
+        let policy = LegacySyncReentry::new();
+        let limit = Duration::from_secs(1);
+        let (store, run, _) =
+            limited_plugin(&policy, StoreMode::Sequential, limit, HostWork::OwnCallback).await?;
+        // The plugin keeps working after the first refusal.
+        for _ in 0..2 {
+            run_export(&store, run).await?;
+        }
+        store.shutdown(|_| Box::pin(async { Ok(()) })).await
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_call_starts_on_the_calling_thread_and_outlives_its_caller() -> wasmtime::Result<()> {
+        let mode = StoreMode::Sequential;
+        let store = TestStore::new(test_store(mode), mode).await;
+        let caller = std::thread::current().id();
+        let paused = Arc::new(Notify::new());
+        let resume = Arc::clone(&paused);
+        let threads = Arc::new(Mutex::new(Vec::new()));
+        let visited = Arc::clone(&threads);
+        let call = store.call_guest(move |_| {
+            Box::pin(async move {
+                let visit = || {
+                    visited
+                        .lock()
+                        .unwrap_or_else(PoisonError::into_inner)
+                        .push(std::thread::current().id());
+                };
+                visit();
+                paused.notified().await;
+                visit();
+                Ok(())
+            })
+        });
+        // The first poll starts the call. Dropping its future must not hold up the plugin.
+        assert!(call.now_or_never().is_none());
+        resume.notify_one();
+        let shutdown = store.shutdown(|_| Box::pin(async { Ok(()) }));
+        timeout(Duration::from_secs(2), shutdown).await??;
+        let threads = threads.lock().unwrap_or_else(PoisonError::into_inner);
+        assert_eq!(threads[..], [caller, threads[1]]);
+        assert_ne!(threads[1], caller);
+        Ok(())
+    }
+
     fn nested_active_context_call(
         driver: TestStore,
         remaining: usize,
@@ -1443,11 +1651,12 @@ mod tests {
     }
 
     async fn startup_task_loss_is_reported(mode: StoreMode) {
-        let started = LegacyStore::start(
+        let started = start(
             test_store(mode),
             LegacySyncReentry::new(),
             Arc::new(DroppingSpawner),
             mode,
+            CallLimits::default(),
         )
         .await;
         let Err(error) = started else {
@@ -1462,10 +1671,15 @@ mod tests {
             runtime: tokio::runtime::Handle::current(),
             driver_abort: Arc::clone(&driver_abort),
         });
-        let executor =
-            LegacyStore::start(test_store(mode), LegacySyncReentry::new(), spawner, mode)
-                .await
-                .expect("start test Store driver");
+        let executor = start(
+            test_store(mode),
+            LegacySyncReentry::new(),
+            spawner,
+            mode,
+            CallLimits::default(),
+        )
+        .await
+        .expect("start test Store driver");
         let handle = executor.handle();
         let started = Arc::new(Notify::new());
         let never_release = Arc::new(Notify::new());
@@ -1520,22 +1734,25 @@ mod tests {
         .await
         .expect("panicked Store driver call timed out")
         .expect_err("panicked Store driver call should fail");
-        assert!(call_error.to_string().contains("ended without reporting"));
-
-        let retained = match store.state() {
-            DriverState::Failed(error) => error,
-            state => panic!("expected a failed driver, got {state:?}"),
-        };
-        let mut join = store.driver_join();
-        assert_eq!(
-            join.wait().await.expect_err("driver join should fail"),
-            retained
+        assert!(
+            call_error
+                .to_string()
+                .contains("intentional Store driver panic")
         );
+        assert!(store.has_failed());
+
+        let mut join = store.driver_join();
+        let retained = join.wait().await.expect_err("driver join should fail");
+        assert_eq!(store.state(), DriverState::Failed(retained));
         let later_error = handle
             .call(|_| ())
             .await
             .expect_err("later calls should retain the driver failure");
-        assert!(later_error.to_string().contains("ended without reporting"));
+        assert!(
+            later_error
+                .to_string()
+                .contains("intentional Store driver panic")
+        );
     }
 
     #[allow(clippy::too_many_lines)]
@@ -1663,13 +1880,12 @@ mod tests {
         let drop_retained = instance
             .get_typed_func::<(), ()>(&mut store, "drop-retained")
             .expect("drop-retained export");
-        let driver = LegacyStore::start(
+        let driver = start(
             store,
             LegacySyncReentry::new(),
-            Arc::new(TestSpawner {
-                runtime: tokio::runtime::Handle::current(),
-            }),
+            TestSpawner::new(),
             mode,
+            CallLimits::default(),
         )
         .await
         .expect("start test Store driver");

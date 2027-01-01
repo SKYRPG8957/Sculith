@@ -284,11 +284,7 @@ impl WasmPluginEventHandler {
         event: Box<dyn PendingWasmEvent>,
     ) -> wasmtime::Result<Box<dyn Any + Send>> {
         let handler_id = self.handler_id;
-        let function = *self
-            .plugin
-            .instance::<crate::Plugin>()
-            .func_handle_event()
-            .func();
+        let function = self.plugin.instance::<crate::GuestExports>().handle_event;
         self.plugin
             .store
             .call_guest(move |mut guest| {
@@ -307,13 +303,7 @@ impl WasmPluginEventHandler {
                     // Lowering transfers these resources to the guest. Only a
                     // successfully returned event is owned by the host again.
                     let (returned_event,) = guest
-                        .call_func::<(
-                            u32,
-                            Resource<crate::sculith::plugin::server::Server>,
-                            WasmEvent,
-                        ), (WasmEvent,)>(
-                            function, (handler_id, server_res, wasm_event)
-                        )
+                        .call(function, (handler_id, server_res, wasm_event))
                         .await?;
                     guest.with(|mut store| {
                         event.from_wasm(returned_event, dispatched_case, store.data_mut())
@@ -329,7 +319,8 @@ impl<E: Payload + ToFromWasmEvent + Clone + 'static> EventHandler<E> for WasmPlu
         Box::pin(async {
             let pending = Box::new(NotifiedEvent(event.clone()));
             if let Err(error) = self.dispatch(server.clone(), pending).await {
-                tracing::error!(handler_id = self.handler_id, %error, "Wasm event handler failed");
+                self.plugin
+                    .report_error(&error, "Wasm event handler failed");
             }
         })
     }
@@ -348,11 +339,8 @@ impl<E: Payload + ToFromWasmEvent + Clone + 'static> EventHandler<E> for WasmPlu
                     }
                 }
                 Err(error) => {
-                    tracing::error!(
-                        handler_id = self.handler_id,
-                        %error,
-                        "Blocking Wasm event handler failed"
-                    );
+                    self.plugin
+                        .report_error(&error, "Blocking Wasm event handler failed");
                 }
             }
         })

@@ -258,7 +258,7 @@ impl CustomWasmGoal {
                 })
                 .await
             {
-                tracing::error!(goal_id, %error, "Wasm AI goal callback failed");
+                plugin.report_error(&error, "Wasm AI goal callback failed");
             }
         };
 

@@ -1,7 +1,7 @@
 use crate::plugin::WasmPlugin;
 use std::cmp::Ordering;
 use std::collections::{BinaryHeap, HashSet};
-use std::sync::atomic::Ordering as AtomicOrdering;
+use std::sync::atomic::{AtomicBool, Ordering as AtomicOrdering};
 use std::sync::{Arc, Mutex, Weak};
 
 pub type TaskId = u32;
@@ -12,6 +12,35 @@ pub struct ScheduledTask {
     pub handler_id: u32,
     pub next_tick: u64,
     pub period: Option<u64>,
+    runs: TaskRuns,
+}
+
+/// Lets a task run only once at a time.
+#[derive(Default)]
+struct TaskRuns(Arc<AtomicBool>);
+
+/// One run of a task, until it is dropped.
+pub struct TaskRun(Arc<AtomicBool>);
+
+impl TaskRuns {
+    fn begin(&self) -> Option<TaskRun> {
+        (!self.0.swap(true, AtomicOrdering::AcqRel)).then(|| TaskRun(Arc::clone(&self.0)))
+    }
+}
+
+impl Drop for TaskRun {
+    fn drop(&mut self) {
+        self.0.store(false, AtomicOrdering::Release);
+    }
+}
+
+impl ScheduledTask {
+    /// Starts a run, or returns `None` if the previous one has not ended yet. A repeating task that
+    /// takes longer than its period would otherwise pile up runs without end.
+    #[must_use]
+    pub fn begin_run(&self) -> Option<TaskRun> {
+        self.runs.begin()
+    }
 }
 
 impl PartialEq for ScheduledTask {
@@ -80,6 +109,7 @@ impl TaskScheduler {
             handler_id,
             next_tick: current_tick + delay,
             period: None,
+            runs: TaskRuns::default(),
         };
         self.tasks
             .lock()
@@ -110,6 +140,7 @@ impl TaskScheduler {
             handler_id,
             next_tick: current_tick + delay,
             period: Some(period),
+            runs: TaskRuns::default(),
         };
         self.tasks
             .lock()
@@ -205,5 +236,21 @@ impl TaskScheduler {
                 .unwrap_or_else(std::sync::PoisonError::into_inner)
                 .push(task);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::TaskRuns;
+
+    #[test]
+    fn a_repeating_task_waits_for_its_previous_run() {
+        let runs = TaskRuns::default();
+        let first = runs.begin();
+        assert!(first.is_some());
+        assert!(runs.begin().is_none());
+        drop(first);
+        assert!(runs.begin().is_some());
+        assert!(runs.begin().is_some());
     }
 }

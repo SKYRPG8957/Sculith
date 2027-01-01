@@ -327,6 +327,7 @@ pub enum PluginApiVersion {
 }
 
 pub struct WasmPlugin {
+    pub name: String,
     /// The guest exports of the plugin, as generated for `api_version`.
     pub plugin_instance: Arc<dyn Any + Send + Sync>,
     pub api_version: PluginApiVersion,
@@ -345,6 +346,16 @@ impl WasmPlugin {
         self.plugin_instance
             .downcast_ref()
             .unwrap_or_else(|| panic!("Unexpected plugin version in host path."))
+    }
+
+    /// Logs the error of a call that nobody else answers for.
+    ///
+    /// An error that has ended the plugin is reported once, when the plugin is stopped. Every event
+    /// until then fails the same way.
+    pub fn report_error(&self, error: &wasmtime::Error, context: &str) {
+        if !self.store.has_failed() {
+            tracing::error!(plugin = self.name, %error, "{context}");
+        }
     }
 }
 

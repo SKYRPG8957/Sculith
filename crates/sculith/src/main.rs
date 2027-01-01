@@ -44,7 +44,7 @@ use sculith_util::text::{
     TextComponent,
     color::{Color, NamedColor},
 };
-use sculith_wasm_host::WasmPluginLoader;
+use sculith_wasm_host::{WasmPluginLoader, serving_plugin};
 use std::sync::Arc;
 use std::time::Instant;
 use tracing::{debug, info, warn};
@@ -270,9 +270,8 @@ async fn main() {
         }
     });
 
-    let plugin_loaders: Vec<Arc<dyn PluginLoader>> = vec![Arc::new(WasmPluginLoader::new(
-        config.advanced.plugins.verify_signatures,
-    ))];
+    let plugin_loaders: Vec<Arc<dyn PluginLoader>> =
+        vec![Arc::new(WasmPluginLoader::new(&config.advanced.plugins))];
 
     let sculith_server = SculithServer::from_config(config, vanilla_data, plugin_loaders, true)
         .await
@@ -352,6 +351,10 @@ fn handle_interrupt() {
 fn handle_panic(panic_info: &PanicHookInfo<'_>) {
     if sculith_core::net::bedrock::reading_client_input() {
         tracing::error!(location = ?panic_info.location(), "Bedrock input check failed, closing the connection");
+        return;
+    }
+    if serving_plugin() {
+        tracing::error!(location = ?panic_info.location(), "Server code panicked while serving a plugin, stopping that plugin");
         return;
     }
     // Generate a crash report.

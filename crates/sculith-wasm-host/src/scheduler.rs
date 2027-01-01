@@ -3,7 +3,7 @@ use std::sync::{Arc, atomic::Ordering};
 use sculith_core::server::Server;
 use sculith_wasm_host_common::{
     plugin::PluginApiVersion,
-    scheduler::{ScheduledTask, TaskScheduler},
+    scheduler::{ScheduledTask, TaskRun, TaskScheduler},
 };
 
 use crate::runtime::guest_exports;
@@ -14,17 +14,20 @@ use crate::runtime::v0_2_disabled;
 pub fn tick(scheduler: &TaskScheduler, server: &Arc<Server>) {
     let current_tick = server.tick_count.load(Ordering::Relaxed) as u64;
     for task in scheduler.take_due_tasks(current_tick) {
-        run_task(server, &task);
+        if let Some(run) = task.begin_run() {
+            run_task(server, &task, run);
+        }
         scheduler.reschedule(task, current_tick);
     }
 }
 
-fn run_task(server: &Arc<Server>, task: &ScheduledTask) {
+fn run_task(server: &Arc<Server>, task: &ScheduledTask, run: TaskRun) {
     let plugin = task.plugin.clone();
     let handler_id = task.handler_id;
     let server_clone = server.clone();
 
     server.spawn_task(async move {
+        let _run = run;
         let plugin_instance = plugin.plugin_instance.clone();
         let api_version = plugin.api_version;
         if let Err(error) = plugin
@@ -33,8 +36,9 @@ fn run_task(server: &Arc<Server>, task: &ScheduledTask) {
                 Box::pin(async move {
                     match api_version {
                         PluginApiVersion::V0_1 => {
-                            let instance =
-                                guest_exports::<sculith_wasm_host_v0_1::Plugin>(&plugin_instance)?;
+                            let instance = guest_exports::<sculith_wasm_host_v0_1::GuestExports>(
+                                &plugin_instance,
+                            )?;
                             let (server_resource, server_rep) = guest.with(|mut store| {
                                 let resource = store.data_mut().add(server_clone)?;
                                 let rep = resource.rep();
@@ -76,7 +80,7 @@ fn run_task(server: &Arc<Server>, task: &ScheduledTask) {
             })
             .await
         {
-            tracing::error!(handler_id, %error, "Wasm scheduled task failed");
+            plugin.report_error(&error, "Wasm scheduled task failed");
         }
     });
 }

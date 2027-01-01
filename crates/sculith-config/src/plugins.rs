@@ -25,6 +25,14 @@ pub struct PluginsConfig {
     /// Optional global maximum memory limit in megabytes (MB) per plugin instance.
     /// If not set, memory is only constrained by the host system's available memory.
     pub max_memory_mb: Option<u64>,
+    /// Longest time in seconds a Wasm plugin may take for one event, command, task or message.
+    /// Waiting for an answer from the network counts, the server's own work does not.
+    /// A plugin that takes longer is stopped. `0` sets no limit.
+    pub max_call_seconds: u64,
+    /// Like `max_call_seconds`, for starting and stopping a Wasm plugin.
+    pub max_load_seconds: u64,
+    /// Whether a Wasm plugin that an error has stopped is loaded again, at most three times in ten minutes.
+    pub restart_after_error: bool,
     /// Per-plugin configuration and overrides, keyed by plugin name.
     ///
     /// Each entry is named after the plugin it applies to (for example `my_plugin`).
@@ -61,6 +69,9 @@ impl Default for PluginsConfig {
             inherit_env: false,
             loopback_only: false,
             max_memory_mb: None,
+            max_call_seconds: 10,
+            max_load_seconds: 60,
+            restart_after_error: true,
             overrides: HashMap::new(),
             verify_signatures: true,
         }
@@ -79,6 +90,13 @@ pub struct PluginOverride {
     /// Optional maximum memory limit in megabytes (MB) for this specific plugin.
     /// Overrides the global `max_memory_mb` setting if specified.
     pub max_memory_mb: Option<u64>,
+    /// Overrides the global `max_call_seconds` setting if specified.
+    pub max_call_seconds: Option<u64>,
+    /// Overrides the global `max_load_seconds` setting once the plugin's name is known, which is
+    /// before `on_load` runs.
+    pub max_load_seconds: Option<u64>,
+    /// Overrides the global `restart_after_error` setting if specified.
+    pub restart_after_error: Option<bool>,
     /// Permissions pre-approved specifically for this plugin (skips interactive confirmation).
     pub allowed_permissions: Vec<String>,
     /// Additional permissions blocked specifically for this plugin.
@@ -95,6 +113,9 @@ impl Default for PluginOverride {
             enabled: true,
             allow_unsigned: None,
             max_memory_mb: None,
+            max_call_seconds: None,
+            max_load_seconds: None,
+            restart_after_error: None,
             allowed_permissions: Vec::new(),
             blocked_permissions: Vec::new(),
             loopback_only: None,
@@ -119,6 +140,9 @@ mod tests {
         assert!(!config.inherit_env);
         assert!(!config.loopback_only);
         assert_eq!(config.max_memory_mb, None);
+        assert_eq!(config.max_call_seconds, 10);
+        assert_eq!(config.max_load_seconds, 60);
+        assert!(config.restart_after_error);
         assert!(config.overrides.is_empty());
         assert!(config.verify_signatures);
     }
@@ -135,12 +159,17 @@ mod tests {
             inherit_env = true
             loopback_only = true
             max_memory_mb = 256
+            max_call_seconds = 0
+            max_load_seconds = 120
+            restart_after_error = false
             verify_signatures = false
 
             [overrides.my_plugin]
             enabled = false
             allow_unsigned = true
             max_memory_mb = 128
+            max_call_seconds = 30
+            restart_after_error = true
             allowed_permissions = ["network:tcp"]
             blocked_permissions = ["fs:write:data"]
             loopback_only = false
@@ -159,12 +188,18 @@ mod tests {
         assert!(config.inherit_env);
         assert!(config.loopback_only);
         assert_eq!(config.max_memory_mb, Some(256));
+        assert_eq!(config.max_call_seconds, 0);
+        assert_eq!(config.max_load_seconds, 120);
+        assert!(!config.restart_after_error);
         assert!(!config.verify_signatures);
 
         let override_cfg = config.overrides.get("my_plugin").unwrap();
         assert!(!override_cfg.enabled);
         assert_eq!(override_cfg.allow_unsigned, Some(true));
         assert_eq!(override_cfg.max_memory_mb, Some(128));
+        assert_eq!(override_cfg.max_call_seconds, Some(30));
+        assert_eq!(override_cfg.max_load_seconds, None);
+        assert_eq!(override_cfg.restart_after_error, Some(true));
         assert_eq!(override_cfg.allowed_permissions, vec!["network:tcp"]);
         assert_eq!(override_cfg.blocked_permissions, vec!["fs:write:data"]);
         assert_eq!(override_cfg.loopback_only, Some(false));

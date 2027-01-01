@@ -16,6 +16,7 @@ v0_2 = ["dep:sculith-wasm-host-v0_2"]
 
 [dependencies]
 rayon.workspace = true
+sculith-config.workspace = true
 sculith-core.workspace = true
 sculith-wasm-host-common.workspace = true
 sculith-wasm-host-v0_1.workspace = true

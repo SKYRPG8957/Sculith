@@ -2151,11 +2151,32 @@ pub struct WasmChunkGenerator {
 }
 
 impl WasmChunkGenerator {
+    /// Runs a phase in the plugin and moves the chunk on to `reached`.
+    ///
+    /// The chunk keeps its stage when the plugin fails. The world then throws the unfinished
+    /// terrain away instead of saving it, and generates it again later.
+    fn run_phase(
+        &self,
+        phase: sculith::plugin::world::GenerationPhase,
+        chunk: &mut sculith_world::ProtoChunk,
+        reached: sculith_world::chunk_system::StagedChunkEnum,
+    ) {
+        if self.plugin.store.state().is_terminal() {
+            return;
+        }
+        match self.invoke_phase(phase, chunk) {
+            Ok(()) => chunk.stage = reached,
+            Err(error) => self
+                .plugin
+                .report_error(&error, "Wasm chunk generation phase failed"),
+        }
+    }
+
     fn invoke_phase(
         &self,
         phase: sculith::plugin::world::GenerationPhase,
         proto_chunk: &mut sculith_world::ProtoChunk,
-    ) {
+    ) -> wasmtime::Result<()> {
         let x = proto_chunk.x;
         let z = proto_chunk.z;
         let min_y = proto_chunk.bottom_y() as i32;
@@ -2178,45 +2199,35 @@ impl WasmChunkGenerator {
         };
 
         let function = {
-            let plugin = self.plugin.instance::<crate::Plugin>();
+            let plugin = self.plugin.instance::<crate::GuestExports>();
             plugin.func_handle_generate_phase()
         };
         let generator_id = self.generator_id;
-        let run = async {
-            let result = self
-                .plugin
-                .store
-                .call_guest(move |mut guest| {
-                    Box::pin(async move {
-                        let (buffer_resource, buffer_rep) = guest.with(|mut store| {
-                            let resource = store.data_mut().add(chunk_buffer)?;
-                            let rep = resource.rep();
-                            Ok::<_, wasmtime::Error>((resource, rep))
-                        })?;
-                        let result = guest
-                            .call(function, (generator_id, phase, buffer_resource))
-                            .await;
-                        guest.with(|mut store| {
-                            let _ = store.data_mut().resource_table.delete::<ChunkBuffer>(
-                                wasmtime::component::Resource::new_own(buffer_rep),
-                            );
-                        });
-                        result
-                    })
-                })
-                .await;
-            if let Err(error) = result {
-                panic!("Wasm chunk generation phase failed for generator {generator_id}: {error}");
-            }
-        };
+        let run = self.plugin.store.call_guest(move |mut guest| {
+            Box::pin(async move {
+                let (buffer_resource, buffer_rep) = guest.with(|mut store| {
+                    let resource = store.data_mut().add(chunk_buffer)?;
+                    let rep = resource.rep();
+                    Ok::<_, wasmtime::Error>((resource, rep))
+                })?;
+                let result = guest
+                    .call(function, (generator_id, phase, buffer_resource))
+                    .await;
+                guest.with(|mut store| {
+                    let _ = store
+                        .data_mut()
+                        .resource_table
+                        .delete::<ChunkBuffer>(wasmtime::component::Resource::new_own(buffer_rep));
+                });
+                result
+            })
+        });
 
         // Tokio runtime probably won't be available since chunk gen happens on rayon
         if tokio::runtime::Handle::try_current().is_ok() {
-            tokio::task::block_in_place(|| {
-                self.server.runtime.block_on(run);
-            });
+            tokio::task::block_in_place(|| self.server.runtime.block_on(run))
         } else {
-            self.server.runtime.block_on(run);
+            self.server.runtime.block_on(run)
         }
     }
 }
@@ -2231,18 +2242,27 @@ impl sculith_world::generation::generator::CustomChunkGenerator for WasmChunkGen
     }
 
     fn step_to_biomes(&self, chunk: &mut sculith_world::ProtoChunk) {
-        self.invoke_phase(sculith::plugin::world::GenerationPhase::Biomes, chunk);
-        chunk.stage = sculith_world::chunk_system::StagedChunkEnum::Biomes;
+        self.run_phase(
+            sculith::plugin::world::GenerationPhase::Biomes,
+            chunk,
+            sculith_world::chunk_system::StagedChunkEnum::Biomes,
+        );
     }
 
     fn step_to_noise(&self, chunk: &mut sculith_world::ProtoChunk) {
-        self.invoke_phase(sculith::plugin::world::GenerationPhase::Noise, chunk);
-        chunk.stage = sculith_world::chunk_system::StagedChunkEnum::Noise;
+        self.run_phase(
+            sculith::plugin::world::GenerationPhase::Noise,
+            chunk,
+            sculith_world::chunk_system::StagedChunkEnum::Noise,
+        );
     }
 
     fn step_to_surface(&self, chunk: &mut sculith_world::ProtoChunk) {
-        self.invoke_phase(sculith::plugin::world::GenerationPhase::Surface, chunk);
-        chunk.stage = sculith_world::chunk_system::StagedChunkEnum::Surface;
+        self.run_phase(
+            sculith::plugin::world::GenerationPhase::Surface,
+            chunk,
+            sculith_world::chunk_system::StagedChunkEnum::Surface,
+        );
     }
 
     fn step_to_carvers(&self, chunk: &mut sculith_world::ProtoChunk) {
@@ -2256,8 +2276,11 @@ impl sculith_world::generation::generator::CustomChunkGenerator for WasmChunkGen
     ) {
         let mid = ((cache.size * cache.size) >> 1) as usize;
         let chunk = cache.chunks[mid].get_proto_chunk_mut();
-        self.invoke_phase(sculith::plugin::world::GenerationPhase::Features, chunk);
-        chunk.stage = sculith_world::chunk_system::StagedChunkEnum::Features;
+        self.run_phase(
+            sculith::plugin::world::GenerationPhase::Features,
+            chunk,
+            sculith_world::chunk_system::StagedChunkEnum::Features,
+        );
     }
 }
 

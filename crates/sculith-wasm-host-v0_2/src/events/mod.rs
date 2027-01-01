@@ -319,7 +319,8 @@ impl<E: Payload + ToFromWasmEvent + Clone + 'static> EventHandler<E> for WasmPlu
         Box::pin(async {
             let pending = Box::new(NotifiedEvent(event.clone()));
             if let Err(error) = self.dispatch(server.clone(), pending).await {
-                tracing::error!(handler_id = self.handler_id, %error, "Wasm event handler failed");
+                self.plugin
+                    .report_error(&error, "Wasm event handler failed");
             }
         })
     }
@@ -338,11 +339,8 @@ impl<E: Payload + ToFromWasmEvent + Clone + 'static> EventHandler<E> for WasmPlu
                     }
                 }
                 Err(error) => {
-                    tracing::error!(
-                        handler_id = self.handler_id,
-                        %error,
-                        "Blocking Wasm event handler failed"
-                    );
+                    self.plugin
+                        .report_error(&error, "Blocking Wasm event handler failed");
                 }
             }
         })

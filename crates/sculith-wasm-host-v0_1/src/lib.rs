@@ -3,12 +3,16 @@
 // Not warn event sending macros
 #![allow(unused_labels, deprecated)]
 
+use std::{ops::Deref, sync::Arc};
+
 use crate::bindings::PluginPre;
 use sculith_core::plugin::PluginMetadata;
 use sculith_wasm_host_common::{
-    concurrent_store::LegacySyncReentry, plugin::PluginInitError, state::PluginHostState,
+    concurrent_store::{CallClock, CallLimits, LegacySyncReentry},
+    plugin::PluginInitError,
+    state::PluginHostState,
 };
-use wasmtime::component::{HasSelf, InstancePre, Linker};
+use wasmtime::component::{HasSelf, InstancePre, Linker, Resource, TypedFunc};
 use wasmtime::{Engine, Store};
 
 mod bindings;
@@ -384,25 +388,66 @@ pub fn prepare_plugin(
     PluginPre::new(instance_pre.clone())
 }
 
+type HandleEvent = TypedFunc<
+    (
+        u32,
+        Resource<sculith::plugin::server::Server>,
+        sculith::plugin::event::Event,
+    ),
+    (sculith::plugin::event::Event,),
+>;
+
+/// The guest exports of a plugin.
+pub struct GuestExports {
+    plugin: Plugin,
+    /// The event export with owned arguments, so that a call can outlive its caller. Comparing the
+    /// event type with the component takes longer than most handlers run, so that happens once.
+    pub handle_event: HandleEvent,
+}
+
+impl Deref for GuestExports {
+    type Target = Plugin;
+
+    fn deref(&self) -> &Self::Target {
+        &self.plugin
+    }
+}
+
 pub async fn init_plugin(
     engine: &Engine,
     plugin_pre: PluginPre<PluginHostState>,
     legacy_sync_reentry: &LegacySyncReentry,
-) -> Result<(Plugin, Store<PluginHostState>, PluginMetadata), PluginInitError> {
+    limits: CallLimits,
+) -> Result<
+    (
+        GuestExports,
+        Store<PluginHostState>,
+        Arc<CallClock>,
+        PluginMetadata,
+    ),
+    PluginInitError,
+> {
     let mut store = Store::new(engine, PluginHostState::new());
     store.limiter(|state| &mut state.limits);
+    let clock = CallClock::attach(&mut store, limits);
     let plugin = legacy_sync_reentry
-        .scope_bootstrap(plugin_pre.instantiate_async(&mut store))
+        .scope_bootstrap(&clock, plugin_pre.instantiate_async(&mut store))
         .await
         .map_err(PluginInitError::InstantiationFailed)?;
+    let handle_event = plugin
+        .func_handle_event()
+        .func()
+        .typed(&store)
+        .map_err(PluginInitError::ApiMismatch)?;
 
     legacy_sync_reentry
-        .scope_bootstrap(plugin.call_init_plugin(&mut store))
+        .scope_bootstrap(&clock, plugin.call_init_plugin(&mut store))
         .await
         .map_err(PluginInitError::CallInitPluginFailed)?;
 
     let metadata = legacy_sync_reentry
         .scope_bootstrap(
+            &clock,
             plugin
                 .sculith_plugin_metadata()
                 .call_get_metadata(&mut store),
@@ -424,7 +469,11 @@ pub async fn init_plugin(
         .permissions
         .clone_from(&metadata.permissions);
 
-    Ok((plugin, store, metadata))
+    let exports = GuestExports {
+        plugin,
+        handle_event,
+    };
+    Ok((exports, store, clock, metadata))
 }
 
 #[cfg(test)]

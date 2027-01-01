@@ -4136,6 +4136,7 @@ name = "sculith-wasm-host"
 version = "0.2.9"
 dependencies = [
  "rayon",
+ "sculith-config",
  "sculith-core",
  "sculith-plugin-runtime",
  "sculith-wasm-host-common",

@@ -30,6 +30,7 @@ pub mod loader;
 /// Plugins can request these permissions in their metadata to access specific
 /// host features.
 pub mod permissions;
+mod recovery;
 
 use crate::{
     LOGGER_IMPL,
@@ -55,7 +56,8 @@ pub type BoxFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
 /// Version 93 adds a brewing snapshot to the server recipe registry.
 /// Version 94 tracks flight time per player and exposes the server flight setting.
 /// Version 95 changes how the world plans parallel entity ticks and adds `Mob::reaction_reach`.
-pub const PLUGIN_API_VERSION: u32 = 95;
+/// Version 96 loads a plugin again after an error has stopped it.
+pub const PLUGIN_API_VERSION: u32 = 96;
 
 pub(crate) const PLUGIN_DIR: &str = "./plugins";
 
@@ -231,6 +233,7 @@ pub struct PluginManager {
     pub(crate) command_choices: crate::command::client_suggestions::PluginChoices,
     choice_scan: tokio::sync::Mutex<()>,
     native_code_loaded: SyncRwLock<bool>,
+    restarts: recovery::Restarts,
     // Thread ID of the thread that created the plugin manager.
     // Permission prompts use rustyline, which is only safe on this thread.
     main_thread_id: ThreadId,
@@ -324,6 +327,7 @@ impl PluginManager {
             command_choices: crate::command::client_suggestions::PluginChoices::default(),
             choice_scan: tokio::sync::Mutex::new(()),
             native_code_loaded: SyncRwLock::new(false),
+            restarts: recovery::Restarts::default(),
             main_thread_id: std::thread::current().id(),
         }
     }
@@ -2026,7 +2030,8 @@ mod tests {
         },
     };
     use sculith_config::{
-        AdvancedConfiguration, BasicConfiguration, TelemetryConfig, world::WorldPreset,
+        AdvancedConfiguration, BasicConfiguration, PluginOverride, TelemetryConfig,
+        world::WorldPreset,
     };
     use sculith_util::permission::{Permission, PermissionDefault};
     use std::sync::{atomic::Ordering::Relaxed, mpsc};
@@ -2092,6 +2097,11 @@ mod tests {
             .plugins
             .allowed_permissions
             .push("probe:preapproved".into());
+        let stays_off = PluginOverride {
+            restart_after_error: Some(false),
+            ..PluginOverride::default()
+        };
+        advanced.plugins.overrides.insert("shop".into(), stays_off);
         advanced.networking.bedrock.online_mode = false;
         advanced.advancement.enabled = false;
         let server = Server::new(
@@ -2430,6 +2440,18 @@ mod tests {
                 .load_plugin_file(&self.server, &self.folder, name)
                 .await
         }
+
+        fn context(&self, name: &str) -> Result<Arc<Context>, &'static str> {
+            self.server
+                .plugin_manager
+                .plugins
+                .read()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .iter()
+                .find(|plugin| plugin.metadata.name == name)
+                .map(|plugin| Arc::clone(&plugin.context))
+                .ok_or("missing context")
+        }
     }
 
     #[tokio::test]
@@ -2726,6 +2748,94 @@ mod tests {
             .await;
         assert!(!manager.is_plugin_active("example"));
         assert!(manager.unloaded_files.read().await.is_empty());
+        plugins.server.shutdown().await;
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn an_error_restarts_only_its_plugin_until_it_keeps_failing()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let plugins = FakePlugins::new(true).await?;
+        let manager = &plugins.server.plugin_manager;
+        std::fs::write(plugins.folder.join("shop.fake"), "shop\nexample")?;
+        plugins.load("example.fake").await?;
+        plugins.load("shop.fake").await?;
+        let shop = plugins.context("shop")?;
+        let handlers = || {
+            let handlers = manager.handlers.load();
+            handlers
+                .get(ServerCommandEvent::get_name_static())
+                .map_or(0, Vec::len)
+        };
+        assert_eq!(handlers(), 2);
+        // A failing cleanup must not keep the plugin from starting again.
+        plugins.state.unload_fails.store(true, Relaxed);
+
+        let mut failed = plugins.context("example")?;
+        for _ in 0..3 {
+            manager.recover_plugin(&failed, "first error").await;
+            let restarted = plugins.context("example")?;
+            assert!(!Arc::ptr_eq(&failed, &restarted));
+            assert!(manager.is_plugin_active("example"));
+            assert_eq!(handlers(), 2);
+            // A late report about the previous instance must not stop its replacement.
+            manager.recover_plugin(&failed, "late error").await;
+            assert!(Arc::ptr_eq(&restarted, &plugins.context("example")?));
+            failed = restarted;
+        }
+        manager.recover_plugin(&failed, "last error").await;
+        assert!(!manager.is_plugin_active("example"));
+        assert_eq!(
+            manager.get_plugin_state("example").await,
+            Some(PluginState::Failed("last error".into()))
+        );
+        assert_eq!(handlers(), 1);
+        assert!(Arc::ptr_eq(&shop, &plugins.context("shop")?));
+        assert!(manager.is_plugin_active("shop"));
+
+        plugins.load("example.fake").await?;
+        assert!(manager.is_plugin_active("example"));
+        assert!(!plugins.state.outlived_library.load(Relaxed));
+
+        // The settings keep this one off after its first error.
+        manager.recover_plugin(&shop, "shop error").await;
+        assert!(!manager.is_plugin_active("shop"));
+        assert!(manager.is_plugin_active("example"));
+        plugins.state.unload_fails.store(false, Relaxed);
+        plugins.server.shutdown().await;
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn an_error_before_activation_or_during_an_unload_leaves_no_instance_behind()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let plugins = Arc::new(FakePlugins::new(true).await?);
+        let manager = &plugins.server.plugin_manager;
+        let gate = plugins.state.gate.lock().await;
+        let task_plugins = Arc::clone(&plugins);
+        let loading = tokio::spawn(async move { task_plugins.load("example.fake").await });
+        while manager.get_plugin_state("example").await.is_none() {
+            tokio::task::yield_now().await;
+        }
+        let failed = plugins.context("example")?;
+        let mut recovery = Box::pin(manager.recover_plugin(&failed, "early error"));
+        assert!((&mut recovery).now_or_never().is_none());
+        drop(gate);
+        loading.await??;
+        tokio::time::timeout(Duration::from_secs(10), recovery).await?;
+        let restarted = plugins.context("example")?;
+        assert!(!Arc::ptr_eq(&failed, &restarted));
+        assert!(manager.is_plugin_active("example"));
+
+        let gate = plugins.state.gate.lock().await;
+        let mut unloading = Box::pin(manager.unload_plugin("example"));
+        assert!((&mut unloading).now_or_never().is_none());
+        let recovery = manager.recover_plugin(&restarted, "late error");
+        tokio::time::timeout(Duration::from_secs(10), recovery).await?;
+        drop(gate);
+        unloading.await?;
+        assert!(manager.get_plugin_state("example").await.is_none());
+        assert!(manager.loaded_plugins().is_empty());
         plugins.server.shutdown().await;
         Ok(())
     }
@@ -3066,14 +3176,7 @@ mod tests {
         let manager = &plugins.server.plugin_manager;
         let installed = manager.get_loaders().await.len();
         plugins.load("example.fake").await?;
-        let old = manager
-            .plugins
-            .read()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .iter()
-            .find(|p| p.metadata.name == "example")
-            .map(|p| Arc::clone(&p.context))
-            .ok_or("missing context")?;
+        let old = plugins.context("example")?;
         let loader = || {
             Arc::new(FakeLoader {
                 can_unload: true,

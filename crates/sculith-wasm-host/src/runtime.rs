@@ -7,16 +7,18 @@ use std::{
     net::SocketAddr,
     path::Path,
     sync::{Arc, LazyLock},
+    time::Duration,
 };
 use wasmtime::{Cache, CacheConfig, Engine, component::Component, component::Linker};
 use wasmtime_wasi::{FsPerms, WasiCtxBuilder, sockets::SocketAddrUse};
 
+use sculith_config::{PluginOverride, PluginsConfig};
 use sculith_core::plugin::{
     Context, PluginMetadata, cache::calculate_hash_for_bytes, loader::SignatureCheck, permissions,
 };
 use sculith_plugin_runtime::RuntimeSpawner;
 use sculith_wasm_host_common::{
-    concurrent_store::{self, LegacySyncReentry, StoreMode},
+    concurrent_store::{self, CallLimits, LegacySyncReentry, StoreMode},
     plugin::{
         ComponentNames, PluginApiVersion, PluginInitError, WasmPlugin, normalize_component_names,
     },
@@ -103,6 +105,7 @@ pub struct PluginRuntime {
     #[cfg(feature = "v0_2")]
     linker_v0_2: wasmtime::component::Linker<PluginHostState>,
     legacy_sync_reentry: LegacySyncReentry,
+    limits: CallLimits,
     task_scheduler: Arc<TaskScheduler>,
     store_spawner: Arc<dyn RuntimeSpawner>,
 }
@@ -118,6 +121,7 @@ impl PluginRuntime {
     pub fn new<P: AsRef<Path>>(
         path: P,
         legacy_sync_reentry: LegacySyncReentry,
+        limits: CallLimits,
         task_scheduler: Arc<TaskScheduler>,
         store_spawner: Arc<dyn RuntimeSpawner>,
     ) -> Result<Self, PluginInitError> {
@@ -145,6 +149,7 @@ impl PluginRuntime {
             #[cfg(feature = "v0_2")]
             linker_v0_2,
             legacy_sync_reentry,
+            limits,
             task_scheduler,
             store_spawner,
         })
@@ -198,7 +203,7 @@ impl PluginRuntime {
             marketplace_metadata,
         } = prepared;
         let engine = self.engine(api_version);
-        let (plugin_instance, store, metadata) = match api_version {
+        let (plugin_instance, store, clock, metadata) = match api_version {
             PluginApiVersion::V0_1 => {
                 let instance_pre = self
                     .linker_v0_1
@@ -208,15 +213,17 @@ impl PluginRuntime {
                 let plugin_pre = sculith_wasm_host_v0_1::prepare_plugin(&instance_pre)
                     .map_err(PluginInitError::ApiMismatch)?;
 
-                let (plugin, store, metadata) = sculith_wasm_host_v0_1::init_plugin(
+                let (plugin, store, clock, metadata) = sculith_wasm_host_v0_1::init_plugin(
                     engine,
                     plugin_pre,
                     &self.legacy_sync_reentry,
+                    self.limits,
                 )
                 .await?;
                 (
                     Arc::new(plugin) as Arc<dyn Any + Send + Sync>,
                     store,
+                    clock,
                     metadata,
                 )
             }
@@ -230,15 +237,17 @@ impl PluginRuntime {
                 let plugin_pre = sculith_wasm_host_v0_2::prepare_plugin(&instance_pre)
                     .map_err(PluginInitError::ApiMismatch)?;
 
-                let (plugin, store, metadata) = sculith_wasm_host_v0_2::init_plugin(
+                let (plugin, store, clock, metadata) = sculith_wasm_host_v0_2::init_plugin(
                     engine,
                     plugin_pre,
                     &self.legacy_sync_reentry,
+                    self.limits,
                 )
                 .await?;
                 (
                     Arc::new(plugin) as Arc<dyn Any + Send + Sync>,
                     store,
+                    clock,
                     metadata,
                 )
             }
@@ -254,10 +263,12 @@ impl PluginRuntime {
                 PluginApiVersion::V0_1 => StoreMode::Sequential,
                 PluginApiVersion::V0_2 => StoreMode::Concurrent,
             },
+            clock,
         )
         .await
         .map_err(PluginInitError::InstantiationFailed)?;
         let wasm_plugin = Arc::new(WasmPlugin {
+            name: metadata.name.clone(),
             plugin_instance,
             api_version,
             binding_language,
@@ -381,6 +392,8 @@ fn new_engine(cache_dir: &Path, mode: StoreMode) -> Result<Engine, PluginInitErr
         }
     }
 
+    // `CallClock` stops calls that take too long.
+    config.epoch_interruption(true);
     config.gc_support(true);
     config.wasm_gc(true);
     config.wasm_exceptions(true);
@@ -592,6 +605,9 @@ pub async fn on_load(
     let max_memory_mb = plugin_override
         .and_then(|o| o.max_memory_mb)
         .or(plugin_config.max_memory_mb);
+    wasm_plugin
+        .store
+        .set_limits(call_limits(plugin_config, plugin_override));
     let wasi_ctx = builder.build();
     let server = context.server.clone();
     let name = metadata.name.clone();
@@ -600,7 +616,7 @@ pub async fn on_load(
     let api_version = wasm_plugin.api_version;
     wasm_plugin
         .store
-        .call_guest(move |mut guest| {
+        .load_guest(move |mut guest| {
             Box::pin(async move {
                 guest.with(|mut store| {
                     if let Some(mb) = max_memory_mb {
@@ -620,8 +636,9 @@ pub async fn on_load(
 
                 match api_version {
                     PluginApiVersion::V0_1 => {
-                        let plugin =
-                            guest_exports::<sculith_wasm_host_v0_1::Plugin>(&plugin_instance)?;
+                        let plugin = guest_exports::<sculith_wasm_host_v0_1::GuestExports>(
+                            &plugin_instance,
+                        )?;
                         let context_res = guest.with(|mut store| store.data_mut().add(context))?;
 
                         guest
@@ -649,16 +666,13 @@ pub async fn on_load(
 }
 
 pub async fn on_unload(
-    wasm_plugin: &WasmPlugin,
+    wasm_plugin: &Arc<WasmPlugin>,
     context: Arc<Context>,
 ) -> Result<Result<(), String>, wasmtime::Error> {
-    let loaded_plugin = wasm_plugin
-        .store
-        .call(|state| state.plugin.as_ref().and_then(std::sync::Weak::upgrade))
-        .await?;
-
-    if let Some(plugin) = loaded_plugin {
-        plugin.task_scheduler.disable_plugin(&plugin);
+    wasm_plugin.task_scheduler.disable_plugin(wasm_plugin);
+    if wasm_plugin.store.has_failed() {
+        // The plugin stopped in the middle of its work, so none of its code can run again.
+        return Ok(Ok(()));
     }
 
     let plugin_instance = wasm_plugin.plugin_instance.clone();
@@ -669,8 +683,9 @@ pub async fn on_unload(
             Box::pin(async move {
                 match api_version {
                     PluginApiVersion::V0_1 => {
-                        let plugin =
-                            guest_exports::<sculith_wasm_host_v0_1::Plugin>(&plugin_instance)?;
+                        let plugin = guest_exports::<sculith_wasm_host_v0_1::GuestExports>(
+                            &plugin_instance,
+                        )?;
                         let (context_res, context_rep) = guest.with(|mut store| {
                             let resource = store.data_mut().add(context)?;
                             let rep = resource.rep();
@@ -721,6 +736,24 @@ pub async fn on_unload(
         .await
 }
 
+/// The time limits of a plugin. `0` in the settings stands for no limit.
+pub fn call_limits(config: &PluginsConfig, plugin: Option<&PluginOverride>) -> CallLimits {
+    let limit = |own: Option<u64>, global: u64| {
+        let seconds = own.unwrap_or(global);
+        (seconds != 0).then(|| Duration::from_secs(seconds))
+    };
+    CallLimits {
+        call: limit(
+            plugin.and_then(|plugin| plugin.max_call_seconds),
+            config.max_call_seconds,
+        ),
+        lifecycle: limit(
+            plugin.and_then(|plugin| plugin.max_load_seconds),
+            config.max_load_seconds,
+        ),
+    }
+}
+
 pub async fn handle_ipc_message(
     wasm_plugin: &WasmPlugin,
     sender: &str,
@@ -730,7 +763,7 @@ pub async fn handle_ipc_message(
     let message = message.to_owned();
     let function = match wasm_plugin.api_version {
         PluginApiVersion::V0_1 => {
-            *guest_exports::<sculith_wasm_host_v0_1::Plugin>(&wasm_plugin.plugin_instance)?
+            *guest_exports::<sculith_wasm_host_v0_1::GuestExports>(&wasm_plugin.plugin_instance)?
                 .func_handle_ipc_message()
                 .func()
         }
@@ -774,6 +807,26 @@ mod tests {
     };
 
     const PORT: u16 = 25_565;
+
+    #[test]
+    fn zero_lifts_a_time_limit_and_a_plugin_can_have_its_own() {
+        use std::time::Duration;
+
+        use sculith_config::{PluginOverride, PluginsConfig};
+
+        let limits = |config: &PluginsConfig, plugin: Option<&PluginOverride>| {
+            let limits = super::call_limits(config, plugin);
+            [limits.call, limits.lifecycle].map(|limit| limit.as_ref().map(Duration::as_secs))
+        };
+        let mut config = PluginsConfig::default();
+        assert_eq!(limits(&config, None), [Some(10), Some(60)]);
+        config.max_call_seconds = 0;
+        let mut plugin = PluginOverride::default();
+        assert_eq!(limits(&config, Some(&plugin)), [None, Some(60)]);
+        plugin.max_call_seconds = Some(30);
+        plugin.max_load_seconds = Some(0);
+        assert_eq!(limits(&config, Some(&plugin)), [Some(30), None]);
+    }
 
     #[test]
     fn cache_replacement_does_not_rewrite_an_open_component() -> std::io::Result<()> {

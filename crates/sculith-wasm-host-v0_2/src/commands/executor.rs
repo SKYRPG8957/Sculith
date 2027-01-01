@@ -190,7 +190,8 @@ impl SuggestionProvider for WasmCommandSuggestionProvider {
                 {
                     Ok(suggestions) => suggestions,
                     Err(error) => {
-                        tracing::error!("Wasm command suggestion failed: {error}");
+                        self.plugin
+                            .report_error(&error, "Wasm command suggestion failed");
                         Suggestions::empty()
                     }
                 }

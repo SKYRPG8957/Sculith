@@ -219,7 +219,7 @@ impl CustomWasmGoal {
         let goal_id = self.goal_id;
         let run = async move {
             let function = {
-                let instance = plugin.instance::<crate::Plugin>();
+                let instance = plugin.instance::<crate::GuestExports>();
                 match call {
                     GoalCall::Start => instance.func_handle_ai_goal_start(),
                     GoalCall::Tick => instance.func_handle_ai_goal_tick(),
@@ -254,7 +254,7 @@ impl CustomWasmGoal {
                 })
                 .await
             {
-                tracing::error!(goal_id, %error, "Wasm AI goal callback failed");
+                plugin.report_error(&error, "Wasm AI goal callback failed");
             }
         };
 

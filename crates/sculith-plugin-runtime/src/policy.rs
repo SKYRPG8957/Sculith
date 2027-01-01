@@ -1,6 +1,10 @@
 use std::future::Future;
 
-use crate::chain::{ReentryContext, RootAdmission, RootAdmissionGuard, scope};
+use crate::{
+    chain::{ReentryContext, RootAdmission, RootAdmissionGuard, scope},
+    clock::{CallClock, CallKind},
+    executor::supervise,
+};
 
 mod sealed {
     pub trait StorePolicy {}
@@ -46,11 +50,15 @@ impl LegacySyncReentry {
     }
 
     /// Runs Store bootstrap work under the same admission authority used by
-    /// subsequent guest calls.
+    /// subsequent guest calls, within the time limit for loading a plugin.
     pub async fn scope_bootstrap<T>(
         &self,
+        clock: &CallClock,
         future: impl Future<Output = wasmtime::Result<T>>,
     ) -> wasmtime::Result<T> {
+        // Every layer around the future would otherwise hold another copy of it.
+        let future = Box::pin(future);
+        let future = async { supervise(clock, CallKind::Lifecycle, future).await? };
         if let Some(context) = self.inherited_context() {
             tracing::trace!(
                 wasm_plugin_admission_id = context.admission_id,

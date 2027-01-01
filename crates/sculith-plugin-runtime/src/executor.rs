@@ -1,18 +1,16 @@
 use std::{
-    any::Any,
     collections::HashMap,
     future::{Future, poll_fn},
     ops::Deref,
-    panic::{AssertUnwindSafe, catch_unwind},
     pin::Pin,
     sync::{
-        Arc, Mutex as StdMutex, OnceLock,
+        Arc, Mutex as StdMutex, OnceLock, Weak,
         atomic::{AtomicBool, AtomicU64, Ordering},
     },
 };
 
-use futures::{StreamExt, stream::FuturesUnordered};
-use tokio::sync::{Mutex, mpsc, oneshot};
+use futures::{FutureExt, StreamExt, stream::FuturesUnordered};
+use tokio::sync::{Mutex, OwnedMutexGuard, mpsc, oneshot};
 use wasmtime::{
     AsContext, AsContextMut, Store, StoreContextMut,
     component::{Accessor, ComponentNamedList, Func, Lift, Lower, TypedFunc},
@@ -21,6 +19,8 @@ use wasmtime::{
 use crate::{
     RuntimeSpawner,
     chain::{ReentryContext, RootAdmissionGuard, scope, sync_scope},
+    clock::{CallClock, CallKind, CallLimits, FIRST_SLICE},
+    contain::{contain, contain_sync},
     lifecycle::{DriverError, DriverJoin, DriverState, Lifecycle},
     policy::{LegacySyncReentry, StorePolicy},
 };
@@ -50,14 +50,62 @@ trait StoreJob<T>: Send {
     fn run_sequential(self: Box<Self>, store: StoreContextMut<'_, T>) -> StoreFuture<'_, ()>;
 }
 
-trait GuestStoreJob<T>: Send {
-    fn run_concurrent(self: Box<Self>, accessor: &Accessor<T>) -> StoreFuture<'_, ()>;
+trait GuestStoreJob<T: 'static>: Send {
+    fn run<'a>(self: Box<Self>, store: StoreLease<'a, T>) -> StoreFuture<'a, ()>
+    where
+        Self: 'a;
+}
 
-    fn run_sequential(
-        self: Box<Self>,
-        store: StoreContextMut<'_, T>,
-        reentrant: bool,
-    ) -> StoreFuture<'_, ()>;
+/// Where a sequential Store waits between two calls. `None` once its driver has stopped.
+type StoreSlot<T> = Arc<Mutex<Option<Store<T>>>>;
+
+/// The Store as one guest call sees it.
+enum StoreLease<'a, T: 'static> {
+    Concurrent(&'a Accessor<T>),
+    Exclusive(OwnedMutexGuard<Option<Store<T>>>),
+    /// The call was routed into a host import that is already running on the Store.
+    Reentrant(StoreContextMut<'a, T>),
+}
+
+impl<T> StoreLease<'_, T>
+where
+    T: Send + 'static,
+{
+    fn scope(
+        &mut self,
+        guest_call_failure: Arc<GuestCallFailure>,
+    ) -> wasmtime::Result<LegacyGuestScope<'_, T>> {
+        Ok(match self {
+            Self::Concurrent(accessor) => {
+                LegacyGuestScope::concurrent(accessor, guest_call_failure)
+            }
+            Self::Exclusive(store) => {
+                let store = store
+                    .as_mut()
+                    .ok_or_else(|| wasmtime::Error::msg("Wasm plugin store is gone"))?;
+                LegacyGuestScope::sequential(store.as_context_mut(), guest_call_failure, false)
+            }
+            Self::Reentrant(store) => {
+                LegacyGuestScope::sequential(store.as_context_mut(), guest_call_failure, true)
+            }
+        })
+    }
+}
+
+/// Runs a guest call under its time limit. The outer error means that the call was cut short, which
+/// leaves the guest in the middle of its work, so the Store cannot be used again.
+pub async fn supervise<R>(
+    clock: &CallClock,
+    kind: CallKind,
+    call: impl Future<Output = wasmtime::Result<R>>,
+) -> wasmtime::Result<wasmtime::Result<R>> {
+    match contain(clock.measure(kind, call)).await {
+        Ok(Ok(output)) => Ok(output),
+        Ok(Err(exceeded)) => Err(exceeded.into()),
+        Err(message) => Err(wasmtime::Error::msg(format!(
+            "Server code panicked while serving the plugin: {message}"
+        ))),
+    }
 }
 
 struct StoreCall<F, R> {
@@ -90,6 +138,7 @@ struct ShutdownStoreCall<F, R> {
     call: F,
     result: oneshot::Sender<wasmtime::Result<R>>,
     context: ReentryContext,
+    clock: Arc<CallClock>,
 }
 
 impl<F, R> ShutdownStoreCall<F, R>
@@ -99,9 +148,13 @@ where
     async fn finish(
         context: ReentryContext,
         result: oneshot::Sender<wasmtime::Result<R>>,
+        clock: Arc<CallClock>,
         future: impl Future<Output = wasmtime::Result<R>>,
     ) -> wasmtime::Result<()> {
-        match scope(context, future).await {
+        match supervise(&clock, CallKind::Lifecycle, scope(context, future))
+            .await
+            .flatten()
+        {
             Ok(value) => {
                 let _ = result.send(Ok(value));
                 Ok(())
@@ -126,12 +179,13 @@ where
             call,
             result,
             context,
+            clock,
         } = *self;
         let future = call(LegacyGuestScope::concurrent(
             accessor,
             Arc::new(GuestCallFailure::default()),
         ));
-        Box::pin(Self::finish(context, result, future))
+        Box::pin(Self::finish(context, result, clock, future))
     }
 
     fn run_sequential(self: Box<Self>, store: StoreContextMut<'_, T>) -> StoreFuture<'_, ()> {
@@ -139,13 +193,14 @@ where
             call,
             result,
             context,
+            clock,
         } = *self;
         let future = call(LegacyGuestScope::sequential(
             store,
             Arc::new(GuestCallFailure::default()),
             false,
         ));
-        Box::pin(Self::finish(context, result, future))
+        Box::pin(Self::finish(context, result, clock, future))
     }
 }
 
@@ -155,6 +210,8 @@ struct GuestStoreCall<T, F, R> {
     context: ReentryContext,
     reentry: Arc<ReentryState<T>>,
     guest_call_failure: Arc<GuestCallFailure>,
+    clock: Arc<CallClock>,
+    kind: CallKind,
     root_admission: Option<RootAdmissionGuard>,
 }
 
@@ -179,24 +236,33 @@ where
     F: for<'a> FnOnce(LegacyGuestScope<'a, T>) -> StoreFuture<'a, R> + Send + 'static,
     R: Send + 'static,
 {
-    async fn execute<'a>(
-        self,
-        make_scope: impl FnOnce(Arc<GuestCallFailure>) -> LegacyGuestScope<'a, T>,
-    ) -> wasmtime::Result<()> {
+    async fn execute(self, mut store: StoreLease<'_, T>) -> wasmtime::Result<()> {
         let Self {
             call,
             result,
             context,
             reentry,
             guest_call_failure,
+            clock,
+            kind,
             root_admission,
         } = self;
-        let failure_for_scope = Arc::clone(&guest_call_failure);
-        let output = scope(context, async move {
-            let _active_context = reentry.enter_active_context(context);
-            call(make_scope(failure_for_scope)).await
-        })
-        .await;
+        let guest = store.scope(Arc::clone(&guest_call_failure))?;
+        let output = supervise(
+            &clock,
+            kind,
+            scope(context, async move {
+                let _active_context = reentry.enter_active_context(context);
+                call(guest).await
+            }),
+        )
+        .await
+        .unwrap_or_else(|error| {
+            guest_call_failure.record(&error);
+            Err(error)
+        });
+        // The next call finds the Store free once it sees the admission or this result.
+        drop(store);
         let guest_call_failure = guest_call_failure.message();
         drop(root_admission);
         if let Some(message) = guest_call_failure {
@@ -219,20 +285,16 @@ where
     F: for<'a> FnOnce(LegacyGuestScope<'a, T>) -> StoreFuture<'a, R> + Send + 'static,
     R: Send + 'static,
 {
-    fn run_concurrent(self: Box<Self>, accessor: &Accessor<T>) -> StoreFuture<'_, ()> {
-        Box::pin((*self).execute(move |failure| LegacyGuestScope::concurrent(accessor, failure)))
-    }
-
-    fn run_sequential(
-        self: Box<Self>,
-        store: StoreContextMut<'_, T>,
-        reentrant: bool,
-    ) -> StoreFuture<'_, ()> {
-        Box::pin(
-            (*self).execute(move |failure| LegacyGuestScope::sequential(store, failure, reentrant)),
-        )
+    fn run<'a>(self: Box<Self>, store: StoreLease<'a, T>) -> StoreFuture<'a, ()>
+    where
+        Self: 'a,
+    {
+        Box::pin((*self).execute(store))
     }
 }
+
+/// The rest of a guest call that began on its caller's thread.
+type UnfinishedCall = StoreFuture<'static, ()>;
 
 enum LegacyGuestAccess<'a, T: 'static> {
     Concurrent(&'a Accessor<T>),
@@ -328,9 +390,14 @@ where
         }
         let result = match &mut self.access {
             LegacyGuestAccess::Concurrent(accessor) => {
+                accessor.with(|mut access| {
+                    access.as_context_mut().set_epoch_deadline(FIRST_SLICE);
+                });
                 function.call_concurrent(&**accessor, params).await
             }
             LegacyGuestAccess::Sequential { store, .. } => {
+                // The deadline of the previous call has passed by now.
+                store.set_epoch_deadline(FIRST_SLICE);
                 function.call_async(store.as_context_mut(), params).await
             }
         };
@@ -554,8 +621,12 @@ impl<T> Drop for ReentryRegistration<T> {
     }
 }
 
-struct StoreShared<T, P> {
+struct StoreShared<T: 'static, P> {
     sender: mpsc::Sender<StoreMessage<T>>,
+    /// The Store of a sequential plugin. The driver owns it, so it goes away with the driver.
+    store: Weak<Mutex<Option<Store<T>>>>,
+    unfinished: mpsc::Sender<UnfinishedCall>,
+    clock: Arc<CallClock>,
     accepting: Arc<AtomicBool>,
     guest_call_failure: Arc<GuestCallFailure>,
     send_gate: Mutex<()>,
@@ -567,7 +638,7 @@ struct StoreShared<T, P> {
 }
 
 /// Cloneable submission and observation capability for one Wasmtime Store.
-pub struct StoreHandle<T, P> {
+pub struct StoreHandle<T: 'static, P> {
     shared: Arc<StoreShared<T, P>>,
 }
 
@@ -592,6 +663,18 @@ where
     #[must_use]
     pub fn driver_join(&self) -> DriverJoin {
         self.shared.lifecycle.subscribe()
+    }
+
+    /// Changes the time limits of calls that start from now on.
+    pub fn set_limits(&self, limits: CallLimits) {
+        self.shared.clock.set_limits(limits);
+    }
+
+    /// Whether an error has ended the plugin. It answers no further calls.
+    #[must_use]
+    pub fn has_failed(&self) -> bool {
+        self.shared.guest_call_failure.message.get().is_some()
+            || matches!(self.state(), DriverState::Failed(_))
     }
 
     /// Queues a short synchronous operation on the Store data. Once accepted,
@@ -668,9 +751,33 @@ impl<T> StoreHandle<T, LegacySyncReentry>
 where
     T: Send + 'static,
 {
-    /// Queues a synchronous guest call, or routes it through the active host
+    /// Whether a plugin called the code that runs now. Calls from elsewhere
+    /// start only after that plugin is done, so this code must not wait for one.
+    #[must_use]
+    pub fn is_caller(&self) -> bool {
+        self.shared.policy.inherited_context().is_some()
+    }
+
+    /// Runs a synchronous guest call, or routes it through the active host
     /// frame when this Store already appears in the current causal chain.
     pub async fn call_guest<R, F>(&self, call: F) -> wasmtime::Result<R>
+    where
+        F: for<'a> FnOnce(LegacyGuestScope<'a, T>) -> StoreFuture<'a, R> + Send + 'static,
+        R: Send + 'static,
+    {
+        self.submit_guest(CallKind::Call, call).await
+    }
+
+    /// Like [`Self::call_guest`], with the longer time limit for loading a plugin.
+    pub async fn load_guest<R, F>(&self, call: F) -> wasmtime::Result<R>
+    where
+        F: for<'a> FnOnce(LegacyGuestScope<'a, T>) -> StoreFuture<'a, R> + Send + 'static,
+        R: Send + 'static,
+    {
+        self.submit_guest(CallKind::Lifecycle, call).await
+    }
+
+    async fn submit_guest<R, F>(&self, kind: CallKind, call: F) -> wasmtime::Result<R>
     where
         F: for<'a> FnOnce(LegacyGuestScope<'a, T>) -> StoreFuture<'a, R> + Send + 'static,
         R: Send + 'static,
@@ -701,19 +808,40 @@ where
             context,
             reentry: Arc::clone(&self.shared.reentry),
             guest_call_failure: Arc::clone(&self.shared.guest_call_failure),
+            clock: Arc::clone(&self.shared.clock),
+            kind,
             root_admission,
         });
 
-        if let Some(context) = inherited_context
-            && let Some(sender) = self.shared.reentry.sender_for(context)
-        {
-            match sender.send(job).await {
-                Ok(()) => {
+        if let Some(context) = inherited_context {
+            if let Some(sender) = self.shared.reentry.sender_for(context) {
+                match sender.send(job).await {
+                    Ok(()) => {
+                        return self
+                            .receive_result(receiver, "Wasm plugin guest call did not complete")
+                            .await;
+                    }
+                    Err(error) => job = error.0,
+                }
+            }
+            // The Store is free again only after the call that led here has returned.
+            if self.shared.mode == StoreMode::Sequential
+                && self.shared.reentry.has_active_context(context)
+            {
+                return Err(wasmtime::Error::msg(
+                    "The Wasm plugin cannot be called back from this server function",
+                ));
+            }
+        } else {
+            // Only for calls that no other plugin waits for: that plugin may have to answer a
+            // callback on this thread before the call can end.
+            match self.run_inline(job) {
+                Some(busy) => job = busy,
+                None => {
                     return self
                         .receive_result(receiver, "Wasm plugin guest call did not complete")
                         .await;
                 }
-                Err(error) => job = error.0,
             }
         }
 
@@ -730,6 +858,35 @@ where
 
         self.receive_result(receiver, "Wasm plugin guest call did not complete")
             .await
+    }
+
+    /// Starts `job` on the calling thread if nothing else uses the Store. Returns it otherwise.
+    ///
+    /// Some events fire for every player on every tick, and most handlers never wait. Going through
+    /// the driver would cost two thread switches each time.
+    fn run_inline(&self, job: Box<dyn GuestStoreJob<T>>) -> Option<Box<dyn GuestStoreJob<T>>> {
+        let store = self.shared.store.upgrade();
+        let Some(store) = store.and_then(|store| store.try_lock_owned().ok()) else {
+            return Some(job);
+        };
+        // A call can wait for its admission while the Store shuts down. The driver takes this lock
+        // before it stops, so the state cannot change below.
+        if store.is_none() || self.ensure_accepting("").is_err() {
+            return Some(job);
+        }
+        let mut call = job.run(StoreLease::Exclusive(store));
+        let unfinished: UnfinishedCall = match (&mut call).now_or_never() {
+            Some(Ok(())) => return None,
+            // The driver stops on an error.
+            Some(Err(error)) => Box::pin(std::future::ready(Err(error))),
+            // The caller may stop waiting or not poll again for a while. Accepted calls run to
+            // their end, and until then nobody else can use the Store.
+            None => call,
+        };
+        // An unfinished call holds the Store, so there is never a second one to make room for.
+        // Without a driver the Store has to go, and dropping the call releases it.
+        let _ = self.shared.unfinished.try_send(unfinished);
+        None
     }
 
     /// Awaits host work in the active guest call's chain with the reentry depth incremented
@@ -755,6 +912,7 @@ where
             .current_context()
             .map(ReentryContext::child)
             .transpose()?;
+        let _server_works = self.shared.clock.pause();
         Ok(match context {
             Some(context) => scope(context, future).await,
             None => future.await,
@@ -782,11 +940,16 @@ where
             .current_context()
             .map(ReentryContext::child)
             .transpose()?;
-        tokio::task::spawn_blocking(move || match context {
-            Some(context) => sync_scope(context, operation),
-            None => operation(),
+        let _server_works = self.shared.clock.pause();
+        tokio::task::spawn_blocking(move || {
+            contain_sync(|| match context {
+                Some(context) => sync_scope(context, operation),
+                None => operation(),
+            })
         })
         .await
+        .map_err(|error| error.to_string())
+        .flatten()
         .map_err(|error| {
             wasmtime::Error::msg(format!(
                 "Synchronous Wasm plugin host operation failed: {error}"
@@ -839,13 +1002,14 @@ where
         F: Future<Output = R> + Send,
     {
         let (mut registration, mut receiver) = self.shared.reentry.register(context);
+        let _server_works = self.shared.clock.pause();
         let scoped_future = scope(context, future);
         tokio::pin!(scoped_future);
 
         let output = loop {
             tokio::select! {
                 Some(job) = receiver.recv() => {
-                    job.run_sequential(store.as_context_mut(), true).await?;
+                    job.run(StoreLease::Reentrant(store.as_context_mut())).await?;
                 }
                 output = &mut scoped_future => break output,
             }
@@ -854,7 +1018,8 @@ where
         registration.close();
         receiver.close();
         while let Ok(job) = receiver.try_recv() {
-            job.run_sequential(store.as_context_mut(), true).await?;
+            job.run(StoreLease::Reentrant(store.as_context_mut()))
+                .await?;
         }
         Ok(output)
     }
@@ -877,9 +1042,7 @@ where
             self.shared
                 .spawner
                 .spawn_blocking(Box::new(move || {
-                    let output = catch_unwind(AssertUnwindSafe(|| sync_scope(context, operation)))
-                        .map_err(|payload| panic_message(payload.as_ref()));
-                    let _ = result.send(output);
+                    let _ = result.send(contain_sync(|| sync_scope(context, operation)));
                 }))
                 .map_err(|error| {
                     wasmtime::Error::msg(format!(
@@ -921,14 +1084,23 @@ where
         policy: P,
         spawner: Arc<dyn RuntimeSpawner>,
         mode: StoreMode,
+        clock: Arc<CallClock>,
     ) -> wasmtime::Result<Self> {
         let (sender, receiver) = mpsc::channel(STORE_QUEUE_CAPACITY);
+        let (unfinished, unfinished_receiver) = mpsc::channel(1);
         let (control, control_receiver) = mpsc::unbounded_channel();
         let lifecycle = Lifecycle::new();
         let accepting = Arc::new(AtomicBool::new(true));
         let guest_call_failure = Arc::new(GuestCallFailure::default());
+        let store = Arc::new(Mutex::new(Some(store)));
         let shared = Arc::new(StoreShared {
             sender,
+            store: match mode {
+                StoreMode::Sequential => Arc::downgrade(&store),
+                StoreMode::Concurrent => Weak::new(),
+            },
+            unfinished,
+            clock,
             accepting: Arc::clone(&accepting),
             guest_call_failure,
             send_gate: Mutex::new(()),
@@ -950,10 +1122,14 @@ where
         spawner
             .spawn(Box::pin(async move {
                 let mut task_guard = task_guard;
+                let queues = DriverQueues {
+                    calls: receiver,
+                    unfinished: unfinished_receiver,
+                    control: control_receiver,
+                };
                 run_driver(
                     store,
-                    receiver,
-                    control_receiver,
+                    queues,
                     Arc::clone(&task_guard.lifecycle),
                     ready_sender,
                     policy_name,
@@ -1076,6 +1252,7 @@ where
                 call,
                 result,
                 context,
+                clock: Arc::clone(&self.handle.shared.clock),
             }),
             root_admission,
         });
@@ -1144,10 +1321,15 @@ fn control_result(message: Option<&ControlMessage>) -> wasmtime::Result<()> {
     }
 }
 
-async fn run_driver<T>(
-    store: Store<T>,
-    receiver: mpsc::Receiver<StoreMessage<T>>,
+struct DriverQueues<T: 'static> {
+    calls: mpsc::Receiver<StoreMessage<T>>,
+    unfinished: mpsc::Receiver<UnfinishedCall>,
     control: mpsc::UnboundedReceiver<ControlMessage>,
+}
+
+async fn run_driver<T>(
+    store: StoreSlot<T>,
+    mut queues: DriverQueues<T>,
     lifecycle: Arc<Lifecycle>,
     ready: oneshot::Sender<()>,
     policy_name: &'static str,
@@ -1155,37 +1337,31 @@ async fn run_driver<T>(
 ) where
     T: Send + 'static,
 {
-    match mode {
+    let result = match mode {
         StoreMode::Concurrent => {
-            run_concurrent_driver(store, receiver, control, lifecycle, ready, policy_name).await;
+            let taken = store.lock().await.take();
+            match taken {
+                Some(store) => run_concurrent_driver(store, queues, &lifecycle, ready).await,
+                None => Err(wasmtime::Error::msg("Wasm plugin store is gone")),
+            }
         }
         StoreMode::Sequential => {
-            run_sequential_driver(store, receiver, control, lifecycle, ready, policy_name).await;
+            lifecycle.transition(DriverState::Accepting);
+            let _ = ready.send(());
+            let result = drive_store(&store, &mut queues, &lifecycle).await;
+            // No call can start any more, but one may still run on its caller's thread. It gives
+            // the Store back when it ends or finds this queue closed.
+            drop(queues);
+            drop(store.lock().await.take());
+            result
         }
-    }
-}
-
-async fn run_sequential_driver<T>(
-    mut store: Store<T>,
-    mut receiver: mpsc::Receiver<StoreMessage<T>>,
-    mut control: mpsc::UnboundedReceiver<ControlMessage>,
-    lifecycle: Arc<Lifecycle>,
-    ready: oneshot::Sender<()>,
-    policy_name: &'static str,
-) where
-    T: Send + 'static,
-{
-    lifecycle.transition(DriverState::Accepting);
-    let _ = ready.send(());
-
-    let result = drive_store(&mut store, &mut receiver, &mut control, &lifecycle).await;
-    drop(store);
+    };
 
     match result {
         Ok(()) => lifecycle.transition(DriverState::Stopped),
         Err(error) => {
             let error = Arc::new(DriverError::new(format!("{error:#}")));
-            tracing::error!(
+            tracing::debug!(
                 %error,
                 wasm_plugin_policy = policy_name,
                 "Wasm plugin store driver stopped"
@@ -1202,70 +1378,110 @@ enum Step {
     Finished(wasmtime::Result<()>),
 }
 
+/// Waits for the Store. An unfinished call keeps it until the call has run to its end here.
+async fn lease_store<T>(
+    store: &StoreSlot<T>,
+    unfinished: &mut mpsc::Receiver<UnfinishedCall>,
+) -> wasmtime::Result<OwnedMutexGuard<Option<Store<T>>>> {
+    loop {
+        tokio::select! {
+            biased;
+            Some(call) = unfinished.recv() => call.await?,
+            store = Arc::clone(store).lock_owned() => return Ok(store),
+        }
+    }
+}
+
 async fn run_sequential_message<T>(
-    store: &mut Store<T>,
+    store: &StoreSlot<T>,
+    unfinished: &mut mpsc::Receiver<UnfinishedCall>,
     message: StoreMessage<T>,
     lifecycle: &Lifecycle,
 ) -> wasmtime::Result<Step>
 where
     T: Send + 'static,
 {
-    match message {
-        StoreMessage::Call(job) => job.run_sequential(store.as_context_mut()).await?,
-        StoreMessage::GuestCall(job) => job.run_sequential(store.as_context_mut(), false).await?,
+    let mut store = lease_store(store, unfinished).await?;
+    let (job, shutdown) = match message {
+        StoreMessage::GuestCall(job) => {
+            job.run(StoreLease::Exclusive(store)).await?;
+            return Ok(Step::Continue);
+        }
+        StoreMessage::Call(job) => (job, None),
         StoreMessage::Shutdown {
             job,
             root_admission,
         } => {
             lifecycle.transition(DriverState::Stopping);
-            let result = job.run_sequential(store.as_context_mut()).await;
-            drop(root_admission);
-            return Ok(Step::Finished(result));
+            (job, Some(root_admission))
         }
+    };
+    let store = store
+        .as_mut()
+        .ok_or_else(|| wasmtime::Error::msg("Wasm plugin store is gone"))?;
+    let result = contain(async { job.run_sequential(store.as_context_mut()).await })
+        .await
+        .unwrap_or_else(|message| Err(wasmtime::Error::msg(message)));
+    if let Some(root_admission) = shutdown {
+        drop(root_admission);
+        return Ok(Step::Finished(result));
     }
-    Ok(Step::Continue)
+    result.map(|()| Step::Continue)
 }
 
 async fn drive_store<T>(
-    store: &mut Store<T>,
-    receiver: &mut mpsc::Receiver<StoreMessage<T>>,
-    control: &mut mpsc::UnboundedReceiver<ControlMessage>,
+    store: &StoreSlot<T>,
+    queues: &mut DriverQueues<T>,
     lifecycle: &Lifecycle,
 ) -> wasmtime::Result<()>
 where
     T: Send + 'static,
 {
+    let DriverQueues {
+        calls,
+        unfinished,
+        control,
+    } = queues;
     loop {
         let message = tokio::select! {
             biased;
+            Some(call) = unfinished.recv() => {
+                call.await?;
+                continue;
+            }
             Some(control_message) = control.recv() => {
                 lifecycle.transition(DriverState::Draining);
-                receiver.close();
-                while let Some(message) = receiver.recv().await {
+                calls.close();
+                while let Some(message) = calls.recv().await {
                     if let Step::Finished(result) =
-                        run_sequential_message(store, message, lifecycle).await?
+                        run_sequential_message(store, unfinished, message, lifecycle).await?
                     {
                         return result;
                     }
                 }
+                // Calls on the threads of their callers were accepted as well.
+                drop(lease_store(store, unfinished).await?);
                 lifecycle.transition(DriverState::Stopping);
                 return control_result(Some(&control_message));
             }
-            message = receiver.recv() => message,
+            message = calls.recv() => message,
         };
         let Some(message) = message else {
             lifecycle.transition(DriverState::Draining);
             // The owner may have closed the submission channel while its control signal is still pending
             let control_message = control.recv().await;
+            drop(lease_store(store, unfinished).await?);
             lifecycle.transition(DriverState::Stopping);
             return control_result(control_message.as_ref());
         };
 
         if matches!(message, StoreMessage::Shutdown { .. }) {
             lifecycle.transition(DriverState::Draining);
-            receiver.close();
+            calls.close();
         }
-        if let Step::Finished(result) = run_sequential_message(store, message, lifecycle).await? {
+        if let Step::Finished(result) =
+            run_sequential_message(store, unfinished, message, lifecycle).await?
+        {
             return result;
         }
     }
@@ -1274,17 +1490,22 @@ where
 #[allow(clippy::too_many_lines)]
 async fn run_concurrent_driver<T>(
     mut store: Store<T>,
-    mut receiver: mpsc::Receiver<StoreMessage<T>>,
-    mut control: mpsc::UnboundedReceiver<ControlMessage>,
-    lifecycle: Arc<Lifecycle>,
+    queues: DriverQueues<T>,
+    lifecycle: &Arc<Lifecycle>,
     ready: oneshot::Sender<()>,
-    policy_name: &'static str,
-) where
+) -> wasmtime::Result<()>
+where
     T: Send + 'static,
 {
-    let loop_lifecycle = Arc::clone(&lifecycle);
-    let result = store
-        .run_concurrent(async move |accessor| -> wasmtime::Result<()> {
+    let DriverQueues {
+        calls: mut receiver,
+        mut control,
+        ..
+    } = queues;
+    let loop_lifecycle = Arc::clone(lifecycle);
+    // Host functions of a concurrent Store run in this loop and not under the call that led to them.
+    let result = contain(
+        store.run_concurrent(async move |accessor| -> wasmtime::Result<()> {
             loop_lifecycle.transition(DriverState::Accepting);
             let _ = ready.send(());
             let mut active_calls = FuturesUnordered::new();
@@ -1313,7 +1534,7 @@ async fn run_concurrent_driver<T>(
                                     job.run_concurrent(accessor).await?;
                                 }
                                 StoreMessage::GuestCall(job) => {
-                                    active_calls.push(accessor.spawn(async move |accessor| job.run_concurrent(accessor).await)?);
+                                    active_calls.push(accessor.spawn(async move |accessor| job.run(StoreLease::Concurrent(accessor)).await)?);
                                 }
                                 StoreMessage::Shutdown {
                                     job,
@@ -1350,7 +1571,7 @@ async fn run_concurrent_driver<T>(
                         job.run_concurrent(accessor).await?;
                     }
                     StoreMessage::GuestCall(job) => {
-                        active_calls.push(accessor.spawn(async move |accessor| job.run_concurrent(accessor).await)?);
+                        active_calls.push(accessor.spawn(async move |accessor| job.run(StoreLease::Concurrent(accessor)).await)?);
                     }
                     StoreMessage::Shutdown {
                         job,
@@ -1367,21 +1588,16 @@ async fn run_concurrent_driver<T>(
                     }
                 }
             }
-        })
-        .await;
+        }),
+    )
+    .await;
     drop(store);
 
     match result {
-        Ok(Ok(())) => lifecycle.transition(DriverState::Stopped),
-        Ok(Err(error)) | Err(error) => {
-            let error = Arc::new(DriverError::new(error.to_string()));
-            tracing::error!(
-                %error,
-                wasm_plugin_policy = policy_name,
-                "Wasm plugin store driver stopped"
-            );
-            lifecycle.transition(DriverState::Failed(error));
-        }
+        Ok(result) => result.flatten(),
+        Err(message) => Err(wasmtime::Error::msg(format!(
+            "Server code panicked while serving the plugin: {message}"
+        ))),
     }
 }
 
@@ -1418,18 +1634,6 @@ impl Drop for DriverTaskGuard {
     }
 }
 
-fn panic_message(payload: &(dyn Any + Send)) -> String {
-    payload.downcast_ref::<&str>().map_or_else(
-        || {
-            payload
-                .downcast_ref::<String>()
-                .cloned()
-                .unwrap_or_else(|| "unknown panic payload".to_owned())
-        },
-        |message| (*message).to_owned(),
-    )
-}
-
 #[cfg(test)]
 #[allow(clippy::expect_used)]
 mod tests {
@@ -1442,10 +1646,12 @@ mod tests {
     use wasmtime::{Config, Engine, Store};
 
     use super::{
-        ControlMessage, DriverState, LegacyGuestAccess, Lifecycle, ReentryState, StoreExecutor,
-        StoreMode, run_driver,
+        ControlMessage, DriverQueues, DriverState, LegacyGuestAccess, Lifecycle, Mutex,
+        ReentryState, StoreExecutor, StoreMode, run_driver,
     };
-    use crate::{LegacySyncReentry, RuntimeSpawner, SpawnError, SpawnFuture};
+    use crate::{
+        CallClock, CallLimits, LegacySyncReentry, RuntimeSpawner, SpawnError, SpawnFuture,
+    };
 
     struct CallbackReadySpawner {
         runtime: tokio::runtime::Handle,
@@ -1491,12 +1697,16 @@ mod tests {
         let mut config = Config::new();
         config.wasm_component_model(true);
         config.concurrency_support(false);
+        config.epoch_interruption(true);
         let engine = Engine::new(&config).expect("test engine");
+        let mut store = Store::new(&engine, ());
+        let clock = CallClock::attach(&mut store, CallLimits::default());
         let executor = StoreExecutor::start(
-            Store::new(&engine, ()),
+            store,
             LegacySyncReentry::new(),
             spawner,
             StoreMode::Sequential,
+            clock,
         )
         .await
         .expect("start Store");
@@ -1543,15 +1753,19 @@ mod tests {
         }
         config.concurrency_support(mode == StoreMode::Concurrent);
         let engine = Engine::new(&config).expect("test engine");
-        let store = Store::new(&engine, ());
-        let (sender, receiver) = mpsc::channel(1);
-        let (control_sender, control_receiver) = mpsc::unbounded_channel();
+        let store = Arc::new(Mutex::new(Some(Store::new(&engine, ()))));
+        let (sender, calls) = mpsc::channel(1);
+        let (_unfinished_sender, unfinished) = mpsc::channel(1);
+        let (control_sender, control) = mpsc::unbounded_channel();
         let lifecycle = Lifecycle::new();
         let (ready_sender, ready) = oneshot::channel();
         let driver = tokio::spawn(run_driver(
             store,
-            receiver,
-            control_receiver,
+            DriverQueues {
+                calls,
+                unfinished,
+                control,
+            },
             Arc::clone(&lifecycle),
             ready_sender,
             "test",

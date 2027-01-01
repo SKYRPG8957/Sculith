@@ -5,7 +5,7 @@ use wasmtime::Store;
 
 use super::state::PluginHostState;
 
-pub use sculith_plugin_runtime::{LegacySyncReentry, StoreMode};
+pub use sculith_plugin_runtime::{CallClock, CallLimits, LegacySyncReentry, StoreMode};
 
 pub type LegacyStore = StoreExecutor<PluginHostState, LegacySyncReentry>;
 
@@ -37,6 +37,7 @@ pub async fn start_legacy_store(
     policy: LegacySyncReentry,
     spawner: Arc<dyn RuntimeSpawner>,
     mode: StoreMode,
+    clock: Arc<CallClock>,
 ) -> wasmtime::Result<LegacyStore> {
-    StoreExecutor::start(store, policy, spawner, mode).await
+    StoreExecutor::start(store, policy, spawner, mode, clock).await
 }

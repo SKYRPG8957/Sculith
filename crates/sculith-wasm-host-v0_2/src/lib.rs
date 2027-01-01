@@ -8,7 +8,9 @@ use sculith_wasm_host_common::state::FromResource;
 use crate::bindings::PluginPre;
 use sculith_core::plugin::PluginMetadata;
 use sculith_wasm_host_common::{
-    concurrent_store::LegacySyncReentry, plugin::PluginInitError, state::PluginHostState,
+    concurrent_store::{CallClock, CallLimits, LegacySyncReentry},
+    plugin::PluginInitError,
+    state::PluginHostState,
 };
 use wasmtime::component::{Accessor, HasSelf, InstancePre, Linker, Resource};
 use wasmtime::{Engine, Store};
@@ -515,18 +517,28 @@ pub async fn init_plugin(
     engine: &Engine,
     plugin_pre: PluginPre<PluginHostState>,
     legacy_sync_reentry: &LegacySyncReentry,
-) -> Result<(Plugin, Store<PluginHostState>, PluginMetadata), PluginInitError> {
+    limits: CallLimits,
+) -> Result<
+    (
+        Plugin,
+        Store<PluginHostState>,
+        std::sync::Arc<CallClock>,
+        PluginMetadata,
+    ),
+    PluginInitError,
+> {
     let mut store = Store::new(engine, PluginHostState::new());
     store.limiter(|state| &mut state.limits);
+    let clock = CallClock::attach(&mut store, limits);
     let plugin = legacy_sync_reentry
-        .scope_bootstrap(plugin_pre.instantiate_async(&mut store))
+        .scope_bootstrap(&clock, plugin_pre.instantiate_async(&mut store))
         .await
         .map_err(PluginInitError::InstantiationFailed)?;
 
     store
         .run_concurrent(async |accessor| {
             legacy_sync_reentry
-                .scope_bootstrap(plugin.call_init_plugin(accessor))
+                .scope_bootstrap(&clock, plugin.call_init_plugin(accessor))
                 .await
         })
         .await
@@ -536,7 +548,10 @@ pub async fn init_plugin(
     let metadata = store
         .run_concurrent(async |accessor| {
             legacy_sync_reentry
-                .scope_bootstrap(plugin.sculith_plugin_metadata().call_get_metadata(accessor))
+                .scope_bootstrap(
+                    &clock,
+                    plugin.sculith_plugin_metadata().call_get_metadata(accessor),
+                )
                 .await
         })
         .await
@@ -557,7 +572,7 @@ pub async fn init_plugin(
         .permissions
         .clone_from(&metadata.permissions);
 
-    Ok((plugin, store, metadata))
+    Ok((plugin, store, clock, metadata))
 }
 
 #[cfg(test)]
