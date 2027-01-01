@@ -8,12 +8,58 @@ cancel delivery. Outgoing edits now apply to current clients as well as clients
 admitted by a protocol translator. An unchanged result retains the original
 encoded buffer. Injected packets are not echoed back to current-client observers.
 
+## When sent packet callbacks run
+
+The server sends packets while it holds locks that a callback may need. It
+therefore puts a packet that a handler wants to see into a queue of its
+connection, and the callbacks run after the code that sent the packet has moved
+on. Packets to the same player that follow wait behind it, whether a handler
+wants them or not, so the client receives everything in the order in which it
+was sent. To undo an action, cancel the event of that action and not its packet.
+
+Terrain, maps, the recipe book, teleports and the packets that spawn a Bedrock
+player depend on the result of their callbacks. Here the server waits for the
+packets ahead and runs the callbacks at once. A packet that a callback sends to
+the same player goes out before the packet of the event. It has callbacks of its
+own. After three packets in a row that were sent this way, the next one goes out
+without callbacks, so that handlers cannot answer each other forever.
+
+A player who is disconnected receives the disconnect packet next, and the
+packets that still wait are dropped.
+
+A crowd of players produces most packets, because everybody gets each step of
+everybody else. While more than eight thousand packets wait for plugins, the
+players take turns: viewers get only the latest position of a player, less often
+but still about once a second, and the game keeps its speed. If four times as
+many packets wait all the same, ticks pause for up to a second. The server log
+names plugins that are behind in more than four seconds of a minute.
+
+## Choosing packet types
+
+A handler that looks at every packet costs a plugin call for each of them, and a
+player gets hundreds per second. Name the packet types a handler needs, and all
+others skip it:
+
+- Wasm v0.1: `Context::register_packet_event_handler` with `PacketTypes`, in WIT
+  `register-packet-event`
+- Native Rust: `Context::register_packet_event` with `PacketNames`
+
+Java packets use their vanilla names, such as `system_chat`, and the server finds
+the right ID for each client version. Bedrock packets use the names in
+`assets/bedrock/packets.json`, such as `Text`. A handler gets no packets of an
+edition without names. Registration fails for a name that no packet has. Wasm
+v0.2 has no such function yet.
+
+## Received packets
+
 Nonblocking Bedrock receive handlers observe packet snapshots after blocking
 filters have finished. Each connection delivers these snapshots in order in a
 bounded queue. The input path keeps processing while observers wait. A full
 queue, a closed or moved session, or a change of registered handlers can discard
 waiting notifications. Blocking handlers apply cancellation and replacement
 before the world processes the packet.
+
+## Outgoing edits
 
 Native handlers and the experimental Wasm v0.2 host also support extra outgoing
 packets. These are queued after the original, or on their own when it is cancelled.
