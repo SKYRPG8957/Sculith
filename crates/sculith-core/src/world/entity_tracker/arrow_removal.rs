@@ -38,6 +38,7 @@ impl World {
 
         // Concrete, unlinked ArrowEntity uses EntityBase::kill's discard path.
         // Drain pairings at untrack time, never from a later world snapshot.
+        crate::world::entity_index::prepare_group_removals(&world, targets.len());
         let mut removed = Vec::with_capacity(targets.len());
         for target in targets {
             world.remove_with_notification(

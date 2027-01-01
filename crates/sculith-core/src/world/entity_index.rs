@@ -563,9 +563,19 @@ impl LiveEntityUuids {
 struct SpareRegistry {
     entries: Registry,
     successor: Option<Weak<Registry>>,
-    // A deletion preserves unique IDs and UUIDs. The next target in registry
-    // order can have shifted into this slot of the exact successor.
+    // Set only for a snapshot with distinct IDs and UUIDs. The next target
+    // often shifted into this slot, or the preceding one in reverse order.
     next_removal_slot: Option<usize>,
+}
+
+impl SpareRegistry {
+    fn slot_for(&self, registry: &Arc<Registry>) -> Option<usize> {
+        self.next_removal_slot.filter(|_| {
+            self.successor
+                .as_ref()
+                .is_some_and(|snapshot| snapshot.as_ptr() == Arc::as_ptr(registry))
+        })
+    }
 }
 
 thread_local! {
@@ -707,23 +717,77 @@ fn next_removal_slot(current: &Arc<Registry>) -> Option<usize> {
     SPARE_REGISTRY
         .try_with(|spare| {
             let saved = spare.take();
-            let slot = saved.next_removal_slot.filter(|_| {
-                saved
-                    .successor
-                    .as_ref()
-                    .is_some_and(|successor| successor.as_ptr() == Arc::as_ptr(current))
-            });
+            let slot = saved.slot_for(current);
             spare.set(saved);
             slot
         })
         .unwrap_or_default()
 }
 
+/// A selector need not build the spatial index. Before a batch of arrows,
+/// check uniqueness once to avoid filtering the registry at each removal.
+pub(super) fn prepare_group_removals(world: &World, count: usize) {
+    // Do not allocate two sets for a short selection.
+    const MIN_GROUP: usize = 16;
+    if count < MIN_GROUP || !can_retain_registry_entries(world) {
+        return;
+    }
+    let current = world.entities.load_full();
+    if !(count..=MAX_SPARE_REGISTRY_CAPACITY).contains(&current.len())
+        || next_removal_slot(&current).is_some()
+        || world
+            .entity_index
+            .inner
+            .try_read()
+            .is_ok_and(|index| index.matches(&current))
+    {
+        return;
+    }
+    let mut ids = FxHashSet::default();
+    let mut uuids = FxHashSet::default();
+    ids.reserve(current.len());
+    uuids.reserve(current.len());
+    if current.iter().all(|actor| {
+        let base = actor.get_entity();
+        ids.insert(base.entity_id) && uuids.insert(base.entity_uuid)
+    }) {
+        recycle_registry_buffer(Vec::new(), Some(Arc::downgrade(&current)), Some(0));
+    }
+}
+
+/// A selector may skip survivors or walk backwards. Remember the actual slot
+/// for the matching UUID lookup, provided no callback has changed the snapshot.
+fn seek_removal_slot(registry: &Arc<Registry>, start: usize, id: i32) -> Option<usize> {
+    let (before, after) = registry.split_at_checked(start)?;
+    let matches = |a: &Arc<dyn EntityBase>| a.get_entity().entity_id == id;
+    if after.first().is_some_and(matches) {
+        return Some(start);
+    }
+    // A descending selection can skip a few survivors. Bound the
+    // look-back before walking the suffix for a forward selection.
+    let near = start.saturating_sub(8);
+    let slot = if let Some(offset) = before[near..].iter().rposition(matches) {
+        near + offset
+    } else if let Some(offset) = after.iter().skip(1).position(matches) {
+        start + 1 + offset
+    } else {
+        before[..near].iter().rposition(matches)?
+    };
+    let _ = SPARE_REGISTRY.try_with(|spare| {
+        let mut state = spare.take();
+        if state.slot_for(registry) == Some(start) {
+            state.next_removal_slot = Some(slot);
+        }
+        spare.set(state);
+    });
+    Some(slot)
+}
+
 fn unique_removal_slot(index: &EntityIndex, current: &Arc<Registry>, uuid: Uuid) -> Option<usize> {
     if let Some(slot) = next_removal_slot(current) {
         return (current.get(slot)?.get_entity().entity_uuid == uuid).then_some(slot);
     }
-    // Seed only from a matching, already built index. Duplicate IDs require
+    // Without a hint, consult only a matching index. Duplicate IDs require
     // last-match lookup, and duplicate UUIDs must all be removed.
     let index = index.inner.try_read().ok()?;
     if !index.matches(current)
@@ -766,34 +830,45 @@ pub(super) fn remove_from_registry(world: &World, uuid: Uuid) {
             // An append can leave a prefix of this snapshot in the spare buffer.
             remaining.clear();
             remaining.reserve_exact(current.len());
-            remaining.extend(current.iter().filter(|entity| keeps(entity)).cloned());
+            if let Some(slot) = removed_slot {
+                remaining.extend_from_slice(&current[..slot]);
+                remaining.extend_from_slice(&current[slot + 1..]);
+            } else {
+                remaining.extend(current.iter().filter(|entity| keeps(entity)).cloned());
+            }
         }
         let remaining = Arc::new(remaining);
         published = Arc::downgrade(&remaining);
         remaining
     });
 
-    // Find the difference only after reclaiming the predecessor. Filtering preserves
-    // order, so one removed slot is the first differing pointer or the final entry.
-    if (1..=MAX_SPARE_REGISTRY_CAPACITY).contains(&previous.capacity())
-        && can_retain_registry_entries(world)
-        && let Some(mut buffer) = Arc::into_inner(previous)
-        && let Some(successor) = published.upgrade()
-        && buffer.len() == successor.len() + 1
-    {
+    if previous.capacity() > MAX_SPARE_REGISTRY_CAPACITY || !can_retain_registry_entries(world) {
+        return;
+    }
+    let Some(successor) = published.upgrade() else {
+        return;
+    };
+    if previous.len() != successor.len() + 1 {
+        return;
+    }
+    // The old tail may have been removed. Starting at len() lets a reverse
+    // selection resume at the preceding entry, including across a reader pin.
+    let next = removed_slot.filter(|_| !successor.is_empty());
+    if let Some(mut buffer) = Arc::into_inner(previous) {
+        // Filtering preserves order: a single deletion is at the first changed
+        // pointer or the old tail.
         let slot = removed_slot.unwrap_or_else(|| {
             buffer
                 .iter()
                 .zip(successor.iter())
-                .position(|(before, after)| !Arc::ptr_eq(before, after))
+                .position(|(a, b)| !Arc::ptr_eq(a, b))
                 .unwrap_or(successor.len())
         });
         buffer.remove(slot);
-        recycle_registry_buffer(
-            buffer,
-            Some(published),
-            removed_slot.filter(|&i| i < successor.len()),
-        );
+        recycle_registry_buffer(buffer, Some(published), next);
+    } else if next.is_some() {
+        // A reader still owns the predecessor. Keep only the weak hint.
+        recycle_registry_buffer(Vec::new(), Some(published), next);
     }
 }
 
@@ -1060,10 +1135,8 @@ impl EntityIndex {
             .try_with(LocalCell::get)
             .unwrap_or_default()
             && let Some(slot) = next_removal_slot(registry)
-            && let Some(entity) = registry.get(slot)
-            && entity.get_entity().entity_id == id
         {
-            return Some(entity.clone());
+            return seek_removal_slot(registry, slot, id).map(|slot| registry[slot].clone());
         }
 
         // Rebuilding here would be wasted by the removal. The last matching ID wins in the index.
@@ -1843,6 +1916,124 @@ mod tests {
         let spare = SPARE_REGISTRY.with(LocalCell::take);
         assert!(spare.entries.is_empty());
         assert!(spare.successor.is_none());
+        world.level.shutdown().await;
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn group_removals_follow_skipped_and_reverse_targets_across_readers()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let folder = tempfile::tempdir()?;
+        let world = world(&folder);
+        let actors: Registry = (0..32)
+            .map(|_| {
+                InteractionEntity::new(Entity::new(
+                    world.clone(),
+                    Vector3::new(0.5, 64.0, 0.5),
+                    &EntityType::INTERACTION,
+                )) as Arc<dyn EntityBase>
+            })
+            .collect();
+        let original = Arc::new(actors.clone());
+        world.entities.store(original.clone());
+        let index = &world.entity_index;
+        prepare_group_removals(&world, 32);
+        assert_eq!(next_removal_slot(&original), None);
+        with_registry_reuse_scope(|| {
+            prepare_group_removals(&world, 32);
+            assert_eq!(next_removal_slot(&original), Some(0));
+            let mut survivors = actors.clone();
+            for id in (0..32).rev().step_by(2).chain((0..32).step_by(2)) {
+                let actor = &actors[id];
+                let slot = if id % 2 == 1 { id } else { 0 };
+                let current = world.entities.load_full();
+                assert!(
+                    index
+                        .by_id_for_removal(&current, actor.get_entity().entity_id)
+                        .is_some_and(|found| Arc::ptr_eq(&found, actor))
+                );
+                assert_eq!(next_removal_slot(&current), Some(slot));
+                assert!(index.cached_mob_slots(&current).is_none());
+                remove_from_registry(&world, actor.get_entity().entity_uuid);
+                // Every predecessor is still held. Only the weak hint can be reused.
+                assert_eq!(current.len(), survivors.len());
+                assert!(
+                    current
+                        .iter()
+                        .zip(&survivors)
+                        .all(|(a, b)| Arc::ptr_eq(a, b))
+                );
+                survivors.remove(slot);
+                let next = world.entities.load_full();
+                assert_eq!(next.len(), survivors.len());
+                assert!(next.iter().zip(&survivors).all(|(a, b)| Arc::ptr_eq(a, b)));
+                assert_eq!(next_removal_slot(&next), (!next.is_empty()).then_some(slot));
+                assert_eq!(next_removal_slot(&current), None);
+                SPARE_REGISTRY.with(|spare| {
+                    let saved = spare.take();
+                    assert!(saved.entries.is_empty());
+                    spare.set(saved);
+                });
+            }
+        });
+        assert!(world.entities.load().is_empty());
+        assert_eq!(original.len(), 32);
+        world.level.shutdown().await;
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn group_removals_recheck_identity_after_snapshot_replacement()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let folder = tempfile::tempdir()?;
+        let world = world(&folder);
+        let make = |id, uuid| -> Arc<dyn EntityBase> {
+            InteractionEntity::new(Entity::from_uuid_with_id(
+                id,
+                uuid,
+                world.clone(),
+                Vector3::new(0.5, 64.0, 0.5),
+                &EntityType::INTERACTION,
+            ))
+        };
+        let initial: Registry = (0..16)
+            .map(|_| make(Entity::reserve_ids(1), Uuid::new_v4()))
+            .collect();
+        let first = initial[0].get_entity();
+        let last_id = make(first.entity_id, Uuid::new_v4());
+        let last_uuid = make(Entity::reserve_ids(1), first.entity_uuid);
+        with_registry_reuse_scope(|| {
+            let old = Arc::new(initial.clone());
+            world.entities.store(old.clone());
+            prepare_group_removals(&world, 16);
+            assert_eq!(next_removal_slot(&old), Some(0));
+            for duplicate in [&last_id, &last_uuid] {
+                let mut changed = initial.clone();
+                changed.push(duplicate.clone());
+                world.entities.store(Arc::new(changed));
+                prepare_group_removals(&world, 16);
+                let current = world.entities.load_full();
+                assert_eq!(next_removal_slot(&current), None);
+                if Arc::ptr_eq(duplicate, &last_id) {
+                    assert!(
+                        world
+                            .entity_index
+                            .by_id_for_removal(&current, first.entity_id)
+                            .is_some_and(|found| Arc::ptr_eq(&found, &last_id))
+                    );
+                } else {
+                    remove_from_registry(&world, first.entity_uuid);
+                    let next = world.entities.load();
+                    assert_eq!(next.len(), 15);
+                    assert!(
+                        next.iter()
+                            .zip(&initial[1..])
+                            .all(|(a, b)| Arc::ptr_eq(a, b))
+                    );
+                }
+            }
+        });
+        world.entities.store(Arc::new(Vec::new()));
         world.level.shutdown().await;
         Ok(())
     }
