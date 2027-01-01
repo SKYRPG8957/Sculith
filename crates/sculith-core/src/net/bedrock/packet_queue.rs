@@ -398,7 +398,7 @@ impl PacketReceiver<super::OutgoingPacket, Bytes> {
     const LOOKAHEAD: usize = 16;
 
     /// A pacing timer is optional. Do not keep sleeping when gameplay or
-    /// a close is waiting behind the burst. Use the same waker as recv_writer
+    /// a close is waiting behind the burst. Use the same waker as `recv_writer`
     /// so publication and registration remain atomic under the queue lock.
     pub(super) async fn gameplay_pending(&self) {
         poll_fn(|cx| {

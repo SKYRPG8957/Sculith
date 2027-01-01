@@ -807,6 +807,14 @@ impl BedrockClient {
         }
     }
 
+    // Pose reordering depends on the native packet layout and the viewer's identity.
+    fn native_viewer_id(&self) -> Option<u64> {
+        if !self.is_current_protocol() {
+            return None;
+        }
+        self.player.load().as_deref().map(|p| p.entity_id() as u64)
+    }
+
     pub fn start_outgoing_packet_task(self: &Arc<Self>) {
         let client = self.clone();
         self.spawn_task(async move {
@@ -834,9 +842,7 @@ impl BedrockClient {
                 if count == 0 {
                     break;
                 }
-                let own_id = client.player.load().as_deref()
-                    .filter(|_| client.is_current_protocol())
-                    .map(|p| p.entity_id() as u64);
+                let own_id = client.native_viewer_id();
                 let mut motion_first = false;
                 let mut may_refill = if let Some(batch) = &writer.spawns {
                     if own_id.is_some() && !receiver.is_closed() {

@@ -4520,14 +4520,13 @@ mod tests {
             let projectile = (arrow.as_ref() as &dyn std::any::Any)
                 .downcast_ref::<ArrowEntity>()
                 .ok_or("expected an arrow")?;
-            {
-                let stack = projectile
-                    .item_stack
-                    .read()
-                    .unwrap_or_else(std::sync::PoisonError::into_inner);
-                assert!(stacks.insert(stack.uid));
-                assert_eq!(stack.item_count, 1);
-            }
+            let stack = projectile
+                .item_stack
+                .read()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            assert!(stacks.insert(stack.uid));
+            assert_eq!(stack.item_count, 1);
+            drop(stack);
             assert!(base.has_scoreboard_tag("group"));
             assert!(!base.synched_data.is_dirty());
             assert!(TrackedEntity::non_default_java_metadata(base, CURRENT_MC_VERSION).is_some());

@@ -85,7 +85,7 @@ impl SpawnPacer {
     const INTERVAL: Duration = Duration::from_millis(8);
     const MAX_AGE: Duration = Duration::from_millis(96);
 
-    /// If recv_writer already took a tail, it follows this group. Never
+    /// If `recv_writer` already took a tail, it follows this group. Never
     /// promote that tail or delay it behind another pacing interval.
     pub(super) async fn poll_motion(
         &mut self,
