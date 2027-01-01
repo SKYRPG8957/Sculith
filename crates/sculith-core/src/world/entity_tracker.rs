@@ -8,7 +8,6 @@ use std::sync::{Arc, MutexGuard, OnceLock, RwLock, RwLockReadGuard, Weak};
 use std::time::Instant;
 
 use bytes::{BufMut, Bytes};
-use rayon::prelude::*;
 use rustc_hash::{FxHashMap, FxHashSet};
 use sculith_data::data_component_impl::EquipmentSlot;
 use sculith_data::effect::StatusEffect;
@@ -67,6 +66,7 @@ use visibility::{ChunkView, ChunkViews, ViewBounds};
 
 mod arrow_group;
 mod arrow_removal;
+mod passes;
 mod player_velocity;
 mod visibility;
 
@@ -2744,6 +2744,13 @@ impl<'a> ReadyView<'a> {
     }
 }
 
+#[derive(Clone, Copy)]
+enum Movement {
+    Stationary,
+    Entity,
+    Player(i32),
+}
+
 pub struct EntityTracker {
     pub entity_map: ShardMap<i32, Arc<TrackedEntity>>,
 }
@@ -3891,29 +3898,36 @@ impl EntityTracker {
         let players = world.players.load();
         let all_snapshots = PlayerViews::capture(&players);
 
-        let tracked_entities = self.tracked_entities();
+        let mut tracked_entities = self.tracked_entities();
         let snapshots_done = measure.then(Instant::now);
 
-        let mut entity_moved = vec![false; tracked_entities.len()];
-        let moved_player_ids: FxHashSet<i32> = tracked_entities
-            .par_iter()
-            .zip(entity_moved.par_iter_mut())
-            .filter_map(|(tracked, moved_slot)| {
-                let new_pos = chunk_section_from_pos(&tracked.entity.get_entity().block_pos.load());
-                let old_pos = tracked.last_section_pos.load();
-                let section_changed = old_pos != new_pos;
-                let sub_section_moved = tracked.pos_dirty.swap(false, Relaxed);
-                if !section_changed && !sub_section_moved {
-                    None
-                } else {
-                    *moved_slot = true;
-                    let chunk_changed = old_pos.x != new_pos.x || old_pos.z != new_pos.z;
-                    tracked.update_players_from_snapshots(&all_snapshots, chunk_changed);
-                    if section_changed {
-                        tracked.last_section_pos.store(new_pos);
-                    }
-                    tracked.entity.get_player().map(|_| tracked.entity_id)
-                }
+        let mut movement = vec![Movement::Stationary; tracked_entities.len()];
+        passes::visit(&mut movement, |index, moved| {
+            let tracked = &tracked_entities[index];
+            let new_pos = chunk_section_from_pos(&tracked.entity.get_entity().block_pos.load());
+            let old_pos = tracked.last_section_pos.load();
+            let section_changed = old_pos != new_pos;
+            let sub_section_moved = tracked.pos_dirty.swap(false, Relaxed);
+            if !section_changed && !sub_section_moved {
+                return;
+            }
+            let chunk_changed = old_pos.x != new_pos.x || old_pos.z != new_pos.z;
+            tracked.update_players_from_snapshots(&all_snapshots, chunk_changed);
+            if section_changed {
+                tracked.last_section_pos.store(new_pos);
+            }
+            *moved = if tracked.entity.get_player().is_some() {
+                Movement::Player(tracked.entity_id)
+            } else {
+                Movement::Entity
+            };
+        });
+        // Finish every moving actor before narrowing the roster for stationary actors.
+        let moved_player_ids: FxHashSet<i32> = movement
+            .iter()
+            .filter_map(|change| match change {
+                Movement::Player(id) => Some(*id),
+                Movement::Stationary | Movement::Entity => None,
             })
             .collect();
         let moved_entities_done = profile
@@ -3925,19 +3939,16 @@ impl EntityTracker {
         } else {
             let subset = all_snapshots.moved_subset(&moved_player_ids);
             let moved_snapshots = subset.as_ref().unwrap_or(&all_snapshots);
-            tracked_entities
-                .par_iter()
-                .zip(entity_moved.par_iter())
-                .for_each(|(tracked, &moved)| {
-                    if !moved {
-                        tracked.update_players_from_snapshots(moved_snapshots, false);
-                    }
-                });
+            passes::visit(&mut tracked_entities, |index, tracked| {
+                if matches!(movement[index], Movement::Stationary) {
+                    tracked.update_players_from_snapshots(moved_snapshots, false);
+                }
+            });
             (moved_snapshots.players.len(), subset.is_none())
         };
 
         let visibility_done = measure.then(Instant::now);
-        tracked_entities.par_iter().for_each(|tracked| {
+        passes::visit(&mut tracked_entities, |_, tracked| {
             if tracked.entity.get_player().is_none() {
                 tracked.send_changes(world);
             } else {
@@ -4365,6 +4376,55 @@ mod tests {
         assert!(!tracked.is_seen_by(&java.gameprofile.id));
         assert!(tracked.is_seen_by(&bedrock.gameprofile.id));
 
+        world.players.store(Arc::default());
+        client.close().await;
+        world.level.shutdown().await;
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn moving_arrows_and_viewers_reconcile_before_each_packet_pass()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let folder = tempfile::tempdir()?;
+        let (_server, world, [bedrock, java], client) =
+            crate::net::bedrock::mixed_block_session(&folder).await;
+        let chunk = Vector2::new(0, 0);
+        let radius = std::num::NonZeroU8::new(4).ok_or("invalid view radius")?;
+        let tracker = EntityTracker::new();
+        for player in [&bedrock, &java] {
+            player
+                .watched_section
+                .store(Cylindrical::new(chunk, radius));
+            mark_viewer_terrain_sent(player, chunk);
+            let actor: Arc<dyn EntityBase> = player.clone();
+            tracker.entity_map.insert(
+                player.entity_id(),
+                EntityTracker::new_tracked_entity(&actor),
+            );
+        }
+
+        let arrows = fresh_arrow_group(&world, 97);
+        for (index, arrow) in arrows.iter().enumerate() {
+            arrow.pos_dirty.store(index % 2 == 0, Relaxed);
+            tracker.entity_map.insert(arrow.entity_id, arrow.clone());
+        }
+        tracker.update_player_position(&bedrock, &world);
+        tracker.update_all(&world);
+        for (index, arrow) in arrows.iter().enumerate() {
+            // Moving arrows reconcile everyone. Still arrows see just the moving player.
+            assert!(arrow.is_seen_by(&bedrock.gameprofile.id));
+            assert_eq!(arrow.is_seen_by(&java.gameprofile.id), index % 2 == 0);
+            assert!(!arrow.pos_dirty.load(Relaxed));
+            assert_eq!(arrow.tick_count.load(Relaxed), 1);
+        }
+
+        tracker.update_player_position(&java, &world);
+        tracker.update_all(&world);
+        for arrow in &arrows {
+            assert!(arrow.is_seen_by(&bedrock.gameprofile.id));
+            assert!(arrow.is_seen_by(&java.gameprofile.id));
+            assert_eq!(arrow.tick_count.load(Relaxed), 2);
+        }
         world.players.store(Arc::default());
         client.close().await;
         world.level.shutdown().await;
