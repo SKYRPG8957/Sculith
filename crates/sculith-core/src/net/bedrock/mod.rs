@@ -816,6 +816,8 @@ impl BedrockClient {
     }
 
     pub fn start_outgoing_packet_task(self: &Arc<Self>) {
+        use shared_spawns::SpawnOrder;
+
         let client = self.clone();
         self.spawn_task(async move {
             let Some(receiver) = client.outgoing_packet_queue_recv.lock().await.take() else { return; };
@@ -828,28 +830,34 @@ impl BedrockClient {
             let mut last_motion_batch: Option<Instant> = None;
             let mut spawns = shared_spawns::SpawnPacer::default();
             loop {
-                let count = tokio::select! {
-                    count = receiver.recv_writer(packets, &mut writer.spawns) => count,
-                    () = client.closing.wait(), if !receiver.is_closed() => {
-                        receiver.close();
-                        continue;
-                    }
-                    _ = interval.tick() => {
-                        if !client.tick_connection().await || receiver.is_closed() && receiver.is_empty() { break; }
-                        continue;
+                // An early pose can finish while the same group still owns
+                // its reservation. Do not dequeue another group over it.
+                let count = if let Some(active) = &writer.spawns {
+                    active.frames.len()
+                } else {
+                    tokio::select! {
+                        count = receiver.recv_writer(packets, &mut writer.spawns) => count,
+                        () = client.closing.wait(), if !receiver.is_closed() => {
+                            receiver.close();
+                            continue;
+                        }
+                        _ = interval.tick() => {
+                            if !client.tick_connection().await || receiver.is_closed() && receiver.is_empty() { break; }
+                            continue;
+                        }
                     }
                 };
                 if count == 0 {
                     break;
                 }
                 let own_id = client.native_viewer_id();
-                let mut motion_first = false;
+                let mut order = SpawnOrder::ActorsFirst;
                 let mut may_refill = if let Some(batch) = &writer.spawns {
                     if own_id.is_some() && !receiver.is_closed() {
                         tokio::select! {
                             () = client.closing.wait() => receiver.close(),
                             ready = spawns.poll_motion(batch, client.id, receiver, packets, own_id) => {
-                                motion_first = ready;
+                                order = ready;
                             }
                         }
                     }
@@ -864,9 +872,11 @@ impl BedrockClient {
                     }
                     own_id.is_some() && packets.len() < MAX_BATCH_PACKETS
                 };
-                while writer.spawns.is_some() || writer.sent < packets.len() {
+                while writer.sent < packets.len()
+                    || (order != SpawnOrder::MotionOnly && writer.spawns.is_some())
+                {
                     if let Some(batch) = &writer.spawns
-                        && (!motion_first || writer.sent == packets.len())
+                        && (order == SpawnOrder::ActorsFirst || writer.sent == packets.len())
                     {
                         let result = client.send_spawns(batch, own_id).await;
                         decrement_pending_bytes(&client.pending_bytes, batch.byte_len);
