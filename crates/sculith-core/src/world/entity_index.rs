@@ -340,25 +340,36 @@ impl Index {
         area: &BoundingBox,
         matches: impl Fn(&'static EntityType) -> bool,
     ) -> Vec<usize> {
-        let groups: Vec<&Vec<usize>> = self
-            .by_type
-            .iter()
-            .filter(|(entity_type, slots)| !slots.is_empty() && matches(entity_type))
-            .map(|(_, slots)| slots)
-            .collect();
-        let members: usize = groups.iter().map(|slots| slots.len()).sum();
+        let mut matching = self.by_type.iter().filter_map(|(kind, slots)| {
+            (!slots.is_empty() && matches(kind)).then_some((kind.id, slots.as_slice()))
+        });
+        let Some(first) = matching.next() else {
+            return Vec::new();
+        };
+        // Most goals look for a single type. Keep its already sorted slots without
+        // allocating another list of groups or testing the goal for every cell hit.
+        let rest: Vec<_> = matching.collect();
+        let groups = || std::iter::once(&first).chain(&rest);
+        let members: usize = groups().map(|(_, slots)| slots.len()).sum();
         let cells = CellRange::of(area)
             .map_or(u64::MAX, |range| range.count().min(self.cells.len() as u64));
         if members as u64 * 2 > cells {
-            return self.candidates(area, false, matches);
+            if members == self.types.len() {
+                return self.candidates(area, false, |_| true);
+            }
+            if rest.is_empty() {
+                return self.candidates(area, false, |kind| kind.id == first.0);
+            }
+            let ids: FxHashSet<_> = groups().map(|&(id, _)| id).collect();
+            return self.candidates(area, false, |kind| ids.contains(&kind.id));
         }
-        let mut slots: Vec<usize> = groups
-            .into_iter()
-            .flatten()
-            .copied()
+        let mut slots: Vec<usize> = groups()
+            .flat_map(|(_, slots)| slots.iter().copied())
             .filter(|&slot| self.intersects(slot, area))
             .collect();
-        slots.sort_unstable();
+        if !rest.is_empty() {
+            slots.sort_unstable();
+        }
         slots
     }
 }
@@ -2435,7 +2446,9 @@ mod tests {
             Vector3::new(f64::NEG_INFINITY, f64::NEG_INFINITY, f64::NEG_INFINITY),
             Vector3::new(f64::INFINITY, f64::INFINITY, f64::INFINITY),
         );
-        let mut areas = vec![everywhere];
+        // Include both a single cell (spatial scan) and an unbounded box (type scan).
+        let cell = BoundingBox::new(Vector3::new(0.0, 0.0, 0.0), Vector3::new(1.0, 1.0, 1.0));
+        let mut areas = vec![cell, everywhere];
         areas.extend((0..60).map(|_| bounds(80.0, [1.0, 8.0, 40.0, 150.0])));
         for area in areas {
             for wanted in [&TYPES[..1], &TYPES[1..2], &TYPES[1..3], &TYPES[3..], &TYPES] {
@@ -2444,19 +2457,14 @@ mod tests {
                         wanted.contains(&index.types[slot]) && index.intersects(slot, &area)
                     })
                     .collect();
-                assert_eq!(
-                    index.candidates_of_types(&area, |found| wanted.contains(&found)),
-                    expected
-                );
+                let tested = LocalCell::new(0);
+                let actual = index.candidates_of_types(&area, |found| {
+                    tested.set(tested.get() + 1);
+                    wanted.contains(&found)
+                });
+                assert_eq!(actual, expected);
+                assert_eq!(tested.get(), 3, "wanted {wanted:?} in {area:?}");
             }
-            // Searching for a type that is not in the world must not visit the others.
-            let tested = LocalCell::new(0);
-            let golems = index.candidates_of_types(&area, |found| {
-                tested.set(tested.get() + 1);
-                found == &EntityType::IRON_GOLEM
-            });
-            assert!(golems.is_empty());
-            assert_eq!(tested.get(), 3);
         }
     }
 
