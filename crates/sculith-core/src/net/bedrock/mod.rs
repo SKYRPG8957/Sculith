@@ -2201,7 +2201,9 @@ impl BedrockClient {
             return;
         }
         scratch.clear();
-        scratch.extend(frames.map(|frame| OutgoingPacket::normal(self.encode_native_frame(frame))));
+        // The sender serializes only SetActorMotion here. Both Bedrock
+        // layouts use its original bytes, including the runtime ID and tick.
+        scratch.extend(frames.map(OutgoingPacket::normal));
         // At most 64 fixed-size actor motions. A failed reservation closes
         // this connection only, as with the individual packet path.
         let bytes = scratch.iter().map(|packet| packet.data.len()).sum();
@@ -2534,12 +2536,12 @@ impl BedrockClient {
     }
 
     pub fn serialize_packet<P: BClientPacket>(&self, packet: &P) -> Result<Bytes, Error> {
-        // A walking update is usually 31–33 bytes including the header.
-        // Larger runtime IDs and teleports can grow beyond this reservation.
-        let capacity = if P::PACKET_ID == sculith_data::bedrock_packet::MOVE_PLAYER {
-            40
-        } else {
-            0
+        // Avoid growing the buffer while writing the velocity vector.
+        // Larger IDs, ticks and teleports can still grow past the hint.
+        let capacity = match P::PACKET_ID {
+            sculith_data::bedrock_packet::MOVE_PLAYER => 40,
+            sculith_data::bedrock_packet::SET_ACTOR_MOTION => 24,
+            _ => 0,
         };
         let mut buf = Vec::with_capacity(capacity);
         Self::write_raw_packet(packet, &mut buf)?;
@@ -4487,7 +4489,9 @@ mod tests {
             client.enqueue_watcher_velocities(frames.iter().cloned(), hint.as_ref(), &mut scratch);
             assert!(client.try_enqueue_packet_data(own.clone()));
             for frame in frames.iter().chain([&own]) {
-                assert_eq!(rx.try_recv()?.data, *frame);
+                let native = client.encode_native_frame(frame.clone());
+                assert_eq!(&native, frame);
+                assert_eq!(rx.try_recv()?.data, native);
                 total += frame.len();
             }
             assert!(rx.is_empty());
