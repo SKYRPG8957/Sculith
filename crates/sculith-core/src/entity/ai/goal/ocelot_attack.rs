@@ -115,9 +115,11 @@ impl Goal for OcelotAttackGoal {
             0.8
         };
 
-        let steered = mob_entity.steered();
-        let mut navigator = steered.navigator();
-        navigator.set_progress(NavigatorGoal::new(mob_pos, target_pos, speed_modifier));
+        // Plugins can stop the mob while it attacks, so its navigator is not kept locked.
+        mob_entity
+            .steered()
+            .navigator()
+            .set_progress(NavigatorGoal::new(mob_pos, target_pos, speed_modifier));
 
         self.attack_time = (self.attack_time - 1).max(0);
         if dist_sq <= f64::from(melee_radius_sq) && self.attack_time <= 0 {
@@ -139,16 +141,78 @@ impl Goal for OcelotAttackGoal {
 
 #[cfg(test)]
 mod tests {
-    use std::sync::Arc;
+    use std::sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering::Relaxed},
+    };
 
     use sculith_data::dimension::Dimension;
     use sculith_data::entity::EntityType;
     use sculith_util::math::vector3::Vector3;
 
     use super::OcelotAttackGoal;
+    use crate::entity::EntityBase;
     use crate::entity::ai::{goal::goal_selector::GoalSelector, pathfinder::NavigatorGoal};
     use crate::entity::r#type::from_type;
     use crate::net::bedrock::play_input_session;
+    use crate::plugin::{
+        BoxFuture, EventHandler, EventPriority,
+        api::events::entity::entity_damage::EntityDamageEvent,
+    };
+    use crate::server::Server;
+
+    struct StopHunter {
+        hunter: Arc<dyn EntityBase>,
+        stopped: Arc<AtomicBool>,
+    }
+
+    impl EventHandler<EntityDamageEvent> for StopHunter {
+        fn handle_blocking<'a>(
+            &'a self,
+            _server: &'a Arc<Server>,
+            _event: &'a mut EntityDamageEvent,
+        ) -> BoxFuture<'a, ()> {
+            Box::pin(async {
+                // A plugin would wait for the lock.
+                if let Some(mob) = self.hunter.get_mob()
+                    && let Ok(mut navigator) = mob.get_mob_entity().navigator.try_lock()
+                {
+                    navigator.stop();
+                    self.stopped.store(true, Relaxed);
+                }
+            })
+        }
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_plugin_can_stop_a_cat_while_it_attacks() -> Result<(), Box<dyn std::error::Error>> {
+        let folder = tempfile::tempdir()?;
+        let (server, world, _, client) = play_input_session(&folder).await;
+        let pos = Vector3::new(2.5, 64.0, 2.5);
+        let near = pos + Vector3::new(0.5, 0.0, 0.0);
+        let cat = from_type(&EntityType::CAT, pos, &world, uuid::Uuid::new_v4());
+        let rabbit = from_type(&EntityType::RABBIT, near, &world, uuid::Uuid::new_v4());
+        let stopped = Arc::new(AtomicBool::new(false));
+        let plugin = Arc::new(StopHunter {
+            hunter: cat.clone(),
+            stopped: stopped.clone(),
+        });
+        let manager = &server.plugin_manager;
+        manager.register(plugin, EventPriority::Normal, true);
+
+        let mob = cat.get_mob().ok_or("a cat is a mob")?;
+        mob.get_mob_entity().set_target(Some(rabbit.clone()));
+        let selector = GoalSelector::default();
+        selector.add_goal(0, Box::new(OcelotAttackGoal::new()));
+        GoalSelector::tick(&selector, mob);
+        assert!(stopped.load(Relaxed));
+        assert!(mob.is_navigator_idle());
+
+        world.players.store(Arc::default());
+        client.close().await;
+        world.level.shutdown().await;
+        Ok(())
+    }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn feline_pursuit_stops_when_prey_moves_to_another_world()
