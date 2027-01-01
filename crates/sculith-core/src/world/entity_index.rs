@@ -521,16 +521,41 @@ impl LiveEntityUuids {
         self.registry.as_ptr() == Arc::as_ptr(registry)
     }
 
-    fn contains(&mut self, registry: &Arc<Registry>, uuid: Uuid) -> bool {
+    fn refresh(&mut self, registry: &Arc<Registry>) {
         // Removals, reordering and direct plugin writes can publish a new snapshot.
         if !self.matches(registry) {
-            self.ids = registry
-                .iter()
-                .map(|actor| actor.get_entity().entity_uuid)
-                .collect();
+            self.registry = Weak::new();
+            // Keep a similarly sized table across world changes, not the capacity
+            // from an old crowded world after moving to a small one.
+            if self.ids.capacity() > registry.len().saturating_mul(2) {
+                self.ids = FxHashSet::default();
+            } else {
+                self.ids.clear();
+            }
+            self.ids.reserve(registry.len());
+            self.ids
+                .extend(registry.iter().map(|actor| actor.get_entity().entity_uuid));
             self.registry = Arc::downgrade(registry);
         }
+    }
+
+    fn contains(&mut self, registry: &Arc<Registry>, uuid: Uuid) -> bool {
+        self.refresh(registry);
         self.ids.contains(&uuid)
+    }
+
+    fn extend(
+        &mut self,
+        current: &Arc<Registry>,
+        add: impl FnOnce(&mut FxHashSet<Uuid>) -> Arc<Registry>,
+    ) -> Arc<Registry> {
+        self.refresh(current);
+        // An interrupted append must not leave the predecessor marked as current.
+        self.registry = Weak::new();
+        let next = add(&mut self.ids);
+        // On an RCU retry a losing proposal cannot match the winner's allocation.
+        self.registry = Arc::downgrade(&next);
+        next
     }
 }
 
@@ -592,6 +617,20 @@ pub(super) fn contains_live_uuid(registry: &Arc<Registry>, uuid: Uuid) -> bool {
         registry
             .iter()
             .any(|actor| actor.get_entity().entity_uuid == uuid)
+    })
+}
+
+/// Append only actors whose UUID was inserted into the set by this operation.
+pub(super) fn extend_registry(
+    current: &Arc<Registry>,
+    add: impl FnOnce(&mut FxHashSet<Uuid>) -> Arc<Registry>,
+) -> Arc<Registry> {
+    LIVE_ENTITY_UUIDS.with(|state| {
+        if let Ok(mut state) = state.try_borrow_mut() {
+            state.extend(current, add)
+        } else {
+            LiveEntityUuids::default().extend(current, add)
+        }
     })
 }
 

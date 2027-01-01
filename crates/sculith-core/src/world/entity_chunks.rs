@@ -30,7 +30,7 @@ use crate::{
 
 use super::{
     RegionId, RegionLayout, World,
-    entity_index::contains_live_uuid,
+    entity_index::{contains_live_uuid, extend_registry},
     entity_save_records,
     entity_tracker::{EntityTracker, RestoredMobSpawn},
     regional_campfires::RegionalEntityUpdate,
@@ -911,23 +911,22 @@ impl World {
         let mut added = Vec::new();
         if !actors.is_empty() {
             self.entities.rcu(|current| {
-                added.clear();
-                let mut known: FxHashSet<_> = current
-                    .iter()
-                    .map(|entity| entity.get_entity().entity_uuid)
-                    .collect();
-                added.extend(
-                    actors
-                        .iter()
-                        .filter(|(_, entity)| known.insert(entity.get_entity().entity_uuid))
-                        .cloned(),
-                );
-                if added.is_empty() {
-                    return current.clone();
-                }
-                let mut next = (**current).clone();
-                next.extend(added.iter().map(|(_, actor)| actor.clone()));
-                Arc::new(next)
+                extend_registry(current, |known| {
+                    added.clear();
+                    added.extend(
+                        actors
+                            .iter()
+                            .filter(|(_, entity)| known.insert(entity.get_entity().entity_uuid))
+                            .cloned(),
+                    );
+                    if added.is_empty() {
+                        return current.clone();
+                    }
+                    let mut next = Vec::with_capacity(current.len() + added.len());
+                    next.extend_from_slice(current);
+                    next.extend(added.iter().map(|(_, actor)| actor.clone()));
+                    Arc::new(next)
+                })
             });
         }
         added
@@ -1051,6 +1050,121 @@ mod tests {
         },
         world::tick_regions::TickRegions,
     };
+
+    #[tokio::test]
+    async fn chunk_registration_reuses_only_the_published_roster()
+    -> Result<(), Box<dyn std::error::Error>> {
+        use std::sync::atomic::AtomicUsize;
+
+        struct Counted {
+            base: Entity,
+            reads: AtomicUsize,
+            replacement: Option<Arc<dyn EntityBase>>,
+        }
+
+        impl EntityBase for Counted {
+            fn get_entity(&self) -> &Entity {
+                if self.reads.fetch_add(1, Relaxed) == 0
+                    && let Some(winner) = &self.replacement
+                {
+                    self.base
+                        .world
+                        .load()
+                        .entities
+                        .store(Arc::new(vec![winner.clone()]));
+                }
+                &self.base
+            }
+            fn get_living_entity(&self) -> Option<&LivingEntity> {
+                None
+            }
+            fn cast_any(&self) -> &dyn Any {
+                self
+            }
+        }
+
+        let folder = tempfile::tempdir()?;
+        let world = world(&folder);
+        let pos = Vector2::new(0, 0);
+        let make = |id, replacement| {
+            Arc::new(Counted {
+                base: Entity::from_uuid(
+                    id,
+                    world.clone(),
+                    Vector3::new(1.0, 64.0, 1.0),
+                    &EntityType::INTERACTION,
+                ),
+                reads: AtomicUsize::new(0),
+                replacement,
+            })
+        };
+        let resident = make(Uuid::new_v4(), None);
+        let first = make(Uuid::new_v4(), None);
+        let second = make(Uuid::new_v4(), None);
+        let third = make(Uuid::new_v4(), None);
+        let duplicate = make(second.base.entity_uuid, None);
+        let entries = |actor: &Arc<Counted>| -> ChunkActor { (pos, actor.clone()) };
+
+        let _ = world.register_chunk_actors(&[entries(&resident)]);
+        let before = world.entities.load_full();
+        let added = world.register_chunk_actors(&[
+            entries(&first),
+            entries(&second),
+            entries(&duplicate),
+            entries(&first),
+        ]);
+        assert_eq!(before.len(), 1);
+        assert_eq!(added.len(), 2);
+        assert!(Arc::ptr_eq(&added[0].1, &entries(&first).1));
+        assert!(Arc::ptr_eq(&added[1].1, &entries(&second).1));
+        assert!(
+            world
+                .reserve_entity_registration(second.base.entity_uuid)
+                .is_none()
+        );
+        assert!(world.register_chunk_actors(&[entries(&first)]).is_empty());
+
+        resident.reads.store(0, Relaxed);
+        let added = world.register_chunk_actors(&[entries(&third)]);
+        assert_eq!(added.len(), 1);
+        assert_eq!(resident.reads.load(Relaxed), 0);
+        let published = world.entities.load_full();
+        assert_eq!(published.len(), 4);
+
+        // A different publication drops the second actor. Its UUID is free again.
+        world
+            .entities
+            .store(Arc::new(vec![resident.clone(), first.clone()]));
+        let added = world.register_chunk_actors(&[entries(&duplicate), entries(&first)]);
+        assert_eq!(added.len(), 1);
+        assert!(Arc::ptr_eq(&added[0].1, &entries(&duplicate).1));
+        assert!(resident.reads.load(Relaxed) > 0);
+        assert_eq!(published.len(), 4);
+        assert_eq!(world.entities.load().len(), 3);
+
+        // Force a lost RCU race. Another writer installed the duplicate's UUID
+        // and dropped the resident. Only the winning attempt may be reported.
+        world.entities.store(Arc::new(vec![resident.clone()]));
+        let trigger = make(Uuid::new_v4(), Some(second.clone()));
+        let added = world.register_chunk_actors(&[
+            entries(&duplicate),
+            entries(&trigger),
+            entries(&resident),
+        ]);
+        assert_eq!(added.len(), 2);
+        assert!(Arc::ptr_eq(&added[0].1, &entries(&trigger).1));
+        assert!(Arc::ptr_eq(&added[1].1, &entries(&resident).1));
+        assert_eq!(world.entities.load().len(), 3);
+        assert!(Arc::ptr_eq(&world.entities.load()[0], &entries(&second).1));
+        assert!(
+            world
+                .reserve_entity_registration(first.base.entity_uuid)
+                .is_some()
+        );
+        world.entities.store(Arc::new(Vec::new()));
+        world.level.shutdown().await;
+        Ok(())
+    }
 
     struct RewatchedActor {
         base: Entity,
