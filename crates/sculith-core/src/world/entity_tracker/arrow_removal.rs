@@ -2,11 +2,13 @@
 //! actor still goes through the world's discard, untracking and registry path.
 use super::{
     Arc, ArrowEntity, BedrockClient, BedrockConnectionPacketSentEvent, CRemoveActor,
-    CRemoveEntities, EntityBase, EntityTracker, JavaByVersion, PacketSentEvent, Server,
-    SharedJavaPackets, VarInt, VarLong, Viewers, World, tick_phases::RemovalPhases,
+    CRemoveEntities, EntityBase, EntityTracker, JavaByVersion, JavaMinecraftVersion,
+    PacketSentEvent, Server, SharedJavaPackets, VarInt, VarLong, Viewers, World,
+    tick_phases::RemovalPhases,
 };
 use crate::net::PacketObserverHint;
 use sculith_command::node::MAX_FORK_GROUP;
+use std::cell::OnceCell;
 use std::time::Instant;
 
 impl World {
@@ -75,13 +77,38 @@ fn same_recipients(a: &Viewers, b: &Viewers) -> bool {
             }))
 }
 
+// Leave room for the list and packet IDs below the default 256-byte
+// compression threshold even when every entity ID occupies five bytes.
+pub(super) const JAVA_REMOVAL_IDS: usize = 48;
+
+fn java_removal_frames(ids: &[VarInt], version: JavaMinecraftVersion) -> Option<Vec<bytes::Bytes>> {
+    ids.chunks(JAVA_REMOVAL_IDS)
+        .map(|part| World::encode_broadcast(&CRemoveEntities::new(part), version))
+        .collect()
+}
+
 fn publish(world: &World, group: &[(i32, Viewers)]) {
     let start = RemovalPhases::start();
     let players = &group[0].1.players;
     let hint = PacketObserverHint::capture(&world.server);
     let mut java = JavaByVersion::<Option<SharedJavaPackets>>::default();
+    let combined = JavaByVersion::<OnceCell<Option<SharedJavaPackets>>>::default();
     for client in players.values().filter_map(|player| player.client.java()) {
-        let version = client.version.load().native_codec();
+        let target = client.version.load();
+        let version = target.native_codec();
+        if group.len() > 1
+            && target.is_native()
+            && let Some(batch) = combined.get(version).get_or_init(|| {
+                let ids: Vec<_> = group.iter().map(|(id, _)| VarInt(*id)).collect();
+                java_removal_frames(&ids, version).map(SharedJavaPackets::from)
+            })
+            && client.can_share_broadcast(hint.as_ref())
+        {
+            // The queue owns the entire batch or closes this connection.
+            // Retrying with singles could issue a second removal.
+            client.try_enqueue_shared_packets(batch);
+            continue;
+        }
         let packets = java.get_mut(version).get_or_insert_with(|| {
             // Preserve every frame for translated clients and late observers.
             let frames = group.iter().filter_map(|(id, _)| {
@@ -120,4 +147,40 @@ fn publish(world: &World, group: &[(i32, Viewers)]) {
         totals.java += java;
         totals.bedrock += bedrock;
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use sculith_protocol::packet::MultiVersionJavaPacket;
+    use sculith_protocol::ser::NetworkReadExt;
+    use sculith_util::version::JavaMinecraftVersion::{V_26_3, V_26_4, V_26_4_1};
+
+    #[test]
+    fn native_removal_lists_retain_every_id_in_command_order()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let ids: Vec<_> = (0..i32::try_from(MAX_FORK_GROUP)?)
+            .map(|i| VarInt(i32::MAX - i))
+            .collect();
+        for version in [V_26_3, V_26_4, V_26_4_1] {
+            for size in [1, JAVA_REMOVAL_IDS, JAVA_REMOVAL_IDS + 1, MAX_FORK_GROUP] {
+                let frames = java_removal_frames(&ids[..size], version).ok_or("missing list")?;
+                assert_eq!(frames.len(), size.div_ceil(JAVA_REMOVAL_IDS));
+                let mut decoded = Vec::new();
+                for frame in frames {
+                    assert!(frame.len() < 256);
+                    let mut data = frame.as_ref();
+                    assert_eq!(data.get_var_int()?.0, CRemoveEntities::to_id(version));
+                    let count = usize::try_from(data.get_var_int()?.0)?;
+                    assert!((1..=JAVA_REMOVAL_IDS).contains(&count));
+                    for _ in 0..count {
+                        decoded.push(data.get_var_int()?);
+                    }
+                    assert!(data.is_empty());
+                }
+                assert_eq!(decoded, ids[..size]);
+            }
+        }
+        Ok(())
+    }
 }

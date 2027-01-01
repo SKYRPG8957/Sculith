@@ -858,6 +858,24 @@ impl JavaClient {
             .is_some_and(|packet| self.try_enqueue_prepared_packet(packet))
     }
 
+    /// Recheck the viewer after preparing a shared payload. A handler can
+    /// register between viewers, and a translator must see each original frame.
+    pub(crate) fn can_share_broadcast(&self, observers: Option<&PacketObserverHint<'_>>) -> bool {
+        if !self.version.load().is_native() {
+            return false;
+        }
+        if !matches!(self.connection_state.load(), ConnectionState::Play) {
+            return true;
+        }
+        let player_guard = self.player.load();
+        (**player_guard).as_ref().is_none_or(|player| {
+            observers.is_some_and(|hint| {
+                hint.has_packet_observers(&player.living_entity.entity.world.load().server)
+                    == Some(false)
+            })
+        })
+    }
+
     pub(crate) fn try_enqueue_shared_with_observer_hint(
         &self,
         packets: &SharedJavaPackets,
@@ -866,19 +884,8 @@ impl JavaClient {
         if self.close_token.is_cancelled() {
             return false;
         }
-        if self.version.load().is_native() {
-            let unobs_current = !matches!(self.connection_state.load(), ConnectionState::Play) || {
-                let player_guard = self.player.load();
-                (**player_guard).as_ref().is_none_or(|player| {
-                    observers.is_some_and(|hint| {
-                        hint.has_packet_observers(&player.living_entity.entity.world.load().server)
-                            == Some(false)
-                    })
-                })
-            };
-            if unobs_current {
-                return self.try_enqueue_shared_packets(packets);
-            }
+        if self.can_share_broadcast(observers) {
+            return self.try_enqueue_shared_packets(packets);
         }
         // Cancellation of one frame must not skip callbacks for later frames.
         let mut queued = true;
@@ -2716,6 +2723,7 @@ mod tests {
         drop(packet_test_frames(&mut later_queue));
 
         assert_eq!(hint.has_packet_observers(&first_world.server), Some(true));
+        assert!(!first_client.can_share_broadcast(Some(&hint)));
         let after_registration = first_client.prepare_outgoing_packet_with_observer_hint(
             velocity_data.clone(),
             true,

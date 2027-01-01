@@ -4718,14 +4718,20 @@ mod tests {
         let before = java.queued_packets_for_test().ok_or("missing Java queue")?;
         let mut expected_java = java.pending_bytes.load(Relaxed);
         let mut expected_bedrock = bedrock.pending_bytes.load(Relaxed);
-        for (index, arrow) in arrows.iter().enumerate() {
-            let id = arrow.get_entity().entity_id;
-            let ids = [VarInt(id)];
-            expected_java += java.serialize_packet(&CRemoveEntities::new(&ids))?.len();
-            if index != 0 {
-                let packet = CRemoveActor::new(VarLong(i64::from(id)));
-                expected_bedrock += bedrock.serialize_packet(&packet)?.len();
-            }
+        let ids: Vec<_> = arrows
+            .iter()
+            .map(|arrow| VarInt(arrow.get_entity().entity_id))
+            .collect();
+        // A changed audience starts a new group even for a Java viewer who
+        // saw both sets. Bedrock still receives one removal per seen actor.
+        for part in
+            std::iter::once(&ids[..1]).chain(ids[1..].chunks(arrow_removal::JAVA_REMOVAL_IDS))
+        {
+            expected_java += java.serialize_packet(&CRemoveEntities::new(part))?.len();
+        }
+        for id in &ids[1..] {
+            let packet = CRemoveActor::new(VarLong(i64::from(id.0)));
+            expected_bedrock += bedrock.serialize_packet(&packet)?.len();
         }
 
         assert!(!World::try_kill_arrow_group(server, &arrows[..1]));
@@ -4742,6 +4748,7 @@ mod tests {
         assert_eq!(bedrock.pending_bytes.load(Relaxed), expected_bedrock);
         assert!(World::try_kill_arrow_group(server, arrows));
         assert_eq!(java.queued_packets_for_test(), Some(before + 2));
+        assert_eq!(java.pending_bytes.load(Relaxed), expected_java);
         assert_eq!(bedrock.pending_bytes.load(Relaxed), expected_bedrock);
         Ok(())
     }
