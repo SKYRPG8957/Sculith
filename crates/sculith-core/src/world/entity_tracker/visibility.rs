@@ -167,7 +167,7 @@ mod tests {
         views.with_chunk(other, players.iter().copied(), |mask| {
             check(other, mask);
             views.with_chunk(nearby, players.iter().copied(), |cached| {
-                check(nearby, cached)
+                check(nearby, cached);
             });
         });
         assert!(views.overflow.get().is_some());
