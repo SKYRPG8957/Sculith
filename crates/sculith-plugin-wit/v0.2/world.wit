@@ -555,6 +555,7 @@ interface %world {
         /// If this entity is a dropped item entity, updates its item stack and syncs it to clients.
         set-item-stack: async func(item: item-stack) -> bool;
         /// If this entity is a dropped item entity, returns its remaining pickup delay in ticks.
+        /// A delay of 32767 never counts down.
         get-pickup-delay: func() -> option<u32>;
         /// If this entity is a dropped item entity, sets its pickup delay in ticks.
         set-pickup-delay: func(ticks: u8) -> bool;

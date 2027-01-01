@@ -27,7 +27,7 @@ use std::sync::atomic::Ordering::{AcqRel, Relaxed};
 use std::sync::{
     Arc, Mutex,
     atomic::{
-        AtomicBool, AtomicU8, AtomicU32,
+        AtomicBool, AtomicI16,
         Ordering::{self},
     },
 };
@@ -47,6 +47,8 @@ use crate::world::RegionId;
 use crate::world::entity_islands::{self, AuditedReach};
 
 pub(crate) mod storage;
+#[cfg(test)]
+mod timer_tests;
 
 #[derive(Clone, Copy)]
 pub(crate) enum ItemTimerStep {
@@ -62,16 +64,15 @@ pub(crate) enum RegionalItemStep {
 
 pub struct ItemEntity {
     entity: Entity,
-    item_age: AtomicU32,
+    /// Vanilla `age`, kept as the saved short. Negative ages extend the lifetime.
+    item_age: AtomicI16,
     clock: Mutex<ActorClock>,
     thrower: sculith_util::atomic_cell::AtomicCell<Option<uuid::Uuid>>,
     // These cannot be atomic values because we mutate their state based on what they are; we run
     // into the ABA problem
     item_stack: Mutex<ItemStack>,
-    pickup_delay: AtomicU8,
+    pickup_delay: AtomicI16,
     health: AtomicF32,
-    never_despawn: AtomicBool,
-    never_pickup: AtomicBool,
     merge_reserved: AtomicBool,
     saved_records: Mutex<storage::SavedItemHistory>,
 }
@@ -116,7 +117,9 @@ impl Drop for ItemMergeReservation<'_> {
 }
 
 /// Vanilla `ItemEntity.LIFETIME`.
-const LIFETIME: u32 = 6000; // 5 minutes in ticks
+const LIFETIME: i16 = 6000; // 5 minutes in ticks
+/// Vanilla `ItemEntity.INFINITE_LIFETIME`: an age that never advances.
+const INFINITE_LIFETIME: i16 = i16::MIN;
 /// Vanilla `ItemEntity.merge(to, from, 64)`: cap on top of `getMaxStackSize`.
 const MERGE_MAX_COUNT: u8 = 64;
 
@@ -124,7 +127,9 @@ const MERGE_MAX_COUNT: u8 = 64;
 const MERGE_DISTANCE: f64 = 0.5;
 
 impl ItemEntity {
-    pub const DEFAULT_PICKUP_DELAY: u8 = 10;
+    pub const DEFAULT_PICKUP_DELAY: i16 = 10;
+    /// Vanilla `ItemEntity.INFINITE_PICKUP_DELAY`: a delay that never counts down.
+    pub const INFINITE_PICKUP_DELAY: i16 = i16::MAX;
     pub(super) const AIR_DRAG: f64 = 0.98;
 
     pub fn new(entity: Entity, item_stack: ItemStack) -> Self {
@@ -139,13 +144,11 @@ impl ItemEntity {
         Self {
             entity,
             item_stack: Mutex::new(item_stack),
-            item_age: AtomicU32::new(0),
+            item_age: AtomicI16::new(0),
             clock: Mutex::default(),
             thrower: sculith_util::atomic_cell::AtomicCell::new(None),
-            pickup_delay: AtomicU8::new(Self::DEFAULT_PICKUP_DELAY),
+            pickup_delay: AtomicI16::new(Self::DEFAULT_PICKUP_DELAY),
             health: AtomicF32::new(5.0),
-            never_despawn: AtomicBool::new(false),
-            never_pickup: AtomicBool::new(false),
             merge_reserved: AtomicBool::new(false),
             saved_records: Mutex::default(),
         }
@@ -155,7 +158,7 @@ impl ItemEntity {
         entity: Entity,
         item_stack: ItemStack,
         velocity: Vector3<f64>,
-        pickup_delay: u8,
+        pickup_delay: i16,
     ) -> Self {
         entity.velocity.store(velocity);
         entity.yaw.store(rand::random::<f32>() * 360.0);
@@ -164,13 +167,11 @@ impl ItemEntity {
         Self {
             entity,
             item_stack: Mutex::new(item_stack),
-            item_age: AtomicU32::new(0),
+            item_age: AtomicI16::new(0),
             clock: Mutex::default(),
             thrower: sculith_util::atomic_cell::AtomicCell::new(None),
-            pickup_delay: AtomicU8::new(pickup_delay), // Vanilla pickup delay is 10 ticks
+            pickup_delay: AtomicI16::new(pickup_delay), // Vanilla pickup delay is 10 ticks
             health: AtomicF32::new(5.0),
-            never_despawn: AtomicBool::new(false),
-            never_pickup: AtomicBool::new(false),
             merge_reserved: AtomicBool::new(false),
             saved_records: Mutex::default(),
         }
@@ -182,13 +183,11 @@ impl ItemEntity {
         Self {
             entity,
             item_stack: Mutex::new(ItemStack::new(1, &sculith_data::item::Item::AIR)),
-            item_age: AtomicU32::new(0),
+            item_age: AtomicI16::new(0),
             clock: Mutex::default(),
             thrower: sculith_util::atomic_cell::AtomicCell::new(None),
-            pickup_delay: AtomicU8::new(0),
+            pickup_delay: AtomicI16::new(0),
             health: AtomicF32::new(5.0),
-            never_despawn: AtomicBool::new(false),
-            never_pickup: AtomicBool::new(false),
             merge_reserved: AtomicBool::new(false),
             saved_records: Mutex::default(),
         }
@@ -206,12 +205,17 @@ impl ItemEntity {
         self.thrower.load()
     }
 
-    pub fn get_pickup_delay(&self) -> u8 {
+    pub fn get_pickup_delay(&self) -> i16 {
         self.pickup_delay.load(Ordering::Relaxed)
     }
 
-    pub fn set_pickup_delay(&self, pickup_delay: u8) {
+    pub fn set_pickup_delay(&self, pickup_delay: i16) {
         self.pickup_delay.store(pickup_delay, Ordering::Relaxed);
+    }
+
+    /// Vanilla `ItemEntity.hasPickUpDelay`, which mobs check. Players need a delay of exactly 0.
+    pub fn has_pickup_delay(&self) -> bool {
+        self.get_pickup_delay() > 0
     }
 
     pub const fn get_entity(&self) -> &Entity {
@@ -234,13 +238,18 @@ impl ItemEntity {
             && stack.are_items_and_components_equal(other)
     }
 
+    /// The part of vanilla `ItemEntity.isMergable` that does not read the stack.
+    fn can_merge_now(&self) -> bool {
+        let age = self.item_age.load(Ordering::Relaxed);
+        !self.entity.removed.load(Ordering::SeqCst)
+            && self.get_pickup_delay() != Self::INFINITE_PICKUP_DELAY
+            && age != INFINITE_LIFETIME
+            && age < LIFETIME
+    }
+
     /// Vanilla `ItemEntity.isMergable`.
     fn is_mergeable(&self) -> bool {
-        if self.entity.removed.load(Ordering::SeqCst)
-            || self.never_pickup.load(Ordering::Relaxed)
-            || self.never_despawn.load(Ordering::Relaxed)
-            || self.item_age.load(Ordering::Relaxed) >= LIFETIME
-        {
+        if !self.can_merge_now() {
             return false;
         }
         let Ok(item_stack) = self.item_stack.try_lock() else {
@@ -359,12 +368,13 @@ impl ItemEntity {
             .item_stack
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
+        // A handler may also have given either item a timer that forbids merging.
         if low_stack.uid != expected_low.uid
             || !low_stack.are_equal(&expected_low)
             || high_stack.uid != expected_high.uid
             || !high_stack.are_equal(&expected_high)
-            || self.entity.removed.load(Ordering::SeqCst)
-            || other.entity.removed.load(Ordering::SeqCst)
+            || !self.can_merge_now()
+            || !other.can_merge_now()
         {
             return;
         }
@@ -402,7 +412,7 @@ impl ItemEntity {
         drop(stack1);
         drop(stack2);
 
-        // `is_mergeable` already excluded never-despawn and never-pickup items.
+        // `can_merge_now` excluded the infinite age and delay, which would win both comparisons.
         {
             let _low_clock = low
                 .clock
@@ -590,9 +600,7 @@ impl ItemEntity {
     }
 
     fn can_be_picked_up(&self) -> bool {
-        !self.entity.is_removed()
-            && !self.never_pickup.load(Relaxed)
-            && self.pickup_delay.load(Relaxed) == 0
+        !self.entity.is_removed() && self.get_pickup_delay() == 0
     }
 
     fn write_item_nbt(&self, nbt: &mut NbtCompound, item: &ItemStack) {
@@ -604,11 +612,8 @@ impl ItemEntity {
             .clock
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        nbt.put_short("Age", self.item_age.load(Ordering::Relaxed) as i16);
-        nbt.put_short(
-            "PickupDelay",
-            self.pickup_delay.load(Ordering::Relaxed) as i16,
-        );
+        nbt.put_short("Age", self.item_age.load(Ordering::Relaxed));
+        nbt.put_short("PickupDelay", self.get_pickup_delay());
         nbt.put_short("Health", self.health.load(Relaxed) as i16);
         if let Some(thrower) = self.thrower.load() {
             nbt.put_uuid("Thrower", thrower);
@@ -621,8 +626,18 @@ impl ItemEntity {
 
     fn decrement_pickup_delay(&self) {
         self.pickup_delay
-            .try_update(Ordering::Relaxed, Ordering::Relaxed, |val| {
-                Some(val.saturating_sub(1))
+            .try_update(Ordering::Relaxed, Ordering::Relaxed, |delay| {
+                (delay > 0 && delay != Self::INFINITE_PICKUP_DELAY).then(|| delay - 1)
+            })
+            .ok();
+    }
+
+    /// Stops at the end of the lifetime. A plugin can keep an expired item, whose age
+    /// must not wrap around to `INFINITE_LIFETIME`.
+    fn advance_age(&self) {
+        self.item_age
+            .try_update(Ordering::Relaxed, Ordering::Relaxed, |age| {
+                (age != INFINITE_LIFETIME && age < LIFETIME).then(|| age + 1)
             })
             .ok();
     }
@@ -660,20 +675,16 @@ impl ItemEntity {
         }
 
         self.decrement_pickup_delay();
-        if !self.never_despawn.load(Relaxed) {
-            let age = self.item_age.load(Relaxed);
-            if age < LIFETIME {
-                self.item_age.store(age + 1, Relaxed);
-            }
-            if age >= LIFETIME - 1 {
-                return RegionalItemStep::Expired;
-            }
+        self.advance_age();
+        if self.has_expired() {
+            RegionalItemStep::Expired
+        } else {
+            RegionalItemStep::Advanced
         }
-        RegionalItemStep::Advanced
     }
 
     pub(crate) fn has_expired(&self) -> bool {
-        !self.never_despawn.load(Relaxed) && self.item_age.load(Relaxed) >= LIFETIME
+        self.item_age.load(Relaxed) >= LIFETIME
     }
 
     pub(crate) fn tick_from_world(
@@ -846,18 +857,12 @@ impl ItemEntity {
     }
 
     fn process_age_and_merge(&self, advance_time: bool) -> bool {
-        if self.never_despawn.load(Ordering::Relaxed) {
-            return true;
+        let entity = &self.entity;
+        if advance_time {
+            self.advance_age();
         }
 
-        let entity = &self.entity;
-        let age = if advance_time {
-            self.item_age.fetch_add(1, Ordering::Relaxed) + 1
-        } else {
-            self.item_age.load(Relaxed)
-        };
-
-        if age >= LIFETIME {
+        if self.has_expired() {
             let entity_id = entity.entity_id;
             let world = entity.world.load_full();
             let mut despawn_event = ItemDespawnEvent::new(entity_id);
@@ -1173,14 +1178,10 @@ impl EntityBase for ItemEntity {
             .clock
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        // Vanilla stores Age as a short
+        // Vanilla `getShortOr`: any numeric tag, or 0 without one
         self.item_age
-            .store(nbt.get_short("Age").unwrap_or(0) as u32, Ordering::Relaxed);
-
-        // Vanilla stores PickupDelay as a short
-        if let Some(delay) = nbt.get_short("PickupDelay") {
-            self.pickup_delay.store(delay as u8, Ordering::Relaxed);
-        }
+            .store(nbt.get_numeric_short("Age").unwrap_or(0), Ordering::Relaxed);
+        self.set_pickup_delay(nbt.get_numeric_short("PickupDelay").unwrap_or(0));
 
         // Vanilla stores Health as a short
         if let Some(health) = nbt.get_short("Health") {

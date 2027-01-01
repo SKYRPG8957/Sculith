@@ -68,10 +68,7 @@ impl FoxEntity {
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .clone();
-        if !self.wants_item(&before)
-            || item.get_pickup_delay() != 0
-            || item.get_entity().is_removed()
-        {
+        if !self.wants_item(&before) || item.has_pickup_delay() || item.get_entity().is_removed() {
             return;
         }
         let prior = self.held();
@@ -96,7 +93,7 @@ impl FoxEntity {
         let mut empty = false;
         if !world.spawn_item_batch(drops, || {
             if item.get_entity().is_removed()
-                || item.get_pickup_delay() != 0
+                || item.has_pickup_delay()
                 || !entity.is_alive()
                 || !Arc::ptr_eq(&entity.world.load(), &world)
                 || !Arc::ptr_eq(&item.get_entity().world.load(), &world)
@@ -239,7 +236,7 @@ impl FindItem {
         !actor.is_removed()
             && other
                 .get_item_entity()
-                .is_some_and(|item| item.get_pickup_delay() == 0)
+                .is_some_and(|item| !item.has_pickup_delay())
             && Arc::ptr_eq(&actor.world.load(), &fox.get_entity().world.load())
             && fox
                 .get_entity()

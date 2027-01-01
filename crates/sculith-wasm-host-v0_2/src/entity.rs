@@ -818,13 +818,13 @@ impl HostEntity for PluginHostState {
         let entity = self.get(&this)?;
         Ok(entity
             .get_item_entity()
-            .map(|item_entity| u32::from(item_entity.get_pickup_delay())))
+            .map(|item_entity| u32::try_from(item_entity.get_pickup_delay()).unwrap_or(0)))
     }
 
     fn set_pickup_delay(&mut self, this: Resource<Entity>, ticks: u8) -> wasmtime::Result<bool> {
         let entity = self.get(&this)?;
         Ok(entity.get_item_entity().is_some_and(|item_entity| {
-            item_entity.set_pickup_delay(ticks);
+            item_entity.set_pickup_delay(i16::from(ticks));
             true
         }))
     }

@@ -932,7 +932,7 @@ mod tests {
         local.write_nbt(&mut data);
         assert_eq!(
             data.get_short("PickupDelay"),
-            Some(i16::from(ItemEntity::DEFAULT_PICKUP_DELAY - 1))
+            Some(ItemEntity::DEFAULT_PICKUP_DELAY - 1)
         );
         server.shutdown().await;
     }

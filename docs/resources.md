@@ -451,7 +451,7 @@ pending form and its existing expiry. Later shared forms can open immediately.
 ## Native builds
 
 The [native loader](../crates/sculith-core/src/plugin/loader/native.rs) checks
-the API version and native build ID before sharing Rust objects. With ABI 95,
+the API version and native build ID before sharing Rust objects. With ABI 96,
 rebuild all native plugins with the server in **one Cargo invocation**.
 Separate builds can select different Tokio features even at the same revision.
 
@@ -471,6 +471,10 @@ whether to exclude a monster from natural spawn counts. A
 `&mut TradeRewards`. Use `TradeRewards::defer` for rewards that access the player
 or inventory. They run after the purchase is delivered and the screen lock is
 released.
+
+ABI 96 changed `ItemEntity` pickup delays from `u8` to `i16`. Set
+`ItemEntity::INFINITE_PICKUP_DELAY` to keep players and mobs from taking an item.
+Hoppers ignore the delay.
 
 ABI 78 changed storage for overlapping player effects and the lifetime of
 terrain used by portal transfers. ABI 77 changed world, entity and block entity
