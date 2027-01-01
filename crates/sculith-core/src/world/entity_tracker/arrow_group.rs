@@ -6,7 +6,7 @@ use super::{
     PacketSentEvent, Player, Relaxed, Server, TrackedEntity, Viewers, World, capped_view_distance,
     in_tracking_range,
 };
-use crate::net::java::{JavaClient, JavaPacketGroup};
+use crate::net::java::JavaPacketGroup;
 use crate::plugin::api::events::entity::entity_spawn::EntitySpawnEvent;
 use std::borrow::Cow;
 use std::sync::RwLockWriteGuard;
@@ -26,7 +26,6 @@ fn phase_ns(clock: &mut Option<Instant>) -> u128 {
 pub(super) struct ArrowRecipients {
     java: JavaByVersion<Option<JavaMinecraftVersion>>,
     bedrock: bool,
-    complete_tracker: bool,
 }
 
 impl ArrowRecipients {
@@ -44,31 +43,6 @@ impl ArrowRecipients {
             }
         }
         formats
-    }
-
-    // TrackerInit wrote all projectile fields, including spectral and tipped
-    // arrow metadata. For a clean initial snapshot they would otherwise be
-    // serialized and sent twice. Keep ordinary pairing for all other actors.
-    fn append_java(
-        &self,
-        actor: &dyn EntityBase,
-        version: JavaMinecraftVersion,
-        frames: &mut Vec<Bytes>,
-    ) -> Option<()> {
-        let base = actor.get_entity();
-        if self.complete_tracker
-            && base.flags.load(Relaxed) == 0
-            && !base.synched_data.is_dirty()
-            && let Some(metadata) = TrackedEntity::non_default_java_metadata(base, version)
-        {
-            frames.push(
-                JavaClient::serialize_packet_for_version(&base.create_spawn_packet(), version)
-                    .ok()?,
-            );
-            frames.push(JavaClient::serialize_packet_for_version(&metadata, version).ok()?);
-            return Some(());
-        }
-        TrackedEntity::append_restored_java_frames(actor, None, version, frames)
     }
 
     pub(super) fn prepare<'a>(
@@ -134,10 +108,9 @@ impl<'a> InitialArrow<'a> {
             return None;
         }
         for &version in formats.java.values().into_iter().flatten() {
-            packets
-                .java
-                .get_mut(version)
-                .append(|frames| formats.append_java(actor, version, frames));
+            packets.java.get_mut(version).append(|frames| {
+                TrackedEntity::append_restored_java_frames(actor, None, version, frames)
+            });
         }
         let bedrock = formats
             .bedrock
@@ -169,10 +142,9 @@ struct SpawnPackets {
 impl SpawnPackets {
     fn new(formats: &ArrowRecipients, count: usize) -> Self {
         let mut packets = Self::default();
-        let per_arrow = if formats.complete_tracker { 2 } else { 3 };
+        // Spawn, projectile metadata and optional non-default tracked data.
         for &version in formats.java.values().into_iter().flatten() {
-            *packets.java.get_mut(version) =
-                JavaPacketGroup::Frames(Vec::with_capacity(per_arrow * count));
+            *packets.java.get_mut(version) = JavaPacketGroup::Frames(Vec::with_capacity(3 * count));
         }
         packets
     }
@@ -384,9 +356,8 @@ impl World {
         let reserve_ns = phase_ns(&mut clock);
         let mut trackers = Vec::with_capacity(count);
         let mut fresh = true;
-        let mut complete_tracker = true;
         for entity in &mut entities {
-            complete_tracker &= initialize_unpublished_arrow(entity);
+            initialize_unpublished_arrow(entity);
             self.spawn_state.load().add_entity(self, entity.as_ref());
             let (tracker, new) = self.entity_tracker.register_tracker(entity, self);
             fresh &= new;
@@ -394,8 +365,7 @@ impl World {
         }
         let track_ns = phase_ns(&mut clock);
         let (remaining, encode_ns) = if fresh {
-            let mut formats = ArrowRecipients::new(&players);
-            formats.complete_tracker = complete_tracker;
+            let formats = ArrowRecipients::new(&players);
             let group = formats.prepare(&trackers);
             let encode_ns = phase_ns(&mut clock);
             let remaining = group.map_or(Cow::Borrowed(players.as_slice()), |group| {
