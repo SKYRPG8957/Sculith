@@ -25,7 +25,7 @@ pub fn serialize_java_packet(
             };
             let mut buf = Vec::new();
             sculith_core::net::java::JavaClient::write_packet_for_version(&p, version, &mut buf)
-                .unwrap();
+                .ok()?;
             Some(buf.into())
         }
         ClientboundPacket::ConfigCConfigDisconnect(data) => {
@@ -34,7 +34,7 @@ pub fn serialize_java_packet(
             };
             let mut buf = Vec::new();
             sculith_core::net::java::JavaClient::write_packet_for_version(&p, version, &mut buf)
-                .unwrap();
+                .ok()?;
             Some(buf.into())
         }
         ClientboundPacket::ConfigCFeatureFlags(data) => {
@@ -44,25 +44,21 @@ pub fn serialize_java_packet(
             };
             let mut buf = Vec::new();
             sculith_core::net::java::JavaClient::write_packet_for_version(&p, version, &mut buf)
-                .unwrap();
+                .ok()?;
             Some(buf.into())
         }
         ClientboundPacket::ConfigCConfigKeepAlive(data) => {
-            let p = sculith_protocol::java::client::config::CConfigKeepAlive {
-                id: data.id.try_into().unwrap(),
-            };
+            let p = sculith_protocol::java::client::config::CConfigKeepAlive { id: data.id as _ };
             let mut buf = Vec::new();
             sculith_core::net::java::JavaClient::write_packet_for_version(&p, version, &mut buf)
-                .unwrap();
+                .ok()?;
             Some(buf.into())
         }
         ClientboundPacket::ConfigCConfigPing(data) => {
-            let p = sculith_protocol::java::client::config::CConfigPing {
-                id: data.id.try_into().unwrap(),
-            };
+            let p = sculith_protocol::java::client::config::CConfigPing { id: data.id as _ };
             let mut buf = Vec::new();
             sculith_core::net::java::JavaClient::write_packet_for_version(&p, version, &mut buf)
-                .unwrap();
+                .ok()?;
             Some(buf.into())
         }
         ClientboundPacket::ConfigCPluginMessage(data) => {
@@ -72,7 +68,7 @@ pub fn serialize_java_packet(
             };
             let mut buf = Vec::new();
             sculith_core::net::java::JavaClient::write_packet_for_version(&p, version, &mut buf)
-                .unwrap();
+                .ok()?;
             Some(buf.into())
         }
         ClientboundPacket::ConfigCConfigPostEffects(data) => {
@@ -81,7 +77,7 @@ pub fn serialize_java_packet(
             };
             let mut buf = Vec::new();
             sculith_core::net::java::JavaClient::write_packet_for_version(&p, version, &mut buf)
-                .unwrap();
+                .ok()?;
             Some(buf.into())
         }
         ClientboundPacket::ConfigCTransfer(data) => {
@@ -92,7 +88,7 @@ pub fn serialize_java_packet(
             };
             let mut buf = Vec::new();
             sculith_core::net::java::JavaClient::write_packet_for_version(&p, version, &mut buf)
-                .unwrap();
+                .ok()?;
             Some(buf.into())
         }
         ClientboundPacket::LoginCLoginDisconnect(data) => {
@@ -101,7 +97,7 @@ pub fn serialize_java_packet(
             };
             let mut buf = Vec::new();
             sculith_core::net::java::JavaClient::write_packet_for_version(&p, version, &mut buf)
-                .unwrap();
+                .ok()?;
             Some(buf.into())
         }
         ClientboundPacket::LoginCLoginPluginRequest(data) => {
@@ -112,7 +108,7 @@ pub fn serialize_java_packet(
             };
             let mut buf = Vec::new();
             sculith_core::net::java::JavaClient::write_packet_for_version(&p, version, &mut buf)
-                .unwrap();
+                .ok()?;
             Some(buf.into())
         }
         ClientboundPacket::LoginCSetCompression(data) => {
@@ -121,7 +117,7 @@ pub fn serialize_java_packet(
             };
             let mut buf = Vec::new();
             sculith_core::net::java::JavaClient::write_packet_for_version(&p, version, &mut buf)
-                .unwrap();
+                .ok()?;
             Some(buf.into())
         }
         ClientboundPacket::CAcknowledgeBlockChange(data) => {
@@ -130,7 +126,7 @@ pub fn serialize_java_packet(
             };
             let mut buf = Vec::new();
             sculith_core::net::java::JavaClient::write_packet_for_version(&p, version, &mut buf)
-                .unwrap();
+                .ok()?;
             Some(buf.into())
         }
         ClientboundPacket::CActionBar(data) => {
@@ -141,7 +137,7 @@ pub fn serialize_java_packet(
             };
             let mut buf = Vec::new();
             sculith_core::net::java::JavaClient::write_packet_for_version(&p, version, &mut buf)
-                .unwrap();
+                .ok()?;
             Some(buf.into())
         }
         ClientboundPacket::CSetBlockDestroyStage(data) => {
@@ -156,7 +152,7 @@ pub fn serialize_java_packet(
             };
             let mut buf = Vec::new();
             sculith_core::net::java::JavaClient::write_packet_for_version(&p, version, &mut buf)
-                .unwrap();
+                .ok()?;
             Some(buf.into())
         }
         ClientboundPacket::CBlockEntityData(data) => {
@@ -171,7 +167,7 @@ pub fn serialize_java_packet(
             };
             let mut buf = Vec::new();
             sculith_core::net::java::JavaClient::write_packet_for_version(&p, version, &mut buf)
-                .unwrap();
+                .ok()?;
             Some(buf.into())
         }
         ClientboundPacket::CBlockEvent(data) => {
@@ -181,13 +177,13 @@ pub fn serialize_java_packet(
                     data.location.1,
                     data.location.2,
                 ),
-                action_id: data.action_id.try_into().unwrap(),
-                action_parameter: data.action_parameter.try_into().unwrap(),
+                action_id: data.action_id as _,
+                action_parameter: data.action_parameter as _,
                 block_type: VarInt(data.block_type),
             };
             let mut buf = Vec::new();
             sculith_core::net::java::JavaClient::write_packet_for_version(&p, version, &mut buf)
-                .unwrap();
+                .ok()?;
             Some(buf.into())
         }
         ClientboundPacket::CBlockUpdate(data) => {
@@ -201,7 +197,7 @@ pub fn serialize_java_packet(
             };
             let mut buf = Vec::new();
             sculith_core::net::java::JavaClient::write_packet_for_version(&p, version, &mut buf)
-                .unwrap();
+                .ok()?;
             Some(buf.into())
         }
         ClientboundPacket::CCenterChunk(data) => {
@@ -211,17 +207,17 @@ pub fn serialize_java_packet(
             };
             let mut buf = Vec::new();
             sculith_core::net::java::JavaClient::write_packet_for_version(&p, version, &mut buf)
-                .unwrap();
+                .ok()?;
             Some(buf.into())
         }
         ClientboundPacket::CChangeDifficulty(data) => {
             let p = sculith_protocol::java::client::play::CChangeDifficulty {
-                difficulty: data.difficulty.try_into().unwrap(),
-                locked: data.locked.try_into().unwrap(),
+                difficulty: data.difficulty as _,
+                locked: data.locked as _,
             };
             let mut buf = Vec::new();
             sculith_core::net::java::JavaClient::write_packet_for_version(&p, version, &mut buf)
-                .unwrap();
+                .ok()?;
             Some(buf.into())
         }
         ClientboundPacket::CChunkBatchEnd(data) => {
@@ -230,16 +226,16 @@ pub fn serialize_java_packet(
             };
             let mut buf = Vec::new();
             sculith_core::net::java::JavaClient::write_packet_for_version(&p, version, &mut buf)
-                .unwrap();
+                .ok()?;
             Some(buf.into())
         }
         ClientboundPacket::CClearTitle(data) => {
             let p = sculith_protocol::java::client::play::CClearTitle {
-                reset: data.reset.try_into().unwrap(),
+                reset: data.reset as _,
             };
             let mut buf = Vec::new();
             sculith_core::net::java::JavaClient::write_packet_for_version(&p, version, &mut buf)
-                .unwrap();
+                .ok()?;
             Some(buf.into())
         }
         ClientboundPacket::CCloseContainer(data) => {
@@ -248,7 +244,7 @@ pub fn serialize_java_packet(
             };
             let mut buf = Vec::new();
             sculith_core::net::java::JavaClient::write_packet_for_version(&p, version, &mut buf)
-                .unwrap();
+                .ok()?;
             Some(buf.into())
         }
         ClientboundPacket::CCombatDeath(data) => {
@@ -259,7 +255,7 @@ pub fn serialize_java_packet(
             };
             let mut buf = Vec::new();
             sculith_core::net::java::JavaClient::write_packet_for_version(&p, version, &mut buf)
-                .unwrap();
+                .ok()?;
             Some(buf.into())
         }
         ClientboundPacket::CCombatEnd(data) => {
@@ -268,7 +264,7 @@ pub fn serialize_java_packet(
             };
             let mut buf = Vec::new();
             sculith_core::net::java::JavaClient::write_packet_for_version(&p, version, &mut buf)
-                .unwrap();
+                .ok()?;
             Some(buf.into())
         }
         ClientboundPacket::CCustomChatCompletions(data) => {
@@ -279,7 +275,7 @@ pub fn serialize_java_packet(
             };
             let mut buf = Vec::new();
             sculith_core::net::java::JavaClient::write_packet_for_version(&p, version, &mut buf)
-                .unwrap();
+                .ok()?;
             Some(buf.into())
         }
         ClientboundPacket::CCustomPayload(data) => {
@@ -289,7 +285,7 @@ pub fn serialize_java_packet(
             };
             let mut buf = Vec::new();
             sculith_core::net::java::JavaClient::write_packet_for_version(&p, version, &mut buf)
-                .unwrap();
+                .ok()?;
             Some(buf.into())
         }
         ClientboundPacket::CDebugBlockValue(data) => {
@@ -302,7 +298,7 @@ pub fn serialize_java_packet(
             };
             let mut buf = Vec::new();
             sculith_core::net::java::JavaClient::write_packet_for_version(&p, version, &mut buf)
-                .unwrap();
+                .ok()?;
             Some(buf.into())
         }
         ClientboundPacket::CDebugChunkValue(data) => {
@@ -316,7 +312,7 @@ pub fn serialize_java_packet(
             };
             let mut buf = Vec::new();
             sculith_core::net::java::JavaClient::write_packet_for_version(&p, version, &mut buf)
-                .unwrap();
+                .ok()?;
             Some(buf.into())
         }
         ClientboundPacket::CDebugEntityValue(data) => {
@@ -327,7 +323,7 @@ pub fn serialize_java_packet(
             };
             let mut buf = Vec::new();
             sculith_core::net::java::JavaClient::write_packet_for_version(&p, version, &mut buf)
-                .unwrap();
+                .ok()?;
             Some(buf.into())
         }
         ClientboundPacket::CDebugEvent(data) => {
@@ -337,7 +333,7 @@ pub fn serialize_java_packet(
             };
             let mut buf = Vec::new();
             sculith_core::net::java::JavaClient::write_packet_for_version(&p, version, &mut buf)
-                .unwrap();
+                .ok()?;
             Some(buf.into())
         }
         ClientboundPacket::CDebugSample(data) => {
@@ -348,7 +344,7 @@ pub fn serialize_java_packet(
             };
             let mut buf = Vec::new();
             sculith_core::net::java::JavaClient::write_packet_for_version(&p, version, &mut buf)
-                .unwrap();
+                .ok()?;
             Some(buf.into())
         }
         ClientboundPacket::CPlayDisconnect(data) => {
@@ -358,7 +354,7 @@ pub fn serialize_java_packet(
             };
             let mut buf = Vec::new();
             sculith_core::net::java::JavaClient::write_packet_for_version(&p, version, &mut buf)
-                .unwrap();
+                .ok()?;
             Some(buf.into())
         }
         ClientboundPacket::CDisplayObjective(data) => {
@@ -368,17 +364,17 @@ pub fn serialize_java_packet(
             };
             let mut buf = Vec::new();
             sculith_core::net::java::JavaClient::write_packet_for_version(&p, version, &mut buf)
-                .unwrap();
+                .ok()?;
             Some(buf.into())
         }
         ClientboundPacket::CEntityAnimation(data) => {
             let p = sculith_protocol::java::client::play::CEntityAnimation {
                 entity_id: VarInt(data.entity_id),
-                animation: data.animation.try_into().unwrap(),
+                animation: data.animation as _,
             };
             let mut buf = Vec::new();
             sculith_core::net::java::JavaClient::write_packet_for_version(&p, version, &mut buf)
-                .unwrap();
+                .ok()?;
             Some(buf.into())
         }
         ClientboundPacket::CSetEntityMetadata(data) => {
@@ -388,17 +384,17 @@ pub fn serialize_java_packet(
             };
             let mut buf = Vec::new();
             sculith_core::net::java::JavaClient::write_packet_for_version(&p, version, &mut buf)
-                .unwrap();
+                .ok()?;
             Some(buf.into())
         }
         ClientboundPacket::CEntityStatus(data) => {
             let p = sculith_protocol::java::client::play::CEntityStatus {
-                entity_id: data.entity_id.try_into().unwrap(),
+                entity_id: data.entity_id as _,
                 entity_status: data.entity_status,
             };
             let mut buf = Vec::new();
             sculith_core::net::java::JavaClient::write_packet_for_version(&p, version, &mut buf)
-                .unwrap();
+                .ok()?;
             Some(buf.into())
         }
         ClientboundPacket::CEntityVelocity(data) => {
@@ -415,17 +411,17 @@ pub fn serialize_java_packet(
             };
             let mut buf = Vec::new();
             sculith_core::net::java::JavaClient::write_packet_for_version(&p, version, &mut buf)
-                .unwrap();
+                .ok()?;
             Some(buf.into())
         }
         ClientboundPacket::CGameEvent(data) => {
             let p = sculith_protocol::java::client::play::CGameEvent {
-                event: data.event.try_into().unwrap(),
-                value: data.value.try_into().unwrap(),
+                event: data.event as _,
+                value: data.value as _,
             };
             let mut buf = Vec::new();
             sculith_core::net::java::JavaClient::write_packet_for_version(&p, version, &mut buf)
-                .unwrap();
+                .ok()?;
             Some(buf.into())
         }
         ClientboundPacket::CGameTestHighlightPos(data) => {
@@ -433,49 +429,49 @@ pub fn serialize_java_packet(
                 pos: sculith_util::math::position::BlockPos::new(
                     data.pos.0, data.pos.1, data.pos.2,
                 ),
-                color: data.color.try_into().unwrap(),
+                color: data.color as _,
                 label: &data.label,
-                duration_ms: data.duration_ms.try_into().unwrap(),
+                duration_ms: data.duration_ms as _,
             };
             let mut buf = Vec::new();
             sculith_core::net::java::JavaClient::write_packet_for_version(&p, version, &mut buf)
-                .unwrap();
+                .ok()?;
             Some(buf.into())
         }
         ClientboundPacket::CHeadRot(data) => {
             let p = sculith_protocol::java::client::play::CHeadRot {
                 entity_id: VarInt(data.entity_id),
-                head_yaw: data.head_yaw.try_into().unwrap(),
+                head_yaw: data.head_yaw as _,
             };
             let mut buf = Vec::new();
             sculith_core::net::java::JavaClient::write_packet_for_version(&p, version, &mut buf)
-                .unwrap();
+                .ok()?;
             Some(buf.into())
         }
         ClientboundPacket::CHurtAnimation(data) => {
             let p = sculith_protocol::java::client::play::CHurtAnimation {
                 entity_id: VarInt(data.entity_id),
-                yaw: data.yaw.try_into().unwrap(),
+                yaw: data.yaw as _,
             };
             let mut buf = Vec::new();
             sculith_core::net::java::JavaClient::write_packet_for_version(&p, version, &mut buf)
-                .unwrap();
+                .ok()?;
             Some(buf.into())
         }
         ClientboundPacket::CInitializeWorldBorder(data) => {
             let p = sculith_protocol::java::client::play::CInitializeWorldBorder {
-                x: data.x.try_into().unwrap(),
-                z: data.z.try_into().unwrap(),
-                old_diameter: data.old_diameter.try_into().unwrap(),
-                new_diameter: data.new_diameter.try_into().unwrap(),
-                speed: sculith_protocol::codec::var_long::VarLong(data.speed.try_into().unwrap()),
+                x: data.x as _,
+                z: data.z as _,
+                old_diameter: data.old_diameter as _,
+                new_diameter: data.new_diameter as _,
+                speed: sculith_protocol::codec::var_long::VarLong(data.speed as _),
                 portal_teleport_boundary: VarInt(data.portal_teleport_boundary),
                 warning_blocks: VarInt(data.warning_blocks),
                 warning_time: VarInt(data.warning_time),
             };
             let mut buf = Vec::new();
             sculith_core::net::java::JavaClient::write_packet_for_version(&p, version, &mut buf)
-                .unwrap();
+                .ok()?;
             Some(buf.into())
         }
         ClientboundPacket::CItemCooldown(data) => {
@@ -485,45 +481,45 @@ pub fn serialize_java_packet(
             };
             let mut buf = Vec::new();
             sculith_core::net::java::JavaClient::write_packet_for_version(&p, version, &mut buf)
-                .unwrap();
+                .ok()?;
             Some(buf.into())
         }
         ClientboundPacket::CKeepAlive(data) => {
             let p = sculith_protocol::java::client::play::CKeepAlive {
-                keep_alive_id: data.keep_alive_id.try_into().unwrap(),
+                keep_alive_id: data.keep_alive_id as _,
             };
             let mut buf = Vec::new();
             sculith_core::net::java::JavaClient::write_packet_for_version(&p, version, &mut buf)
-                .unwrap();
+                .ok()?;
             Some(buf.into())
         }
         ClientboundPacket::CLevelEvent(data) => {
             let p = sculith_protocol::java::client::play::CLevelEvent {
-                event: data.event.try_into().unwrap(),
+                event: data.event as _,
                 location: sculith_util::math::position::BlockPos::new(
                     data.location.0,
                     data.location.1,
                     data.location.2,
                 ),
-                data: data.data.try_into().unwrap(),
-                disable_relative_volume: data.disable_relative_volume.try_into().unwrap(),
+                data: data.data as _,
+                disable_relative_volume: data.disable_relative_volume as _,
             };
             let mut buf = Vec::new();
             sculith_core::net::java::JavaClient::write_packet_for_version(&p, version, &mut buf)
-                .unwrap();
+                .ok()?;
             Some(buf.into())
         }
         ClientboundPacket::CMoveVehicle(data) => {
             let p = sculith_protocol::java::client::play::CMoveVehicle {
-                x: data.x.try_into().unwrap(),
-                y: data.y.try_into().unwrap(),
-                z: data.z.try_into().unwrap(),
-                yaw: data.yaw.try_into().unwrap(),
-                pitch: data.pitch.try_into().unwrap(),
+                x: data.x as _,
+                y: data.y as _,
+                z: data.z as _,
+                yaw: data.yaw as _,
+                pitch: data.pitch as _,
             };
             let mut buf = Vec::new();
             sculith_core::net::java::JavaClient::write_packet_for_version(&p, version, &mut buf)
-                .unwrap();
+                .ok()?;
             Some(buf.into())
         }
         ClientboundPacket::COpenBook(data) => {
@@ -532,18 +528,18 @@ pub fn serialize_java_packet(
             };
             let mut buf = Vec::new();
             sculith_core::net::java::JavaClient::write_packet_for_version(&p, version, &mut buf)
-                .unwrap();
+                .ok()?;
             Some(buf.into())
         }
         ClientboundPacket::COpenMountScreen(data) => {
             let p = sculith_protocol::java::client::play::COpenMountScreen {
-                window_id: data.window_id.try_into().unwrap(),
+                window_id: data.window_id as _,
                 slot_count: VarInt(data.slot_count),
-                entity_id: data.entity_id.try_into().unwrap(),
+                entity_id: data.entity_id as _,
             };
             let mut buf = Vec::new();
             sculith_core::net::java::JavaClient::write_packet_for_version(&p, version, &mut buf)
-                .unwrap();
+                .ok()?;
             Some(buf.into())
         }
         ClientboundPacket::COpenScreen(data) => {
@@ -556,7 +552,7 @@ pub fn serialize_java_packet(
             };
             let mut buf = Vec::new();
             sculith_core::net::java::JavaClient::write_packet_for_version(&p, version, &mut buf)
-                .unwrap();
+                .ok()?;
             Some(buf.into())
         }
         ClientboundPacket::COpenSignEditor(data) => {
@@ -566,17 +562,17 @@ pub fn serialize_java_packet(
                     data.location.1,
                     data.location.2,
                 ),
-                is_front_text: data.is_front_text.try_into().unwrap(),
+                is_front_text: data.is_front_text as _,
             };
             let mut buf = Vec::new();
             sculith_core::net::java::JavaClient::write_packet_for_version(&p, version, &mut buf)
-                .unwrap();
+                .ok()?;
             Some(buf.into())
         }
         ClientboundPacket::CParticle(data) => {
             let p = sculith_protocol::java::client::play::CParticle {
-                force_spawn: data.force_spawn.try_into().unwrap(),
-                important: data.important.try_into().unwrap(),
+                force_spawn: data.force_spawn as _,
+                important: data.important as _,
                 position: sculith_util::math::vector3::Vector3::new(
                     data.position.0 as _,
                     data.position.1 as _,
@@ -587,53 +583,51 @@ pub fn serialize_java_packet(
                     data.offset.1 as _,
                     data.offset.2 as _,
                 ),
-                max_speed: data.max_speed.try_into().unwrap(),
-                particle_count: data.particle_count.try_into().unwrap(),
+                max_speed: data.max_speed as _,
+                particle_count: data.particle_count as _,
                 particle_id: VarInt(data.particle_id),
                 data: &data.data,
             };
             let mut buf = Vec::new();
             sculith_core::net::java::JavaClient::write_packet_for_version(&p, version, &mut buf)
-                .unwrap();
+                .ok()?;
             Some(buf.into())
         }
         ClientboundPacket::CPlayPing(data) => {
-            let p = sculith_protocol::java::client::play::CPlayPing {
-                id: data.id.try_into().unwrap(),
-            };
+            let p = sculith_protocol::java::client::play::CPlayPing { id: data.id as _ };
             let mut buf = Vec::new();
             sculith_core::net::java::JavaClient::write_packet_for_version(&p, version, &mut buf)
-                .unwrap();
+                .ok()?;
             Some(buf.into())
         }
         ClientboundPacket::CPingResponse(data) => {
             let p = sculith_protocol::java::client::play::CPingResponse {
-                payload: data.payload.try_into().unwrap(),
+                payload: data.payload as _,
             };
             let mut buf = Vec::new();
             sculith_core::net::java::JavaClient::write_packet_for_version(&p, version, &mut buf)
-                .unwrap();
+                .ok()?;
             Some(buf.into())
         }
         ClientboundPacket::CPlaceGhostRecipe(data) => {
             let p = sculith_protocol::java::client::play::CPlaceGhostRecipe {
-                window_id: data.window_id.try_into().unwrap(),
+                window_id: data.window_id as _,
                 recipe_id: &data.recipe_id,
             };
             let mut buf = Vec::new();
             sculith_core::net::java::JavaClient::write_packet_for_version(&p, version, &mut buf)
-                .unwrap();
+                .ok()?;
             Some(buf.into())
         }
         ClientboundPacket::CPlayerAbilities(data) => {
             let p = sculith_protocol::java::client::play::CPlayerAbilities {
                 flags: data.flags,
-                flying_speed: data.flying_speed.try_into().unwrap(),
-                field_of_view: data.field_of_view.try_into().unwrap(),
+                flying_speed: data.flying_speed as _,
+                field_of_view: data.field_of_view as _,
             };
             let mut buf = Vec::new();
             sculith_core::net::java::JavaClient::write_packet_for_version(&p, version, &mut buf)
-                .unwrap();
+                .ok()?;
             Some(buf.into())
         }
         ClientboundPacket::CRemovePlayerInfo(data) => {
@@ -647,17 +641,17 @@ pub fn serialize_java_packet(
             };
             let mut buf = Vec::new();
             sculith_core::net::java::JavaClient::write_packet_for_version(&p, version, &mut buf)
-                .unwrap();
+                .ok()?;
             Some(buf.into())
         }
         ClientboundPacket::CPlayerRotation(data) => {
             let p = sculith_protocol::java::client::play::CPlayerRotation {
-                yaw: data.yaw.try_into().unwrap(),
-                pitch: data.pitch.try_into().unwrap(),
+                yaw: data.yaw as _,
+                pitch: data.pitch as _,
             };
             let mut buf = Vec::new();
             sculith_core::net::java::JavaClient::write_packet_for_version(&p, version, &mut buf)
-                .unwrap();
+                .ok()?;
             Some(buf.into())
         }
         ClientboundPacket::CPlayerSpawnPosition(data) => {
@@ -668,12 +662,12 @@ pub fn serialize_java_packet(
                     data.location.1,
                     data.location.2,
                 ),
-                yaw: data.yaw.try_into().unwrap(),
-                pitch: data.pitch.try_into().unwrap(),
+                yaw: data.yaw as _,
+                pitch: data.pitch as _,
             };
             let mut buf = Vec::new();
             sculith_core::net::java::JavaClient::write_packet_for_version(&p, version, &mut buf)
-                .unwrap();
+                .ok()?;
             Some(buf.into())
         }
         ClientboundPacket::CPostEffects(data) => {
@@ -682,29 +676,29 @@ pub fn serialize_java_packet(
             };
             let mut buf = Vec::new();
             sculith_core::net::java::JavaClient::write_packet_for_version(&p, version, &mut buf)
-                .unwrap();
+                .ok()?;
             Some(buf.into())
         }
         ClientboundPacket::CProjectilePower(data) => {
             let p = sculith_protocol::java::client::play::CProjectilePower {
                 entity_id: VarInt(data.entity_id),
-                x_power: data.x_power.try_into().unwrap(),
-                y_power: data.y_power.try_into().unwrap(),
-                z_power: data.z_power.try_into().unwrap(),
+                x_power: data.x_power as _,
+                y_power: data.y_power as _,
+                z_power: data.z_power as _,
             };
             let mut buf = Vec::new();
             sculith_core::net::java::JavaClient::write_packet_for_version(&p, version, &mut buf)
-                .unwrap();
+                .ok()?;
             Some(buf.into())
         }
         ClientboundPacket::CRecipeBookAdd(data) => {
             let p = sculith_protocol::java::client::play::CRecipeBookAdd {
-                replace: data.replace.try_into().unwrap(),
+                replace: data.replace as _,
                 dynamic_recipes: &[],
             };
             let mut buf = Vec::new();
             sculith_core::net::java::JavaClient::write_packet_for_version(&p, version, &mut buf)
-                .unwrap();
+                .ok()?;
             Some(buf.into())
         }
         ClientboundPacket::CRecipeBookRemove(data) => {
@@ -714,23 +708,23 @@ pub fn serialize_java_packet(
             };
             let mut buf = Vec::new();
             sculith_core::net::java::JavaClient::write_packet_for_version(&p, version, &mut buf)
-                .unwrap();
+                .ok()?;
             Some(buf.into())
         }
         ClientboundPacket::CRecipeBookSettings(data) => {
             let p = sculith_protocol::java::client::play::CRecipeBookSettings {
-                crafting_open: data.crafting_open.try_into().unwrap(),
-                crafting_filtering: data.crafting_filtering.try_into().unwrap(),
-                furnace_open: data.furnace_open.try_into().unwrap(),
-                furnace_filtering: data.furnace_filtering.try_into().unwrap(),
-                blast_furnace_open: data.blast_furnace_open.try_into().unwrap(),
-                blast_furnace_filtering: data.blast_furnace_filtering.try_into().unwrap(),
-                smoker_open: data.smoker_open.try_into().unwrap(),
-                smoker_filtering: data.smoker_filtering.try_into().unwrap(),
+                crafting_open: data.crafting_open as _,
+                crafting_filtering: data.crafting_filtering as _,
+                furnace_open: data.furnace_open as _,
+                furnace_filtering: data.furnace_filtering as _,
+                blast_furnace_open: data.blast_furnace_open as _,
+                blast_furnace_filtering: data.blast_furnace_filtering as _,
+                smoker_open: data.smoker_open as _,
+                smoker_filtering: data.smoker_filtering as _,
             };
             let mut buf = Vec::new();
             sculith_core::net::java::JavaClient::write_packet_for_version(&p, version, &mut buf)
-                .unwrap();
+                .ok()?;
             Some(buf.into())
         }
         ClientboundPacket::CRemoveEntities(data) => {
@@ -740,7 +734,7 @@ pub fn serialize_java_packet(
             };
             let mut buf = Vec::new();
             sculith_core::net::java::JavaClient::write_packet_for_version(&p, version, &mut buf)
-                .unwrap();
+                .ok()?;
             Some(buf.into())
         }
         ClientboundPacket::CRemoveMobEffect(data) => {
@@ -750,37 +744,37 @@ pub fn serialize_java_packet(
             };
             let mut buf = Vec::new();
             sculith_core::net::java::JavaClient::write_packet_for_version(&p, version, &mut buf)
-                .unwrap();
+                .ok()?;
             Some(buf.into())
         }
         ClientboundPacket::CSetBorderCenter(data) => {
             let p = sculith_protocol::java::client::play::CSetBorderCenter {
-                x: data.x.try_into().unwrap(),
-                z: data.z.try_into().unwrap(),
+                x: data.x as _,
+                z: data.z as _,
             };
             let mut buf = Vec::new();
             sculith_core::net::java::JavaClient::write_packet_for_version(&p, version, &mut buf)
-                .unwrap();
+                .ok()?;
             Some(buf.into())
         }
         ClientboundPacket::CSetBorderLerpSize(data) => {
             let p = sculith_protocol::java::client::play::CSetBorderLerpSize {
-                old_diameter: data.old_diameter.try_into().unwrap(),
-                new_diameter: data.new_diameter.try_into().unwrap(),
-                speed: sculith_protocol::codec::var_long::VarLong(data.speed.try_into().unwrap()),
+                old_diameter: data.old_diameter as _,
+                new_diameter: data.new_diameter as _,
+                speed: sculith_protocol::codec::var_long::VarLong(data.speed as _),
             };
             let mut buf = Vec::new();
             sculith_core::net::java::JavaClient::write_packet_for_version(&p, version, &mut buf)
-                .unwrap();
+                .ok()?;
             Some(buf.into())
         }
         ClientboundPacket::CSetBorderSize(data) => {
             let p = sculith_protocol::java::client::play::CSetBorderSize {
-                diameter: data.diameter.try_into().unwrap(),
+                diameter: data.diameter as _,
             };
             let mut buf = Vec::new();
             sculith_core::net::java::JavaClient::write_packet_for_version(&p, version, &mut buf)
-                .unwrap();
+                .ok()?;
             Some(buf.into())
         }
         ClientboundPacket::CSetBorderWarningDelay(data) => {
@@ -789,7 +783,7 @@ pub fn serialize_java_packet(
             };
             let mut buf = Vec::new();
             sculith_core::net::java::JavaClient::write_packet_for_version(&p, version, &mut buf)
-                .unwrap();
+                .ok()?;
             Some(buf.into())
         }
         ClientboundPacket::CSetBorderWarningDistance(data) => {
@@ -798,7 +792,7 @@ pub fn serialize_java_packet(
             };
             let mut buf = Vec::new();
             sculith_core::net::java::JavaClient::write_packet_for_version(&p, version, &mut buf)
-                .unwrap();
+                .ok()?;
             Some(buf.into())
         }
         ClientboundPacket::CSetCamera(data) => {
@@ -807,7 +801,7 @@ pub fn serialize_java_packet(
             };
             let mut buf = Vec::new();
             sculith_core::net::java::JavaClient::write_packet_for_version(&p, version, &mut buf)
-                .unwrap();
+                .ok()?;
             Some(buf.into())
         }
         ClientboundPacket::CSetChunkCacheRadius(data) => {
@@ -816,51 +810,51 @@ pub fn serialize_java_packet(
             };
             let mut buf = Vec::new();
             sculith_core::net::java::JavaClient::write_packet_for_version(&p, version, &mut buf)
-                .unwrap();
+                .ok()?;
             Some(buf.into())
         }
         ClientboundPacket::CSetContainerProperty(data) => {
             let p = sculith_protocol::java::client::play::CSetContainerProperty {
                 window_id: VarInt(data.window_id),
-                property: data.property.try_into().unwrap(),
-                value: data.value.try_into().unwrap(),
+                property: data.property.try_into().ok()?,
+                value: data.value.try_into().ok()?,
             };
             let mut buf = Vec::new();
             sculith_core::net::java::JavaClient::write_packet_for_version(&p, version, &mut buf)
-                .unwrap();
+                .ok()?;
             Some(buf.into())
         }
         ClientboundPacket::CSetEntityLink(data) => {
             let p = sculith_protocol::java::client::play::CSetEntityLink {
-                attached_entity_id: data.attached_entity_id.try_into().unwrap(),
-                holding_entity_id: data.holding_entity_id.try_into().unwrap(),
-                leash: data.leash.try_into().unwrap(),
+                attached_entity_id: data.attached_entity_id as _,
+                holding_entity_id: data.holding_entity_id as _,
+                leash: data.leash as _,
             };
             let mut buf = Vec::new();
             sculith_core::net::java::JavaClient::write_packet_for_version(&p, version, &mut buf)
-                .unwrap();
+                .ok()?;
             Some(buf.into())
         }
         ClientboundPacket::CSetExperience(data) => {
             let p = sculith_protocol::java::client::play::CSetExperience {
-                progress: data.progress.try_into().unwrap(),
+                progress: data.progress as _,
                 level: VarInt(data.level),
                 total_experience: VarInt(data.total_experience),
             };
             let mut buf = Vec::new();
             sculith_core::net::java::JavaClient::write_packet_for_version(&p, version, &mut buf)
-                .unwrap();
+                .ok()?;
             Some(buf.into())
         }
         ClientboundPacket::CSetHealth(data) => {
             let p = sculith_protocol::java::client::play::CSetHealth {
-                health: data.health.try_into().unwrap(),
+                health: data.health as _,
                 food: VarInt(data.food),
-                food_saturation: data.food_saturation.try_into().unwrap(),
+                food_saturation: data.food_saturation as _,
             };
             let mut buf = Vec::new();
             sculith_core::net::java::JavaClient::write_packet_for_version(&p, version, &mut buf)
-                .unwrap();
+                .ok()?;
             Some(buf.into())
         }
         ClientboundPacket::CSetPassengers(data) => {
@@ -871,7 +865,7 @@ pub fn serialize_java_packet(
             };
             let mut buf = Vec::new();
             sculith_core::net::java::JavaClient::write_packet_for_version(&p, version, &mut buf)
-                .unwrap();
+                .ok()?;
             Some(buf.into())
         }
         ClientboundPacket::CSetSimulationDistance(data) => {
@@ -880,7 +874,7 @@ pub fn serialize_java_packet(
             };
             let mut buf = Vec::new();
             sculith_core::net::java::JavaClient::write_packet_for_version(&p, version, &mut buf)
-                .unwrap();
+                .ok()?;
             Some(buf.into())
         }
         ClientboundPacket::CTitleText(data) => {
@@ -890,18 +884,18 @@ pub fn serialize_java_packet(
             };
             let mut buf = Vec::new();
             sculith_core::net::java::JavaClient::write_packet_for_version(&p, version, &mut buf)
-                .unwrap();
+                .ok()?;
             Some(buf.into())
         }
         ClientboundPacket::CTitleAnimation(data) => {
             let p = sculith_protocol::java::client::play::CTitleAnimation {
-                fade_in_ticks: data.fade_in_ticks.try_into().unwrap(),
-                stay_ticks: data.stay_ticks.try_into().unwrap(),
-                fade_out_ticks: data.fade_out_ticks.try_into().unwrap(),
+                fade_in_ticks: data.fade_in_ticks as _,
+                stay_ticks: data.stay_ticks as _,
+                fade_out_ticks: data.fade_out_ticks as _,
             };
             let mut buf = Vec::new();
             sculith_core::net::java::JavaClient::write_packet_for_version(&p, version, &mut buf)
-                .unwrap();
+                .ok()?;
             Some(buf.into())
         }
         ClientboundPacket::CSpawnEntity(data) => {
@@ -924,14 +918,14 @@ pub fn serialize_java_packet(
                         parsed_velocity[2],
                     ),
                 ),
-                pitch: data.pitch.try_into().unwrap(),
-                yaw: data.yaw.try_into().unwrap(),
-                head_yaw: data.head_yaw.try_into().unwrap(),
+                pitch: data.pitch as _,
+                yaw: data.yaw as _,
+                head_yaw: data.head_yaw as _,
                 data: VarInt(data.data),
             };
             let mut buf = Vec::new();
             sculith_core::net::java::JavaClient::write_packet_for_version(&p, version, &mut buf)
-                .unwrap();
+                .ok()?;
             Some(buf.into())
         }
         ClientboundPacket::CSubtitle(data) => {
@@ -941,7 +935,7 @@ pub fn serialize_java_packet(
             };
             let mut buf = Vec::new();
             sculith_core::net::java::JavaClient::write_packet_for_version(&p, version, &mut buf)
-                .unwrap();
+                .ok()?;
             Some(buf.into())
         }
         ClientboundPacket::CTabList(data) => {
@@ -953,7 +947,7 @@ pub fn serialize_java_packet(
             };
             let mut buf = Vec::new();
             sculith_core::net::java::JavaClient::write_packet_for_version(&p, version, &mut buf)
-                .unwrap();
+                .ok()?;
             Some(buf.into())
         }
         ClientboundPacket::CTagQueryResponse(data) => {
@@ -963,7 +957,7 @@ pub fn serialize_java_packet(
             };
             let mut buf = Vec::new();
             sculith_core::net::java::JavaClient::write_packet_for_version(&p, version, &mut buf)
-                .unwrap();
+                .ok()?;
             Some(buf.into())
         }
         ClientboundPacket::CTakeItemEntity(data) => {
@@ -974,17 +968,17 @@ pub fn serialize_java_packet(
             };
             let mut buf = Vec::new();
             sculith_core::net::java::JavaClient::write_packet_for_version(&p, version, &mut buf)
-                .unwrap();
+                .ok()?;
             Some(buf.into())
         }
         ClientboundPacket::CTickingState(data) => {
             let p = sculith_protocol::java::client::play::CTickingState {
-                tick_rate: data.tick_rate.try_into().unwrap(),
-                is_frozen: data.is_frozen.try_into().unwrap(),
+                tick_rate: data.tick_rate as _,
+                is_frozen: data.is_frozen as _,
             };
             let mut buf = Vec::new();
             sculith_core::net::java::JavaClient::write_packet_for_version(&p, version, &mut buf)
-                .unwrap();
+                .ok()?;
             Some(buf.into())
         }
         ClientboundPacket::CTickingStep(data) => {
@@ -993,7 +987,7 @@ pub fn serialize_java_packet(
             };
             let mut buf = Vec::new();
             sculith_core::net::java::JavaClient::write_packet_for_version(&p, version, &mut buf)
-                .unwrap();
+                .ok()?;
             Some(buf.into())
         }
         ClientboundPacket::CTransfer(data) => {
@@ -1003,17 +997,17 @@ pub fn serialize_java_packet(
             };
             let mut buf = Vec::new();
             sculith_core::net::java::JavaClient::write_packet_for_version(&p, version, &mut buf)
-                .unwrap();
+                .ok()?;
             Some(buf.into())
         }
         ClientboundPacket::CUnloadChunk(data) => {
             let p = sculith_protocol::java::client::play::CUnloadChunk {
-                x: data.x.try_into().unwrap(),
-                z: data.z.try_into().unwrap(),
+                x: data.x as _,
+                z: data.z as _,
             };
             let mut buf = Vec::new();
             sculith_core::net::java::JavaClient::write_packet_for_version(&p, version, &mut buf)
-                .unwrap();
+                .ok()?;
             Some(buf.into())
         }
         ClientboundPacket::CUpdateEntityPos(data) => {
@@ -1024,11 +1018,11 @@ pub fn serialize_java_packet(
                     data.delta.1 as _,
                     data.delta.2 as _,
                 ),
-                on_ground: data.on_ground.try_into().unwrap(),
+                on_ground: data.on_ground as _,
             };
             let mut buf = Vec::new();
             sculith_core::net::java::JavaClient::write_packet_for_version(&p, version, &mut buf)
-                .unwrap();
+                .ok()?;
             Some(buf.into())
         }
         ClientboundPacket::CUpdateEntityPosRot(data) => {
@@ -1039,25 +1033,25 @@ pub fn serialize_java_packet(
                     data.delta.1 as _,
                     data.delta.2 as _,
                 ),
-                yaw: data.yaw.try_into().unwrap(),
-                pitch: data.pitch.try_into().unwrap(),
-                on_ground: data.on_ground.try_into().unwrap(),
+                yaw: data.yaw as _,
+                pitch: data.pitch as _,
+                on_ground: data.on_ground as _,
             };
             let mut buf = Vec::new();
             sculith_core::net::java::JavaClient::write_packet_for_version(&p, version, &mut buf)
-                .unwrap();
+                .ok()?;
             Some(buf.into())
         }
         ClientboundPacket::CUpdateEntityRot(data) => {
             let p = sculith_protocol::java::client::play::CUpdateEntityRot {
                 entity_id: VarInt(data.entity_id),
-                yaw: data.yaw.try_into().unwrap(),
-                pitch: data.pitch.try_into().unwrap(),
-                on_ground: data.on_ground.try_into().unwrap(),
+                yaw: data.yaw as _,
+                pitch: data.pitch as _,
+                on_ground: data.on_ground as _,
             };
             let mut buf = Vec::new();
             sculith_core::net::java::JavaClient::write_packet_for_version(&p, version, &mut buf)
-                .unwrap();
+                .ok()?;
             Some(buf.into())
         }
         ClientboundPacket::CUpdateMobEffect(data) => {
@@ -1070,7 +1064,7 @@ pub fn serialize_java_packet(
             };
             let mut buf = Vec::new();
             sculith_core::net::java::JavaClient::write_packet_for_version(&p, version, &mut buf)
-                .unwrap();
+                .ok()?;
             Some(buf.into())
         }
         ClientboundPacket::CUpdateRecipes(data) => {
@@ -1079,32 +1073,32 @@ pub fn serialize_java_packet(
             };
             let mut buf = Vec::new();
             sculith_core::net::java::JavaClient::write_packet_for_version(&p, version, &mut buf)
-                .unwrap();
+                .ok()?;
             Some(buf.into())
         }
         ClientboundPacket::CWorldEvent(data) => {
             let p = sculith_protocol::java::client::play::CWorldEvent {
-                event: data.event.try_into().unwrap(),
+                event: data.event as _,
                 location: sculith_util::math::position::BlockPos::new(
                     data.location.0,
                     data.location.1,
                     data.location.2,
                 ),
-                data: data.data.try_into().unwrap(),
-                disable_relative_volume: data.disable_relative_volume.try_into().unwrap(),
+                data: data.data as _,
+                disable_relative_volume: data.disable_relative_volume as _,
             };
             let mut buf = Vec::new();
             sculith_core::net::java::JavaClient::write_packet_for_version(&p, version, &mut buf)
-                .unwrap();
+                .ok()?;
             Some(buf.into())
         }
         ClientboundPacket::StatusCPingResponse(data) => {
             let p = sculith_protocol::java::client::status::CPingResponse {
-                payload: data.payload.try_into().unwrap(),
+                payload: data.payload as _,
             };
             let mut buf = Vec::new();
             sculith_core::net::java::JavaClient::write_packet_for_version(&p, version, &mut buf)
-                .unwrap();
+                .ok()?;
             Some(buf.into())
         }
         ClientboundPacket::StatusCStatusResponse(data) => {
@@ -1113,7 +1107,7 @@ pub fn serialize_java_packet(
             };
             let mut buf = Vec::new();
             sculith_core::net::java::JavaClient::write_packet_for_version(&p, version, &mut buf)
-                .unwrap();
+                .ok()?;
             Some(buf.into())
         }
         _ => None,
@@ -1481,8 +1475,8 @@ pub fn deserialize_java_serverbound_packet(
                 Some(ServerboundPacket::SPlayerAbilities(
                     crate::sculith::plugin::java_packets::SPlayerAbilities {
                         flags: p.flags,
-                        fly_speed: p.fly_speed.map(|value| value.try_into().unwrap()),
-                        walk_speed: p.walk_speed.map(|value| value.try_into().unwrap()),
+                        fly_speed: p.fly_speed.map(Into::into),
+                        walk_speed: p.walk_speed.map(Into::into),
                     },
                 ))
             }
@@ -1851,9 +1845,7 @@ impl ToWitClientboundJava for sculith_protocol::java::client::config::CFeatureFl
 impl ToWitClientboundJava for sculith_protocol::java::client::config::CConfigKeepAlive {
     fn to_wit(&self) -> ClientboundPacket {
         ClientboundPacket::ConfigCConfigKeepAlive(
-            crate::sculith::plugin::java_packets::ConfigCConfigKeepAlive {
-                id: self.id.try_into().unwrap(),
-            },
+            crate::sculith::plugin::java_packets::ConfigCConfigKeepAlive { id: self.id as _ },
         )
     }
 }
@@ -1861,9 +1853,7 @@ impl ToWitClientboundJava for sculith_protocol::java::client::config::CConfigKee
 impl ToWitClientboundJava for sculith_protocol::java::client::config::CConfigPing {
     fn to_wit(&self) -> ClientboundPacket {
         ClientboundPacket::ConfigCConfigPing(
-            crate::sculith::plugin::java_packets::ConfigCConfigPing {
-                id: self.id.try_into().unwrap(),
-            },
+            crate::sculith::plugin::java_packets::ConfigCConfigPing { id: self.id as _ },
         )
     }
 }
@@ -1893,7 +1883,7 @@ impl ToWitClientboundJava for sculith_protocol::java::client::config::CTransfer<
     fn to_wit(&self) -> ClientboundPacket {
         ClientboundPacket::ConfigCTransfer(crate::sculith::plugin::java_packets::ConfigCTransfer {
             host: self.host.to_string(),
-            port: self.port.0.try_into().unwrap(),
+            port: self.port.0 as _,
         })
     }
 }
@@ -1912,7 +1902,7 @@ impl ToWitClientboundJava for sculith_protocol::java::client::login::CLoginPlugi
     fn to_wit(&self) -> ClientboundPacket {
         ClientboundPacket::LoginCLoginPluginRequest(
             crate::sculith::plugin::java_packets::LoginCLoginPluginRequest {
-                message_id: self.message_id.0.try_into().unwrap(),
+                message_id: self.message_id.0 as _,
                 channel: self.channel.to_string(),
                 data: self.data.iter().map(|v| *v as _).collect(),
             },
@@ -1924,7 +1914,7 @@ impl ToWitClientboundJava for sculith_protocol::java::client::login::CSetCompres
     fn to_wit(&self) -> ClientboundPacket {
         ClientboundPacket::LoginCSetCompression(
             crate::sculith::plugin::java_packets::LoginCSetCompression {
-                threshold: self.threshold.0.try_into().unwrap(),
+                threshold: self.threshold.0 as _,
             },
         )
     }
@@ -1934,7 +1924,7 @@ impl ToWitClientboundJava for sculith_protocol::java::client::play::CAcknowledge
     fn to_wit(&self) -> ClientboundPacket {
         ClientboundPacket::CAcknowledgeBlockChange(
             crate::sculith::plugin::java_packets::CAcknowledgeBlockChange {
-                sequence_id: self.sequence_id.0.try_into().unwrap(),
+                sequence_id: self.sequence_id.0 as _,
             },
         )
     }
@@ -1952,7 +1942,7 @@ impl ToWitClientboundJava for sculith_protocol::java::client::play::CSetBlockDes
     fn to_wit(&self) -> ClientboundPacket {
         ClientboundPacket::CSetBlockDestroyStage(
             crate::sculith::plugin::java_packets::CSetBlockDestroyStage {
-                entity_id: self.entity_id.0.try_into().unwrap(),
+                entity_id: self.entity_id.0 as _,
                 location: (self.location.0.x, self.location.0.y, self.location.0.z),
                 destroy_stage: self.destroy_stage,
             },
@@ -1965,7 +1955,7 @@ impl ToWitClientboundJava for sculith_protocol::java::client::play::CBlockEntity
         ClientboundPacket::CBlockEntityData(
             crate::sculith::plugin::java_packets::CBlockEntityData {
                 location: (self.location.0.x, self.location.0.y, self.location.0.z),
-                r_type: self.r#type.0.try_into().unwrap(),
+                r_type: self.r#type.0 as _,
                 nbt_data: self.nbt_data.to_vec(),
             },
         )
@@ -1976,9 +1966,9 @@ impl ToWitClientboundJava for sculith_protocol::java::client::play::CBlockEvent 
     fn to_wit(&self) -> ClientboundPacket {
         ClientboundPacket::CBlockEvent(crate::sculith::plugin::java_packets::CBlockEvent {
             location: (self.location.0.x, self.location.0.y, self.location.0.z),
-            action_id: self.action_id.try_into().unwrap(),
-            action_parameter: self.action_parameter.try_into().unwrap(),
-            block_type: self.block_type.0.try_into().unwrap(),
+            action_id: self.action_id as _,
+            action_parameter: self.action_parameter as _,
+            block_type: self.block_type.0 as _,
         })
     }
 }
@@ -1987,7 +1977,7 @@ impl ToWitClientboundJava for sculith_protocol::java::client::play::CBlockUpdate
     fn to_wit(&self) -> ClientboundPacket {
         ClientboundPacket::CBlockUpdate(crate::sculith::plugin::java_packets::CBlockUpdate {
             location: (self.location.0.x, self.location.0.y, self.location.0.z),
-            state_id: self.state_id.0.try_into().unwrap(),
+            state_id: self.state_id.0 as _,
         })
     }
 }
@@ -1995,8 +1985,8 @@ impl ToWitClientboundJava for sculith_protocol::java::client::play::CBlockUpdate
 impl ToWitClientboundJava for sculith_protocol::java::client::play::CCenterChunk {
     fn to_wit(&self) -> ClientboundPacket {
         ClientboundPacket::CCenterChunk(crate::sculith::plugin::java_packets::CCenterChunk {
-            chunk_x: self.chunk_x.0.try_into().unwrap(),
-            chunk_z: self.chunk_z.0.try_into().unwrap(),
+            chunk_x: self.chunk_x.0 as _,
+            chunk_z: self.chunk_z.0 as _,
         })
     }
 }
@@ -2005,8 +1995,8 @@ impl ToWitClientboundJava for sculith_protocol::java::client::play::CChangeDiffi
     fn to_wit(&self) -> ClientboundPacket {
         ClientboundPacket::CChangeDifficulty(
             crate::sculith::plugin::java_packets::CChangeDifficulty {
-                difficulty: self.difficulty.try_into().unwrap(),
-                locked: self.locked.try_into().unwrap(),
+                difficulty: self.difficulty as _,
+                locked: self.locked as _,
             },
         )
     }
@@ -2015,7 +2005,7 @@ impl ToWitClientboundJava for sculith_protocol::java::client::play::CChangeDiffi
 impl ToWitClientboundJava for sculith_protocol::java::client::play::CChunkBatchEnd {
     fn to_wit(&self) -> ClientboundPacket {
         ClientboundPacket::CChunkBatchEnd(crate::sculith::plugin::java_packets::CChunkBatchEnd {
-            batch_size: self.batch_size.0.try_into().unwrap(),
+            batch_size: self.batch_size.0 as _,
         })
     }
 }
@@ -2023,7 +2013,7 @@ impl ToWitClientboundJava for sculith_protocol::java::client::play::CChunkBatchE
 impl ToWitClientboundJava for sculith_protocol::java::client::play::CClearTitle {
     fn to_wit(&self) -> ClientboundPacket {
         ClientboundPacket::CClearTitle(crate::sculith::plugin::java_packets::CClearTitle {
-            reset: self.reset.try_into().unwrap(),
+            reset: self.reset as _,
         })
     }
 }
@@ -2031,7 +2021,7 @@ impl ToWitClientboundJava for sculith_protocol::java::client::play::CClearTitle 
 impl ToWitClientboundJava for sculith_protocol::java::client::play::CCloseContainer {
     fn to_wit(&self) -> ClientboundPacket {
         ClientboundPacket::CCloseContainer(crate::sculith::plugin::java_packets::CCloseContainer {
-            sync_id: self.sync_id.0.try_into().unwrap(),
+            sync_id: self.sync_id.0 as _,
         })
     }
 }
@@ -2039,7 +2029,7 @@ impl ToWitClientboundJava for sculith_protocol::java::client::play::CCloseContai
 impl ToWitClientboundJava for sculith_protocol::java::client::play::CCombatDeath<'_> {
     fn to_wit(&self) -> ClientboundPacket {
         ClientboundPacket::CCombatDeath(crate::sculith::plugin::java_packets::CCombatDeath {
-            player_id: self.player_id.0.try_into().unwrap(),
+            player_id: self.player_id.0 as _,
             message: serde_json::to_string(&self.message).unwrap_or_default(),
         })
     }
@@ -2048,7 +2038,7 @@ impl ToWitClientboundJava for sculith_protocol::java::client::play::CCombatDeath
 impl ToWitClientboundJava for sculith_protocol::java::client::play::CCombatEnd {
     fn to_wit(&self) -> ClientboundPacket {
         ClientboundPacket::CCombatEnd(crate::sculith::plugin::java_packets::CCombatEnd {
-            duration_ticks: self.duration_ticks.0.try_into().unwrap(),
+            duration_ticks: self.duration_ticks.0 as _,
         })
     }
 }
@@ -2057,7 +2047,7 @@ impl ToWitClientboundJava for sculith_protocol::java::client::play::CCustomChatC
     fn to_wit(&self) -> ClientboundPacket {
         ClientboundPacket::CCustomChatCompletions(
             crate::sculith::plugin::java_packets::CCustomChatCompletions {
-                action: self.action.0.try_into().unwrap(),
+                action: self.action.0 as _,
                 entries: self.entries.iter().map(|s| s.to_string()).collect(),
             },
         )
@@ -2101,7 +2091,7 @@ impl ToWitClientboundJava for sculith_protocol::java::client::play::CDebugEntity
     fn to_wit(&self) -> ClientboundPacket {
         ClientboundPacket::CDebugEntityValue(
             crate::sculith::plugin::java_packets::CDebugEntityValue {
-                entity_id: self.entity_id.0.try_into().unwrap(),
+                entity_id: self.entity_id.0 as _,
                 name: self.name.to_string(),
                 value: self.value.to_string(),
             },
@@ -2122,7 +2112,7 @@ impl ToWitClientboundJava for sculith_protocol::java::client::play::CDebugSample
     fn to_wit(&self) -> ClientboundPacket {
         ClientboundPacket::CDebugSample(crate::sculith::plugin::java_packets::CDebugSample {
             sample: self.sample.iter().map(|v| *v as _).collect(),
-            sample_type: self.sample_type.0.try_into().unwrap(),
+            sample_type: self.sample_type.0 as _,
         })
     }
 }
@@ -2139,7 +2129,7 @@ impl ToWitClientboundJava for sculith_protocol::java::client::play::CDisplayObje
     fn to_wit(&self) -> ClientboundPacket {
         ClientboundPacket::CDisplayObjective(
             crate::sculith::plugin::java_packets::CDisplayObjective {
-                position: self.position.0.try_into().unwrap(),
+                position: self.position.0 as _,
                 score_name: self.score_name.to_string(),
             },
         )
@@ -2150,8 +2140,8 @@ impl ToWitClientboundJava for sculith_protocol::java::client::play::CEntityAnima
     fn to_wit(&self) -> ClientboundPacket {
         ClientboundPacket::CEntityAnimation(
             crate::sculith::plugin::java_packets::CEntityAnimation {
-                entity_id: self.entity_id.0.try_into().unwrap(),
-                animation: self.animation.try_into().unwrap(),
+                entity_id: self.entity_id.0 as _,
+                animation: self.animation as _,
             },
         )
     }
@@ -2161,7 +2151,7 @@ impl ToWitClientboundJava for sculith_protocol::java::client::play::CSetEntityMe
     fn to_wit(&self) -> ClientboundPacket {
         ClientboundPacket::CSetEntityMetadata(
             crate::sculith::plugin::java_packets::CSetEntityMetadata {
-                entity_id: self.entity_id.0.try_into().unwrap(),
+                entity_id: self.entity_id.0 as _,
                 metadata: self.metadata.to_vec(),
             },
         )
@@ -2171,7 +2161,7 @@ impl ToWitClientboundJava for sculith_protocol::java::client::play::CSetEntityMe
 impl ToWitClientboundJava for sculith_protocol::java::client::play::CEntityStatus {
     fn to_wit(&self) -> ClientboundPacket {
         ClientboundPacket::CEntityStatus(crate::sculith::plugin::java_packets::CEntityStatus {
-            entity_id: self.entity_id.try_into().unwrap(),
+            entity_id: self.entity_id as _,
             entity_status: self.entity_status,
         })
     }
@@ -2180,7 +2170,7 @@ impl ToWitClientboundJava for sculith_protocol::java::client::play::CEntityStatu
 impl ToWitClientboundJava for sculith_protocol::java::client::play::CEntityVelocity {
     fn to_wit(&self) -> ClientboundPacket {
         ClientboundPacket::CEntityVelocity(crate::sculith::plugin::java_packets::CEntityVelocity {
-            entity_id: self.entity_id.0.try_into().unwrap(),
+            entity_id: self.entity_id.0 as _,
             velocity: serde_json::to_string(&[
                 self.velocity.0.x,
                 self.velocity.0.y,
@@ -2194,8 +2184,8 @@ impl ToWitClientboundJava for sculith_protocol::java::client::play::CEntityVeloc
 impl ToWitClientboundJava for sculith_protocol::java::client::play::CGameEvent {
     fn to_wit(&self) -> ClientboundPacket {
         ClientboundPacket::CGameEvent(crate::sculith::plugin::java_packets::CGameEvent {
-            event: self.event.try_into().unwrap(),
-            value: self.value.try_into().unwrap(),
+            event: self.event as _,
+            value: self.value as _,
         })
     }
 }
@@ -2205,9 +2195,9 @@ impl ToWitClientboundJava for sculith_protocol::java::client::play::CGameTestHig
         ClientboundPacket::CGameTestHighlightPos(
             crate::sculith::plugin::java_packets::CGameTestHighlightPos {
                 pos: (self.pos.0.x, self.pos.0.y, self.pos.0.z),
-                color: self.color.try_into().unwrap(),
+                color: self.color as _,
                 label: self.label.to_string(),
-                duration_ms: self.duration_ms.try_into().unwrap(),
+                duration_ms: self.duration_ms as _,
             },
         )
     }
@@ -2216,8 +2206,8 @@ impl ToWitClientboundJava for sculith_protocol::java::client::play::CGameTestHig
 impl ToWitClientboundJava for sculith_protocol::java::client::play::CHeadRot {
     fn to_wit(&self) -> ClientboundPacket {
         ClientboundPacket::CHeadRot(crate::sculith::plugin::java_packets::CHeadRot {
-            entity_id: self.entity_id.0.try_into().unwrap(),
-            head_yaw: self.head_yaw.try_into().unwrap(),
+            entity_id: self.entity_id.0 as _,
+            head_yaw: self.head_yaw as _,
         })
     }
 }
@@ -2225,8 +2215,8 @@ impl ToWitClientboundJava for sculith_protocol::java::client::play::CHeadRot {
 impl ToWitClientboundJava for sculith_protocol::java::client::play::CHurtAnimation {
     fn to_wit(&self) -> ClientboundPacket {
         ClientboundPacket::CHurtAnimation(crate::sculith::plugin::java_packets::CHurtAnimation {
-            entity_id: self.entity_id.0.try_into().unwrap(),
-            yaw: self.yaw.try_into().unwrap(),
+            entity_id: self.entity_id.0 as _,
+            yaw: self.yaw as _,
         })
     }
 }
@@ -2235,14 +2225,14 @@ impl ToWitClientboundJava for sculith_protocol::java::client::play::CInitializeW
     fn to_wit(&self) -> ClientboundPacket {
         ClientboundPacket::CInitializeWorldBorder(
             crate::sculith::plugin::java_packets::CInitializeWorldBorder {
-                x: self.x.try_into().unwrap(),
-                z: self.z.try_into().unwrap(),
-                old_diameter: self.old_diameter.try_into().unwrap(),
-                new_diameter: self.new_diameter.try_into().unwrap(),
-                speed: self.speed.0.try_into().unwrap(),
-                portal_teleport_boundary: self.portal_teleport_boundary.0.try_into().unwrap(),
-                warning_blocks: self.warning_blocks.0.try_into().unwrap(),
-                warning_time: self.warning_time.0.try_into().unwrap(),
+                x: self.x as _,
+                z: self.z as _,
+                old_diameter: self.old_diameter as _,
+                new_diameter: self.new_diameter as _,
+                speed: self.speed.0 as _,
+                portal_teleport_boundary: self.portal_teleport_boundary.0 as _,
+                warning_blocks: self.warning_blocks.0 as _,
+                warning_time: self.warning_time.0 as _,
             },
         )
     }
@@ -2252,7 +2242,7 @@ impl ToWitClientboundJava for sculith_protocol::java::client::play::CItemCooldow
     fn to_wit(&self) -> ClientboundPacket {
         ClientboundPacket::CItemCooldown(crate::sculith::plugin::java_packets::CItemCooldown {
             group: self.group.to_string(),
-            cooldown: self.cooldown.0.try_into().unwrap(),
+            cooldown: self.cooldown.0 as _,
         })
     }
 }
@@ -2260,7 +2250,7 @@ impl ToWitClientboundJava for sculith_protocol::java::client::play::CItemCooldow
 impl ToWitClientboundJava for sculith_protocol::java::client::play::CKeepAlive {
     fn to_wit(&self) -> ClientboundPacket {
         ClientboundPacket::CKeepAlive(crate::sculith::plugin::java_packets::CKeepAlive {
-            keep_alive_id: self.keep_alive_id.try_into().unwrap(),
+            keep_alive_id: self.keep_alive_id as _,
         })
     }
 }
@@ -2268,10 +2258,10 @@ impl ToWitClientboundJava for sculith_protocol::java::client::play::CKeepAlive {
 impl ToWitClientboundJava for sculith_protocol::java::client::play::CLevelEvent {
     fn to_wit(&self) -> ClientboundPacket {
         ClientboundPacket::CLevelEvent(crate::sculith::plugin::java_packets::CLevelEvent {
-            event: self.event.try_into().unwrap(),
+            event: self.event as _,
             location: (self.location.0.x, self.location.0.y, self.location.0.z),
-            data: self.data.try_into().unwrap(),
-            disable_relative_volume: self.disable_relative_volume.try_into().unwrap(),
+            data: self.data as _,
+            disable_relative_volume: self.disable_relative_volume as _,
         })
     }
 }
@@ -2279,11 +2269,11 @@ impl ToWitClientboundJava for sculith_protocol::java::client::play::CLevelEvent 
 impl ToWitClientboundJava for sculith_protocol::java::client::play::CMoveVehicle {
     fn to_wit(&self) -> ClientboundPacket {
         ClientboundPacket::CMoveVehicle(crate::sculith::plugin::java_packets::CMoveVehicle {
-            x: self.x.try_into().unwrap(),
-            y: self.y.try_into().unwrap(),
-            z: self.z.try_into().unwrap(),
-            yaw: self.yaw.try_into().unwrap(),
-            pitch: self.pitch.try_into().unwrap(),
+            x: self.x as _,
+            y: self.y as _,
+            z: self.z as _,
+            yaw: self.yaw as _,
+            pitch: self.pitch as _,
         })
     }
 }
@@ -2291,7 +2281,7 @@ impl ToWitClientboundJava for sculith_protocol::java::client::play::CMoveVehicle
 impl ToWitClientboundJava for sculith_protocol::java::client::play::COpenBook {
     fn to_wit(&self) -> ClientboundPacket {
         ClientboundPacket::COpenBook(crate::sculith::plugin::java_packets::COpenBook {
-            hand: self.hand.0.try_into().unwrap(),
+            hand: self.hand.0 as _,
         })
     }
 }
@@ -2300,9 +2290,9 @@ impl ToWitClientboundJava for sculith_protocol::java::client::play::COpenMountSc
     fn to_wit(&self) -> ClientboundPacket {
         ClientboundPacket::COpenMountScreen(
             crate::sculith::plugin::java_packets::COpenMountScreen {
-                window_id: self.window_id.try_into().unwrap(),
-                slot_count: self.slot_count.0.try_into().unwrap(),
-                entity_id: self.entity_id.try_into().unwrap(),
+                window_id: self.window_id as _,
+                slot_count: self.slot_count.0 as _,
+                entity_id: self.entity_id as _,
             },
         )
     }
@@ -2311,8 +2301,8 @@ impl ToWitClientboundJava for sculith_protocol::java::client::play::COpenMountSc
 impl ToWitClientboundJava for sculith_protocol::java::client::play::COpenScreen<'_> {
     fn to_wit(&self) -> ClientboundPacket {
         ClientboundPacket::COpenScreen(crate::sculith::plugin::java_packets::COpenScreen {
-            sync_id: self.sync_id.0.try_into().unwrap(),
-            window_type: self.window_type.0.try_into().unwrap(),
+            sync_id: self.sync_id.0 as _,
+            window_type: self.window_type.0 as _,
             window_title: serde_json::to_string(&self.window_title).unwrap_or_default(),
         })
     }
@@ -2322,7 +2312,7 @@ impl ToWitClientboundJava for sculith_protocol::java::client::play::COpenSignEdi
     fn to_wit(&self) -> ClientboundPacket {
         ClientboundPacket::COpenSignEditor(crate::sculith::plugin::java_packets::COpenSignEditor {
             location: (self.location.0.x, self.location.0.y, self.location.0.z),
-            is_front_text: self.is_front_text.try_into().unwrap(),
+            is_front_text: self.is_front_text as _,
         })
     }
 }
@@ -2330,17 +2320,17 @@ impl ToWitClientboundJava for sculith_protocol::java::client::play::COpenSignEdi
 impl ToWitClientboundJava for sculith_protocol::java::client::play::CParticle<'_> {
     fn to_wit(&self) -> ClientboundPacket {
         ClientboundPacket::CParticle(crate::sculith::plugin::java_packets::CParticle {
-            force_spawn: self.force_spawn.try_into().unwrap(),
-            important: self.important.try_into().unwrap(),
+            force_spawn: self.force_spawn as _,
+            important: self.important as _,
             position: (
                 self.position.x as _,
                 self.position.y as _,
                 self.position.z as _,
             ),
             offset: (self.offset.x as _, self.offset.y as _, self.offset.z as _),
-            max_speed: self.max_speed.try_into().unwrap(),
-            particle_count: self.particle_count.try_into().unwrap(),
-            particle_id: self.particle_id.0.try_into().unwrap(),
+            max_speed: self.max_speed as _,
+            particle_count: self.particle_count as _,
+            particle_id: self.particle_id.0 as _,
             data: self.data.iter().map(|v| *v as _).collect(),
         })
     }
@@ -2349,7 +2339,7 @@ impl ToWitClientboundJava for sculith_protocol::java::client::play::CParticle<'_
 impl ToWitClientboundJava for sculith_protocol::java::client::play::CPlayPing {
     fn to_wit(&self) -> ClientboundPacket {
         ClientboundPacket::CPlayPing(crate::sculith::plugin::java_packets::CPlayPing {
-            id: self.id.try_into().unwrap(),
+            id: self.id as _,
         })
     }
 }
@@ -2357,7 +2347,7 @@ impl ToWitClientboundJava for sculith_protocol::java::client::play::CPlayPing {
 impl ToWitClientboundJava for sculith_protocol::java::client::play::CPingResponse {
     fn to_wit(&self) -> ClientboundPacket {
         ClientboundPacket::CPingResponse(crate::sculith::plugin::java_packets::CPingResponse {
-            payload: self.payload.try_into().unwrap(),
+            payload: self.payload as _,
         })
     }
 }
@@ -2366,7 +2356,7 @@ impl ToWitClientboundJava for sculith_protocol::java::client::play::CPlaceGhostR
     fn to_wit(&self) -> ClientboundPacket {
         ClientboundPacket::CPlaceGhostRecipe(
             crate::sculith::plugin::java_packets::CPlaceGhostRecipe {
-                window_id: self.window_id.try_into().unwrap(),
+                window_id: self.window_id as _,
                 recipe_id: self.recipe_id.to_string(),
             },
         )
@@ -2378,8 +2368,8 @@ impl ToWitClientboundJava for sculith_protocol::java::client::play::CPlayerAbili
         ClientboundPacket::CPlayerAbilities(
             crate::sculith::plugin::java_packets::CPlayerAbilities {
                 flags: self.flags,
-                flying_speed: self.flying_speed.try_into().unwrap(),
-                field_of_view: self.field_of_view.try_into().unwrap(),
+                flying_speed: self.flying_speed as _,
+                field_of_view: self.field_of_view as _,
             },
         )
     }
@@ -2405,8 +2395,8 @@ impl ToWitClientboundJava for sculith_protocol::java::client::play::CRemovePlaye
 impl ToWitClientboundJava for sculith_protocol::java::client::play::CPlayerRotation {
     fn to_wit(&self) -> ClientboundPacket {
         ClientboundPacket::CPlayerRotation(crate::sculith::plugin::java_packets::CPlayerRotation {
-            yaw: self.yaw.try_into().unwrap(),
-            pitch: self.pitch.try_into().unwrap(),
+            yaw: self.yaw as _,
+            pitch: self.pitch as _,
         })
     }
 }
@@ -2417,8 +2407,8 @@ impl ToWitClientboundJava for sculith_protocol::java::client::play::CPlayerSpawn
             crate::sculith::plugin::java_packets::CPlayerSpawnPosition {
                 dimension_name: self.dimension_name.to_string(),
                 location: (self.location.0.x, self.location.0.y, self.location.0.z),
-                yaw: self.yaw.try_into().unwrap(),
-                pitch: self.pitch.try_into().unwrap(),
+                yaw: self.yaw as _,
+                pitch: self.pitch as _,
             },
         )
     }
@@ -2436,10 +2426,10 @@ impl ToWitClientboundJava for sculith_protocol::java::client::play::CProjectileP
     fn to_wit(&self) -> ClientboundPacket {
         ClientboundPacket::CProjectilePower(
             crate::sculith::plugin::java_packets::CProjectilePower {
-                entity_id: self.entity_id.0.try_into().unwrap(),
-                x_power: self.x_power.try_into().unwrap(),
-                y_power: self.y_power.try_into().unwrap(),
-                z_power: self.z_power.try_into().unwrap(),
+                entity_id: self.entity_id.0 as _,
+                x_power: self.x_power as _,
+                y_power: self.y_power as _,
+                z_power: self.z_power as _,
             },
         )
     }
@@ -2459,14 +2449,14 @@ impl ToWitClientboundJava for sculith_protocol::java::client::play::CRecipeBookS
     fn to_wit(&self) -> ClientboundPacket {
         ClientboundPacket::CRecipeBookSettings(
             crate::sculith::plugin::java_packets::CRecipeBookSettings {
-                crafting_open: self.crafting_open.try_into().unwrap(),
-                crafting_filtering: self.crafting_filtering.try_into().unwrap(),
-                furnace_open: self.furnace_open.try_into().unwrap(),
-                furnace_filtering: self.furnace_filtering.try_into().unwrap(),
-                blast_furnace_open: self.blast_furnace_open.try_into().unwrap(),
-                blast_furnace_filtering: self.blast_furnace_filtering.try_into().unwrap(),
-                smoker_open: self.smoker_open.try_into().unwrap(),
-                smoker_filtering: self.smoker_filtering.try_into().unwrap(),
+                crafting_open: self.crafting_open as _,
+                crafting_filtering: self.crafting_filtering as _,
+                furnace_open: self.furnace_open as _,
+                furnace_filtering: self.furnace_filtering as _,
+                blast_furnace_open: self.blast_furnace_open as _,
+                blast_furnace_filtering: self.blast_furnace_filtering as _,
+                smoker_open: self.smoker_open as _,
+                smoker_filtering: self.smoker_filtering as _,
             },
         )
     }
@@ -2484,8 +2474,8 @@ impl ToWitClientboundJava for sculith_protocol::java::client::play::CRemoveMobEf
     fn to_wit(&self) -> ClientboundPacket {
         ClientboundPacket::CRemoveMobEffect(
             crate::sculith::plugin::java_packets::CRemoveMobEffect {
-                entity_id: self.entity_id.0.try_into().unwrap(),
-                effect_id: self.effect_id.0.try_into().unwrap(),
+                entity_id: self.entity_id.0 as _,
+                effect_id: self.effect_id.0 as _,
             },
         )
     }
@@ -2495,8 +2485,8 @@ impl ToWitClientboundJava for sculith_protocol::java::client::play::CSetBorderCe
     fn to_wit(&self) -> ClientboundPacket {
         ClientboundPacket::CSetBorderCenter(
             crate::sculith::plugin::java_packets::CSetBorderCenter {
-                x: self.x.try_into().unwrap(),
-                z: self.z.try_into().unwrap(),
+                x: self.x as _,
+                z: self.z as _,
             },
         )
     }
@@ -2506,9 +2496,9 @@ impl ToWitClientboundJava for sculith_protocol::java::client::play::CSetBorderLe
     fn to_wit(&self) -> ClientboundPacket {
         ClientboundPacket::CSetBorderLerpSize(
             crate::sculith::plugin::java_packets::CSetBorderLerpSize {
-                old_diameter: self.old_diameter.try_into().unwrap(),
-                new_diameter: self.new_diameter.try_into().unwrap(),
-                speed: self.speed.0.try_into().unwrap(),
+                old_diameter: self.old_diameter as _,
+                new_diameter: self.new_diameter as _,
+                speed: self.speed.0 as _,
             },
         )
     }
@@ -2517,7 +2507,7 @@ impl ToWitClientboundJava for sculith_protocol::java::client::play::CSetBorderLe
 impl ToWitClientboundJava for sculith_protocol::java::client::play::CSetBorderSize {
     fn to_wit(&self) -> ClientboundPacket {
         ClientboundPacket::CSetBorderSize(crate::sculith::plugin::java_packets::CSetBorderSize {
-            diameter: self.diameter.try_into().unwrap(),
+            diameter: self.diameter as _,
         })
     }
 }
@@ -2526,7 +2516,7 @@ impl ToWitClientboundJava for sculith_protocol::java::client::play::CSetBorderWa
     fn to_wit(&self) -> ClientboundPacket {
         ClientboundPacket::CSetBorderWarningDelay(
             crate::sculith::plugin::java_packets::CSetBorderWarningDelay {
-                warning_time: self.warning_time.0.try_into().unwrap(),
+                warning_time: self.warning_time.0 as _,
             },
         )
     }
@@ -2536,7 +2526,7 @@ impl ToWitClientboundJava for sculith_protocol::java::client::play::CSetBorderWa
     fn to_wit(&self) -> ClientboundPacket {
         ClientboundPacket::CSetBorderWarningDistance(
             crate::sculith::plugin::java_packets::CSetBorderWarningDistance {
-                warning_blocks: self.warning_blocks.0.try_into().unwrap(),
+                warning_blocks: self.warning_blocks.0 as _,
             },
         )
     }
@@ -2545,7 +2535,7 @@ impl ToWitClientboundJava for sculith_protocol::java::client::play::CSetBorderWa
 impl ToWitClientboundJava for sculith_protocol::java::client::play::CSetCamera {
     fn to_wit(&self) -> ClientboundPacket {
         ClientboundPacket::CSetCamera(crate::sculith::plugin::java_packets::CSetCamera {
-            camera_id: self.camera_id.0.try_into().unwrap(),
+            camera_id: self.camera_id.0 as _,
         })
     }
 }
@@ -2554,7 +2544,7 @@ impl ToWitClientboundJava for sculith_protocol::java::client::play::CSetChunkCac
     fn to_wit(&self) -> ClientboundPacket {
         ClientboundPacket::CSetChunkCacheRadius(
             crate::sculith::plugin::java_packets::CSetChunkCacheRadius {
-                radius: self.radius.0.try_into().unwrap(),
+                radius: self.radius.0 as _,
             },
         )
     }
@@ -2564,9 +2554,9 @@ impl ToWitClientboundJava for sculith_protocol::java::client::play::CSetContaine
     fn to_wit(&self) -> ClientboundPacket {
         ClientboundPacket::CSetContainerProperty(
             crate::sculith::plugin::java_packets::CSetContainerProperty {
-                window_id: self.window_id.0.try_into().unwrap(),
-                property: self.property.try_into().unwrap(),
-                value: self.value.try_into().unwrap(),
+                window_id: self.window_id.0 as _,
+                property: self.property as _,
+                value: self.value as _,
             },
         )
     }
@@ -2575,9 +2565,9 @@ impl ToWitClientboundJava for sculith_protocol::java::client::play::CSetContaine
 impl ToWitClientboundJava for sculith_protocol::java::client::play::CSetEntityLink {
     fn to_wit(&self) -> ClientboundPacket {
         ClientboundPacket::CSetEntityLink(crate::sculith::plugin::java_packets::CSetEntityLink {
-            attached_entity_id: self.attached_entity_id.try_into().unwrap(),
-            holding_entity_id: self.holding_entity_id.try_into().unwrap(),
-            leash: self.leash.try_into().unwrap(),
+            attached_entity_id: self.attached_entity_id as _,
+            holding_entity_id: self.holding_entity_id as _,
+            leash: self.leash as _,
         })
     }
 }
@@ -2585,9 +2575,9 @@ impl ToWitClientboundJava for sculith_protocol::java::client::play::CSetEntityLi
 impl ToWitClientboundJava for sculith_protocol::java::client::play::CSetExperience {
     fn to_wit(&self) -> ClientboundPacket {
         ClientboundPacket::CSetExperience(crate::sculith::plugin::java_packets::CSetExperience {
-            progress: self.progress.try_into().unwrap(),
-            level: self.level.0.try_into().unwrap(),
-            total_experience: self.total_experience.0.try_into().unwrap(),
+            progress: self.progress as _,
+            level: self.level.0 as _,
+            total_experience: self.total_experience.0 as _,
         })
     }
 }
@@ -2595,9 +2585,9 @@ impl ToWitClientboundJava for sculith_protocol::java::client::play::CSetExperien
 impl ToWitClientboundJava for sculith_protocol::java::client::play::CSetHealth {
     fn to_wit(&self) -> ClientboundPacket {
         ClientboundPacket::CSetHealth(crate::sculith::plugin::java_packets::CSetHealth {
-            health: self.health.try_into().unwrap(),
-            food: self.food.0.try_into().unwrap(),
-            food_saturation: self.food_saturation.try_into().unwrap(),
+            health: self.health as _,
+            food: self.food.0 as _,
+            food_saturation: self.food_saturation as _,
         })
     }
 }
@@ -2605,7 +2595,7 @@ impl ToWitClientboundJava for sculith_protocol::java::client::play::CSetHealth {
 impl ToWitClientboundJava for sculith_protocol::java::client::play::CSetPassengers<'_> {
     fn to_wit(&self) -> ClientboundPacket {
         ClientboundPacket::CSetPassengers(crate::sculith::plugin::java_packets::CSetPassengers {
-            entity_id: self.entity_id.0.try_into().unwrap(),
+            entity_id: self.entity_id.0 as _,
             passengers: self.passengers.iter().map(|v| v.0 as _).collect(),
         })
     }
@@ -2615,7 +2605,7 @@ impl ToWitClientboundJava for sculith_protocol::java::client::play::CSetSimulati
     fn to_wit(&self) -> ClientboundPacket {
         ClientboundPacket::CSetSimulationDistance(
             crate::sculith::plugin::java_packets::CSetSimulationDistance {
-                simulation_distance: self.simulation_distance.0.try_into().unwrap(),
+                simulation_distance: self.simulation_distance.0 as _,
             },
         )
     }
@@ -2632,9 +2622,9 @@ impl ToWitClientboundJava for sculith_protocol::java::client::play::CTitleText<'
 impl ToWitClientboundJava for sculith_protocol::java::client::play::CTitleAnimation {
     fn to_wit(&self) -> ClientboundPacket {
         ClientboundPacket::CTitleAnimation(crate::sculith::plugin::java_packets::CTitleAnimation {
-            fade_in_ticks: self.fade_in_ticks.try_into().unwrap(),
-            stay_ticks: self.stay_ticks.try_into().unwrap(),
-            fade_out_ticks: self.fade_out_ticks.try_into().unwrap(),
+            fade_in_ticks: self.fade_in_ticks as _,
+            stay_ticks: self.stay_ticks as _,
+            fade_out_ticks: self.fade_out_ticks as _,
         })
     }
 }
@@ -2642,12 +2632,12 @@ impl ToWitClientboundJava for sculith_protocol::java::client::play::CTitleAnimat
 impl ToWitClientboundJava for sculith_protocol::java::client::play::CSpawnEntity {
     fn to_wit(&self) -> ClientboundPacket {
         ClientboundPacket::CSpawnEntity(crate::sculith::plugin::java_packets::CSpawnEntity {
-            entity_id: self.entity_id.0.try_into().unwrap(),
+            entity_id: self.entity_id.0 as _,
             entity_uuid: crate::sculith::plugin::uuid::Uuid {
                 high: self.entity_uuid.as_u64_pair().1,
                 low: self.entity_uuid.as_u64_pair().0,
             },
-            r_type: self.r#type.0.try_into().unwrap(),
+            r_type: self.r#type.0 as _,
             position: (
                 self.position.x as _,
                 self.position.y as _,
@@ -2659,10 +2649,10 @@ impl ToWitClientboundJava for sculith_protocol::java::client::play::CSpawnEntity
                 self.velocity.0.z,
             ])
             .unwrap_or_default(),
-            pitch: self.pitch.try_into().unwrap(),
-            yaw: self.yaw.try_into().unwrap(),
-            head_yaw: self.head_yaw.try_into().unwrap(),
-            data: self.data.0.try_into().unwrap(),
+            pitch: self.pitch as _,
+            yaw: self.yaw as _,
+            head_yaw: self.head_yaw as _,
+            data: self.data.0 as _,
         })
     }
 }
@@ -2688,7 +2678,7 @@ impl ToWitClientboundJava for sculith_protocol::java::client::play::CTagQueryRes
     fn to_wit(&self) -> ClientboundPacket {
         ClientboundPacket::CTagQueryResponse(
             crate::sculith::plugin::java_packets::CTagQueryResponse {
-                transaction_id: self.transaction_id.0.try_into().unwrap(),
+                transaction_id: self.transaction_id.0 as _,
                 nbt_bytes: self.nbt_bytes.iter().map(|v| *v as _).collect(),
             },
         )
@@ -2698,9 +2688,9 @@ impl ToWitClientboundJava for sculith_protocol::java::client::play::CTagQueryRes
 impl ToWitClientboundJava for sculith_protocol::java::client::play::CTakeItemEntity {
     fn to_wit(&self) -> ClientboundPacket {
         ClientboundPacket::CTakeItemEntity(crate::sculith::plugin::java_packets::CTakeItemEntity {
-            entity_id: self.entity_id.0.try_into().unwrap(),
-            collector_entity_id: self.collector_entity_id.0.try_into().unwrap(),
-            stack_amount: self.stack_amount.0.try_into().unwrap(),
+            entity_id: self.entity_id.0 as _,
+            collector_entity_id: self.collector_entity_id.0 as _,
+            stack_amount: self.stack_amount.0 as _,
         })
     }
 }
@@ -2708,8 +2698,8 @@ impl ToWitClientboundJava for sculith_protocol::java::client::play::CTakeItemEnt
 impl ToWitClientboundJava for sculith_protocol::java::client::play::CTickingState {
     fn to_wit(&self) -> ClientboundPacket {
         ClientboundPacket::CTickingState(crate::sculith::plugin::java_packets::CTickingState {
-            tick_rate: self.tick_rate.try_into().unwrap(),
-            is_frozen: self.is_frozen.try_into().unwrap(),
+            tick_rate: self.tick_rate as _,
+            is_frozen: self.is_frozen as _,
         })
     }
 }
@@ -2717,7 +2707,7 @@ impl ToWitClientboundJava for sculith_protocol::java::client::play::CTickingStat
 impl ToWitClientboundJava for sculith_protocol::java::client::play::CTickingStep {
     fn to_wit(&self) -> ClientboundPacket {
         ClientboundPacket::CTickingStep(crate::sculith::plugin::java_packets::CTickingStep {
-            tick_steps: self.tick_steps.0.try_into().unwrap(),
+            tick_steps: self.tick_steps.0 as _,
         })
     }
 }
@@ -2726,7 +2716,7 @@ impl ToWitClientboundJava for sculith_protocol::java::client::play::CTransfer<'_
     fn to_wit(&self) -> ClientboundPacket {
         ClientboundPacket::CTransfer(crate::sculith::plugin::java_packets::CTransfer {
             host: self.host.to_string(),
-            port: self.port.0.try_into().unwrap(),
+            port: self.port.0 as _,
         })
     }
 }
@@ -2734,8 +2724,8 @@ impl ToWitClientboundJava for sculith_protocol::java::client::play::CTransfer<'_
 impl ToWitClientboundJava for sculith_protocol::java::client::play::CUnloadChunk {
     fn to_wit(&self) -> ClientboundPacket {
         ClientboundPacket::CUnloadChunk(crate::sculith::plugin::java_packets::CUnloadChunk {
-            x: self.x.try_into().unwrap(),
-            z: self.z.try_into().unwrap(),
+            x: self.x as _,
+            z: self.z as _,
         })
     }
 }
@@ -2744,9 +2734,9 @@ impl ToWitClientboundJava for sculith_protocol::java::client::play::CUpdateEntit
     fn to_wit(&self) -> ClientboundPacket {
         ClientboundPacket::CUpdateEntityPos(
             crate::sculith::plugin::java_packets::CUpdateEntityPos {
-                entity_id: self.entity_id.0.try_into().unwrap(),
+                entity_id: self.entity_id.0 as _,
                 delta: (self.delta.x as _, self.delta.y as _, self.delta.z as _),
-                on_ground: self.on_ground.try_into().unwrap(),
+                on_ground: self.on_ground as _,
             },
         )
     }
@@ -2756,11 +2746,11 @@ impl ToWitClientboundJava for sculith_protocol::java::client::play::CUpdateEntit
     fn to_wit(&self) -> ClientboundPacket {
         ClientboundPacket::CUpdateEntityPosRot(
             crate::sculith::plugin::java_packets::CUpdateEntityPosRot {
-                entity_id: self.entity_id.0.try_into().unwrap(),
+                entity_id: self.entity_id.0 as _,
                 delta: (self.delta.x as _, self.delta.y as _, self.delta.z as _),
-                yaw: self.yaw.try_into().unwrap(),
-                pitch: self.pitch.try_into().unwrap(),
-                on_ground: self.on_ground.try_into().unwrap(),
+                yaw: self.yaw as _,
+                pitch: self.pitch as _,
+                on_ground: self.on_ground as _,
             },
         )
     }
@@ -2770,10 +2760,10 @@ impl ToWitClientboundJava for sculith_protocol::java::client::play::CUpdateEntit
     fn to_wit(&self) -> ClientboundPacket {
         ClientboundPacket::CUpdateEntityRot(
             crate::sculith::plugin::java_packets::CUpdateEntityRot {
-                entity_id: self.entity_id.0.try_into().unwrap(),
-                yaw: self.yaw.try_into().unwrap(),
-                pitch: self.pitch.try_into().unwrap(),
-                on_ground: self.on_ground.try_into().unwrap(),
+                entity_id: self.entity_id.0 as _,
+                yaw: self.yaw as _,
+                pitch: self.pitch as _,
+                on_ground: self.on_ground as _,
             },
         )
     }
@@ -2783,10 +2773,10 @@ impl ToWitClientboundJava for sculith_protocol::java::client::play::CUpdateMobEf
     fn to_wit(&self) -> ClientboundPacket {
         ClientboundPacket::CUpdateMobEffect(
             crate::sculith::plugin::java_packets::CUpdateMobEffect {
-                entity_id: self.entity_id.0.try_into().unwrap(),
-                effect_id: self.effect_id.0.try_into().unwrap(),
-                amplifier: self.amplifier.0.try_into().unwrap(),
-                duration: self.duration.0.try_into().unwrap(),
+                entity_id: self.entity_id.0 as _,
+                effect_id: self.effect_id.0 as _,
+                amplifier: self.amplifier.0 as _,
+                duration: self.duration.0 as _,
                 flags: self.flags,
             },
         )
@@ -2804,10 +2794,10 @@ impl ToWitClientboundJava for sculith_protocol::java::client::play::CUpdateRecip
 impl ToWitClientboundJava for sculith_protocol::java::client::play::CWorldEvent {
     fn to_wit(&self) -> ClientboundPacket {
         ClientboundPacket::CWorldEvent(crate::sculith::plugin::java_packets::CWorldEvent {
-            event: self.event.try_into().unwrap(),
+            event: self.event as _,
             location: (self.location.0.x, self.location.0.y, self.location.0.z),
-            data: self.data.try_into().unwrap(),
-            disable_relative_volume: self.disable_relative_volume.try_into().unwrap(),
+            data: self.data as _,
+            disable_relative_volume: self.disable_relative_volume as _,
         })
     }
 }
@@ -2816,7 +2806,7 @@ impl ToWitClientboundJava for sculith_protocol::java::client::status::CPingRespo
     fn to_wit(&self) -> ClientboundPacket {
         ClientboundPacket::StatusCPingResponse(
             crate::sculith::plugin::java_packets::StatusCPingResponse {
-                payload: self.payload.try_into().unwrap(),
+                payload: self.payload as _,
             },
         )
     }
@@ -3169,7 +3159,7 @@ pub fn serialize_bedrock_packet(packet: &BClientboundPacket) -> Option<Bytes> {
                 identifiers: data.identifiers.clone().into(),
             };
             let mut buf = Vec::new();
-            sculith_core::net::bedrock::BedrockClient::write_raw_packet(&p, &mut buf).unwrap();
+            sculith_core::net::bedrock::BedrockClient::write_raw_packet(&p, &mut buf).ok()?;
             Some(buf.into())
         }
         BClientboundPacket::CBlockEvent(data) => {
@@ -3183,23 +3173,23 @@ pub fn serialize_bedrock_packet(packet: &BClientboundPacket) -> Option<Bytes> {
                 event_value: VarInt(data.event_value),
             };
             let mut buf = Vec::new();
-            sculith_core::net::bedrock::BedrockClient::write_raw_packet(&p, &mut buf).unwrap();
+            sculith_core::net::bedrock::BedrockClient::write_raw_packet(&p, &mut buf).ok()?;
             Some(buf.into())
         }
         BClientboundPacket::CBossEvent(data) => {
             let p = sculith_protocol::bedrock::client::CBossEvent {
                 boss_entity_id: sculith_protocol::codec::var_long::VarLong(
-                    data.boss_entity_id.try_into().unwrap(),
+                    data.boss_entity_id as _,
                 ),
-                event_type: data.event_type.try_into().unwrap(),
+                event_type: data.event_type as _,
                 title: data.title.clone(),
                 filtered_title: data.filtered_title.clone(),
-                health_percentage: data.health_percentage.try_into().unwrap(),
-                color: data.color.try_into().unwrap(),
-                overlay: data.overlay.try_into().unwrap(),
+                health_percentage: data.health_percentage as _,
+                color: data.color as _,
+                overlay: data.overlay as _,
             };
             let mut buf = Vec::new();
-            sculith_core::net::bedrock::BedrockClient::write_raw_packet(&p, &mut buf).unwrap();
+            sculith_core::net::bedrock::BedrockClient::write_raw_packet(&p, &mut buf).ok()?;
             Some(buf.into())
         }
         BClientboundPacket::CChangeDimension(data) => {
@@ -3210,11 +3200,11 @@ pub fn serialize_bedrock_packet(packet: &BClientboundPacket) -> Option<Bytes> {
                     data.position.1 as _,
                     data.position.2 as _,
                 ),
-                respawn: data.respawn.try_into().unwrap(),
+                respawn: data.respawn as _,
                 loading_screen_id: data.loading_screen_id.map(|value| value as _),
             };
             let mut buf = Vec::new();
-            sculith_core::net::bedrock::BedrockClient::write_raw_packet(&p, &mut buf).unwrap();
+            sculith_core::net::bedrock::BedrockClient::write_raw_packet(&p, &mut buf).ok()?;
             Some(buf.into())
         }
         BClientboundPacket::CChunkRadiusUpdated(data) => {
@@ -3222,39 +3212,39 @@ pub fn serialize_bedrock_packet(packet: &BClientboundPacket) -> Option<Bytes> {
                 chunk_radius: VarInt(data.chunk_radius),
             };
             let mut buf = Vec::new();
-            sculith_core::net::bedrock::BedrockClient::write_raw_packet(&p, &mut buf).unwrap();
+            sculith_core::net::bedrock::BedrockClient::write_raw_packet(&p, &mut buf).ok()?;
             Some(buf.into())
         }
         BClientboundPacket::CContainerOpen(data) => {
             let p = sculith_protocol::bedrock::client::CContainerOpen {
-                container_id: data.container_id.try_into().unwrap(),
-                container_type: data.container_type.try_into().unwrap(),
+                container_id: data.container_id as _,
+                container_type: data.container_type as _,
                 position: sculith_util::math::position::BlockPos::new(
                     data.position.0,
                     data.position.1,
                     data.position.2,
                 ),
                 target_entity_id: sculith_protocol::codec::var_long::VarLong(
-                    data.target_entity_id.try_into().unwrap(),
+                    data.target_entity_id as _,
                 ),
             };
             let mut buf = Vec::new();
-            sculith_core::net::bedrock::BedrockClient::write_raw_packet(&p, &mut buf).unwrap();
+            sculith_core::net::bedrock::BedrockClient::write_raw_packet(&p, &mut buf).ok()?;
             Some(buf.into())
         }
         BClientboundPacket::CContainerSetData(data) => {
             let p = sculith_protocol::bedrock::client::CContainerSetData {
-                container_id: data.container_id.try_into().unwrap(),
+                container_id: data.container_id as _,
                 id: VarInt(data.id),
                 value: VarInt(data.value),
             };
             let mut buf = Vec::new();
-            sculith_core::net::bedrock::BedrockClient::write_raw_packet(&p, &mut buf).unwrap();
+            sculith_core::net::bedrock::BedrockClient::write_raw_packet(&p, &mut buf).ok()?;
             Some(buf.into())
         }
         BClientboundPacket::CCorrectPlayerMovePrediction(data) => {
             let p = sculith_protocol::bedrock::client::CCorrectPlayerMovePrediction {
-                prediction_type: data.prediction_type.try_into().unwrap(),
+                prediction_type: data.prediction_type as _,
                 pos: sculith_util::math::vector3::Vector3::new(
                     data.pos.0 as _,
                     data.pos.1 as _,
@@ -3271,23 +3261,25 @@ pub fn serialize_bedrock_packet(packet: &BClientboundPacket) -> Option<Bytes> {
                 ),
                 vehicle_angular_velocity: data
                     .vehicle_angular_velocity
-                    .map(|value| value.try_into().unwrap()),
-                on_ground: data.on_ground.try_into().unwrap(),
+                    .map(TryInto::try_into)
+                    .transpose()
+                    .ok()?,
+                on_ground: data.on_ground as _,
                 tick: sculith_protocol::codec::var_ulong::VarULong(data.tick as _),
             };
             let mut buf = Vec::new();
-            sculith_core::net::bedrock::BedrockClient::write_raw_packet(&p, &mut buf).unwrap();
+            sculith_core::net::bedrock::BedrockClient::write_raw_packet(&p, &mut buf).ok()?;
             Some(buf.into())
         }
         BClientboundPacket::CDisconnect(data) => {
             let p = sculith_protocol::bedrock::client::CDisconnect {
                 reason: VarInt(data.reason),
-                skip_message: data.skip_message.try_into().unwrap(),
+                skip_message: data.skip_message as _,
                 message: data.message.clone(),
                 filtered_message: data.filtered_message.clone(),
             };
             let mut buf = Vec::new();
-            sculith_core::net::bedrock::BedrockClient::write_raw_packet(&p, &mut buf).unwrap();
+            sculith_core::net::bedrock::BedrockClient::write_raw_packet(&p, &mut buf).ok()?;
             Some(buf.into())
         }
         BClientboundPacket::CLevelChunkPayload(data) => {
@@ -3299,13 +3291,13 @@ pub fn serialize_bedrock_packet(packet: &BClientboundPacket) -> Option<Bytes> {
                     data.sub_chunk_count as _,
                 ),
                 sub_chunk_limit: data.sub_chunk_limit.map(|value| VarInt(value)),
-                cache_enabled: data.cache_enabled.try_into().unwrap(),
+                cache_enabled: data.cache_enabled as _,
                 blob_hashes: data.blob_hashes.iter().map(|&value| value as _).collect(),
                 chunk_data: &data.chunk_data,
-                client_biome_update: data.client_biome_update.try_into().unwrap(),
+                client_biome_update: data.client_biome_update as _,
             };
             let mut buf = Vec::new();
-            sculith_core::net::bedrock::BedrockClient::write_raw_packet(&p, &mut buf).unwrap();
+            sculith_core::net::bedrock::BedrockClient::write_raw_packet(&p, &mut buf).ok()?;
             Some(buf.into())
         }
         BClientboundPacket::CLevelEvent(data) => {
@@ -3319,7 +3311,7 @@ pub fn serialize_bedrock_packet(packet: &BClientboundPacket) -> Option<Bytes> {
                 data: VarInt(data.data),
             };
             let mut buf = Vec::new();
-            sculith_core::net::bedrock::BedrockClient::write_raw_packet(&p, &mut buf).unwrap();
+            sculith_core::net::bedrock::BedrockClient::write_raw_packet(&p, &mut buf).ok()?;
             Some(buf.into())
         }
         BClientboundPacket::CLevelSoundEvent(data) => {
@@ -3332,9 +3324,9 @@ pub fn serialize_bedrock_packet(packet: &BClientboundPacket) -> Option<Bytes> {
                 ),
                 data: VarInt(data.data),
                 actor_identifier: data.actor_identifier.clone(),
-                is_baby: data.is_baby.try_into().unwrap(),
-                is_global: data.is_global.try_into().unwrap(),
-                actor_unique_id: data.actor_unique_id.try_into().unwrap(),
+                is_baby: data.is_baby as _,
+                is_global: data.is_global as _,
+                actor_unique_id: data.actor_unique_id as _,
                 fire_at_position: data.fire_at_position.as_ref().map(|value| {
                     sculith_util::math::vector3::Vector3::new(
                         value.0 as _,
@@ -3344,7 +3336,7 @@ pub fn serialize_bedrock_packet(packet: &BClientboundPacket) -> Option<Bytes> {
                 }),
             };
             let mut buf = Vec::new();
-            sculith_core::net::bedrock::BedrockClient::write_raw_packet(&p, &mut buf).unwrap();
+            sculith_core::net::bedrock::BedrockClient::write_raw_packet(&p, &mut buf).ok()?;
             Some(buf.into())
         }
         BClientboundPacket::CMobEffect(data) => {
@@ -3352,16 +3344,16 @@ pub fn serialize_bedrock_packet(packet: &BClientboundPacket) -> Option<Bytes> {
                 target_runtime_id: sculith_protocol::codec::var_ulong::VarULong(
                     data.target_runtime_id as _,
                 ),
-                event_id: data.event_id.try_into().unwrap(),
+                event_id: data.event_id as _,
                 effect_id: VarInt(data.effect_id),
                 effect_amplifier: VarInt(data.effect_amplifier),
-                show_particles: data.show_particles.try_into().unwrap(),
+                show_particles: data.show_particles as _,
                 effect_duration_ticks: VarInt(data.effect_duration_ticks),
                 tick: sculith_protocol::codec::var_ulong::VarULong(data.tick as _),
-                ambient: data.ambient.try_into().unwrap(),
+                ambient: data.ambient as _,
             };
             let mut buf = Vec::new();
-            sculith_core::net::bedrock::BedrockClient::write_raw_packet(&p, &mut buf).unwrap();
+            sculith_core::net::bedrock::BedrockClient::write_raw_packet(&p, &mut buf).ok()?;
             Some(buf.into())
         }
         BClientboundPacket::CModalFormRequest(data) => {
@@ -3370,7 +3362,7 @@ pub fn serialize_bedrock_packet(packet: &BClientboundPacket) -> Option<Bytes> {
                 form_ui_json: data.form_ui_json.clone(),
             };
             let mut buf = Vec::new();
-            sculith_core::net::bedrock::BedrockClient::write_raw_packet(&p, &mut buf).unwrap();
+            sculith_core::net::bedrock::BedrockClient::write_raw_packet(&p, &mut buf).ok()?;
             Some(buf.into())
         }
         BClientboundPacket::CMoveActorAbsolute(data) => {
@@ -3378,18 +3370,18 @@ pub fn serialize_bedrock_packet(packet: &BClientboundPacket) -> Option<Bytes> {
                 actor_runtime_id: sculith_protocol::codec::var_ulong::VarULong(
                     data.actor_runtime_id as _,
                 ),
-                header: data.header.try_into().unwrap(),
+                header: data.header as _,
                 position: sculith_util::math::vector3::Vector3::new(
                     data.position.0 as _,
                     data.position.1 as _,
                     data.position.2 as _,
                 ),
-                rotation_x: data.rotation_x.try_into().unwrap(),
-                rotation_y: data.rotation_y.try_into().unwrap(),
-                rotation_y_head: data.rotation_y_head.try_into().unwrap(),
+                rotation_x: data.rotation_x as _,
+                rotation_y: data.rotation_y as _,
+                rotation_y_head: data.rotation_y_head as _,
             };
             let mut buf = Vec::new();
-            sculith_core::net::bedrock::BedrockClient::write_raw_packet(&p, &mut buf).unwrap();
+            sculith_core::net::bedrock::BedrockClient::write_raw_packet(&p, &mut buf).ok()?;
             Some(buf.into())
         }
         BClientboundPacket::CMoveActorDelta(data) => {
@@ -3397,17 +3389,17 @@ pub fn serialize_bedrock_packet(packet: &BClientboundPacket) -> Option<Bytes> {
                 entity_runtime_id: sculith_protocol::codec::var_ulong::VarULong(
                     data.entity_runtime_id as _,
                 ),
-                flags: data.flags.try_into().unwrap(),
-                x: data.x.try_into().unwrap(),
-                y: data.y.try_into().unwrap(),
-                z: data.z.try_into().unwrap(),
-                pitch: data.pitch.try_into().unwrap(),
-                yaw: data.yaw.try_into().unwrap(),
-                head_yaw: data.head_yaw.try_into().unwrap(),
+                flags: data.flags.try_into().ok()?,
+                x: data.x as _,
+                y: data.y as _,
+                z: data.z as _,
+                pitch: data.pitch as _,
+                yaw: data.yaw as _,
+                head_yaw: data.head_yaw as _,
                 tick: sculith_protocol::codec::var_ulong::VarULong(data.tick as _),
             };
             let mut buf = Vec::new();
-            sculith_core::net::bedrock::BedrockClient::write_raw_packet(&p, &mut buf).unwrap();
+            sculith_core::net::bedrock::BedrockClient::write_raw_packet(&p, &mut buf).ok()?;
             Some(buf.into())
         }
         BClientboundPacket::CMovePlayer(data) => {
@@ -3420,32 +3412,32 @@ pub fn serialize_bedrock_packet(packet: &BClientboundPacket) -> Option<Bytes> {
                     data.position.1 as _,
                     data.position.2 as _,
                 ),
-                pitch: data.pitch.try_into().unwrap(),
-                yaw: data.yaw.try_into().unwrap(),
-                head_yaw: data.head_yaw.try_into().unwrap(),
-                mode: data.mode.try_into().unwrap(),
-                on_ground: data.on_ground.try_into().unwrap(),
+                pitch: data.pitch as _,
+                yaw: data.yaw as _,
+                head_yaw: data.head_yaw as _,
+                mode: data.mode as _,
+                on_ground: data.on_ground as _,
                 riding_runtime_id: sculith_protocol::codec::var_ulong::VarULong(
                     data.riding_runtime_id as _,
                 ),
-                teleport_cause: data.teleport_cause.try_into().unwrap(),
-                teleport_source_entity_type: data.teleport_source_entity_type.try_into().unwrap(),
+                teleport_cause: data.teleport_cause as _,
+                teleport_source_entity_type: data.teleport_source_entity_type as _,
                 tick: sculith_protocol::codec::var_ulong::VarULong(data.tick as _),
             };
             let mut buf = Vec::new();
-            sculith_core::net::bedrock::BedrockClient::write_raw_packet(&p, &mut buf).unwrap();
+            sculith_core::net::bedrock::BedrockClient::write_raw_packet(&p, &mut buf).ok()?;
             Some(buf.into())
         }
         BClientboundPacket::CNetworkSettings(data) => {
             let p = sculith_protocol::bedrock::client::CNetworkSettings {
-                compression_threshold: data.compression_threshold.try_into().unwrap(),
-                compression_algorithm: data.compression_algorithm.try_into().unwrap(),
-                client_throttle_enabled: data.client_throttle_enabled.try_into().unwrap(),
-                client_throttle_threshold: data.client_throttle_threshold.try_into().unwrap(),
-                client_throttle_scalar: data.client_throttle_scalar.try_into().unwrap(),
+                compression_threshold: data.compression_threshold.try_into().ok()?,
+                compression_algorithm: data.compression_algorithm.try_into().ok()?,
+                client_throttle_enabled: data.client_throttle_enabled as _,
+                client_throttle_threshold: data.client_throttle_threshold as _,
+                client_throttle_scalar: data.client_throttle_scalar as _,
             };
             let mut buf = Vec::new();
-            sculith_core::net::bedrock::BedrockClient::write_raw_packet(&p, &mut buf).unwrap();
+            sculith_core::net::bedrock::BedrockClient::write_raw_packet(&p, &mut buf).ok()?;
             Some(buf.into())
         }
         BClientboundPacket::COpenSign(data) => {
@@ -3455,10 +3447,10 @@ pub fn serialize_bedrock_packet(packet: &BClientboundPacket) -> Option<Bytes> {
                     data.position.1,
                     data.position.2,
                 ),
-                front_side: data.front_side.try_into().unwrap(),
+                front_side: data.front_side as _,
             };
             let mut buf = Vec::new();
-            sculith_core::net::bedrock::BedrockClient::write_raw_packet(&p, &mut buf).unwrap();
+            sculith_core::net::bedrock::BedrockClient::write_raw_packet(&p, &mut buf).ok()?;
             Some(buf.into())
         }
         BClientboundPacket::CPlaySound(data) => {
@@ -3469,17 +3461,19 @@ pub fn serialize_bedrock_packet(packet: &BClientboundPacket) -> Option<Bytes> {
                     data.position.1,
                     data.position.2,
                 ),
-                volume: data.volume.try_into().unwrap(),
-                pitch: data.pitch.try_into().unwrap(),
+                volume: data.volume as _,
+                pitch: data.pitch as _,
                 loop_count: VarInt(data.loop_count),
-                bypass_listener_range_check: data.bypass_listener_range_check.try_into().unwrap(),
+                bypass_listener_range_check: data.bypass_listener_range_check as _,
                 handle: data.handle.map(|value| value as _),
                 playback_position_seconds: data
                     .playback_position_seconds
-                    .map(|value| value.try_into().unwrap()),
+                    .map(TryInto::try_into)
+                    .transpose()
+                    .ok()?,
             };
             let mut buf = Vec::new();
-            sculith_core::net::bedrock::BedrockClient::write_raw_packet(&p, &mut buf).unwrap();
+            sculith_core::net::bedrock::BedrockClient::write_raw_packet(&p, &mut buf).ok()?;
             Some(buf.into())
         }
         BClientboundPacket::CPlayStatus(data) => {
@@ -3496,27 +3490,27 @@ pub fn serialize_bedrock_packet(packet: &BClientboundPacket) -> Option<Bytes> {
                 crate::sculith::plugin::bedrock_packets::CPlayStatus::EditorMismatchVanillaToEditor => sculith_protocol::bedrock::client::CPlayStatus::EditorMismatchVanillaToEditor,
             };
             let mut buf = Vec::new();
-            sculith_core::net::bedrock::BedrockClient::write_raw_packet(&p, &mut buf).unwrap();
+            sculith_core::net::bedrock::BedrockClient::write_raw_packet(&p, &mut buf).ok()?;
             Some(buf.into())
         }
         BClientboundPacket::CPlayerHotbar(data) => {
             let p = sculith_protocol::bedrock::client::CPlayerHotbar {
                 selected_slot: sculith_protocol::codec::var_uint::VarUInt(data.selected_slot as _),
-                container_id: data.container_id.try_into().unwrap(),
-                should_select_slot: data.should_select_slot.try_into().unwrap(),
+                container_id: data.container_id as _,
+                should_select_slot: data.should_select_slot as _,
             };
             let mut buf = Vec::new();
-            sculith_core::net::bedrock::BedrockClient::write_raw_packet(&p, &mut buf).unwrap();
+            sculith_core::net::bedrock::BedrockClient::write_raw_packet(&p, &mut buf).ok()?;
             Some(buf.into())
         }
         BClientboundPacket::CRemoveActor(data) => {
             let p = sculith_protocol::bedrock::client::CRemoveActor {
                 target_actor_id: sculith_protocol::codec::var_long::VarLong(
-                    data.target_actor_id.try_into().unwrap(),
+                    data.target_actor_id as _,
                 ),
             };
             let mut buf = Vec::new();
-            sculith_core::net::bedrock::BedrockClient::write_raw_packet(&p, &mut buf).unwrap();
+            sculith_core::net::bedrock::BedrockClient::write_raw_packet(&p, &mut buf).ok()?;
             Some(buf.into())
         }
         BClientboundPacket::CRemoveObjective(data) => {
@@ -3524,7 +3518,7 @@ pub fn serialize_bedrock_packet(packet: &BClientboundPacket) -> Option<Bytes> {
                 objective_name: data.objective_name.clone(),
             };
             let mut buf = Vec::new();
-            sculith_core::net::bedrock::BedrockClient::write_raw_packet(&p, &mut buf).unwrap();
+            sculith_core::net::bedrock::BedrockClient::write_raw_packet(&p, &mut buf).ok()?;
             Some(buf.into())
         }
         BClientboundPacket::CResourcePackChunkData(data) => {
@@ -3535,7 +3529,7 @@ pub fn serialize_bedrock_packet(packet: &BClientboundPacket) -> Option<Bytes> {
                 data: data.data.clone(),
             };
             let mut buf = Vec::new();
-            sculith_core::net::bedrock::BedrockClient::write_raw_packet(&p, &mut buf).unwrap();
+            sculith_core::net::bedrock::BedrockClient::write_raw_packet(&p, &mut buf).ok()?;
             Some(buf.into())
         }
         BClientboundPacket::CResourcePackDataInfo(data) => {
@@ -3545,11 +3539,11 @@ pub fn serialize_bedrock_packet(packet: &BClientboundPacket) -> Option<Bytes> {
                 chunk_count: data.chunk_count as _,
                 compressed_pack_size: data.compressed_pack_size as _,
                 file_hash: data.file_hash.clone(),
-                is_premium: data.is_premium.try_into().unwrap(),
-                pack_type: data.pack_type.try_into().unwrap(),
+                is_premium: data.is_premium as _,
+                pack_type: data.pack_type as _,
             };
             let mut buf = Vec::new();
-            sculith_core::net::bedrock::BedrockClient::write_raw_packet(&p, &mut buf).unwrap();
+            sculith_core::net::bedrock::BedrockClient::write_raw_packet(&p, &mut buf).ok()?;
             Some(buf.into())
         }
         BClientboundPacket::CSetActorMotion(data) => {
@@ -3565,7 +3559,7 @@ pub fn serialize_bedrock_packet(packet: &BClientboundPacket) -> Option<Bytes> {
                 tick: sculith_protocol::codec::var_ulong::VarULong(data.tick as _),
             };
             let mut buf = Vec::new();
-            sculith_core::net::bedrock::BedrockClient::write_raw_packet(&p, &mut buf).unwrap();
+            sculith_core::net::bedrock::BedrockClient::write_raw_packet(&p, &mut buf).ok()?;
             Some(buf.into())
         }
         BClientboundPacket::CSetDifficulty(data) => {
@@ -3573,7 +3567,7 @@ pub fn serialize_bedrock_packet(packet: &BClientboundPacket) -> Option<Bytes> {
                 difficulty: sculith_protocol::codec::var_uint::VarUInt(data.difficulty as _),
             };
             let mut buf = Vec::new();
-            sculith_core::net::bedrock::BedrockClient::write_raw_packet(&p, &mut buf).unwrap();
+            sculith_core::net::bedrock::BedrockClient::write_raw_packet(&p, &mut buf).ok()?;
             Some(buf.into())
         }
         BClientboundPacket::CSetDisplayObjective(data) => {
@@ -3585,7 +3579,7 @@ pub fn serialize_bedrock_packet(packet: &BClientboundPacket) -> Option<Bytes> {
                 sort_order: VarInt(data.sort_order),
             };
             let mut buf = Vec::new();
-            sculith_core::net::bedrock::BedrockClient::write_raw_packet(&p, &mut buf).unwrap();
+            sculith_core::net::bedrock::BedrockClient::write_raw_packet(&p, &mut buf).ok()?;
             Some(buf.into())
         }
         BClientboundPacket::CSetHealth(data) => {
@@ -3593,7 +3587,7 @@ pub fn serialize_bedrock_packet(packet: &BClientboundPacket) -> Option<Bytes> {
                 health: VarInt(data.health),
             };
             let mut buf = Vec::new();
-            sculith_core::net::bedrock::BedrockClient::write_raw_packet(&p, &mut buf).unwrap();
+            sculith_core::net::bedrock::BedrockClient::write_raw_packet(&p, &mut buf).ok()?;
             Some(buf.into())
         }
         BClientboundPacket::CSetSpawnPosition(data) => {
@@ -3604,7 +3598,7 @@ pub fn serialize_bedrock_packet(packet: &BClientboundPacket) -> Option<Bytes> {
                 spawn_block_pos: sculith_util::math::position::BlockPos::new(data.spawn_block_pos.0, data.spawn_block_pos.1, data.spawn_block_pos.2),
             };
             let mut buf = Vec::new();
-            sculith_core::net::bedrock::BedrockClient::write_raw_packet(&p, &mut buf).unwrap();
+            sculith_core::net::bedrock::BedrockClient::write_raw_packet(&p, &mut buf).ok()?;
             Some(buf.into())
         }
         BClientboundPacket::CSetTime(data) => {
@@ -3612,7 +3606,7 @@ pub fn serialize_bedrock_packet(packet: &BClientboundPacket) -> Option<Bytes> {
                 time: VarInt(data.time),
             };
             let mut buf = Vec::new();
-            sculith_core::net::bedrock::BedrockClient::write_raw_packet(&p, &mut buf).unwrap();
+            sculith_core::net::bedrock::BedrockClient::write_raw_packet(&p, &mut buf).ok()?;
             Some(buf.into())
         }
         BClientboundPacket::CSetTitle(data) => {
@@ -3655,7 +3649,7 @@ pub fn serialize_bedrock_packet(packet: &BClientboundPacket) -> Option<Bytes> {
                 filtered_title_message: data.filtered_title_message.clone(),
             };
             let mut buf = Vec::new();
-            sculith_core::net::bedrock::BedrockClient::write_raw_packet(&p, &mut buf).unwrap();
+            sculith_core::net::bedrock::BedrockClient::write_raw_packet(&p, &mut buf).ok()?;
             Some(buf.into())
         }
         BClientboundPacket::CShowCredits(data) => {
@@ -3666,7 +3660,7 @@ pub fn serialize_bedrock_packet(packet: &BClientboundPacket) -> Option<Bytes> {
                 credits_state: VarInt(data.credits_state),
             };
             let mut buf = Vec::new();
-            sculith_core::net::bedrock::BedrockClient::write_raw_packet(&p, &mut buf).unwrap();
+            sculith_core::net::bedrock::BedrockClient::write_raw_packet(&p, &mut buf).ok()?;
             Some(buf.into())
         }
         BClientboundPacket::CStartItemCooldown(data) => {
@@ -3675,29 +3669,29 @@ pub fn serialize_bedrock_packet(packet: &BClientboundPacket) -> Option<Bytes> {
                 duration: VarInt(data.duration),
             };
             let mut buf = Vec::new();
-            sculith_core::net::bedrock::BedrockClient::write_raw_packet(&p, &mut buf).unwrap();
+            sculith_core::net::bedrock::BedrockClient::write_raw_packet(&p, &mut buf).ok()?;
             Some(buf.into())
         }
         BClientboundPacket::CStonecutterSetRecipe(data) => {
             let p = sculith_protocol::bedrock::client::CStonecutterSetRecipe {
                 player_unique_id: sculith_protocol::codec::var_long::VarLong(
-                    data.player_unique_id.try_into().unwrap(),
+                    data.player_unique_id as _,
                 ),
-                container_id: data.container_id.try_into().unwrap(),
+                container_id: data.container_id as _,
                 recipe_index: VarInt(data.recipe_index),
             };
             let mut buf = Vec::new();
-            sculith_core::net::bedrock::BedrockClient::write_raw_packet(&p, &mut buf).unwrap();
+            sculith_core::net::bedrock::BedrockClient::write_raw_packet(&p, &mut buf).ok()?;
             Some(buf.into())
         }
         BClientboundPacket::CStopSound(data) => {
             let p = sculith_protocol::bedrock::client::CStopSound {
                 sound_name: data.sound_name.clone(),
-                stop_all: data.stop_all.try_into().unwrap(),
-                stop_music_legacy: data.stop_music_legacy.try_into().unwrap(),
+                stop_all: data.stop_all as _,
+                stop_music_legacy: data.stop_music_legacy as _,
             };
             let mut buf = Vec::new();
-            sculith_core::net::bedrock::BedrockClient::write_raw_packet(&p, &mut buf).unwrap();
+            sculith_core::net::bedrock::BedrockClient::write_raw_packet(&p, &mut buf).ok()?;
             Some(buf.into())
         }
         BClientboundPacket::CTakeItemActor(data) => {
@@ -3710,17 +3704,17 @@ pub fn serialize_bedrock_packet(packet: &BClientboundPacket) -> Option<Bytes> {
                 ),
             };
             let mut buf = Vec::new();
-            sculith_core::net::bedrock::BedrockClient::write_raw_packet(&p, &mut buf).unwrap();
+            sculith_core::net::bedrock::BedrockClient::write_raw_packet(&p, &mut buf).ok()?;
             Some(buf.into())
         }
         BClientboundPacket::CTransfer(data) => {
             let p = sculith_protocol::bedrock::client::CTransfer {
                 server_address: data.server_address.clone(),
-                server_port: data.server_port.try_into().unwrap(),
-                reload_world: data.reload_world.try_into().unwrap(),
+                server_port: data.server_port.try_into().ok()?,
+                reload_world: data.reload_world as _,
             };
             let mut buf = Vec::new();
-            sculith_core::net::bedrock::BedrockClient::write_raw_packet(&p, &mut buf).unwrap();
+            sculith_core::net::bedrock::BedrockClient::write_raw_packet(&p, &mut buf).ok()?;
             Some(buf.into())
         }
         BClientboundPacket::CUpdateBlock(data) => {
@@ -3737,7 +3731,7 @@ pub fn serialize_bedrock_packet(packet: &BClientboundPacket) -> Option<Bytes> {
                 layer: sculith_protocol::codec::var_uint::VarUInt(data.layer as _),
             };
             let mut buf = Vec::new();
-            sculith_core::net::bedrock::BedrockClient::write_raw_packet(&p, &mut buf).unwrap();
+            sculith_core::net::bedrock::BedrockClient::write_raw_packet(&p, &mut buf).ok()?;
             Some(buf.into())
         }
         _ => None,
@@ -3968,7 +3962,7 @@ pub fn deserialize_bedrock_serverbound_packet(
             Some(BServerboundPacket::SModalFormResponse(crate::sculith::plugin::bedrock_packets::SModalFormResponse {
                 form_id: p.form_id.0 as _,
                 json_response: p.json_response.as_ref().map(ToString::to_string),
-                form_cancel_reason: p.form_cancel_reason.map(|value| value.try_into().unwrap()),
+                form_cancel_reason: p.form_cancel_reason.map(Into::into),
             }))
         }
         id if id == <sculith_protocol::bedrock::server::SPacketViolationWarning as sculith_protocol::Packet>::PACKET_ID => {
@@ -4372,7 +4366,7 @@ entries.into_iter().map(|(key, item)| Some((key as _, project_bedrock_metadata_v
                 pos: (p.pos.x as _, p.pos.y as _, p.pos.z as _),
                 pos_delta: (p.pos_delta.x as _, p.pos_delta.y as _, p.pos_delta.z as _),
                 rotation: (p.rotation.x as _, p.rotation.y as _),
-                vehicle_angular_velocity: p.vehicle_angular_velocity.map(|value| value.try_into().unwrap()),
+                vehicle_angular_velocity: p.vehicle_angular_velocity.map(Into::into),
                 on_ground: p.on_ground.try_into().ok()?,
                 tick: p.tick.0 as _,
             }))
@@ -4719,7 +4713,7 @@ entries.into_iter().map(|(key, item)| Some((key as _, project_bedrock_metadata_v
                 loop_count: p.loop_count.0.try_into().ok()?,
                 bypass_listener_range_check: p.bypass_listener_range_check.try_into().ok()?,
                 handle: p.handle.map(|value| value as _),
-                playback_position_seconds: p.playback_position_seconds.map(|value| value.try_into().unwrap()),
+                playback_position_seconds: p.playback_position_seconds.map(Into::into),
             }))
         }
         id if id == <sculith_protocol::bedrock::client::CPlayStatus as sculith_protocol::Packet>::PACKET_ID => {
@@ -5452,9 +5446,7 @@ fn project_bedrock_audio_content_sound(
                 .try_into()
                 .ok()?,
             handle: record_value.handle.map(|value| value as _),
-            playback_position_seconds: record_value
-                .playback_position_seconds
-                .map(|value| value.try_into().unwrap()),
+            playback_position_seconds: record_value.playback_position_seconds.map(Into::into),
         }
     })
 }
@@ -5701,15 +5693,9 @@ fn project_bedrock_biome_capped_surface(
                 .iter()
                 .map(|v| *v as _)
                 .collect(),
-            sea_block: record_value
-                .sea_block
-                .map(|value| value.try_into().unwrap()),
-            foundation_block: record_value
-                .foundation_block
-                .map(|value| value.try_into().unwrap()),
-            beach_block: record_value
-                .beach_block
-                .map(|value| value.try_into().unwrap()),
+            sea_block: record_value.sea_block.map(Into::into),
+            foundation_block: record_value.foundation_block.map(Into::into),
+            beach_block: record_value.beach_block.map(Into::into),
         }
     })
 }
@@ -5774,9 +5760,7 @@ fn project_bedrock_biome_chunk_generation(
                         .collect::<Option<Vec<_>>>()?,
                 ))
             })?,
-            village_type: record_value
-                .village_type
-                .map(|value| value.try_into().unwrap()),
+            village_type: record_value.village_type.map(Into::into),
             surface: record_value.surface.map_or(Some(None), |element| {
                 Some(Some(project_bedrock_biome_surface_builder(element)?))
             })?,
@@ -6758,9 +6742,7 @@ fn project_bedrock_inventory_action(
         let record_value = value;
         crate::sculith::plugin::bedrock_packets::InventoryAction {
             source_type: record_value.source_type as _,
-            window_id: record_value
-                .window_id
-                .map(|value| value.try_into().unwrap()),
+            window_id: record_value.window_id.map(Into::into),
             source_flags: record_value.source_flags.map(|value| value as _),
             inventory_slot: record_value.inventory_slot as _,
             old_item: project_bedrock_network_item_descriptor(record_value.old_item)?,
@@ -7093,9 +7075,7 @@ fn project_bedrock_level_settings(
             new_nether: record_value.new_nether.try_into().ok()?,
             edu_shared_uri_button_name: record_value.edu_shared_uri_button_name.into(),
             edu_shared_uri_link_uri: record_value.edu_shared_uri_link_uri.into(),
-            force_experimental_gameplay: record_value
-                .force_experimental_gameplay
-                .map(|value| value.try_into().unwrap()),
+            force_experimental_gameplay: record_value.force_experimental_gameplay.map(Into::into),
             chat_restriction_level: record_value.chat_restriction_level,
             disable_player_interactions: record_value
                 .disable_player_interactions
@@ -7135,9 +7115,7 @@ fn project_bedrock_matchmaking_state_options(
                 .triggering_player_name
                 .as_ref()
                 .map(ToString::to_string),
-            triggered_by_local_player: record_value
-                .triggered_by_local_player
-                .map(|value| value.try_into().unwrap()),
+            triggered_by_local_player: record_value.triggered_by_local_player.map(Into::into),
         }
     })
 }
@@ -8169,8 +8147,8 @@ impl ToWitClientboundBedrock for sculith_protocol::bedrock::client::CBlockEvent 
                 self.block_position.0.y,
                 self.block_position.0.z,
             ),
-            event_type: self.event_type.0.try_into().unwrap(),
-            event_value: self.event_value.0.try_into().unwrap(),
+            event_type: self.event_type.0 as _,
+            event_value: self.event_value.0 as _,
         })
     }
 }
@@ -8178,13 +8156,13 @@ impl ToWitClientboundBedrock for sculith_protocol::bedrock::client::CBlockEvent 
 impl ToWitClientboundBedrock for sculith_protocol::bedrock::client::CBossEvent {
     fn to_wit(&self) -> BClientboundPacket {
         BClientboundPacket::CBossEvent(crate::sculith::plugin::bedrock_packets::CBossEvent {
-            boss_entity_id: self.boss_entity_id.0.try_into().unwrap(),
-            event_type: self.event_type.try_into().unwrap(),
+            boss_entity_id: self.boss_entity_id.0 as _,
+            event_type: self.event_type as _,
             title: self.title.to_string(),
             filtered_title: self.filtered_title.to_string(),
-            health_percentage: self.health_percentage.try_into().unwrap(),
-            color: self.color.try_into().unwrap(),
-            overlay: self.overlay.try_into().unwrap(),
+            health_percentage: self.health_percentage as _,
+            color: self.color as _,
+            overlay: self.overlay as _,
         })
     }
 }
@@ -8193,13 +8171,13 @@ impl ToWitClientboundBedrock for sculith_protocol::bedrock::client::CChangeDimen
     fn to_wit(&self) -> BClientboundPacket {
         BClientboundPacket::CChangeDimension(
             crate::sculith::plugin::bedrock_packets::CChangeDimension {
-                dimension_id: self.dimension_id.0.try_into().unwrap(),
+                dimension_id: self.dimension_id.0 as _,
                 position: (
                     self.position.x as _,
                     self.position.y as _,
                     self.position.z as _,
                 ),
-                respawn: self.respawn.try_into().unwrap(),
+                respawn: self.respawn as _,
                 loading_screen_id: self.loading_screen_id.map(|value| value as _),
             },
         )
@@ -8210,7 +8188,7 @@ impl ToWitClientboundBedrock for sculith_protocol::bedrock::client::CChunkRadius
     fn to_wit(&self) -> BClientboundPacket {
         BClientboundPacket::CChunkRadiusUpdated(
             crate::sculith::plugin::bedrock_packets::CChunkRadiusUpdated {
-                chunk_radius: self.chunk_radius.0.try_into().unwrap(),
+                chunk_radius: self.chunk_radius.0 as _,
             },
         )
     }
@@ -8220,10 +8198,10 @@ impl ToWitClientboundBedrock for sculith_protocol::bedrock::client::CContainerOp
     fn to_wit(&self) -> BClientboundPacket {
         BClientboundPacket::CContainerOpen(
             crate::sculith::plugin::bedrock_packets::CContainerOpen {
-                container_id: self.container_id.try_into().unwrap(),
-                container_type: self.container_type.try_into().unwrap(),
+                container_id: self.container_id as _,
+                container_type: self.container_type as _,
                 position: (self.position.0.x, self.position.0.y, self.position.0.z),
-                target_entity_id: self.target_entity_id.0.try_into().unwrap(),
+                target_entity_id: self.target_entity_id.0 as _,
             },
         )
     }
@@ -8233,9 +8211,9 @@ impl ToWitClientboundBedrock for sculith_protocol::bedrock::client::CContainerSe
     fn to_wit(&self) -> BClientboundPacket {
         BClientboundPacket::CContainerSetData(
             crate::sculith::plugin::bedrock_packets::CContainerSetData {
-                container_id: self.container_id.try_into().unwrap(),
-                id: self.id.0.try_into().unwrap(),
-                value: self.value.0.try_into().unwrap(),
+                container_id: self.container_id as _,
+                id: self.id.0 as _,
+                value: self.value.0 as _,
             },
         )
     }
@@ -8245,7 +8223,7 @@ impl ToWitClientboundBedrock for sculith_protocol::bedrock::client::CCorrectPlay
     fn to_wit(&self) -> BClientboundPacket {
         BClientboundPacket::CCorrectPlayerMovePrediction(
             crate::sculith::plugin::bedrock_packets::CCorrectPlayerMovePrediction {
-                prediction_type: self.prediction_type.try_into().unwrap(),
+                prediction_type: self.prediction_type as _,
                 pos: (self.pos.x as _, self.pos.y as _, self.pos.z as _),
                 pos_delta: (
                     self.pos_delta.x as _,
@@ -8253,10 +8231,8 @@ impl ToWitClientboundBedrock for sculith_protocol::bedrock::client::CCorrectPlay
                     self.pos_delta.z as _,
                 ),
                 rotation: (self.rotation.x as _, self.rotation.y as _),
-                vehicle_angular_velocity: self
-                    .vehicle_angular_velocity
-                    .map(|value| value.try_into().unwrap()),
-                on_ground: self.on_ground.try_into().unwrap(),
+                vehicle_angular_velocity: self.vehicle_angular_velocity.map(Into::into),
+                on_ground: self.on_ground as _,
                 tick: self.tick.0 as _,
             },
         )
@@ -8266,8 +8242,8 @@ impl ToWitClientboundBedrock for sculith_protocol::bedrock::client::CCorrectPlay
 impl ToWitClientboundBedrock for sculith_protocol::bedrock::client::CDisconnect {
     fn to_wit(&self) -> BClientboundPacket {
         BClientboundPacket::CDisconnect(crate::sculith::plugin::bedrock_packets::CDisconnect {
-            reason: self.reason.0.try_into().unwrap(),
-            skip_message: self.skip_message.try_into().unwrap(),
+            reason: self.reason.0 as _,
+            skip_message: self.skip_message as _,
             message: self.message.to_string(),
             filtered_message: self.filtered_message.to_string(),
         })
@@ -8278,17 +8254,15 @@ impl ToWitClientboundBedrock for sculith_protocol::bedrock::client::CLevelChunkP
     fn to_wit(&self) -> BClientboundPacket {
         BClientboundPacket::CLevelChunkPayload(
             crate::sculith::plugin::bedrock_packets::CLevelChunkPayload {
-                chunk_x: self.chunk_x.0.try_into().unwrap(),
-                chunk_z: self.chunk_z.0.try_into().unwrap(),
-                dimension: self.dimension.0.try_into().unwrap(),
+                chunk_x: self.chunk_x.0 as _,
+                chunk_z: self.chunk_z.0 as _,
+                dimension: self.dimension.0 as _,
                 sub_chunk_count: self.sub_chunk_count.0 as _,
-                sub_chunk_limit: self
-                    .sub_chunk_limit
-                    .map(|value| value.0.try_into().unwrap()),
-                cache_enabled: self.cache_enabled.try_into().unwrap(),
+                sub_chunk_limit: self.sub_chunk_limit.map(|value| value.0 as _),
+                cache_enabled: self.cache_enabled as _,
                 blob_hashes: self.blob_hashes.iter().map(|&value| value as _).collect(),
                 chunk_data: self.chunk_data.iter().map(|v| *v as _).collect(),
-                client_biome_update: self.client_biome_update.try_into().unwrap(),
+                client_biome_update: self.client_biome_update as _,
             },
         )
     }
@@ -8297,13 +8271,13 @@ impl ToWitClientboundBedrock for sculith_protocol::bedrock::client::CLevelChunkP
 impl ToWitClientboundBedrock for sculith_protocol::bedrock::client::CLevelEvent {
     fn to_wit(&self) -> BClientboundPacket {
         BClientboundPacket::CLevelEvent(crate::sculith::plugin::bedrock_packets::CLevelEvent {
-            event_id: self.event_id.0.try_into().unwrap(),
+            event_id: self.event_id.0 as _,
             position: (
                 self.position.x as _,
                 self.position.y as _,
                 self.position.z as _,
             ),
-            data: self.data.0.try_into().unwrap(),
+            data: self.data.0 as _,
         })
     }
 }
@@ -8318,11 +8292,11 @@ impl ToWitClientboundBedrock for sculith_protocol::bedrock::client::CLevelSoundE
                     self.position.y as _,
                     self.position.z as _,
                 ),
-                data: self.data.0.try_into().unwrap(),
+                data: self.data.0 as _,
                 actor_identifier: self.actor_identifier.to_string(),
-                is_baby: self.is_baby.try_into().unwrap(),
-                is_global: self.is_global.try_into().unwrap(),
-                actor_unique_id: self.actor_unique_id.try_into().unwrap(),
+                is_baby: self.is_baby as _,
+                is_global: self.is_global as _,
+                actor_unique_id: self.actor_unique_id as _,
                 fire_at_position: self
                     .fire_at_position
                     .as_ref()
@@ -8336,13 +8310,13 @@ impl ToWitClientboundBedrock for sculith_protocol::bedrock::client::CMobEffect {
     fn to_wit(&self) -> BClientboundPacket {
         BClientboundPacket::CMobEffect(crate::sculith::plugin::bedrock_packets::CMobEffect {
             target_runtime_id: self.target_runtime_id.0 as _,
-            event_id: self.event_id.try_into().unwrap(),
-            effect_id: self.effect_id.0.try_into().unwrap(),
-            effect_amplifier: self.effect_amplifier.0.try_into().unwrap(),
-            show_particles: self.show_particles.try_into().unwrap(),
-            effect_duration_ticks: self.effect_duration_ticks.0.try_into().unwrap(),
+            event_id: self.event_id as _,
+            effect_id: self.effect_id.0 as _,
+            effect_amplifier: self.effect_amplifier.0 as _,
+            show_particles: self.show_particles as _,
+            effect_duration_ticks: self.effect_duration_ticks.0 as _,
             tick: self.tick.0 as _,
-            ambient: self.ambient.try_into().unwrap(),
+            ambient: self.ambient as _,
         })
     }
 }
@@ -8363,15 +8337,15 @@ impl ToWitClientboundBedrock for sculith_protocol::bedrock::client::CMoveActorAb
         BClientboundPacket::CMoveActorAbsolute(
             crate::sculith::plugin::bedrock_packets::CMoveActorAbsolute {
                 actor_runtime_id: self.actor_runtime_id.0 as _,
-                header: self.header.try_into().unwrap(),
+                header: self.header as _,
                 position: (
                     self.position.x as _,
                     self.position.y as _,
                     self.position.z as _,
                 ),
-                rotation_x: self.rotation_x.try_into().unwrap(),
-                rotation_y: self.rotation_y.try_into().unwrap(),
-                rotation_y_head: self.rotation_y_head.try_into().unwrap(),
+                rotation_x: self.rotation_x as _,
+                rotation_y: self.rotation_y as _,
+                rotation_y_head: self.rotation_y_head as _,
             },
         )
     }
@@ -8382,13 +8356,13 @@ impl ToWitClientboundBedrock for sculith_protocol::bedrock::client::CMoveActorDe
         BClientboundPacket::CMoveActorDelta(
             crate::sculith::plugin::bedrock_packets::CMoveActorDelta {
                 entity_runtime_id: self.entity_runtime_id.0 as _,
-                flags: self.flags.try_into().unwrap(),
-                x: self.x.try_into().unwrap(),
-                y: self.y.try_into().unwrap(),
-                z: self.z.try_into().unwrap(),
-                pitch: self.pitch.try_into().unwrap(),
-                yaw: self.yaw.try_into().unwrap(),
-                head_yaw: self.head_yaw.try_into().unwrap(),
+                flags: self.flags as _,
+                x: self.x as _,
+                y: self.y as _,
+                z: self.z as _,
+                pitch: self.pitch as _,
+                yaw: self.yaw as _,
+                head_yaw: self.head_yaw as _,
                 tick: self.tick.0 as _,
             },
         )
@@ -8404,14 +8378,14 @@ impl ToWitClientboundBedrock for sculith_protocol::bedrock::client::CMovePlayer 
                 self.position.y as _,
                 self.position.z as _,
             ),
-            pitch: self.pitch.try_into().unwrap(),
-            yaw: self.yaw.try_into().unwrap(),
-            head_yaw: self.head_yaw.try_into().unwrap(),
-            mode: self.mode.try_into().unwrap(),
-            on_ground: self.on_ground.try_into().unwrap(),
+            pitch: self.pitch as _,
+            yaw: self.yaw as _,
+            head_yaw: self.head_yaw as _,
+            mode: self.mode as _,
+            on_ground: self.on_ground as _,
             riding_runtime_id: self.riding_runtime_id.0 as _,
-            teleport_cause: self.teleport_cause.try_into().unwrap(),
-            teleport_source_entity_type: self.teleport_source_entity_type.try_into().unwrap(),
+            teleport_cause: self.teleport_cause as _,
+            teleport_source_entity_type: self.teleport_source_entity_type as _,
             tick: self.tick.0 as _,
         })
     }
@@ -8421,11 +8395,11 @@ impl ToWitClientboundBedrock for sculith_protocol::bedrock::client::CNetworkSett
     fn to_wit(&self) -> BClientboundPacket {
         BClientboundPacket::CNetworkSettings(
             crate::sculith::plugin::bedrock_packets::CNetworkSettings {
-                compression_threshold: self.compression_threshold.try_into().unwrap(),
-                compression_algorithm: self.compression_algorithm.try_into().unwrap(),
-                client_throttle_enabled: self.client_throttle_enabled.try_into().unwrap(),
-                client_throttle_threshold: self.client_throttle_threshold.try_into().unwrap(),
-                client_throttle_scalar: self.client_throttle_scalar.try_into().unwrap(),
+                compression_threshold: self.compression_threshold as _,
+                compression_algorithm: self.compression_algorithm as _,
+                client_throttle_enabled: self.client_throttle_enabled as _,
+                client_throttle_threshold: self.client_throttle_threshold as _,
+                client_throttle_scalar: self.client_throttle_scalar as _,
             },
         )
     }
@@ -8435,7 +8409,7 @@ impl ToWitClientboundBedrock for sculith_protocol::bedrock::client::COpenSign {
     fn to_wit(&self) -> BClientboundPacket {
         BClientboundPacket::COpenSign(crate::sculith::plugin::bedrock_packets::COpenSign {
             position: (self.position.0.x, self.position.0.y, self.position.0.z),
-            front_side: self.front_side.try_into().unwrap(),
+            front_side: self.front_side as _,
         })
     }
 }
@@ -8445,14 +8419,12 @@ impl ToWitClientboundBedrock for sculith_protocol::bedrock::client::CPlaySound {
         BClientboundPacket::CPlaySound(crate::sculith::plugin::bedrock_packets::CPlaySound {
             sound_name: self.sound_name.to_string(),
             position: (self.position.0.x, self.position.0.y, self.position.0.z),
-            volume: self.volume.try_into().unwrap(),
-            pitch: self.pitch.try_into().unwrap(),
-            loop_count: self.loop_count.0.try_into().unwrap(),
-            bypass_listener_range_check: self.bypass_listener_range_check.try_into().unwrap(),
+            volume: self.volume as _,
+            pitch: self.pitch as _,
+            loop_count: self.loop_count.0 as _,
+            bypass_listener_range_check: self.bypass_listener_range_check as _,
             handle: self.handle.map(|value| value as _),
-            playback_position_seconds: self
-                .playback_position_seconds
-                .map(|value| value.try_into().unwrap()),
+            playback_position_seconds: self.playback_position_seconds.map(Into::into),
         })
     }
 }
@@ -8498,8 +8470,8 @@ impl ToWitClientboundBedrock for sculith_protocol::bedrock::client::CPlayerHotba
     fn to_wit(&self) -> BClientboundPacket {
         BClientboundPacket::CPlayerHotbar(crate::sculith::plugin::bedrock_packets::CPlayerHotbar {
             selected_slot: self.selected_slot.0 as _,
-            container_id: self.container_id.try_into().unwrap(),
-            should_select_slot: self.should_select_slot.try_into().unwrap(),
+            container_id: self.container_id as _,
+            should_select_slot: self.should_select_slot as _,
         })
     }
 }
@@ -8507,7 +8479,7 @@ impl ToWitClientboundBedrock for sculith_protocol::bedrock::client::CPlayerHotba
 impl ToWitClientboundBedrock for sculith_protocol::bedrock::client::CRemoveActor {
     fn to_wit(&self) -> BClientboundPacket {
         BClientboundPacket::CRemoveActor(crate::sculith::plugin::bedrock_packets::CRemoveActor {
-            target_actor_id: self.target_actor_id.0.try_into().unwrap(),
+            target_actor_id: self.target_actor_id.0 as _,
         })
     }
 }
@@ -8544,8 +8516,8 @@ impl ToWitClientboundBedrock for sculith_protocol::bedrock::client::CResourcePac
                 chunk_count: self.chunk_count as _,
                 compressed_pack_size: self.compressed_pack_size as _,
                 file_hash: self.file_hash.clone(),
-                is_premium: self.is_premium.try_into().unwrap(),
-                pack_type: self.pack_type.try_into().unwrap(),
+                is_premium: self.is_premium as _,
+                pack_type: self.pack_type as _,
             },
         )
     }
@@ -8581,7 +8553,7 @@ impl ToWitClientboundBedrock for sculith_protocol::bedrock::client::CSetDisplayO
                 objective_name: self.objective_name.to_string(),
                 objective_display_name: self.objective_display_name.to_string(),
                 criteria_name: self.criteria_name.to_string(),
-                sort_order: self.sort_order.0.try_into().unwrap(),
+                sort_order: self.sort_order.0 as _,
             },
         )
     }
@@ -8590,7 +8562,7 @@ impl ToWitClientboundBedrock for sculith_protocol::bedrock::client::CSetDisplayO
 impl ToWitClientboundBedrock for sculith_protocol::bedrock::client::CSetHealth {
     fn to_wit(&self) -> BClientboundPacket {
         BClientboundPacket::CSetHealth(crate::sculith::plugin::bedrock_packets::CSetHealth {
-            health: self.health.0.try_into().unwrap(),
+            health: self.health.0 as _,
         })
     }
 }
@@ -8600,7 +8572,7 @@ impl ToWitClientboundBedrock for sculith_protocol::bedrock::client::CSetSpawnPos
         BClientboundPacket::CSetSpawnPosition(crate::sculith::plugin::bedrock_packets::CSetSpawnPosition {
                 spawn_position_type: match &self.spawn_position_type { sculith_protocol::bedrock::client::set_spawn_position::SpawnPositionType::PlayerRespawn => crate::sculith::plugin::bedrock_packets::SpawnPositionType::PlayerRespawn,sculith_protocol::bedrock::client::set_spawn_position::SpawnPositionType::WorldRespawn => crate::sculith::plugin::bedrock_packets::SpawnPositionType::WorldRespawn, },
                 block_position: (self.block_position.0.x, self.block_position.0.y, self.block_position.0.z),
-                dimension_type: self.dimension_type.0.try_into().unwrap(),
+                dimension_type: self.dimension_type.0 as _,
                 spawn_block_pos: (self.spawn_block_pos.0.x, self.spawn_block_pos.0.y, self.spawn_block_pos.0.z),
         })
     }
@@ -8609,7 +8581,7 @@ impl ToWitClientboundBedrock for sculith_protocol::bedrock::client::CSetSpawnPos
 impl ToWitClientboundBedrock for sculith_protocol::bedrock::client::CSetTime {
     fn to_wit(&self) -> BClientboundPacket {
         BClientboundPacket::CSetTime(crate::sculith::plugin::bedrock_packets::CSetTime {
-            time: self.time.0.try_into().unwrap(),
+            time: self.time.0 as _,
         })
     }
 }
@@ -8647,9 +8619,9 @@ impl ToWitClientboundBedrock for sculith_protocol::bedrock::client::CSetTitle {
                 }
             },
             title_text: self.title_text.to_string(),
-            fade_in_time: self.fade_in_time.0.try_into().unwrap(),
-            stay_time: self.stay_time.0.try_into().unwrap(),
-            fade_out_time: self.fade_out_time.0.try_into().unwrap(),
+            fade_in_time: self.fade_in_time.0 as _,
+            stay_time: self.stay_time.0 as _,
+            fade_out_time: self.fade_out_time.0 as _,
             xuid: self.xuid.to_string(),
             platform_online_id: self.platform_online_id.to_string(),
             filtered_title_message: self.filtered_title_message.to_string(),
@@ -8661,7 +8633,7 @@ impl ToWitClientboundBedrock for sculith_protocol::bedrock::client::CShowCredits
     fn to_wit(&self) -> BClientboundPacket {
         BClientboundPacket::CShowCredits(crate::sculith::plugin::bedrock_packets::CShowCredits {
             player_runtime_id: self.player_runtime_id.0 as _,
-            credits_state: self.credits_state.0.try_into().unwrap(),
+            credits_state: self.credits_state.0 as _,
         })
     }
 }
@@ -8671,7 +8643,7 @@ impl ToWitClientboundBedrock for sculith_protocol::bedrock::client::CStartItemCo
         BClientboundPacket::CStartItemCooldown(
             crate::sculith::plugin::bedrock_packets::CStartItemCooldown {
                 category: self.category.to_string(),
-                duration: self.duration.0.try_into().unwrap(),
+                duration: self.duration.0 as _,
             },
         )
     }
@@ -8681,9 +8653,9 @@ impl ToWitClientboundBedrock for sculith_protocol::bedrock::client::CStonecutter
     fn to_wit(&self) -> BClientboundPacket {
         BClientboundPacket::CStonecutterSetRecipe(
             crate::sculith::plugin::bedrock_packets::CStonecutterSetRecipe {
-                player_unique_id: self.player_unique_id.0.try_into().unwrap(),
-                container_id: self.container_id.try_into().unwrap(),
-                recipe_index: self.recipe_index.0.try_into().unwrap(),
+                player_unique_id: self.player_unique_id.0 as _,
+                container_id: self.container_id as _,
+                recipe_index: self.recipe_index.0 as _,
             },
         )
     }
@@ -8693,8 +8665,8 @@ impl ToWitClientboundBedrock for sculith_protocol::bedrock::client::CStopSound {
     fn to_wit(&self) -> BClientboundPacket {
         BClientboundPacket::CStopSound(crate::sculith::plugin::bedrock_packets::CStopSound {
             sound_name: self.sound_name.to_string(),
-            stop_all: self.stop_all.try_into().unwrap(),
-            stop_music_legacy: self.stop_music_legacy.try_into().unwrap(),
+            stop_all: self.stop_all as _,
+            stop_music_legacy: self.stop_music_legacy as _,
         })
     }
 }
@@ -8714,8 +8686,8 @@ impl ToWitClientboundBedrock for sculith_protocol::bedrock::client::CTransfer {
     fn to_wit(&self) -> BClientboundPacket {
         BClientboundPacket::CTransfer(crate::sculith::plugin::bedrock_packets::CTransfer {
             server_address: self.server_address.to_string(),
-            server_port: self.server_port.try_into().unwrap(),
-            reload_world: self.reload_world.try_into().unwrap(),
+            server_port: self.server_port as _,
+            reload_world: self.reload_world as _,
         })
     }
 }

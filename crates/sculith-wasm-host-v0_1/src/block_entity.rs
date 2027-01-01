@@ -295,12 +295,12 @@ impl HostContainerBlockEntity for PluginHostState {
         slot: u32,
     ) -> wasmtime::Result<Option<Resource<WitHostItemStack>>> {
         let inventory = self.get(&res)?.inventory.clone();
-        let stack = inventory.get_stack(slot as usize);
-        if stack.is_empty() {
-            Ok(None)
-        } else {
-            Ok(Some(self.add(Arc::new(tokio::sync::Mutex::new(stack)))?))
-        }
+        let stack = state::slot_index(inventory.as_ref(), slot)
+            .map(|slot| inventory.get_stack(slot))
+            .filter(|stack| !stack.is_empty());
+        stack
+            .map(|stack| self.add(Arc::new(tokio::sync::Mutex::new(stack))))
+            .transpose()
     }
 
     async fn set_stack(
@@ -315,7 +315,9 @@ impl HostContainerBlockEntity for PluginHostState {
         };
         let inventory = self.get(&res)?.inventory.clone();
 
-        inventory.set_stack(slot as usize, stack);
+        if let Some(slot) = state::slot_index(inventory.as_ref(), slot) {
+            inventory.set_stack(slot, stack);
+        }
         Ok(())
     }
 
@@ -325,12 +327,12 @@ impl HostContainerBlockEntity for PluginHostState {
         slot: u32,
     ) -> wasmtime::Result<Option<Resource<WitHostItemStack>>> {
         let inventory = self.get(&res)?.inventory.clone();
-        let removed = inventory.remove_stack(slot as usize);
-        if removed.is_empty() {
-            Ok(None)
-        } else {
-            Ok(Some(self.add(Arc::new(tokio::sync::Mutex::new(removed)))?))
-        }
+        let removed = state::slot_index(inventory.as_ref(), slot)
+            .map(|slot| inventory.remove_stack(slot))
+            .filter(|stack| !stack.is_empty());
+        removed
+            .map(|stack| self.add(Arc::new(tokio::sync::Mutex::new(stack))))
+            .transpose()
     }
 
     fn clear(&mut self, res: Resource<ContainerBlockEntity>) -> wasmtime::Result<()> {

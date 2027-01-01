@@ -1,4 +1,4 @@
-use std::{any::Any, sync::Arc};
+use std::{any::Any, mem::Discriminant, sync::Arc};
 
 use sculith_data::{Block, entity::EntityType};
 use sculith_inventory::screen_handler::ClickType;
@@ -228,8 +228,9 @@ trait PendingWasmEvent: Send {
     fn from_wasm(
         self: Box<Self>,
         returned_event: WasmEvent,
+        dispatched_case: Discriminant<WasmEvent>,
         state: &mut PluginHostState,
-    ) -> Box<dyn Any + Send>;
+    ) -> wasmtime::Result<Box<dyn Any + Send>>;
 }
 
 struct NotifiedEvent<E>(E);
@@ -242,10 +243,11 @@ impl<E: ToFromWasmEvent + Send> PendingWasmEvent for NotifiedEvent<E> {
     fn from_wasm(
         self: Box<Self>,
         returned_event: WasmEvent,
+        _dispatched_case: Discriminant<WasmEvent>,
         state: &mut PluginHostState,
-    ) -> Box<dyn Any + Send> {
+    ) -> wasmtime::Result<Box<dyn Any + Send>> {
         cleanup_event(&returned_event, state);
-        Box::new(())
+        Ok(Box::new(()))
     }
 }
 
@@ -259,11 +261,18 @@ impl<E: ToFromWasmEvent + Send + 'static> PendingWasmEvent for BlockingEvent<E> 
     fn from_wasm(
         self: Box<Self>,
         returned_event: WasmEvent,
+        dispatched_case: Discriminant<WasmEvent>,
         state: &mut PluginHostState,
-    ) -> Box<dyn Any + Send> {
+    ) -> wasmtime::Result<Box<dyn Any + Send>> {
+        if std::mem::discriminant(&returned_event) != dispatched_case {
+            cleanup_event(&returned_event, state);
+            return Err(wasmtime::Error::msg(
+                "Returned event variant does not match the dispatched event",
+            ));
+        }
         let mut updated_event = self.0;
         updated_event.apply_wasm_event(returned_event, state);
-        Box::new(updated_event)
+        Ok(Box::new(updated_event))
     }
 }
 
@@ -294,6 +303,7 @@ impl WasmPluginEventHandler {
                             }
                         }
                     })?;
+                    let dispatched_case = std::mem::discriminant(&wasm_event);
                     // Lowering transfers these resources to the guest. Only a
                     // successfully returned event is owned by the host again.
                     let (returned_event,) = guest
@@ -305,7 +315,9 @@ impl WasmPluginEventHandler {
                             function, (handler_id, server_res, wasm_event)
                         )
                         .await?;
-                    Ok(guest.with(|mut store| event.from_wasm(returned_event, store.data_mut())))
+                    guest.with(|mut store| {
+                        event.from_wasm(returned_event, dispatched_case, store.data_mut())
+                    })
                 })
             })
             .await
@@ -361,12 +373,15 @@ mod tests {
             ClientPlatform, GameProfile, PacketRateLimiter, PlayerConfig,
             java::{JavaClient, pending::PendingConnection},
         },
-        plugin::block::{
-            block_damage::BlockDamageEvent, block_form::BlockFormEvent,
-            block_from_to::BlockFromToEvent, block_ignite::BlockIgniteEvent,
+        plugin::{
+            block::{
+                block_damage::BlockDamageEvent, block_form::BlockFormEvent,
+                block_from_to::BlockFromToEvent, block_ignite::BlockIgniteEvent,
+            },
+            server::{server_broadcast::ServerBroadcastEvent, server_command::ServerCommandEvent},
         },
     };
-    use sculith_util::arc_cell::ArcCell;
+    use sculith_util::{arc_cell::ArcCell, text::TextComponent};
 
     #[test]
     fn blocking_fluid_flow_keeps_native_block_after_guest_edits() -> wasmtime::Result<()> {
@@ -378,6 +393,7 @@ mod tests {
         );
         let pending: Box<dyn PendingWasmEvent> = Box::new(BlockingEvent(original));
         let mut returned = pending.to_wasm(&mut state);
+        let dispatched_case = std::mem::discriminant(&returned);
         let WasmEvent::BlockFromToEvent(data) = &mut returned else {
             return Err(wasmtime::Error::msg("Expected a Wasm fluid flow event"));
         };
@@ -401,7 +417,7 @@ mod tests {
         data.cancelled = true;
 
         let updated = pending
-            .from_wasm(returned, &mut state)
+            .from_wasm(returned, dispatched_case, &mut state)?
             .downcast::<BlockFromToEvent>()
             .map_err(|_| wasmtime::Error::msg("Expected a native fluid flow event"))?;
         assert_eq!(updated.from_pos, BlockPos::new(-17, 63, -4));
@@ -502,6 +518,7 @@ mod tests {
         let original = BlockDamageEvent::new(actor.clone(), &Block::STONE, origin, false);
         let pending: Box<dyn PendingWasmEvent> = Box::new(BlockingEvent(original));
         let mut returned = pending.to_wasm(&mut state);
+        let dispatched_case = std::mem::discriminant(&returned);
         let WasmEvent::BlockDamageEvent(data) = &mut returned else {
             return Err(wasmtime::Error::msg("Expected a Wasm block damage event"));
         };
@@ -519,7 +536,7 @@ mod tests {
         data.cancelled = true;
 
         let updated = pending
-            .from_wasm(returned, &mut state)
+            .from_wasm(returned, dispatched_case, &mut state)?
             .downcast::<BlockDamageEvent>()
             .map_err(|_| wasmtime::Error::msg("Expected a native block damage event"))?;
         assert_eq!(updated.block_pos, destination);
@@ -543,6 +560,7 @@ mod tests {
         let original = BlockIgniteEvent::new(origin, &Block::LAVA, Some(actor.clone()));
         let pending: Box<dyn PendingWasmEvent> = Box::new(BlockingEvent(original));
         let mut returned = pending.to_wasm(&mut state);
+        let dispatched_case = std::mem::discriminant(&returned);
         let WasmEvent::BlockIgniteEvent(data) = &mut returned else {
             return Err(wasmtime::Error::msg("Expected a Wasm block ignite event"));
         };
@@ -553,7 +571,7 @@ mod tests {
         data.cancelled = true;
 
         let updated = pending
-            .from_wasm(returned, &mut state)
+            .from_wasm(returned, dispatched_case, &mut state)?
             .downcast::<BlockIgniteEvent>()
             .map_err(|_| wasmtime::Error::msg("Expected a native block ignite event"))?;
         assert_eq!(updated.block_pos, destination);
@@ -576,6 +594,7 @@ mod tests {
         let original = BlockFormEvent::new(origin, &Block::BASALT);
         let pending: Box<dyn PendingWasmEvent> = Box::new(BlockingEvent(original));
         let mut returned = pending.to_wasm(&mut state);
+        let dispatched_case = std::mem::discriminant(&returned);
         let WasmEvent::BlockFormEvent(data) = &mut returned else {
             return Err(wasmtime::Error::msg("Expected a Wasm block form event"));
         };
@@ -586,12 +605,53 @@ mod tests {
         data.cancelled = true;
 
         let updated = pending
-            .from_wasm(returned, &mut state)
+            .from_wasm(returned, dispatched_case, &mut state)?
             .downcast::<BlockFormEvent>()
             .map_err(|_| wasmtime::Error::msg("Expected a native block form event"))?;
         assert_eq!(updated.block_pos, destination);
         assert!(updated.cancelled);
         assert_eq!(updated.block.id, Block::BASALT.id);
+        Ok(())
+    }
+
+    /// The plugin chooses which event it returns. Another kind than the one it
+    /// received is its own error, not one of the server.
+    #[test]
+    fn returning_another_event_is_an_error_and_releases_its_resources() -> wasmtime::Result<()> {
+        let mut state = PluginHostState::new();
+        let original = ServerCommandEvent::new("say original".to_owned());
+        let pending: Box<dyn PendingWasmEvent> = Box::new(BlockingEvent(original));
+        let mut accepted = pending.to_wasm(&mut state);
+        let dispatched_case = std::mem::discriminant(&accepted);
+        let broadcast = ServerBroadcastEvent::new(
+            TextComponent::text("unexpected"),
+            TextComponent::text("sender"),
+        );
+        let returned = broadcast.to_wasm_event(&mut state);
+        let WasmEvent::ServerBroadcastEvent(data) = &returned else {
+            return Err(wasmtime::Error::msg("Expected a Wasm broadcast event"));
+        };
+        let rejected = [data.message.rep(), data.sender.rep()];
+        let result = pending.from_wasm(returned, dispatched_case, &mut state);
+        assert!(result.is_err_and(|error| {
+            error.to_string() == "Returned event variant does not match the dispatched event"
+        }));
+        for rep in rejected {
+            let handle = Resource::<TextComponent>::new_borrow(rep);
+            assert!(state.resource_table.get(&handle).is_err());
+        }
+
+        let pending: Box<dyn PendingWasmEvent> = Box::new(BlockingEvent(ServerCommandEvent::new(
+            "say again".to_owned(),
+        )));
+        if let WasmEvent::ServerCommandEvent(data) = &mut accepted {
+            data.command = "say updated".to_owned();
+        }
+        let updated = pending
+            .from_wasm(accepted, dispatched_case, &mut state)?
+            .downcast::<ServerCommandEvent>()
+            .map_err(|_| wasmtime::Error::msg("Expected a native command event"))?;
+        assert_eq!(updated.command, "say updated");
         Ok(())
     }
 }

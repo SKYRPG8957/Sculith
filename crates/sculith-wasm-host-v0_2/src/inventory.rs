@@ -17,7 +17,7 @@ use sculith_inventory::player::player_inventory::PlayerInventory;
 use sculith_inventory::{Clearable, Inventory};
 use sculith_protocol::codec::item_stack_seralizer::ItemStackSerializer;
 use sculith_protocol::java::client::play::{CSetContainerSlot, CSetPlayerInventory};
-use sculith_wasm_host_common::state::{InventoryProvider, PluginHostState};
+use sculith_wasm_host_common::state::{InventoryProvider, PluginHostState, slot_index};
 
 const fn from_wasm_hand(hand: WitHand) -> sculith_util::Hand {
     match hand {
@@ -180,10 +180,9 @@ impl HostInventory for PluginHostState {
     ) -> wasmtime::Result<Option<Resource<WitHostItemStack>>> {
         let provider = self.get(&res)?;
         let stack = match provider {
-            InventoryProvider::Generic(inv) => {
-                let s = inv.get_stack(slot as usize);
-                if s.is_empty() { None } else { Some(s) }
-            }
+            InventoryProvider::Generic(inv) => slot_index(inv.as_ref(), slot)
+                .map(|slot| inv.get_stack(slot))
+                .filter(|stack| !stack.is_empty()),
             InventoryProvider::PlayerMain(player) => {
                 if slot < 36 {
                     let s = player.inventory().get_stack(slot as usize);
@@ -349,7 +348,9 @@ impl HostInventoryWithStore<PluginHostState> for HasSelf<PluginHostState> {
         let provider = accessor.get_res(&res)?;
         match provider {
             InventoryProvider::Generic(inv) => {
-                inv.set_stack(slot as usize, stack);
+                if let Some(slot) = slot_index(inv.as_ref(), slot) {
+                    inv.set_stack(slot, stack);
+                }
             }
             InventoryProvider::PlayerMain(player) => {
                 if slot < 36 {
@@ -375,10 +376,9 @@ impl HostInventoryWithStore<PluginHostState> for HasSelf<PluginHostState> {
     ) -> wasmtime::Result<Option<Resource<WitHostItemStack>>> {
         let provider = accessor.get_res(&res)?;
         let old_stack = match provider {
-            InventoryProvider::Generic(inv) => {
-                let s = inv.remove_stack(slot as usize);
-                if s.is_empty() { None } else { Some(s) }
-            }
+            InventoryProvider::Generic(inv) => slot_index(inv.as_ref(), slot)
+                .map(|slot| inv.remove_stack(slot))
+                .filter(|stack| !stack.is_empty()),
             InventoryProvider::PlayerMain(player) => {
                 if slot < 36 {
                     let s = player.inventory().get_stack(slot as usize);

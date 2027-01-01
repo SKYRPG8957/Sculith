@@ -3619,6 +3619,8 @@ impl sculith::plugin::player::HostJavaPlayer for PluginHostState {
         let version = client.version.load().native_codec();
         if let Some(bytes) = crate::generated_packets::serialize_java_packet(&packet, version) {
             client.try_enqueue_packet_data(bytes);
+        } else {
+            self.report_dropped_packet("Java");
         }
         Ok(())
     }
@@ -4174,6 +4176,8 @@ impl sculith::plugin::player::HostBedrockPlayer for PluginHostState {
 
         if let Some(bytes) = crate::generated_packets::serialize_bedrock_packet(&packet) {
             player.client.send_packet_now_data(bytes).await;
+        } else {
+            self.report_dropped_packet("Bedrock");
         }
         Ok(())
     }

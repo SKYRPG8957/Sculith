@@ -170,7 +170,7 @@ pub fn deserialize_bedrock_serverbound_packet(
             Some(BServerboundPacket::SModalFormResponse(crate::sculith::plugin::bedrock_packets::SModalFormResponse {
                 form_id: p.form_id.0 as _,
                 json_response: p.json_response.as_ref().map(ToString::to_string),
-                form_cancel_reason: p.form_cancel_reason.map(|value| value.try_into().unwrap()),
+                form_cancel_reason: p.form_cancel_reason.map(Into::into),
             }))
         }
         id if id == <sculith_protocol::bedrock::server::SPacketViolationWarning as sculith_protocol::Packet>::PACKET_ID => {
@@ -444,7 +444,7 @@ pub fn deserialize_bedrock_clientbound_packet(
                 pos: (p.pos.x as _, p.pos.y as _, p.pos.z as _),
                 pos_delta: (p.pos_delta.x as _, p.pos_delta.y as _, p.pos_delta.z as _),
                 rotation: (p.rotation.x as _, p.rotation.y as _),
-                vehicle_angular_velocity: p.vehicle_angular_velocity.map(|value| value.try_into().unwrap()),
+                vehicle_angular_velocity: p.vehicle_angular_velocity.map(Into::into),
                 on_ground: p.on_ground.try_into().ok()?,
                 tick: p.tick.0 as _,
             }))
@@ -1591,9 +1591,7 @@ fn project_bedrock_inventory_action(
         let record_value = value;
         crate::sculith::plugin::bedrock_packets::InventoryAction {
             source_type: record_value.source_type as _,
-            window_id: record_value
-                .window_id
-                .map(|value| value.try_into().unwrap()),
+            window_id: record_value.window_id.map(Into::into),
             source_flags: record_value.source_flags.map(|value| value as _),
             inventory_slot: record_value.inventory_slot as _,
             old_item: project_bedrock_network_item_descriptor(record_value.old_item)?,

@@ -426,3 +426,41 @@ pub async fn init_plugin(
 
     Ok((plugin, store, metadata))
 }
+
+#[cfg(test)]
+mod tests {
+    use sculith_util::version::JavaMinecraftVersion;
+
+    use crate::{
+        generated_packets::serialize_java_packet,
+        sculith::plugin::java_packets::{
+            CSetBlockDestroyStage, CSetContainerProperty, ClientboundPacket,
+        },
+    };
+
+    /// The plugin chooses these values, and the protocol cannot express all of them.
+    #[test]
+    fn packet_values_out_of_range_are_dropped_instead_of_ending_the_server() {
+        let version = JavaMinecraftVersion::V_26_3;
+        let last_byte = |packet: &ClientboundPacket| {
+            serialize_java_packet(packet, version).and_then(|bytes| bytes.last().copied())
+        };
+        // This is how clients are told to remove the cracks, which is -1 on the wire.
+        for destroy_stage in [0, 9, 255] {
+            let packet = ClientboundPacket::CSetBlockDestroyStage(CSetBlockDestroyStage {
+                entity_id: 1,
+                location: (0, 64, 0),
+                destroy_stage,
+            });
+            assert_eq!(last_byte(&packet), Some(destroy_stage));
+        }
+        for (value, expected) in [(12, Some(12)), (i32::from(i16::MAX) + 1, None)] {
+            let packet = ClientboundPacket::CSetContainerProperty(CSetContainerProperty {
+                window_id: 1,
+                property: 0,
+                value,
+            });
+            assert_eq!(last_byte(&packet), expected);
+        }
+    }
+}

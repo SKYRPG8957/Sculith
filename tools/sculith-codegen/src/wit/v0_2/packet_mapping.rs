@@ -348,11 +348,17 @@ pub fn build_legacy_bedrock_readers(legacy_wit: &str, current_wit: &str) -> Stri
     output
 }
 
-fn narrow(mode: MappingMode) -> &'static str {
-    if mode == MappingMode::Deserialize {
-        "ok()?"
-    } else {
-        "unwrap()"
+/// Converts a number between the server's type and the plugin interface's.
+///
+/// The interface has no unsigned 32 and 64 bit fields, so a value can change its sign, which keeps
+/// the bits on the wire. A value from outside that does not fit gives up on the packet.
+fn convert_number(type_ident: &str, src: &str, mode: MappingMode) -> String {
+    match mode {
+        MappingMode::Deserialize => format!("{src}.try_into().ok()?"),
+        MappingMode::Serialize if matches!(type_ident, "u16" | "i16") => {
+            format!("{src}.try_into().ok()?")
+        }
+        _ => format!("{src} as _"),
     }
 }
 
@@ -741,8 +747,10 @@ fn convert_value(
             // These existing WIT packet fields use signed integers. Preserve the
             // wire bit pattern in both directions, including a high-bit handle.
             format!("{src}.map(|value| value as _)")
+        } else if mode == MappingMode::Serialize {
+            format!("{src}.map(TryInto::try_into).transpose().ok()?")
         } else {
-            format!("{src}.map(|value| value.try_into().unwrap())")
+            format!("{src}.map(Into::into)")
         };
         return (prep, expr, true);
     }
@@ -798,7 +806,7 @@ fn convert_value(
         "Identifier" => match mode {
             MappingMode::Serialize => {
                 format!(
-                    "sculith_util::identifier::Identifier::try_from({}).unwrap()",
+                    "sculith_util::identifier::Identifier::try_from({}).ok()?",
                     src
                 )
             }
@@ -854,27 +862,18 @@ fn convert_value(
                 } else {
                     if is_ref {
                         prep.push_str(&format!(
-                            "{}let var_long_{} = {}({}.try_into().unwrap());\n",
+                            "{}let var_long_{} = {}({} as _);\n",
                             prep_prefix, tmp, path, src
                         ));
                         format!("&var_long_{}", tmp)
                     } else {
-                        format!("{}({}.try_into().unwrap())", path, src)
+                        format!("{}({} as _)", path, src)
                     }
                 }
-            } else if mode == MappingMode::Deserialize {
-                if is_slice {
-                    format!("{}.iter().map(|v| v.0 as _).collect()", src)
-                } else {
-                    format!("{}.0.try_into().{}", src, narrow(mode))
-                }
+            } else if is_slice {
+                format!("{}.iter().map(|v| v.0 as _).collect()", src)
             } else {
-                // ToWit
-                if is_slice {
-                    format!("{}.iter().map(|v| v.0 as _).collect()", src)
-                } else {
-                    format!("{}.0.try_into().unwrap()", src)
-                }
+                convert_number(type_ident, &format!("{src}.0"), mode)
             }
         }
         "TextComponent" => match mode {
@@ -1093,14 +1092,12 @@ fn convert_value(
                         src.to_string()
                     }
                 } else {
+                    let number = convert_number(type_ident, src, mode);
                     if is_ref {
-                        prep.push_str(&format!(
-                            "{}let val_{} = {}.try_into().unwrap();\n",
-                            prep_prefix, tmp, src
-                        ));
+                        prep.push_str(&format!("{}let val_{} = {};\n", prep_prefix, tmp, number));
                         format!("&val_{}", tmp)
                     } else {
-                        format!("{}.try_into().unwrap()", src)
+                        number
                     }
                 }
             }
@@ -1112,7 +1109,7 @@ fn convert_value(
                         format!("{}.iter().map(|v| *v as _).collect()", src)
                     }
                 } else if type_ident == "VarInt" {
-                    format!("{}.0.try_into().{}", src, narrow(mode))
+                    convert_number(type_ident, &format!("{src}.0"), mode)
                 } else if type_ident == "i8" {
                     if is_ref {
                         format!("*{}", src)
@@ -1120,7 +1117,7 @@ fn convert_value(
                         src.to_string()
                     }
                 } else {
-                    format!("{}.try_into().{}", src, narrow(mode))
+                    convert_number(type_ident, src, mode)
                 }
             }
             MappingMode::Downcast => String::new(),
@@ -1446,9 +1443,9 @@ fn emit_struct_output(
             output.push_str("            };\n");
             output.push_str("            let mut buf = Vec::new();\n");
             if attr_name == "java_packet" {
-                output.push_str("            sculith_core::net::java::JavaClient::write_packet_for_version(&p, version, &mut buf).unwrap();\n");
+                output.push_str("            sculith_core::net::java::JavaClient::write_packet_for_version(&p, version, &mut buf).ok()?;\n");
             } else {
-                output.push_str("            sculith_core::net::bedrock::BedrockClient::write_raw_packet(&p, &mut buf).unwrap();\n");
+                output.push_str("            sculith_core::net::bedrock::BedrockClient::write_raw_packet(&p, &mut buf).ok()?;\n");
             }
             output.push_str("            Some(buf.into())\n");
             output.push_str("        }\n");
@@ -1579,9 +1576,9 @@ fn process_enum(
             output.push_str("            };\n");
             output.push_str("            let mut buf = Vec::new();\n");
             if attr_name == "java_packet" {
-                output.push_str("            sculith_core::net::java::JavaClient::write_packet_for_version(&p, version, &mut buf).unwrap();\n");
+                output.push_str("            sculith_core::net::java::JavaClient::write_packet_for_version(&p, version, &mut buf).ok()?;\n");
             } else {
-                output.push_str("            sculith_core::net::bedrock::BedrockClient::write_raw_packet(&p, &mut buf).unwrap();\n");
+                output.push_str("            sculith_core::net::bedrock::BedrockClient::write_raw_packet(&p, &mut buf).ok()?;\n");
             }
             output.push_str("            Some(buf.into())\n");
             output.push_str("        }\n");

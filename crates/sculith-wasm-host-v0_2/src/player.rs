@@ -4062,14 +4062,17 @@ impl sculith::plugin::player::HostJavaPlayer for PluginHostState {
     }
 }
 
+/// `false` when the packet holds a value that does not fit into its field.
 fn enqueue_java_packet(
     client: &sculith_core::net::java::JavaClient,
     packet: &sculith::plugin::java_packets::ClientboundPacket,
-) {
+) -> bool {
     let version = client.version.load().native_codec();
-    if let Some(bytes) = crate::generated_packets::serialize_java_packet(packet, version) {
-        client.try_enqueue_packet_data(bytes);
-    }
+    let Some(bytes) = crate::generated_packets::serialize_java_packet(packet, version) else {
+        return false;
+    };
+    client.try_enqueue_packet_data(bytes);
+    true
 }
 
 impl sculith::plugin::player::HostJavaPlayerWithStore<PluginHostState>
@@ -4086,7 +4089,9 @@ impl sculith::plugin::player::HostJavaPlayerWithStore<PluginHostState>
             .client
             .java()
             .ok_or_else(|| wasmtime::Error::msg("Not a java player"))?;
-        enqueue_java_packet(client, &packet);
+        if !enqueue_java_packet(client, &packet) {
+            accessor.with(|mut host| host.get().report_dropped_packet("Java"));
+        }
         Ok(())
     }
 
@@ -4621,6 +4626,8 @@ impl sculith::plugin::player::HostBedrockPlayerWithStore<PluginHostState>
 
         if let Some(bytes) = crate::generated_packets::serialize_bedrock_packet(&packet) {
             player.client.send_packet_now_data(bytes).await;
+        } else {
+            accessor.with(|mut host| host.get().report_dropped_packet("Bedrock"));
         }
         Ok(())
     }
@@ -4807,7 +4814,7 @@ mod java_packet_tests {
             };
             let mut client = JavaClient::from_pending(pending, profile, PlayerConfig::default());
             client.start_outgoing_packet_task();
-            enqueue_java_packet(&client, &glow);
+            assert!(enqueue_java_packet(&client, &glow));
             client.flush_channel();
 
             let mut frame = [0; 8];

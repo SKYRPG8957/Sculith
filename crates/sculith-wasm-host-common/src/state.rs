@@ -113,6 +113,15 @@ pub enum InventoryProvider {
     PlayerEnderChest(Arc<Player>),
 }
 
+/// The index of a slot that a plugin chose, if the inventory has it. Inventories panic otherwise.
+///
+/// Plugins read a missing slot as empty and change nothing when they write to one.
+#[must_use]
+pub fn slot_index(inventory: &dyn sculith_inventory::Inventory, slot: u32) -> Option<usize> {
+    let slot = slot as usize;
+    (slot < inventory.size()).then_some(slot)
+}
+
 #[derive(Clone)]
 pub struct ContainerBlockEntity {
     pub provider: Arc<dyn sculith_core::block::entities::BlockEntity>,
@@ -149,6 +158,14 @@ impl Default for PluginHostState {
 }
 
 impl PluginHostState {
+    /// Tells the author of the plugin why a packet does not arrive.
+    pub fn report_dropped_packet(&self, edition: &str) {
+        tracing::warn!(
+            plugin = self.name.as_deref().unwrap_or("unknown"),
+            "Dropped a {edition} packet of the plugin because one of its values does not fit into its field"
+        );
+    }
+
     pub fn register_recipe(&self, recipe: DynamicRecipe) -> wasmtime::Result<()> {
         self.context
             .upgrade()
@@ -290,6 +307,21 @@ impl WasiHttpView for PluginHostState {
             ctx: &mut self.wasi_http_ctx,
             table: &mut self.resource_table,
             hooks: &mut self.wasi_http_hooks,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use sculith_inventory::SimpleInventory;
+
+    use super::slot_index;
+
+    #[test]
+    fn a_slot_past_the_end_of_a_chest_is_not_used() {
+        let chest = SimpleInventory::new(27);
+        for (slot, index) in [(0, Some(0)), (26, Some(26)), (27, None), (u32::MAX, None)] {
+            assert_eq!(slot_index(&chest, slot), index);
         }
     }
 }
