@@ -21,15 +21,27 @@ type childArrows struct {
 // One constant-size record per viewer, even when the wave is incomplete.
 // Times are relative to playStart, just like the two motion gap measurements.
 type arrowDelivery struct {
-	Viewer      int     `json:"viewer"`
-	ViewerID    uint64  `json:"viewer_runtime_id"`
-	Count       int     `json:"count"`
-	FirstMS     float64 `json:"first_ms"`
-	LastMS      float64 `json:"last_ms"`
-	MaxGapMS    float64 `json:"max_gap_ms"`
-	GapBeforeID uint64  `json:"gap_before_id,omitempty"`
-	GapAfterID  uint64  `json:"gap_after_id,omitempty"`
-	previous    uint64
+	Viewer            int     `json:"viewer"`
+	ViewerID          uint64  `json:"viewer_runtime_id"`
+	Count             int     `json:"count"`
+	FirstMS           float64 `json:"first_ms"`
+	LastMS            float64 `json:"last_ms"`
+	MaxGapMS          float64 `json:"max_gap_ms"`
+	GapBeforeID       uint64  `json:"gap_before_id,omitempty"`
+	GapAfterID        uint64  `json:"gap_after_id,omitempty"`
+	PeerChanges       int     `json:"peer_changes"`
+	LongestRun        int     `json:"longest_uninterrupted_run"`
+	previous          uint64
+	changes, atChange int
+}
+
+// Snapshot counters only on an actual child spawn. An update before the
+// first or after the last arrow is not interleaved with this delivery.
+func (d *arrowDelivery) peerMoved() {
+	if d.Count > 0 {
+		d.changes++
+		d.atChange = d.Count
+	}
 }
 
 func (d *arrowDelivery) receive(viewer int, viewerID, id uint64, elapsed float64) {
@@ -40,6 +52,8 @@ func (d *arrowDelivery) receive(viewer int, viewerID, id uint64, elapsed float64
 	}
 	d.previous, d.LastMS = id, elapsed
 	d.Count++
+	d.PeerChanges = d.changes
+	d.LongestRun = max(d.LongestRun, d.Count-d.atChange)
 }
 
 func (r *run) recordArrow(a *childArrows, p *packet.AddActor) {

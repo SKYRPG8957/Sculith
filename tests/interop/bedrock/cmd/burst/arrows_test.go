@@ -8,6 +8,25 @@ import (
 	"github.com/sandertv/gophertunnel/minecraft/protocol/packet"
 )
 
+func TestPeerChangesInsideArrowDelivery(t *testing.T) {
+	var d arrowDelivery
+	d.peerMoved()
+	d.receive(1, 20, 40, 10)
+	d.receive(1, 20, 41, 11)
+	d.peerMoved()
+	d.peerMoved()
+	if d.PeerChanges != 0 || d.LongestRun != 2 {
+		t.Fatalf("updates after the final arrow counted early: %+v", d)
+	}
+	for i := 0; i < 3; i++ {
+		d.receive(1, 20, uint64(42+i), float64(20+i))
+	}
+	d.peerMoved()
+	if d.PeerChanges != 2 || d.LongestRun != 3 || d.Count != 5 || d.MaxGapMS != 9 {
+		t.Fatalf("incorrect wave counters: %+v", d)
+	}
+}
+
 func TestArrowReceipts(t *testing.T) {
 	r := run{markerX: -30, markerY: -60, markerZ: -16, arrowWave: 2, results: make([]playerResult, 2)}
 	add := func(i int, id uint64, x float32, kind string) {

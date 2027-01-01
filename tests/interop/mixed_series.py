@@ -128,6 +128,13 @@ def motion_timeline(ticks, record):
         "command_start_ms": (tick.start_ns - origin) / 1e6,
         "command_end_ms": (tick.end_ns - origin) / 1e6,
     }
+    if arrivals and all("peer_changes" in row and "longest_uninterrupted_run" in row
+                        for row in arrivals.values()):
+        result["interleaving"] = {
+            "viewers": len(arrivals),
+            "with_peer_changes": sum(row["peer_changes"] > 0 for row in arrivals.values()),
+            "longest_run": max(row["longest_uninterrupted_run"] for row in arrivals.values()),
+        }
     if (received := record.get("worst_received_change_gap")) is not None:
         result["received_change_gap"] = with_delivery(received)
     return result

@@ -178,6 +178,12 @@ class MixedSeriesTests(unittest.TestCase):
         self.assertEqual(timeline["received_change_gap"]["arrow_delivery"]["viewer_runtime_id"], 707)
         self.assertNotIn("arrow_delivery", gap)
         self.assertNotIn("arrow_delivery", raw)
+        self.assertNotIn("interleaving", timeline)
+        a, b = record["arrow_receipts"]["arrivals"]
+        a.update(peer_changes=4, longest_uninterrupted_run=128)
+        b.update(peer_changes=0, longest_uninterrupted_run=1024)
+        self.assertEqual(motion_timeline(ticks, record)["interleaving"],
+                         {"viewers": 2, "with_peer_changes": 1, "longest_run": 1024})
 
     def test_cleanup_includes_the_first_tick_after_the_reply(self):
         wave = {"live_arrow_count": 2048,

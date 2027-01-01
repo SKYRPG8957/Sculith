@@ -266,6 +266,7 @@ func (r *run) client(i int) {
 					s.peerReceive = append(s.peerReceive, ms(now.Sub(received.last)))
 				}
 				received.observe(&s.received, r.playStart, now, time.Time{}, false)
+				s.arrows.delivery.peerMoved()
 				result.PeerMoves++
 				if sent, ok := r.traces[peer].stamp(remote.pos); ok && sent.After(matched.input) {
 					s.motion = append(s.motion, ms(now.Sub(sent)))
