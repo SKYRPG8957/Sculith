@@ -815,6 +815,30 @@ impl BedrockClient {
         self.player.load().as_deref().map(|p| p.entity_id() as u64)
     }
 
+    async fn next_outgoing(
+        &self,
+        writer: &mut packet_queue::PendingWrites<'_>,
+        interval: &mut tokio::time::Interval,
+    ) -> usize {
+        // An early pose can finish while the same group still owns its
+        // reservation. Do not dequeue another group over it.
+        if let Some(active) = &writer.spawns {
+            return active.frames.len();
+        }
+        let receiver = &mut writer.receiver;
+        loop {
+            tokio::select! {
+                count = receiver.recv_writer(&mut writer.packets, &mut writer.spawns) => return count,
+                () = self.closing.wait(), if !receiver.is_closed() => receiver.close(),
+                _ = interval.tick() => {
+                    if !self.tick_connection().await || receiver.is_closed() && receiver.is_empty() {
+                        return 0;
+                    }
+                }
+            }
+        }
+    }
+
     pub fn start_outgoing_packet_task(self: &Arc<Self>) {
         use shared_spawns::SpawnOrder;
 
@@ -822,34 +846,18 @@ impl BedrockClient {
         self.spawn_task(async move {
             let Some(receiver) = client.outgoing_packet_queue_recv.lock().await.take() else { return; };
             let mut writer = packet_queue::PendingWrites::new(receiver, &client.pending_bytes);
-            let receiver = &mut writer.receiver;
-            let packets = &mut writer.packets;
             let mut interval = tokio::time::interval(std::time::Duration::from_millis(100));
             let mut frames = Vec::with_capacity(64);
             let mut encoded = Vec::new();
             let mut last_motion_batch: Option<Instant> = None;
             let mut spawns = shared_spawns::SpawnPacer::default();
             loop {
-                // An early pose can finish while the same group still owns
-                // its reservation. Do not dequeue another group over it.
-                let count = if let Some(active) = &writer.spawns {
-                    active.frames.len()
-                } else {
-                    tokio::select! {
-                        count = receiver.recv_writer(packets, &mut writer.spawns) => count,
-                        () = client.closing.wait(), if !receiver.is_closed() => {
-                            receiver.close();
-                            continue;
-                        }
-                        _ = interval.tick() => {
-                            if !client.tick_connection().await || receiver.is_closed() && receiver.is_empty() { break; }
-                            continue;
-                        }
-                    }
-                };
+                let count = client.next_outgoing(&mut writer, &mut interval).await;
                 if count == 0 {
                     break;
                 }
+                let receiver = &mut writer.receiver;
+                let packets = &mut writer.packets;
                 let own_id = client.native_viewer_id();
                 let mut order = SpawnOrder::ActorsFirst;
                 let mut may_refill = if let Some(batch) = &writer.spawns {
