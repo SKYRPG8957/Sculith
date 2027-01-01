@@ -1298,48 +1298,53 @@ impl TrackedEntity {
         chunk_changed: bool,
         all_in_range: bool,
     ) {
-        let coverage = snapshots
+        snapshots
             .chunks
             .get_or_init(ChunkViews::default)
-            .for_chunk(chunk, snapshots.players.iter().map(|view| view.watched));
-        let first = if chunk_changed {
-            // A paired viewer can require removal if the destination terrain is pending.
-            0
-        } else {
-            let Some(first) = self.first_visibility_change(
-                snapshots,
-                &coverage,
-                position,
-                range.unwrap_or(self.tracking_range),
-                all_in_range,
-            ) else {
-                return;
-            };
-            first
-        };
-
-        // A pairing callback can change a later viewer or the actor. Keep applying
-        // transitions in roster order with the live checks after the first change.
-        let range = range.unwrap_or_else(|| self.get_effective_range());
-        for (index, snap) in snapshots.players.iter().enumerate().skip(first) {
-            if snap.entity_id == self.entity_id {
-                continue;
-            }
-            if !coverage.watches(index) {
-                self.remove_player(snap.player);
-                continue;
-            }
-            self.update_player_in_view(
-                snap.player,
-                snap.pos,
-                snap.view_distance,
+            .with_chunk(
                 chunk,
-                position,
-                range,
-                chunk_changed,
-                || self.add_pairing(snap.player),
+                snapshots.players.iter().map(|view| view.watched),
+                |coverage| {
+                    let first = if chunk_changed {
+                        // A paired viewer can require removal if the destination terrain is pending.
+                        0
+                    } else {
+                        let Some(first) = self.first_visibility_change(
+                            snapshots,
+                            coverage,
+                            position,
+                            range.unwrap_or(self.tracking_range),
+                            all_in_range,
+                        ) else {
+                            return;
+                        };
+                        first
+                    };
+
+                    // A pairing callback can change a later viewer or the actor. Keep applying
+                    // transitions in roster order with the live checks after the first change.
+                    let range = range.unwrap_or_else(|| self.get_effective_range());
+                    for (index, snap) in snapshots.players.iter().enumerate().skip(first) {
+                        if snap.entity_id == self.entity_id {
+                            continue;
+                        }
+                        if !coverage.watches(index) {
+                            self.remove_player(snap.player);
+                            continue;
+                        }
+                        self.update_player_in_view(
+                            snap.player,
+                            snap.pos,
+                            snap.view_distance,
+                            chunk,
+                            position,
+                            range,
+                            chunk_changed,
+                            || self.add_pairing(snap.player),
+                        );
+                    }
+                },
             );
-        }
     }
 
     fn first_visibility_change(

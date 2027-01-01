@@ -1,4 +1,4 @@
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 use sculith_util::{
     math::{vector2::Vector2, vector3::Vector3},
@@ -11,20 +11,44 @@ const BITS_PER_WORD: usize = u64::BITS as usize;
 /// Chunk coverage for one immutable roster, in its original order.
 #[derive(Default)]
 pub(super) struct ChunkViews {
-    chunks: ShardMap<Vector2<i32>, Arc<ChunkView>>,
+    // An immutable roster typically sees many entities in a handful of
+    // chunks. Reuse masks by reference, without a shared lock or refcount.
+    local: [OnceLock<(Vector2<i32>, ChunkView)>; 16],
+    overflow: OnceLock<ShardMap<Vector2<i32>, Arc<ChunkView>>>,
 }
 
 impl ChunkViews {
+    pub(super) fn with_chunk<T>(
+        &self,
+        chunk: Vector2<i32>,
+        mut watches: impl ExactSizeIterator<Item = Cylindrical>,
+        visit: impl FnOnce(&ChunkView) -> T,
+    ) -> T {
+        // A 4 by 4 area has distinct starting slots. Each slot keeps one
+        // exact coordinate for this roster, even across worker races.
+        let slot = ((chunk.x & 3) | ((chunk.y & 3) << 2)) as usize;
+        for i in 0..4 {
+            let (key, view) = self.local[(slot + i) & 15]
+                .get_or_init(|| (chunk, ChunkView::new(chunk, &mut watches)));
+            if *key == chunk {
+                return visit(view);
+            }
+        }
+        // A collision means another chunk won each slot. Our iterator is
+        // still intact, and no map guard is held across pairing callbacks.
+        visit(&self.for_chunk(chunk, watches))
+    }
+
     pub(super) fn for_chunk(
         &self,
         chunk: Vector2<i32>,
         watches: impl ExactSizeIterator<Item = Cylindrical>,
     ) -> Arc<ChunkView> {
-        if let Some(view) = self.chunks.get(&chunk) {
+        let chunks = self.overflow.get_or_init(ShardMap::default);
+        if let Some(view) = chunks.get(&chunk) {
             return Arc::clone(view.value());
         }
-        let view = self
-            .chunks
+        let view = chunks
             .entry(chunk)
             .or_insert_with(|| Arc::new(ChunkView::new(chunk, watches)));
         Arc::clone(&view)
@@ -115,6 +139,54 @@ mod tests {
     use std::num::NonZeroU8;
 
     use super::*;
+
+    #[test]
+    fn exact_masks_survive_negative_slot_collisions_and_roster_changes() {
+        let nearby = Vector2::new(-1, -4);
+        let other = Vector2::new(31, -4);
+        let distance = NonZeroU8::MIN.saturating_add(1);
+        let mut players = [Cylindrical::new(nearby, distance); 130];
+        players[64] = Cylindrical::new(other, distance);
+        let views = ChunkViews::default();
+        let check = |chunk: Vector2<i32>, mask: &ChunkView| {
+            for (index, watch) in players.iter().enumerate() {
+                assert_eq!(
+                    mask.watches(index),
+                    watch.is_within_distance(chunk.x, chunk.y)
+                );
+            }
+            assert!(!mask.all_watched());
+            assert!(!mask.watches(players.len()));
+        };
+        views.with_chunk(nearby, players.iter().copied(), |mask| check(nearby, mask));
+        for x in [3, 7, 11] {
+            let chunk = Vector2::new(x, -4);
+            views.with_chunk(chunk, players.iter().copied(), |mask| check(chunk, mask));
+        }
+        assert!(views.overflow.get().is_none());
+        views.with_chunk(other, players.iter().copied(), |mask| {
+            check(other, mask);
+            views.with_chunk(nearby, players.iter().copied(), |cached| {
+                check(nearby, cached)
+            });
+        });
+        assert!(views.overflow.get().is_some());
+        let moves = std::cell::Cell::new(0);
+        for chunk in [other, nearby] {
+            let watch = players
+                .iter()
+                .copied()
+                .inspect(|_| moves.set(moves.get() + 1));
+            views.with_chunk(chunk, watch, |mask| check(chunk, mask));
+        }
+        assert_eq!(moves.get(), 0);
+        players[64] = players[0];
+        assert!(ChunkViews::default().with_chunk(
+            nearby,
+            players.iter().copied(),
+            ChunkView::all_watched
+        ));
+    }
 
     #[test]
     fn keeps_roster_indices_across_multiple_words() {
