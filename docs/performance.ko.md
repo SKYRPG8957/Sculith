@@ -271,7 +271,12 @@ Sculith는 전체 바닐라 팩을 사용했다. Paper에는 틱 기록용 플�
 
 ### 재현 방법
 
-[Paper와 이동 비교](../tests/interop/java_motion/README.md)는 Java 26.4.1로 전체 팩과 Paper 빌드 94를 번갈아 세 번씩 구동한다. GitHub Actions에서 Rust 워크플로를 수동으로 실행할 때만 `compare_paper`를 선택할 수 있다. [Minecraft EULA](https://www.minecraft.net/eula)에 동의하는 경우에만 사용한다. 실행 시점의 최신 공개 릴리스 태그와 커밋을 대조해 해당 소스를 빌드한다.
+[Paper와 이동 비교](../tests/interop/java_motion/README.md)는 Java 26.4.1로 전체 팩과 Paper 빌드 94를 번갈아 세 번씩 구동한다. GitHub Actions에서 Rust 워크플로를 수동으로 실행할 때만 `compare_paper`를 선택할 수 있다. [Minecraft EULA](https://www.minecraft.net/eula)에 동의하는 경우에만 사용한다. 비교 대상은 `paper_source`로 정한다.
+
+* `release`가 기본값이다. 최신 공개 릴리스의 태그와 커밋을 대조해 해당 소스를 빌드한다.
+* `candidate`는 워크플로를 실행한 커밋의 서버와 네이티브 검수 플러그인을 함께 빌드한다. 이동 시험에는 플러그인을 로드하지 않는다.
+
+로그의 커밋 번호와 실행 파일 해시를 결과에 기록한다. 입력이 한 틱 이상 늦어지면 해당 비교쌍은 무효다. 세 쌍이 모두 유효해야 반복 비교로 인정한다.
 
 각 봇이 60초 동안 초당 20개씩 좌표를 보낸다. 한 번이라도 입력이 50ms 이상 늦거나 9,900개 발신·수신 조합에서 마지막 위치가 하나라도 틀리면 그 회차는 비교할 수 없다. 서버가 여러 좌표를 묶어 보낼 수 있어 중간 위치의 전달 비율과 지연을 함께 본다. 같은 측정 도구로 읽을 수 있는 자료를 모았다는 뜻의 `valid`와 틱 목표를 만족했다는 뜻의 `world.passed`는 각각 판정한다.
 

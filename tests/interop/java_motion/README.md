@@ -25,11 +25,17 @@ Keep the cache local. Use a fresh output path for each run. To check the harness
 quickly, add `--players 4 --seconds 7 --rounds 1`. A single pair cannot establish a
 repeatable result.
 
-The Rust workflow also offers a manual `compare_paper` input. It requires the same
-EULA acceptance, checks the official game versions, resolves the latest published
-Sculith release, verifies its tag and rebuilds that exact commit. The test scripts come
-from the selected workflow revision. It prints the build hashes and observations in
-the job log. It does not upload the servers, worlds or plugins.
+In GitHub Actions, run the Rust workflow manually and enable `compare_paper` only
+if you accept the Minecraft EULA. Choose the Sculith build with `paper_source`.
+
+* `release` (default) verifies the latest public release tag and rebuilds that commit.
+* `candidate` builds the selected workflow commit with its native test plugin,
+  using the same Cargo packages as the release check. The plugin stays unloaded
+  during the movement comparison.
+
+Both modes check the official game versions and run the observer from the workflow
+commit. The job log includes the source revision, hashes, tick data and any failed
+trials. Servers, worlds and plugins stay on the runner.
 
 ## Measurement
 

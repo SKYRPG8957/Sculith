@@ -11,9 +11,16 @@ on:
         type: boolean
         default: false
       compare_paper:
-        description: I accept the Minecraft EULA to compare the latest public release with Paper 26.4.1
+        description: I accept the Minecraft EULA to compare Sculith with Paper 26.4.1
         type: boolean
         default: false
+      paper_source:
+        description: Sculith build to measure when compare_paper is enabled
+        type: choice
+        default: release
+        options:
+          - release
+          - candidate
       java_clients:
         description: Java protocols for the 25 viewers in each mixed run
         type: choice
@@ -142,12 +149,20 @@ jobs:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
-      - name: Resolve the published server revision
-        id: published
+      - name: Resolve the Sculith revision to measure
+        id: measured
         env:
+          PAPER_SOURCE: ${{ inputs.paper_source }}
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
+          if [[ "$PAPER_SOURCE" == candidate ]]; then
+            test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+            echo "Measuring candidate $GITHUB_SHA"
+            echo "sha=$GITHUB_SHA" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          test "$PAPER_SOURCE" = release
           gh api "repos/$GITHUB_REPOSITORY/releases/latest" > "$RUNNER_TEMP/latest.json"
           tag=$(jq -er 'select(.draft == false and .prerelease == false) | .tag_name' "$RUNNER_TEMP/latest.json")
           sha=$(jq -er '.target_commitish' "$RUNNER_TEMP/latest.json")
@@ -157,8 +172,8 @@ jobs:
           echo "sha=$sha" >> "$GITHUB_OUTPUT"
       - uses: actions/checkout@v7
         with:
-          ref: ${{ steps.published.outputs.sha }}
-          path: published
+          ref: ${{ steps.measured.outputs.sha }}
+          path: measured
           persist-credentials: false
       - uses: dtolnay/rust-toolchain@1.100.0
       - uses: actions/setup-go@v6
@@ -181,17 +196,24 @@ jobs:
           cd tests/interop/java_motion
           go test main.go main_test.go
           go vet main.go main_test.go
-      - name: Build the published server with its own content
-        working-directory: published
+      - name: Build the selected server with its own content
+        working-directory: measured
         env:
-          EXPECTED_REVISION: ${{ steps.published.outputs.sha }}
+          EXPECTED_REVISION: ${{ steps.measured.outputs.sha }}
+          PAPER_SOURCE: ${{ inputs.paper_source }}
         run: |
-          cargo build --locked --release -p sculith
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED_REVISION"
+          packages=(-p sculith)
+          if [[ "$PAPER_SOURCE" == candidate ]]; then
+            packages+=(-p sculith-interop-connections)
+          fi
+          cargo build --locked --release "${packages[@]}"
           test "$(target/release/sculith --build-revision)" = "$EXPECTED_REVISION"
       - name: Compare three pairs of 100 Java clients on loopback
         run: |
-          cp -R tests/interop/java_motion tests/interop/paper_compare.py published/tests/interop/
-          cd published
+          cp -R tests/interop/java_motion tests/interop/paper_compare.py measured/tests/interop/
+          cd measured
           python3 -u tests/interop/paper_compare.py target/release/sculith \
             --print-ticks --accept-minecraft-eula --cache "$RUNNER_TEMP/paper-downloads" \
             --output "$RUNNER_TEMP/paper-results"
