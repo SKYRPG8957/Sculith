@@ -204,30 +204,33 @@ const TERRAIN_CREDIT_POLL_INTERVAL: Duration = Duration::from_millis(20);
 
 // Network settings, own impulses, teleports and game actions bypass the motion timer.
 fn ordinary_pose(packet: &OutgoingPacket, own_runtime_id: Option<u64>) -> bool {
+    remote_pose_target(packet, own_runtime_id).is_some()
+}
+
+fn remote_pose_target(packet: &OutgoingPacket, own_runtime_id: Option<u64>) -> Option<u64> {
     use sculith_data::bedrock_packet::{MOVE_ACTOR_DELTA, MOVE_PLAYER, SET_ACTOR_MOTION};
     use sculith_protocol::codec::var_ulong::VarULong;
     if packet.completion.is_some() {
-        return false;
+        return None;
     }
-    let Some((&id, mut data)) = packet.data.split_first() else {
-        return false;
-    };
-    let Some(own) = own_runtime_id else {
-        return false;
-    };
-    let remote = |data: &mut &[u8]| VarULong::read(data).is_ok_and(|target| target.0 != own);
-    match i32::from(id) {
-        MOVE_PLAYER => remote(&mut data) && matches!(data.get(24..), Some([0, 0..=1, 0, 0, 0])),
-        MOVE_ACTOR_DELTA => {
-            remote(&mut data) && matches!(data.last_chunk::<5>(), Some([0..=1, 0, 0, 0, 1]))
-        }
-        SET_ACTOR_MOTION => {
-            // Watcher velocities have three floats and tick zero. Own knockback and
-            // prediction corrections can use this same packet ID, including at tick zero.
-            remote(&mut data) && data.len() == 13 && data[12] == 0
-        }
+    let own = own_runtime_id?;
+    let (&id, mut data) = packet.data.split_first()?;
+    let kind = i32::from(id);
+    if !matches!(kind, MOVE_PLAYER | MOVE_ACTOR_DELTA | SET_ACTOR_MOTION) {
+        return None;
+    }
+    let target = VarULong::read(&mut data).ok()?.0;
+    if target == own {
+        return None;
+    }
+    let ordinary = match kind {
+        MOVE_PLAYER => matches!(data.get(24..), Some([0, 0..=1, 0, 0, 0])),
+        MOVE_ACTOR_DELTA => matches!(data.last_chunk::<5>(), Some([0..=1, 0, 0, 0, 1])),
+        // Own knockback and corrections can share this ID even at tick zero.
+        SET_ACTOR_MOTION => data.len() == 13 && data[12] == 0,
         _ => false,
-    }
+    };
+    ordinary.then_some(target)
 }
 
 fn is_level_chunk(packet: &OutgoingPacket) -> bool {
@@ -815,6 +818,7 @@ impl BedrockClient {
             let mut frames = Vec::with_capacity(64);
             let mut encoded = Vec::new();
             let mut last_motion_batch: Option<Instant> = None;
+            let mut spawns = shared_spawns::SpawnPacer::default();
             loop {
                 let count = tokio::select! {
                     count = receiver.recv_writer(packets, &mut writer.spawns) => count,
@@ -834,6 +838,16 @@ impl BedrockClient {
                     .filter(|_| client.is_current_protocol())
                     .map(|p| p.entity_id() as u64);
                 let mut may_refill = if let Some(batch) = &writer.spawns {
+                    if own_id.is_some() && !receiver.is_closed() {
+                        // Give other sessions and this viewer's older actors a turn.
+                        // Closing interrupts the wait without abandoning reservations.
+                        tokio::select! {
+                            () = client.closing.wait() => receiver.close(),
+                            () = spawns.wait(batch, client.id) => {
+                                receiver.collect_older_poses(packets, own_id);
+                            }
+                        }
+                    }
                     let result = client.send_spawns(batch, own_id).await;
                     decrement_pending_bytes(&client.pending_bytes, batch.byte_len);
                     writer.spawns = None;
@@ -847,8 +861,7 @@ impl BedrockClient {
                     if packets.is_empty() {
                         continue;
                     }
-                    // The tail was ready with the spawns. Send it immediately
-                    // without pulling the next shared group into this drain.
+                    // Do not delay the motion tail or expand the next group.
                     false
                 } else {
                     let can_wait = |packet: &OutgoingPacket| ordinary_pose(packet, own_id);

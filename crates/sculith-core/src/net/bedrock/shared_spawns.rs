@@ -9,10 +9,14 @@ use super::{
 use bytes::Bytes;
 use std::borrow::Cow;
 use std::sync::{Arc, OnceLock};
+use std::time::Duration;
+use tokio::time::Instant;
 
 pub(super) struct Spawns<A> {
     pub(super) frames: Arc<[A]>,
     pub(super) byte_len: usize,
+    pub(super) first_id: u64,
+    queued: Instant,
     encoded: OnceLock<(BedrockBatchEncoder, Bytes)>,
 }
 
@@ -30,6 +34,14 @@ impl Spawns<Bytes> {
             return None;
         }
         Some(Arc::new(Self {
+            // Never let a pose pass a group that could contain its target.
+            // IDs need not be consecutive or arrive in increasing order.
+            first_id: frames
+                .iter()
+                .map(|frame| outgoing_timing::spawn_runtime_id(frame).unwrap_or_default())
+                .min()
+                .unwrap_or_default(),
+            queued: Instant::now(),
             frames: Arc::clone(frames),
             byte_len,
             encoded: OnceLock::new(),
@@ -58,6 +70,31 @@ impl Spawns<Bytes> {
             let _ = self.encoded.set((encoder, payload.clone()));
         }
         Ok(Cow::Owned(payload))
+    }
+}
+
+// Only large, co-located, stationary summons enter this path. The first
+// sends are spread over a window instead of waking every decoder together.
+// Age is measured at publication, so a slow writer acquires no extra debt.
+#[derive(Default)]
+pub(super) struct SpawnPacer {
+    next: Option<Instant>,
+}
+
+impl SpawnPacer {
+    const INTERVAL: Duration = Duration::from_millis(32);
+    const MAX_AGE: Duration = Duration::from_millis(256);
+
+    pub(super) async fn wait(&mut self, batch: &Spawns<Bytes>, connection: u64) {
+        let start = batch.queued + Duration::from_millis(24 + (connection.wrapping_mul(13) % 32));
+        let due = self
+            .next
+            .map_or(start, |next| start.max(next))
+            .min(batch.queued + Self::MAX_AGE);
+        if due > Instant::now() {
+            tokio::time::sleep_until(due).await;
+        }
+        self.next = Some(Instant::now() + Self::INTERVAL);
     }
 }
 
@@ -140,16 +177,20 @@ mod tests {
             let mut active = None;
             let count = rx.recv_writer(&mut packets, &mut active).await;
             if n > room {
-                // A leftover motion precedes the group, forcing the ordinary FIFO path.
+                // The remaining pose goes first without breaking the next shared encoding.
                 assert!(active.is_none());
-                assert_eq!(count, frames.len() + 1);
+                assert_eq!(count, 1);
                 assert_eq!(packets[0].data, motion);
-                assert!(packets[1..].iter().map(|p| &p.data).eq(frames.iter()));
+                packets.clear();
+                assert_eq!(
+                    rx.recv_writer(&mut packets, &mut active).await,
+                    frames.len()
+                );
             } else {
                 assert_eq!(count, frames.len());
-                assert!(active.is_some_and(|batch| Arc::ptr_eq(&batch, &next)));
-                assert!(packets.is_empty());
             }
+            assert!(active.is_some_and(|batch| Arc::ptr_eq(&batch, &next)));
+            assert!(packets.is_empty());
             assert!(rx.is_empty());
         }
         Ok(())
@@ -251,6 +292,122 @@ mod tests {
             assert_eq!(pending.load(Ordering::Acquire), 17);
             assert!(done.await.is_err());
         }
+        Ok(())
+    }
+
+    fn tracked_group() -> Result<Arc<Spawns<Bytes>>, Box<dyn std::error::Error>> {
+        let frames: Arc<[Bytes]> = (0..96_u8)
+            .rev()
+            .map(|index| {
+                let mut data = vec![0; 96];
+                data[..3].copy_from_slice(&[ADD_ACTOR as u8, 2, 32 + index]);
+                Bytes::from(data)
+            })
+            .collect();
+        let batch = Spawns::prepare(&frames, frames.len() * 96).ok_or("expected shared batch")?;
+        assert_eq!(batch.first_id, 32);
+        Ok(batch)
+    }
+
+    fn player_pose(id: u8) -> Result<Bytes, Box<dyn std::error::Error>> {
+        let mut data = [0; 30];
+        data[0] = id;
+        frame_raw_packet(sculith_data::bedrock_packet::MOVE_PLAYER, &data)
+            .ok_or_else(|| "invalid player pose".into())
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn dense_spawns_spread_first_writes_and_cap_debt()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let batch = tracked_group()?;
+        let mut first = SpawnPacer::default();
+        let mut second = SpawnPacer::default();
+        let start = Instant::now();
+        first.wait(&batch, 0).await;
+        let a = start.elapsed();
+        second.wait(&batch, 1).await;
+        let b = start.elapsed();
+        assert!(a > Duration::ZERO && b > a);
+        first.wait(&batch, 0).await;
+        assert!(start.elapsed() >= a + SpawnPacer::INTERVAL);
+        tokio::time::advance(SpawnPacer::MAX_AGE).await;
+        let ready = Instant::now();
+        first.wait(&batch, 0).await;
+        first.wait(&batch, 0).await;
+        assert_eq!(Instant::now(), ready);
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn old_player_poses_pass_stationary_groups_but_never_cross_a_fence()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let batch = tracked_group()?;
+        let other = tracked_group()?;
+        let mut teleport = player_pose(6)?.to_vec();
+        teleport[26] = 2;
+        let (signal, _done) = tokio::sync::oneshot::channel();
+        for barrier in [
+            OutgoingPacket::normal(player_pose(32)?),
+            OutgoingPacket::normal(player_pose(1)?),
+            OutgoingPacket::normal(Bytes::from(teleport)),
+            OutgoingPacket::priority(player_pose(7)?, signal),
+        ] {
+            let (tx, mut rx) = packet_queue::channel::<OutgoingPacket, Bytes>();
+            let mut delivery = ActorDelivery::begin(batch.frames.len());
+            tx.send_group(&batch.frames, Some(&batch), &mut delivery)?;
+            tx.send_group(&other.frames, Some(&other), &mut delivery)?;
+            let fence = barrier.data.clone();
+            for id in [3, 5] {
+                tx.send(OutgoingPacket::normal(player_pose(id)?))?;
+            }
+            tx.send(barrier)?;
+            tx.send(OutgoingPacket::normal(player_pose(4)?))?;
+            let mut poses = Vec::new();
+            rx.collect_older_poses(&mut poses, Some(1));
+            assert_eq!(poses.len(), 2);
+            assert_eq!(poses[0].data, player_pose(3)?);
+            assert_eq!(poses[1].data, player_pose(5)?);
+            poses.clear();
+            rx.collect_older_poses(&mut poses, Some(1));
+            assert!(poses.is_empty());
+            let mut next = None;
+            assert_eq!(
+                rx.recv_writer(&mut poses, &mut next).await,
+                batch.frames.len()
+            );
+            assert!(next.is_some_and(|group| Arc::ptr_eq(&group, &batch)));
+            let mut next = None;
+            assert_eq!(
+                rx.recv_writer(&mut poses, &mut next).await,
+                other.frames.len() + 2
+            );
+            assert!(next.is_some_and(|group| Arc::ptr_eq(&group, &other)));
+            assert_eq!(poses[0].data, fence);
+            assert_eq!(poses[1].data, player_pose(4)?);
+            assert!(rx.is_empty());
+        }
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn a_motion_deadline_leaves_a_shared_spawn_intact()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let batch = tracked_group()?;
+        let (tx, mut rx) = packet_queue::channel::<OutgoingPacket, Bytes>();
+        let mut delivery = ActorDelivery::begin(batch.frames.len());
+        tx.send(OutgoingPacket::normal(player_pose(3)?))?;
+        tx.send_group(&batch.frames, Some(&batch), &mut delivery)?;
+        let mut poses = Vec::new();
+        assert_eq!(rx.recv_motion(&mut poses, 128, Some(1)).await, 1);
+        rx.finish_motion(&mut poses, 127);
+        assert_eq!(poses.len(), 1);
+        let mut next = None;
+        assert_eq!(
+            rx.recv_writer(&mut poses, &mut next).await,
+            batch.frames.len()
+        );
+        assert!(next.is_some_and(|group| Arc::ptr_eq(&group, &batch)));
+        assert_eq!(poses.len(), 1);
         Ok(())
     }
 }

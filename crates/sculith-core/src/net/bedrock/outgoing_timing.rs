@@ -33,14 +33,18 @@ fn reserve_event(events: &AtomicUsize) -> bool {
         .is_ok()
 }
 
-fn sampled_actor(frame: &[u8]) -> Option<u64> {
+pub(super) fn spawn_runtime_id(frame: &[u8]) -> Option<u64> {
     if !is_actor_spawn(frame) {
         return None;
     }
     let mut data = &frame[1..];
     VarLong::read(&mut data).ok()?;
     let VarULong(runtime_id) = VarULong::read(&mut data).ok()?;
-    runtime_id.is_multiple_of(8).then_some(runtime_id)
+    Some(runtime_id)
+}
+
+fn sampled_actor(frame: &[u8]) -> Option<u64> {
+    spawn_runtime_id(frame).filter(|id| id.is_multiple_of(8))
 }
 
 pub(super) fn unix_ns() -> u128 {

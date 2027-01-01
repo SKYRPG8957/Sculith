@@ -64,6 +64,7 @@ impl<T: From<A>, A: Clone> Shared<T, A> {
         mut state: MutexGuard<'a, State<T, A>>,
         out: &mut Vec<T>,
         limit: usize,
+        keep_groups: bool,
     ) -> usize {
         // Only this writer can pop entries. Count the visible prefix before
         // releasing the lock so a new arrival cannot extend a motion deadline.
@@ -74,6 +75,9 @@ impl<T: From<A>, A: Clone> Shared<T, A> {
         loop {
             let mut actors = None;
             while room != 0 && visible != 0 {
+                if keep_groups && matches!(state.frames.front(), Some(Entry::Spawns(_))) {
+                    break;
+                }
                 let Some(entry) = state.frames.pop_front() else {
                     break;
                 };
@@ -85,8 +89,7 @@ impl<T: From<A>, A: Clone> Shared<T, A> {
                         continue;
                     }
                     Entry::Actors { frames, next } => (frames, next),
-                    // A preceding packet or a partial drain fixes the frame
-                    // boundary. This viewer keeps the original per-packet path.
+                    // Only explicit per-frame reads can split a shared spawn group.
                     Entry::Spawns(batch) => (Arc::clone(&batch.frames), 0),
                 };
                 let count = room.min(frames.len() - next);
@@ -312,7 +315,7 @@ impl<T: From<A>, A: Clone> PacketReceiver<T, A> {
     /// Collect frames accumulated by the deadline, even if the receive future
     /// lost the select. A new receive must never inherit the old wake policy.
     pub(super) fn finish_motion(&mut self, out: &mut Vec<T>, room: usize) {
-        self.0.drain(self.0.lock(), out, room);
+        self.0.drain(self.0.lock(), out, room, true);
     }
 
     async fn receive(&mut self, out: &mut Vec<T>, limit: usize, mut read: Read<'_, A>) -> usize {
@@ -359,7 +362,10 @@ impl<T: From<A>, A: Clone> PacketReceiver<T, A> {
                 drop(reader);
                 return Poll::Ready(count);
             }
-            Poll::Ready(self.0.drain(state, out, limit))
+            Poll::Ready(
+                self.0
+                    .drain(state, out, limit, !matches!(read, Read::Packets)),
+            )
         }))
         .await
     }
@@ -378,13 +384,50 @@ impl<T: From<A>, A: Clone> PacketReceiver<T, A> {
         let mut packet = Vec::with_capacity(1);
         let closed = state.closed;
         if !state.frames.is_empty() {
-            self.0.drain(state, &mut packet, 1);
+            self.0.drain(state, &mut packet, 1, false);
         }
         packet.pop().ok_or(if closed {
             TryRecvError::Disconnected
         } else {
             TryRecvError::Empty
         })
+    }
+}
+
+impl PacketReceiver<super::OutgoingPacket, Bytes> {
+    /// The current group will go first. While sending it, take one run of
+    /// independent poses from behind the next groups. Only pass full, unlinked
+    /// stationary spawns. Any other entry, completion or affected ID is a fence.
+    #[expect(
+        clippy::needless_pass_by_ref_mut,
+        reason = "only the exclusive writer can drain poses"
+    )]
+    pub(super) fn collect_older_poses(
+        &mut self,
+        out: &mut Vec<super::OutgoingPacket>,
+        own_id: Option<u64>,
+    ) {
+        const LOOKAHEAD: usize = 16;
+        let mut state = self.0.lock();
+        let mut first_id = u64::MAX;
+        let mut skip = 0;
+        for entry in state.frames.iter().take(LOOKAHEAD) {
+            let Entry::Spawns(group) = entry else { break };
+            first_id = first_id.min(group.first_id);
+            skip += 1;
+        }
+        let room = super::MAX_BATCH_PACKETS.saturating_sub(out.len());
+        let count = state.frames.iter().skip(skip).take(room).take_while(|entry| {
+            matches!(entry, Entry::Packet(frame)
+                if super::remote_pose_target(frame, own_id).is_some_and(|id| id > 0 && id < first_id))
+        }).count();
+        if count > 0 {
+            for entry in state.frames.drain(skip..skip + count) {
+                if let Entry::Packet(frame) = entry {
+                    out.push(frame);
+                }
+            }
+        }
     }
 }
 
