@@ -354,6 +354,109 @@ mod tests {
             .ok_or_else(|| "invalid player pose".into())
     }
 
+    fn contact_push(actor: u8, tick: u8) -> Result<Bytes, Box<dyn std::error::Error>> {
+        let mut motion = [0; 14];
+        motion[0] = actor;
+        motion[13] = tick;
+        frame_raw_packet(sculith_data::bedrock_packet::SET_ACTOR_MOTION, &motion)
+            .ok_or_else(|| "invalid push".into())
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_collision_push_keeps_the_spawn_timer_but_a_hit_interrupts_it()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let batch = tracked_group()?;
+        let (tx, mut rx) = packet_queue::channel::<OutgoingPacket, Bytes>();
+        let mut delivery = ActorDelivery::begin(batch.frames.len());
+        tx.send_group(&batch.frames, Some(&batch), &mut delivery)?;
+        let push = contact_push(1, 23)?;
+        tx.send(OutgoingPacket::normal(player_pose(2)?))?;
+        tx.send_collision_push(push.clone())?;
+        tx.send(OutgoingPacket::normal(player_pose(3)?))?;
+        let start = Instant::now();
+        let mut pacer = SpawnPacer::default();
+        let mut out = Vec::new();
+        assert_eq!(
+            pacer
+                .poll_motion(&batch, 0, &mut rx, &mut out, Some(1))
+                .await,
+            SpawnOrder::MotionOnly
+        );
+        assert_eq!(out.len(), 3);
+        assert_eq!(out[0].data, player_pose(2)?);
+        assert_eq!(out[1].data, push);
+        assert_eq!(out[2].data, player_pose(3)?);
+        assert_eq!(start.elapsed(), Duration::ZERO);
+
+        out.clear();
+        assert_eq!(
+            pacer
+                .poll_motion(&batch, 0, &mut rx, &mut out, Some(1))
+                .await,
+            SpawnOrder::ActorsFirst
+        );
+        assert_eq!(start.elapsed(), Duration::from_millis(4));
+        assert!(out.is_empty());
+
+        // Equal bytes from the ordinary damage path are still a fence.
+        let now = Instant::now();
+        tx.send(OutgoingPacket::normal(push.clone()))?;
+        tx.send_collision_push(contact_push(1, 24)?)?;
+        assert_eq!(
+            pacer
+                .poll_motion(&batch, 0, &mut rx, &mut out, Some(1))
+                .await,
+            SpawnOrder::ActorsFirst
+        );
+        assert_eq!(now.elapsed(), Duration::ZERO);
+        assert!(out.is_empty());
+        let mut group = None;
+        assert_eq!(
+            rx.recv_writer(&mut out, &mut group).await,
+            batch.frames.len() + 1
+        );
+        assert!(group.is_some_and(|g| Arc::ptr_eq(&g, &batch)));
+        assert_eq!(out[0].data, push);
+        assert_eq!(
+            rx.recv().await.ok_or("missing push")?.data,
+            contact_push(1, 24)?
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn queued_pushes_recheck_the_viewer_and_release_unsent_bytes()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let batch = tracked_group()?;
+        for (viewer, actor, tick) in [
+            (None, 1, 1),
+            (Some(1), 2, 1),
+            (Some(1), 1, 0),
+            (Some(32), 32, 1),
+        ] {
+            let push = contact_push(actor, tick)?;
+            let (tx, rx) = packet_queue::channel::<OutgoingPacket, Bytes>();
+            let pending = AtomicUsize::new(push.len() + 5);
+            let mut writer = packet_queue::PendingWrites::new(rx, &pending);
+            tx.send_collision_push(push.clone())?;
+            writer
+                .receiver
+                .collect_older_poses(&mut writer.packets, viewer, &batch);
+            assert!(writer.packets.is_empty());
+            drop(writer);
+            assert_eq!(pending.load(Ordering::Acquire), 5);
+            assert_eq!(
+                tx.send_collision_push(push.clone())
+                    .err()
+                    .ok_or("queue accepted a closed push")?
+                    .0
+                    .data,
+                push
+            );
+        }
+        Ok(())
+    }
+
     #[tokio::test(start_paused = true)]
     async fn dense_spawns_spread_first_writes_and_cap_debt()
     -> Result<(), Box<dyn std::error::Error>> {

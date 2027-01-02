@@ -150,7 +150,7 @@ impl Player {
         if let Some(group) = group {
             group.before_impulse(&self.client);
         }
-        self.send_own_motion(motion);
+        client.enqueue_collision_push(&self.own_motion_packet(motion));
     }
 }
 

@@ -235,6 +235,23 @@ fn remote_pose_target(packet: &OutgoingPacket, own_runtime_id: Option<u64>) -> O
     ordinary.then_some(target)
 }
 
+// Only the player collision path marks these frames. A damage impulse
+// with identical bytes must remain a barrier. Recheck the viewer at drain.
+fn collision_push_target(packet: &OutgoingPacket, own_id: Option<u64>) -> Option<u64> {
+    use sculith_protocol::codec::var_ulong::VarULong;
+
+    let own = own_id?;
+    let (&header, mut data) = packet.data.split_first()?;
+    if packet.completion.is_some()
+        || i32::from(header) != sculith_data::bedrock_packet::SET_ACTOR_MOTION
+    {
+        return None;
+    }
+    let actor = VarULong::read(&mut data).ok()?.0;
+    let mut tick = data.get(12..)?;
+    (actor == own && VarULong::read(&mut tick).ok()?.0 != 0 && tick.is_empty()).then_some(actor)
+}
+
 fn is_level_chunk(packet: &OutgoingPacket) -> bool {
     packet
         .data
@@ -2321,6 +2338,45 @@ impl BedrockClient {
             return self.queue_translated_packet(packet, Vec::new());
         }
         self.try_enqueue_packet_data(packet)
+    }
+
+    /// Arrows cannot push a player on contact. Keep that distinction at
+    /// enqueue time, before a push and a hit become the same wire packet.
+    pub(crate) fn enqueue_collision_push(
+        &self,
+        motion: &sculith_protocol::bedrock::client::CSetActorMotion,
+    ) {
+        if self.pending_bytes.load(Ordering::Relaxed) <= MAX_BATCH_FRAME_BYTES
+            || motion.tick.0 == 0
+            || self.native_viewer_id() != Some(motion.target_runtime_id.0)
+            || !self.can_share_broadcast(self.packet_observer_hint().as_ref())
+        {
+            self.try_enqueue_client_packet(motion);
+            return;
+        }
+        let data = match self.serialize_packet(motion) {
+            Ok(data) => self.encode_native_frame(data),
+            Err(err) => {
+                error!("Failed to serialize a Bedrock collision push: {err}");
+                return;
+            }
+        };
+        let Some(reserved) = self.reserve_bytes(data.len()) else {
+            return;
+        };
+        // A push waiting for earlier plugin callbacks keeps ordinary FIFO
+        // order. Only a direct enqueue can pass a stationary spawn group.
+        self.sent_events
+            .follow(OutgoingPacket::normal(data), reserved, |packet| {
+                if let Err(err) = self
+                    .outgoing_packet_queue_send
+                    .send_collision_push(packet.data)
+                {
+                    self.rollback_outgoing(reserved, err);
+                    return false;
+                }
+                true
+            });
     }
 
     /// Retain separate packet boundaries so remote poses can share the
@@ -4627,6 +4683,71 @@ mod tests {
         assert_eq!(Arc::strong_count(&new.frames), 1);
         assert!(rx.is_empty());
         client.close().await;
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn native_contact_pushes_keep_their_input_tick_and_yield_to_damage()
+    -> Result<(), Box<dyn std::error::Error>> {
+        use sculith_protocol::{bedrock::client::CSetActorMotion, codec::var_ulong::VarULong};
+        use sculith_util::math::vector3::Vector3;
+
+        for protocol in [2259, 2225] {
+            let folder = tempfile::tempdir()?;
+            let (_server, world, player, client) = play_input_session(&folder).await;
+            client.set_player(player.clone());
+            client.protocol_version.store(protocol, Ordering::Relaxed);
+            let own = client.native_viewer_id().ok_or("missing player")?;
+            let mut rx = client
+                .outgoing_packet_queue_recv
+                .lock()
+                .await
+                .take()
+                .ok_or("missing writer")?;
+            let before = client.pending_bytes.load(Ordering::Acquire);
+            let mut body = vec![2];
+            VarULong(own + 1).write(&mut body)?;
+            body.push(15);
+            body.extend_from_slice(b"minecraft:arrow");
+            body.resize(96, 0);
+            let actor = frame_raw_packet(sculith_data::bedrock_packet::ADD_ACTOR, &body)
+                .ok_or("invalid actor")?;
+            let group = client
+                .prepare_initial_actors(std::iter::repeat_n(Some(&actor), 96))
+                .ok_or("invalid group")?;
+            assert!(client.try_enqueue_actor_batch(&group, &mut ActorDelivery::begin(96)));
+            let mut active = None;
+            let mut poses = Vec::new();
+            assert_eq!(rx.recv_writer(&mut poses, &mut active).await, 96);
+            let batch = active.ok_or("missing shared actors")?;
+            assert_eq!(batch.first_id, own + 1);
+
+            let motion = Vector3::new(0.125, 0.0, -0.25);
+            client.input_tick.store(300, Ordering::Relaxed);
+            player.living_entity.entity.push_impulse.store(motion);
+            player.send_velocity_changes();
+            player.send_own_velocity(motion);
+
+            let expected = client.serialize_packet(&CSetActorMotion {
+                target_runtime_id: VarULong(own),
+                motion: motion.to_f32_lossy(),
+                tick: VarULong(300),
+            })?;
+            rx.collect_older_poses(&mut poses, Some(own), &batch);
+            assert_eq!(poses.len(), 1);
+            assert_eq!(poses[0].data, expected);
+            assert_eq!(rx.try_recv()?.data, expected);
+            assert!(rx.is_empty());
+            let reserved = batch.byte_len + expected.len() * 2;
+            assert_eq!(
+                client.pending_bytes.load(Ordering::Acquire),
+                before + reserved
+            );
+            decrement_pending_bytes(&client.pending_bytes, reserved);
+            client.clear_player();
+            client.close().await;
+            world.level.shutdown().await;
+        }
         Ok(())
     }
 

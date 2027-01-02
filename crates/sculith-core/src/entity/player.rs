@@ -3496,22 +3496,22 @@ impl Player {
                 .unwrap_or_else(std::sync::PoisonError::into_inner)
                 .clear();
         }
-        self.send_own_motion(velocity);
+        self.try_enqueue_packet_editioned(
+            &CEntityVelocity::new(self.entity_id().into(), velocity),
+            &self.own_motion_packet(velocity),
+        );
     }
 
-    fn send_own_motion(&self, velocity: Vector3<f64>) {
+    fn own_motion_packet(&self, velocity: Vector3<f64>) -> CSetActorMotion {
         let tick = self
             .client
             .bedrock()
             .map_or(0, |client| client.input_tick.load(Ordering::Relaxed));
-        self.try_enqueue_packet_editioned(
-            &CEntityVelocity::new(self.entity_id().into(), velocity),
-            &CSetActorMotion {
-                target_runtime_id: VarULong(self.entity_id() as u64),
-                motion: velocity.to_f32_lossy(),
-                tick: VarULong(tick),
-            },
-        );
+        CSetActorMotion {
+            target_runtime_id: VarULong(self.entity_id() as u64),
+            motion: velocity.to_f32_lossy(),
+            tick: VarULong(tick),
+        }
     }
 
     /// Vanilla `LivingEntity.knockback`, sent to the player like a hit with `PlayerVelocityEvent`

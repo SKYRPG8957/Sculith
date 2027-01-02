@@ -23,6 +23,7 @@ struct MotionBatch {
 // shared until this writer actually needs the next bounded slice.
 enum Entry<T, A> {
     Packet(T),
+    CollisionPush(T),
     Spawns(Arc<Spawns<A>>),
     Actors { frames: Arc<[A]>, next: usize },
 }
@@ -101,7 +102,7 @@ impl<T: From<A>, A: Clone> Shared<T, A> {
                 };
                 visible -= 1;
                 let (frames, next) = match entry {
-                    Entry::Packet(frame) => {
+                    Entry::Packet(frame) | Entry::CollisionPush(frame) => {
                         out.push(frame);
                         room -= 1;
                         continue;
@@ -257,7 +258,7 @@ impl<T: From<A>, A: Clone> PacketSender<T, A> {
             let mut state = self.0.lock();
             if state.closed {
                 return Err(SendError(match entry {
-                    Entry::Packet(frame) => frame,
+                    Entry::Packet(frame) | Entry::CollisionPush(frame) => frame,
                     Entry::Spawns(batch) => T::from(batch.frames[0].clone()),
                     Entry::Actors { frames, next } => T::from(frames[next].clone()),
                 }));
@@ -306,7 +307,7 @@ impl<T: From<A>, A: Clone> PacketReceiver<T, A> {
             .frames
             .iter()
             .map(|entry| match entry {
-                Entry::Packet(_) => 1,
+                Entry::Packet(_) | Entry::CollisionPush(_) => 1,
                 Entry::Spawns(batch) => batch.frames.len(),
                 Entry::Actors { frames, next } => frames.len() - next,
             })
@@ -418,6 +419,19 @@ impl<T: From<A>, A: Clone> PacketReceiver<T, A> {
     }
 }
 
+impl PacketSender<super::OutgoingPacket, Bytes> {
+    pub(super) fn send_collision_push(
+        &self,
+        frame: Bytes,
+    ) -> Result<(), SendError<super::OutgoingPacket>> {
+        // Wake an ordinary motion wait immediately, just like knockback.
+        self.append(
+            Entry::CollisionPush(super::OutgoingPacket::normal(frame)),
+            |_, _, _| false,
+        )
+    }
+}
+
 impl PacketReceiver<super::OutgoingPacket, Bytes> {
     /// A pacing timer is optional. Do not keep sleeping when gameplay or
     /// a close is waiting behind the burst. Use the same waker as `recv_writer`
@@ -449,9 +463,9 @@ impl PacketReceiver<super::OutgoingPacket, Bytes> {
         .await;
     }
 
-    /// Take one run of poses that predates every group it will pass,
-    /// including the one already held by this writer. A completion, affected
-    /// ID or other gameplay packet is a fence and stays in FIFO order.
+    /// Take one run of poses and contact pushes targeting actors older than
+    /// every group it will pass, including the one held by this writer.
+    /// Never cross a completion, affected ID or other gameplay packet.
     #[expect(
         clippy::needless_pass_by_ref_mut,
         reason = "only the exclusive writer can drain poses"
@@ -473,13 +487,23 @@ impl PacketReceiver<super::OutgoingPacket, Bytes> {
             skip += 1;
         }
         let room = super::MAX_BATCH_PACKETS.saturating_sub(out.len());
-        let count = state.frames.iter().skip(skip).take(room).take_while(|entry| {
-            matches!(entry, Entry::Packet(frame)
-                if super::remote_pose_target(frame, own_id).is_some_and(|id| id > 0 && id < first_id))
-        }).count();
+        let count = state
+            .frames
+            .iter()
+            .skip(skip)
+            .take(room)
+            .take_while(|entry| {
+                let target = match entry {
+                    Entry::Packet(frame) => super::remote_pose_target(frame, own_id),
+                    Entry::CollisionPush(frame) => super::collision_push_target(frame, own_id),
+                    _ => None,
+                };
+                target.is_some_and(|id| id > 0 && id < first_id)
+            })
+            .count();
         if count > 0 {
             for entry in state.frames.drain(skip..skip + count) {
-                if let Entry::Packet(frame) = entry {
+                if let Entry::Packet(frame) | Entry::CollisionPush(frame) = entry {
                     out.push(frame);
                 }
             }
@@ -541,7 +565,7 @@ impl Drop for PendingWrites<'_> {
         }
         for entry in self.receiver.take_unsent() {
             abandoned += match entry {
-                Entry::Packet(packet) => packet.data.len(),
+                Entry::Packet(packet) | Entry::CollisionPush(packet) => packet.data.len(),
                 Entry::Spawns(batch) => batch.byte_len,
                 Entry::Actors { frames, next } => frames[next..].iter().map(Bytes::len).sum(),
             };
