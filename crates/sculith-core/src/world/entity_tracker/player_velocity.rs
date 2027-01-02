@@ -3,9 +3,9 @@
 //! per connection and flush it before that connection's own impulse.
 
 use super::{
-    BedrockConnectionPacketSentEvent, Bytes, CEntityVelocity, CSetActorMotion, ClientPlatform,
-    Entity, EntityBase, FxHashMap, JavaByVersion, MIN_INDEXED_PLAYER_VIEWS, PacketSentEvent,
-    Player, Relaxed, Server, SharedJavaPackets, World,
+    BedrockClient, BedrockConnectionPacketSentEvent, Bytes, CEntityVelocity, CSetActorMotion,
+    ClientPlatform, Entity, EntityBase, FxHashMap, JavaByVersion, JavaMinecraftVersion,
+    MIN_INDEXED_PLAYER_VIEWS, PacketSentEvent, Player, Relaxed, Server, SharedJavaPackets, World,
 };
 use crate::net::{PacketObserverHint, bedrock::OutgoingPacket};
 use std::cell::OnceCell;
@@ -25,26 +25,59 @@ struct Motion {
 }
 
 impl Motion {
-    fn frame(&self, viewer: &ClientPlatform) -> Option<Bytes> {
-        match viewer {
-            ClientPlatform::Java(client) => {
-                let version = client.version.load().native_codec();
-                self.java_frames
-                    .get(version)
-                    .get_or_init(|| World::encode_broadcast(&self.java, version))
-                    .clone()
-            }
-            ClientPlatform::Bedrock(client) => self
-                .bedrock_frame
-                .get_or_init(|| match client.serialize_packet(&self.bedrock) {
-                    Ok(frame) => Some(frame),
-                    Err(error) => {
-                        tracing::error!(%error, "Could not encode a Bedrock watcher velocity");
-                        None
-                    }
-                })
-                .clone(),
+    fn java_frame(&self, version: JavaMinecraftVersion) -> Option<Bytes> {
+        self.java_frames
+            .get(version)
+            .get_or_init(|| World::encode_broadcast(&self.java, version))
+            .clone()
+    }
+
+    fn bedrock_frame(&self, client: &BedrockClient) -> Option<Bytes> {
+        self.bedrock_frame
+            .get_or_init(|| match client.serialize_packet(&self.bedrock) {
+                Ok(frame) => Some(frame),
+                Err(error) => {
+                    tracing::error!(%error, "Could not encode a Bedrock watcher velocity");
+                    None
+                }
+            })
+            .clone()
+    }
+}
+
+// Cache only a complete ordered group for the lifetime of this drain.
+// A partial mask may represent a hidden actor or an earlier impulse.
+struct Batch<'a> {
+    motions: &'a [Motion],
+    complete: JavaByVersion<OnceCell<SharedJavaPackets>>,
+}
+
+impl<'a> Batch<'a> {
+    fn new(motions: &'a [Motion]) -> Self {
+        Self {
+            motions,
+            complete: JavaByVersion::default(),
         }
+    }
+
+    fn selected(&self, mut mask: u64) -> impl Iterator<Item = &Motion> {
+        std::iter::from_fn(move || {
+            if mask == 0 {
+                return None;
+            }
+            let i = mask.trailing_zeros() as usize;
+            mask &= mask - 1;
+            Some(&self.motions[i])
+        })
+    }
+
+    fn java(&self, mask: u64, version: JavaMinecraftVersion) -> SharedJavaPackets {
+        let mut frames = Vec::with_capacity(mask.count_ones() as usize);
+        frames.extend(
+            self.selected(mask)
+                .filter_map(|motion| motion.java_frame(version)),
+        );
+        SharedJavaPackets::from(frames)
     }
 }
 
@@ -56,30 +89,33 @@ struct Audience {
 impl Audience {
     fn send(
         &mut self,
-        motions: &[Motion],
+        batch: &Batch<'_>,
         observers: Option<&PacketObserverHint<'_>>,
         scratch: &mut Vec<OutgoingPacket>,
     ) {
-        if self.mask == 0 {
+        let mask = std::mem::take(&mut self.mask);
+        if mask == 0 {
             return;
         }
-        let mut mask = std::mem::take(&mut self.mask);
-        let frames = std::iter::from_fn(|| {
-            while mask != 0 {
-                let i = mask.trailing_zeros() as usize;
-                mask &= mask - 1;
-                if let Some(data) = motions[i].frame(&self.client) {
-                    return Some(data);
-                }
-            }
-            None
-        });
         match self.client.as_ref() {
             ClientPlatform::Java(client) => {
-                let packets = SharedJavaPackets::from(frames.collect::<Vec<_>>());
-                client.try_enqueue_shared_with_observer_hint(&packets, observers);
+                let version = client.version.load().native_codec();
+                let subset;
+                let packets = if mask.count_ones() as usize == batch.motions.len() {
+                    batch
+                        .complete
+                        .get(version)
+                        .get_or_init(|| batch.java(mask, version))
+                } else {
+                    subset = batch.java(mask, version);
+                    &subset
+                };
+                client.try_enqueue_shared_with_observer_hint(packets, observers);
             }
             ClientPlatform::Bedrock(client) => {
+                let frames = batch
+                    .selected(mask)
+                    .filter_map(|motion| motion.bedrock_frame(client));
                 client.enqueue_watcher_velocities(frames, observers, scratch);
             }
         }
@@ -168,6 +204,11 @@ impl<'a> PlayerVelocities<'a> {
         if self.motions.len() == SOURCES || self.viewers.len() + viewers.len() > MAX_RECIPIENTS {
             self.flush();
         }
+        if self.motions.is_empty() {
+            let size = viewers.len() + 1;
+            self.viewers.reserve(size.min(MAX_RECIPIENTS));
+            self.motions.reserve(size.min(SOURCES));
+        }
         let bit = 1u64 << self.motions.len();
         self.motions.push(Motion {
             java,
@@ -191,13 +232,18 @@ impl<'a> PlayerVelocities<'a> {
 
     pub(crate) fn before_impulse(&mut self, client: &Arc<ClientPlatform>) {
         if let Some(viewer) = self.viewers.get_mut(&Arc::as_ptr(client).addr()) {
-            viewer.send(&self.motions, self.observers.as_ref(), &mut self.scratch);
+            viewer.send(
+                &Batch::new(&self.motions),
+                self.observers.as_ref(),
+                &mut self.scratch,
+            );
         }
     }
 
     pub(crate) fn flush(&mut self) {
+        let batch = Batch::new(&self.motions);
         for (_, mut viewer) in self.viewers.drain() {
-            viewer.send(&self.motions, self.observers.as_ref(), &mut self.scratch);
+            viewer.send(&batch, self.observers.as_ref(), &mut self.scratch);
         }
         self.motions.clear();
     }
@@ -208,8 +254,78 @@ mod tests {
     use super::*;
     use crate::net::{bedrock::mixed_block_session, java::JavaClient};
     use sculith_data::entity::EntityType;
-    use sculith_util::{math::vector3::Vector3, version::JavaMinecraftVersion};
+    use sculith_util::math::vector3::Vector3;
     use uuid::Uuid;
+
+    #[tokio::test]
+    async fn only_complete_velocity_masks_share_a_batch_for_the_same_codec()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let folder = tempfile::tempdir()?;
+        let (_server, world, [bedrock, java], client) = mixed_block_session(&folder).await;
+        let je = java.client.java().ok_or("missing Java client")?;
+        je.set_player(java.clone());
+        let entity = bedrock.get_entity();
+        let mut motions = Vec::with_capacity(SOURCES);
+        for i in 0..SOURCES {
+            entity
+                .velocity
+                .store(Vector3::new(i as f64 / 64.0, 0.5, -0.25));
+            let (java, bedrock) = entity.watcher_motion();
+            motions.push(Motion {
+                java,
+                bedrock,
+                java_frames: JavaByVersion::default(),
+                bedrock_frame: OnceCell::new(),
+            });
+        }
+        let batch = Batch::new(&motions);
+        let observers = PacketObserverHint::capture(&world.server);
+        let mut audience = Audience {
+            client: java.client.clone(),
+            mask: 0,
+        };
+        let mut scratch = Vec::new();
+        for version in [JavaMinecraftVersion::V_26_3, JavaMinecraftVersion::V_26_4_1] {
+            je.version.store(version);
+            let encoded = motions
+                .iter()
+                .map(|motion| JavaClient::serialize_packet_for_version(&motion.java, version))
+                .collect::<Result<Vec<_>, _>>()?;
+            let sparse = 1 | (1u64 << 63);
+            let ends = [encoded[0].clone(), encoded[SOURCES - 1].clone()];
+            assert_eq!(
+                batch.java(sparse, version),
+                SharedJavaPackets::from(ends.clone())
+            );
+            let complete = batch.complete.get(version);
+            let mut bytes = je.pending_bytes.load(Relaxed);
+            for (index, mask) in [sparse, u64::MAX, sparse, u64::MAX].into_iter().enumerate() {
+                audience.mask = mask;
+                audience.send(&batch, observers.as_ref(), &mut scratch);
+                assert_eq!(audience.mask, 0);
+                let sent = if mask == sparse {
+                    ends.as_slice()
+                } else {
+                    encoded.as_slice()
+                };
+                bytes += sent.iter().map(Bytes::len).sum::<usize>();
+                assert_eq!(je.pending_bytes.load(Relaxed), bytes);
+                if index == 0 {
+                    assert!(complete.get().is_none());
+                } else {
+                    assert_eq!(
+                        complete.get(),
+                        Some(&SharedJavaPackets::from(encoded.clone()))
+                    );
+                }
+            }
+        }
+        je.clear_player();
+        world.players.store(Arc::default());
+        client.close().await;
+        world.level.shutdown().await;
+        Ok(())
+    }
 
     #[tokio::test]
     async fn velocities_keep_each_viewers_order_across_an_impulse_and_a_full_mask()
