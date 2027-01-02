@@ -8,9 +8,29 @@ import tempfile
 
 from full_pack_encounters import NAME, Observer, PROTOCOL, VERSIONS, asset
 from java_native import setup
+from java_profiles import wire_id
 from prepare_flat import command, running
-from shared_resources import Fields, free_port
+from shared_resources import Fields, free_port, varint
 
+
+GOLEM = wire_id(PROTOCOL, "entity_type", asset("entities.json")["iron_golem"]["id"])
+
+# Primary and neighbouring golem health loss on Paper 26.4.1 build 94.
+MELEE = (
+    ("diamond_sword", None, 7, 1),
+    ("diamond_axe", None, 9, 0),
+    ("iron_hoe", None, 1, 0),
+    ('diamond_sword[minecraft:enchantments={"minecraft:sharpness":5}]', None, 10, 4),
+    ("diamond_sword", "strength", 10, 1),
+    ("diamond_sword", "weakness", 3, 1),
+    ('diamond_sword[minecraft:enchantments={"minecraft:sharpness":5,"minecraft:sweeping_edge":3}]',
+     None, 10, 9.25),
+    ("diamond_axe", "strength", 12, 0),
+    ("mace", None, 6, 0),
+    ("netherite_sword", None, 8, 1),
+    ("iron_sword", None, 6, 1),
+    ("wooden_pickaxe", None, 2, 0),
+)
 
 BLASTS = (
     ("creeper", 3, "{ignited:1b,Fuse:1s}", 16.750),
@@ -21,6 +41,7 @@ BLASTS = (
 
 class Survivor(Observer):
     def __init__(self, port, process, log):
+        self.golems = []
         self.health = None
         self.effects = []
         super().__init__(port, process, log)
@@ -28,7 +49,13 @@ class Survivor(Observer):
     def receive(self):
         packet, fields = super().receive()
         if self.position is not None:
-            if packet == self.cb["set_health"]:
+            if packet == self.cb["add_entity"]:
+                actor = Fields(fields.data[fields.offset:])
+                entity = actor.vi()
+                actor.take(16)
+                if actor.vi() == GOLEM:
+                    self.golems.append(entity)
+            elif packet == self.cb["set_health"]:
                 self.health = struct.unpack_from(">f", fields.data, fields.offset)[0]
             elif packet == self.cb["update_mob_effect"]:
                 effect = Fields(fields.data[fields.offset:])
@@ -70,6 +97,50 @@ def falls(viewer, rounds):
             print(f"FALL_RESULT trial={trial} height={height} damage={lost} corrections={viewer.corrections - corrections}")
             assert lost == height - 3 and viewer.corrections == corrections
             viewer.pump(0.65)
+
+
+def melee(viewer):
+    viewer.fill("overworld", (5, 99, 6), (12, 99, 12), "obsidian")
+    viewer.teleport("overworld", 8.5, 100, 8.5)
+    viewer.wait_for(lambda: viewer.position == (8.5, 100.0, 8.5), "melee arena")
+    viewer.send(viewer.sb["move_player_pos"], struct.pack(">dddB", 8.5, 100.0, 8.5, 1))
+    viewer.send(viewer.sb["client_tick_end"])
+
+    def spawn(tag, x):
+        before = len(viewer.golems)
+        data = f'{{Tags:["{tag}"],NoAI:1b,Silent:1b,PersistenceRequired:1b}}'
+        viewer.query(f"summon minecraft:iron_golem {x} 100 10.5 {data}", "Summoned new")
+        viewer.wait_for(lambda: len(viewer.golems) > before, tag)
+        return viewer.golems[before]
+
+    def health(tag):
+        match = viewer.query(f"data get entity @e[tag={tag},limit=1] Health 100",
+                             r"after scale factor of 100\.00 is (\d+)")
+        return int(match[1]) / 100
+
+    for index, (item, effect, damage, sweep) in enumerate(MELEE):
+        command(viewer.process, f"effect clear {NAME}")
+        if effect:
+            viewer.query(f"effect give {NAME} minecraft:{effect} 100 0 true", "Applied effect")
+        viewer.query(f"item replace entity {NAME} weapon.mainhand with minecraft:{item} 1", "Replaced")
+        main, near = f"primary{index}", f"near{index}"
+        target = spawn(main, 8.5)
+        spawn(near, 10.2)
+        assert health(main) == health(near) == 100
+        # Fully charge even the mace. The client and server need not run at equal speed.
+        ready = viewer.age() + 36
+        viewer.pump(1.7)
+        viewer.wait_for(lambda: viewer.age() >= ready, "weapon charge")
+        viewer.send(viewer.sb["attack"], varint(target))
+        viewer.send(viewer.sb["client_tick_end"])
+        viewer.wait_for(lambda: health(main) < 100, item)
+        actual = (100 - health(main), 100 - health(near))
+        print(f"MELEE_RESULT item={item} effect={effect} primary={actual[0]} sweep={actual[1]}")
+        assert actual == (damage, sweep), (item, effect, actual, (damage, sweep))
+        for tag in (main, near):
+            viewer.query(f"kill @e[tag={tag}]", "Killed")
+    command(viewer.process, f"clear {NAME}")
+    command(viewer.process, f"effect clear {NAME}")
 
 
 def drinks(viewer):
@@ -173,6 +244,7 @@ def main():
             viewer.teleport("overworld", 8.5, 100, 8.5)
             viewer.ready("overworld", 8, 100, 8)
             falls(viewer, args.rounds)
+            melee(viewer)
             drinks(viewer)
             blasts(viewer, args.rounds)
         print("PASS full-pack player damage and potions")
