@@ -69,6 +69,7 @@ func run() error {
 	var pickActors actorPickRegistry
 	var creativeItems creativeRegistry
 	var inventory inventoryClient
+	var particles particleReader
 	reconnect := len(os.Args) == 3 && os.Args[2] == "--reconnect"
 	modelMode := len(os.Args) == 3 && (os.Args[2] == "--models-check" || os.Args[2] == "--model-snapshot" || os.Args[2] == "--model-unavailable")
 	d.IdentityData.DisplayName = "ForkProbe"
@@ -210,6 +211,10 @@ func run() error {
 	}
 	if len(os.Args) == 3 && os.Args[2] == "--forms-check" {
 		d.IdentityData.DisplayName = "FormBedrock"
+	}
+	if len(os.Args) == 3 && (os.Args[2] == "--particle-check" || os.Args[2] == "--particle-command-check") {
+		particles.frames = newParticleFrames()
+		d.PacketFunc = particles.capture
 	}
 	if tracking {
 		fmt.Fprintf(os.Stderr, "TRACK Bedrock=%d %s DialContext\n", protocol.CurrentProtocol, os.Args[2])
@@ -357,14 +362,12 @@ func run() error {
 	if len(os.Args) == 3 && os.Args[2] == "--forms-check" {
 		return checkForms(c)
 	}
-	if len(os.Args) == 3 && os.Args[2] == "--particle-check" {
-		return checkParticles(c)
-	}
-	if len(os.Args) == 3 && os.Args[2] == "--particle-command-check" {
-		if err := checkParticles(c); err != nil {
+	if particles.frames != nil {
+		particles.packetSource = c
+		if err := checkParticles(&particles); err != nil || os.Args[2] == "--particle-check" {
 			return err
 		}
-		return checkParticleCommands(c)
+		return checkParticleCommands(&particles)
 	}
 
 	if len(os.Args) == 3 && os.Args[2] == "--sound-check" {
