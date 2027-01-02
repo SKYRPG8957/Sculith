@@ -1,4 +1,4 @@
-//! Java SpawnData.custom_spawn_rules. Omitting the compound uses the mob's
+//! Java `SpawnData.custom_spawn_rules`. Omitting the compound uses the mob's
 //! normal placement rules. An explicit empty compound allows any light level.
 use sculith_nbt::{compound::NbtCompound, tag::NbtTag};
 use sculith_util::math::position::BlockPos;

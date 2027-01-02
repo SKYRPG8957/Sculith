@@ -342,7 +342,7 @@ impl<P> Spawner<P> {
                     .record_origin(entity.as_ref());
                 // A spawn callback can replace the template, even with the same mob ID.
                 world.spawn_entity_with_init(entity, still_current, |entity| {
-                    template.init(entity, world)
+                    template.init(entity, world);
                 })
             } else {
                 finalize_spawn(
@@ -425,21 +425,23 @@ fn prepare_spawn(
     if !world.is_space_empty(bounds) {
         return None;
     }
-    // Custom lighting replaces the normal placement predicate, not difficulty,
-    // collisions or either spawn callback. Evaluate at the candidate's feet.
-    let permitted = match rules.and_then(|t| t.lighting) {
-        Some(rules) => {
+    // Apply custom light checks at the candidate's feet. Collision and
+    // difficulty constraints still apply even with an empty override.
+    let permitted = rules.and_then(|t| t.lighting).map_or_else(
+        || {
+            crate::entity::r#type::check_spawn_rules(
+                entity_type,
+                world,
+                &pos,
+                world.is_thundering(),
+                crate::entity::mob::spawn::EntitySpawnReason::Spawner,
+            )
+        },
+        |limits| {
             crate::entity::r#type::can_spawn_at_difficulty(entity_type, world)
-                && rules.allows(world, &pos)
-        }
-        None => crate::entity::r#type::check_spawn_rules(
-            entity_type,
-            world,
-            &pos,
-            world.is_thundering(),
-            crate::entity::mob::spawn::EntitySpawnReason::Spawner,
-        ),
-    };
+                && limits.allows(world, &pos)
+        },
+    );
     if !permitted {
         return None;
     }
