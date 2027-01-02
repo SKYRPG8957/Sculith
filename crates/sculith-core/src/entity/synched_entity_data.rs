@@ -207,6 +207,24 @@ impl SynchedEntityData {
         }
     }
 
+    pub(super) fn arrow_base(air: i32, silent: bool, no_gravity: bool) -> Self {
+        use sculith_data::tracked_data::entity::{
+            DATA_AIR_SUPPLY_ID, DATA_NO_GRAVITY, DATA_SILENT,
+        };
+        use sculith_protocol::codec::var_int::VarInt;
+
+        // Three base fields and up to four projectile fields, all unpublished.
+        let mut items = HashMap::with_capacity(7);
+        let mut initial = TrackerInit::Unpublished(&mut items);
+        initial.set(DATA_AIR_SUPPLY_ID, VarInt(air));
+        initial.set(DATA_SILENT, silent);
+        initial.set(DATA_NO_GRAVITY, no_gravity);
+        Self {
+            items: Mutex::new(items),
+            is_dirty: AtomicBool::new(false),
+        }
+    }
+
     /// Registers a tracked value with the default the client already assumes, so it
     /// is only sent once something actually sets it.
     pub fn define<T: MetadataSerializer + Clone + Send + Sync + 'static>(

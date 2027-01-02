@@ -113,17 +113,17 @@ impl PreparedChunkMobs {
 
 pub(super) type ChunkActor = (Vector2<i32>, Arc<dyn EntityBase>);
 
-pub(super) struct EntityRegistration<'a> {
+pub(super) struct EntityRegistration<'a, Ids: AsRef<[Uuid]> = [Uuid; 1]> {
     active: &'a Mutex<FxHashSet<Uuid>>,
-    uuid: Uuid,
+    ids: Ids,
 }
 
-impl Drop for EntityRegistration<'_> {
+impl<Ids: AsRef<[Uuid]>> Drop for EntityRegistration<'_, Ids> {
     fn drop(&mut self) {
-        self.active
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .remove(&self.uuid);
+        let mut pending = self.active.lock().unwrap_or_else(PoisonError::into_inner);
+        for uuid in self.ids.as_ref() {
+            pending.remove(uuid);
+        }
     }
 }
 
@@ -295,13 +295,28 @@ impl World {
     }
 
     pub(super) fn reserve_entity_registration(&self, uuid: Uuid) -> Option<EntityRegistration<'_>> {
+        self.reserve_entity_registrations([uuid])
+    }
+
+    // Hold the same lock as chunk restoration for the entire admission. A
+    // failed insert can refer to a previous group or an earlier ID in this one.
+    pub(super) fn reserve_entity_registrations<Ids: AsRef<[Uuid]>>(
+        &self,
+        ids: Ids,
+    ) -> Option<EntityRegistration<'_, Ids>> {
         let active = &self.entity_index.registering;
         let mut pending = active.lock().unwrap_or_else(PoisonError::into_inner);
-        if pending.contains(&uuid) || contains_live_uuid(&self.entities.load(), uuid) {
-            return None;
+        let live = self.entities.load();
+        let group = ids.as_ref();
+        for (offset, &uuid) in group.iter().enumerate() {
+            if contains_live_uuid(&live, uuid) || !pending.insert(uuid) {
+                for previous in &group[..offset] {
+                    pending.remove(previous);
+                }
+                return None;
+            }
         }
-        pending.insert(uuid);
-        Some(EntityRegistration { active, uuid })
+        Some(EntityRegistration { active, ids })
     }
 
     pub(crate) fn queue_entity_chunk_changes(
@@ -1465,6 +1480,26 @@ mod tests {
         let saved = reloaded.data.lock().unwrap().clone();
         assert_eq!(saved.len(), 1);
         assert_eq!(saved[0].get_uuid("UUID"), Some(uuid));
+        world.level.shutdown().await;
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn registration_conflicts_release_only_the_new_prefix()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let folder = tempfile::tempdir()?;
+        let world = world(&folder);
+        let [a, b, c] = [1, 2, 3].map(Uuid::from_u128);
+        let first = world.reserve_entity_registration(b).ok_or("first claim")?;
+        assert!(world.reserve_entity_registrations([a, c, b]).is_none());
+        assert!(world.reserve_entity_registration(b).is_none());
+        assert!(world.reserve_entity_registrations([a, c, a]).is_none());
+        let next = world.reserve_entity_registrations([a, c]).ok_or("retry")?;
+        assert!(world.reserve_entity_registration(c).is_none());
+        drop(first);
+        assert!(world.reserve_entity_registrations([b, c]).is_none());
+        drop(next);
+        assert!(world.reserve_entity_registrations([a, b, c]).is_some());
         world.level.shutdown().await;
         Ok(())
     }

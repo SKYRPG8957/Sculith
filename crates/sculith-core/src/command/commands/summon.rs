@@ -1,5 +1,5 @@
 use crate::command::{CommandSender, context::command_source::CommandSource};
-use crate::entity::{Entity, EntityBase};
+use crate::entity::{Entity, EntityBase, arrow_spawn::ArrowSpawnData};
 use sculith_data::{entity::EntityType, translation};
 use sculith_nbt::compound::NbtCompound;
 use sculith_util::PermissionLvl;
@@ -213,17 +213,25 @@ impl CommandExecutor for SummonExecutor {
         // All forks resolved to one block, with no supplied UUIDs or passengers.
         // Share the terrain lookup only if the group is admitted. Each arrow
         // still gets a distinct identity, independent NBT and normal tracking.
-        let biome = std::cell::OnceCell::new();
+        let shared = std::cell::OnceCell::new();
         world.try_spawn_arrow_group(server, sources.len(), || {
-            let biome =
-                *biome.get_or_init(|| world.level.get_rough_biome(&BlockPos::floored_v(pos)));
-            let entity = from_base(Entity::from_identity_in_biome(
+            let initial = shared.get_or_init(|| {
+                (
+                    world.level.get_rough_biome(&BlockPos::floored_v(pos)),
+                    nbt.and_then(ArrowSpawnData::read),
+                )
+            });
+            let base = Entity::from_identity_in_biome(
                 (Entity::reserve_ids(1), Uuid::new_v4()),
                 world.clone(),
                 pos,
                 kind,
-                biome,
-            ));
+                initial.0,
+            );
+            if let Some(data) = &initial.1 {
+                return Arc::new(data.create(base));
+            }
+            let entity = from_base(base);
             if let Some(tag) = nbt {
                 entity.read_nbt_non_mut(tag);
                 entity.get_entity().set_pos(pos);

@@ -131,6 +131,71 @@ fn check_pair(
 }
 
 #[tokio::test]
+async fn shared_summon_fields_match_the_loader_without_sharing_live_state() -> Result<()> {
+    use crate::entity::arrow_spawn::ArrowSpawnData;
+    let folder = tempfile::tempdir()?;
+    let world = crate::entity::ai::test_support::world(&folder);
+    let mut configured = NbtCompound::new();
+    configured.put_list(
+        "Tags",
+        vec![
+            NbtTag::String("group".into()),
+            NbtTag::String("group".into()),
+        ],
+    );
+    configured.put_bool("NoGravity", true);
+    configured.put_bool("Silent", true);
+    configured.put_bool("Invulnerable", true);
+    configured.put_bool("OnGround", true);
+    configured.put_short("Air", 128);
+    for kind in [&EntityType::ARROW, &EntityType::SPECTRAL_ARROW] {
+        for tag in [&NbtCompound::new(), &configured] {
+            let data = ArrowSpawnData::read(tag).ok_or("unrecognized base fields")?;
+            let create = || data.create(actor(&world, kind).entity);
+            let standard = actor(&world, kind);
+            standard.read_nbt_non_mut(tag);
+            let mut first: Arc<dyn EntityBase> = Arc::new(create());
+            let sibling = create();
+            assert!(initialize_unpublished_arrow(&mut first));
+            check_pair(
+                first.as_ref(),
+                &standard,
+                if kind == &EntityType::ARROW { 7 } else { 6 },
+                false,
+            )?;
+            let mut actual = NbtCompound::new();
+            let mut expected = NbtCompound::new();
+            first.write_nbt(&mut actual);
+            standard.write_nbt(&mut expected);
+            assert_eq!(actual, expected);
+            let base = first.get_entity();
+            assert_eq!(
+                base.get_scoreboard_tags(),
+                sibling.entity.get_scoreboard_tags()
+            );
+            assert!(base.add_scoreboard_tag("edited"));
+            base.set_has_no_gravity(!sibling.entity.has_no_gravity());
+            assert!(base.synched_data.is_dirty());
+            assert_ne!(base.has_no_gravity(), sibling.entity.has_no_gravity());
+            assert!(!sibling.entity.has_scoreboard_tag("edited"));
+            assert_eq!(
+                sibling.entity.has_no_gravity(),
+                standard.entity.has_no_gravity()
+            );
+        }
+    }
+    for key in [
+        "crit", "item", "Team", "Pos", "Owner", "inGround", "Fire", "other",
+    ] {
+        let mut custom = configured.clone();
+        custom.put_bool(key, true);
+        assert!(ArrowSpawnData::read(&custom).is_none());
+    }
+    world.level.shutdown().await;
+    Ok(())
+}
+
+#[tokio::test]
 async fn unpublished_arrow_metadata_matches_pairing_and_tracks_only_later_edits() -> Result<()> {
     let folder = tempfile::tempdir()?;
     let world = crate::entity::ai::test_support::world(&folder);

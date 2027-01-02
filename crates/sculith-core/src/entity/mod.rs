@@ -77,6 +77,7 @@ use uuid::Uuid;
 pub mod ageable;
 pub mod ai;
 pub mod area_effect_cloud;
+pub(crate) mod arrow_spawn;
 pub mod attributes;
 mod block_sound;
 pub mod boss;
@@ -2508,6 +2509,15 @@ impl Entity {
         self.scoreboard_tags
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    fn scoreboard_tags_from_nbt(nbt: &NbtCompound) -> HashSet<String> {
+        nbt.get_list("Tags")
+            .into_iter()
+            .flatten()
+            .filter_map(|tag| tag.extract_string().map(str::to_owned))
+            .take(MAX_SCOREBOARD_TAGS)
+            .collect()
     }
 
     fn replace_scoreboard_tags(&self, names: HashSet<String>) {
@@ -6911,14 +6921,7 @@ impl Entity {
             .unwrap_or_else(std::sync::PoisonError::into_inner) =
             custom_data.cloned().unwrap_or_default();
 
-        self.replace_scoreboard_tags(
-            nbt.get_list("Tags")
-                .into_iter()
-                .flatten()
-                .filter_map(|tag| tag.extract_string().map(str::to_owned))
-                .take(MAX_SCOREBOARD_TAGS)
-                .collect(),
-        );
+        self.replace_scoreboard_tags(Self::scoreboard_tags_from_nbt(nbt));
 
         if let Some(team_name) = nbt.get_string("Team") {
             self.join_team(team_name);

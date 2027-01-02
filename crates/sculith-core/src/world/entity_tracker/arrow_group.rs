@@ -340,7 +340,7 @@ impl World {
         }
         let mut clock = crate::world::tick_phases::trace_entity_work().then(Instant::now);
         let mut entities: Vec<_> = (0..count).map(|_| make()).collect();
-        let mut registrations = Vec::with_capacity(count);
+        let mut identities = Vec::with_capacity(count);
         for entity in &entities {
             let base = entity.get_entity();
             if !(entity.as_ref() as &dyn std::any::Any).is::<ArrowEntity>()
@@ -350,8 +350,9 @@ impl World {
             {
                 return None;
             }
-            registrations.push(self.reserve_entity_registration(base.entity_uuid)?);
+            identities.push(base.entity_uuid);
         }
+        let registrations = self.reserve_entity_registrations(identities)?;
 
         let reserve_ns = phase_ns(&mut clock);
         let mut trackers = Vec::with_capacity(count);

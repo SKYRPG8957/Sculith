@@ -33,11 +33,29 @@ enum Read<'a, A> {
     Writer(&'a mut Option<Arc<Spawns<A>>>),
 }
 
+const SPAWN_LOOKAHEAD: usize = 16;
+
+#[derive(Clone, Copy)]
+enum Waiting {
+    Any,
+    Motion(MotionBatch),
+    Gameplay,
+}
+
+impl Waiting {
+    const fn motion(self) -> Option<MotionBatch> {
+        match self {
+            Self::Motion(batch) => Some(batch),
+            Self::Any | Self::Gameplay => None,
+        }
+    }
+}
+
 struct State<T, A> {
     frames: VecDeque<Entry<T, A>>,
     closed: bool,
     reader: Option<Waker>,
-    motion: Option<MotionBatch>,
+    waiting: Waiting,
 }
 
 struct Shared<T, A> {
@@ -71,7 +89,7 @@ impl<T: From<A>, A: Clone> Shared<T, A> {
         let mut visible = state.frames.len();
         let mut room = limit;
         let reader = state.reader.take();
-        state.motion = None;
+        state.waiting = Waiting::Any;
         loop {
             let mut actors = None;
             while room != 0 && visible != 0 {
@@ -132,7 +150,7 @@ pub(super) fn channel<T, A>() -> (PacketSender<T, A>, PacketReceiver<T, A>) {
             frames: VecDeque::new(),
             closed: false,
             reader: None,
-            motion: None,
+            waiting: Waiting::Any,
         }),
     });
     (PacketSender(Arc::clone(&shared)), PacketReceiver(shared))
@@ -152,7 +170,7 @@ impl<T: From<A>, A: Clone> PacketSender<T, A> {
         self.append(Entry::Packet(packet), |state, _, entry| {
             // Actors always wake a motion wait. All slots counted while the
             // motion timer is armed are therefore individual poses.
-            state.motion.is_some_and(|batch| {
+            state.waiting.motion().is_some_and(|batch| {
                 state.frames.len() + 1 < batch.room
                     && matches!(entry, Entry::Packet(frame) if ordinary(frame, batch.own_id))
             })
@@ -178,7 +196,7 @@ impl<T: From<A>, A: Clone> PacketSender<T, A> {
                 return Err(SendError(packet));
             }
             let gathering = state.reader.is_some()
-                && state.motion.is_some_and(|batch| {
+                && state.waiting.motion().is_some_and(|batch| {
                     packets.len() < batch.room.saturating_sub(state.frames.len())
                         && packets
                             .as_slice()
@@ -219,8 +237,14 @@ impl<T: From<A>, A: Clone> PacketSender<T, A> {
                 next: 0,
             },
         };
-        self.append(entry, |state, reader, _| {
-            state.motion.is_none() && delivery.defer(reader, state.frames.is_empty())
+        self.append(entry, |state, reader, entry| match state.waiting {
+            Waiting::Any => delivery.defer(reader, state.frames.is_empty()),
+            Waiting::Motion(_) => false,
+            // A paced writer already has a timer. Another shared group cannot
+            // interrupt it until the bounded queue lookahead is exhausted.
+            Waiting::Gameplay => {
+                matches!(entry, Entry::Spawns(_)) && state.frames.len() < SPAWN_LOOKAHEAD
+            }
         })
     }
 
@@ -324,9 +348,9 @@ impl<T: From<A>, A: Clone> PacketReceiver<T, A> {
         coop::cooperative(poll_fn(|cx| {
             let mut state = self.0.lock();
             if state.frames.is_empty() && limit != 0 && !state.closed {
-                state.motion = match &read {
-                    Read::Motion(batch) => Some(*batch),
-                    _ => None,
+                state.waiting = match &read {
+                    Read::Motion(batch) => Waiting::Motion(*batch),
+                    _ => Waiting::Any,
                 };
                 if state
                     .reader
@@ -357,7 +381,7 @@ impl<T: From<A>, A: Clone> PacketReceiver<T, A> {
                     count += 1;
                 }
                 let reader = state.reader.take();
-                state.motion = None;
+                state.waiting = Waiting::Any;
                 drop(state);
                 drop(reader);
                 return Poll::Ready(count);
@@ -395,8 +419,6 @@ impl<T: From<A>, A: Clone> PacketReceiver<T, A> {
 }
 
 impl PacketReceiver<super::OutgoingPacket, Bytes> {
-    const LOOKAHEAD: usize = 16;
-
     /// A pacing timer is optional. Do not keep sleeping when gameplay or
     /// a close is waiting behind the burst. Use the same waker as `recv_writer`
     /// so publication and registration remain atomic under the queue lock.
@@ -404,7 +426,7 @@ impl PacketReceiver<super::OutgoingPacket, Bytes> {
         poll_fn(|cx| {
             let mut state = self.0.lock();
             if state.closed
-                || state.frames.len() > Self::LOOKAHEAD
+                || state.frames.len() > SPAWN_LOOKAHEAD
                 || state
                     .frames
                     .iter()
@@ -412,6 +434,7 @@ impl PacketReceiver<super::OutgoingPacket, Bytes> {
             {
                 return Poll::Ready(());
             }
+            state.waiting = Waiting::Gameplay;
             if state
                 .reader
                 .as_ref()
@@ -441,9 +464,10 @@ impl PacketReceiver<super::OutgoingPacket, Bytes> {
     ) {
         let mut state = self.0.lock();
         let reader = state.reader.take();
+        state.waiting = Waiting::Any;
         let mut first_id = current.first_id;
         let mut skip = 0;
-        for entry in state.frames.iter().take(Self::LOOKAHEAD) {
+        for entry in state.frames.iter().take(SPAWN_LOOKAHEAD) {
             let Entry::Spawns(group) = entry else { break };
             first_id = first_id.min(group.first_id);
             skip += 1;
@@ -946,6 +970,97 @@ mod tests {
         assert_eq!(slow.recv_many(&mut out, 1).await, 0);
         assert!(out.into_iter().eq(0..=size + 1));
         assert_eq!(Arc::strong_count(&frames), 1);
+        Ok(())
+    }
+
+    fn shared_group() -> Result<Arc<super::Spawns<bytes::Bytes>>, Box<dyn std::error::Error>> {
+        use bytes::Bytes;
+        use sculith_data::bedrock_packet::ADD_ACTOR;
+
+        let frames: Arc<[Bytes]> = (0..96u8)
+            .map(|i| {
+                let mut actor = [0u8; 96];
+                actor[..3].copy_from_slice(&[ADD_ACTOR as u8, 2, i + 1]);
+                Bytes::copy_from_slice(&actor)
+            })
+            .collect();
+        super::Spawns::prepare(&frames, frames.len() * 96).ok_or_else(|| "no shared spawns".into())
+    }
+
+    #[test]
+    fn paced_writer_wakes_only_when_its_wait_can_finish() -> Result<(), Box<dyn std::error::Error>>
+    {
+        use super::super::{ActorDelivery, OutgoingPacket, with_command_spawns};
+        use super::SPAWN_LOOKAHEAD;
+        use bytes::Bytes;
+        use std::pin::pin;
+        use std::task::{Context, Waker};
+
+        let batch = shared_group()?;
+        let frames = &batch.frames;
+        for stop in 0..4 {
+            let (tx, rx) = super::channel::<OutgoingPacket, Bytes>();
+            let counter = Arc::new(Counter::default());
+            let waker = Waker::from(counter.clone());
+            let mut cx = Context::from_waker(&waker);
+            let mut wait = pin!(rx.gameplay_pending());
+            assert!(wait.as_mut().poll(&mut cx).is_pending());
+            with_command_spawns(|| -> Result<(), Box<dyn std::error::Error>> {
+                for _ in 0..SPAWN_LOOKAHEAD {
+                    tx.send_group(
+                        frames,
+                        Some(&batch),
+                        &mut ActorDelivery::begin(frames.len()),
+                    )?;
+                }
+                Ok(())
+            })?;
+            assert_eq!(counter.0.load(Ordering::Relaxed), 0);
+            match stop {
+                0 => tx.send(OutgoingPacket::normal(Bytes::from_static(&[1])))?,
+                1 => tx.send_group(
+                    frames,
+                    Some(&batch),
+                    &mut ActorDelivery::begin(frames.len()),
+                )?,
+                2 => tx.send_actors(frames, &mut ActorDelivery::begin(frames.len()))?,
+                _ => drop(tx),
+            }
+            assert_eq!(counter.0.load(Ordering::Relaxed), 1);
+            assert!(wait.as_mut().poll(&mut cx).is_ready());
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn cancelled_pacer_does_not_silence_an_idle_writer() -> Result<(), Box<dyn std::error::Error>> {
+        use super::super::{ActorDelivery, OutgoingPacket};
+        use bytes::Bytes;
+        use std::pin::pin;
+        use std::task::{Context, Waker};
+
+        let (tx, mut rx) = super::channel::<OutgoingPacket, Bytes>();
+        let counter = Arc::new(Counter::default());
+        let waker = Waker::from(counter.clone());
+        let mut cx = Context::from_waker(&waker);
+        assert!(
+            pin!(rx.gameplay_pending())
+                .as_mut()
+                .poll(&mut cx)
+                .is_pending()
+        );
+        let mut out = Vec::new();
+        let mut group = None;
+        let mut wait = pin!(rx.recv_writer(&mut out, &mut group));
+        assert!(wait.as_mut().poll(&mut cx).is_pending());
+        let group = shared_group()?;
+        tx.send_group(
+            &group.frames,
+            Some(&group),
+            &mut ActorDelivery::begin(group.frames.len()),
+        )?;
+        assert_eq!(counter.0.load(Ordering::Relaxed), 1);
+        assert!(wait.as_mut().poll(&mut cx).is_ready());
         Ok(())
     }
 
