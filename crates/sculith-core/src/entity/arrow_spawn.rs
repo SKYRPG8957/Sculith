@@ -6,7 +6,7 @@ use super::{
 use sculith_nbt::compound::NbtCompound;
 use std::collections::HashSet;
 
-pub(crate) struct ArrowSpawnData {
+pub struct ArrowSpawnData {
     tags: HashSet<String>,
     no_gravity: bool,
     silent: bool,
