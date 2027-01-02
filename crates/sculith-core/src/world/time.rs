@@ -152,7 +152,13 @@ impl LevelTime {
         let (total_ticks, partial_tick, rate) = self.pack_network_state(advance_time);
 
         world.broadcast_editioned(
-            &CUpdateTime::new_clock(self.world_age, 0, total_ticks, partial_tick, rate),
+            &CUpdateTime::new_clock(
+                self.world_age,
+                world.java_clock_id(),
+                total_ticks,
+                partial_tick,
+                rate,
+            ),
             &CSetTime::new(self.time_of_day as _),
         );
     }
@@ -233,7 +239,14 @@ impl LevelTime {
 }
 
 impl World {
-    pub(crate) fn set_clock_paused(&self, paused: bool) {
+    // Built-in entries in minecraft:world_clock precede appended datapack clocks.
+    pub(crate) fn java_clock_id(&self) -> i32 {
+        i32::from(
+            self.full_vanilla && self.dimension == sculith_data::dimension::Dimension::THE_END,
+        )
+    }
+
+    pub(crate) fn set_clock_paused(&self, paused: bool) -> bool {
         let (time, changed) = {
             let mut time = self
                 .level_time
@@ -243,11 +256,14 @@ impl World {
             time.set_paused(paused);
             (time.clone(), changed)
         };
-        time.send_time(self);
+        if changed || !self.full_vanilla {
+            time.send_time(self);
+        }
         if changed {
             // Bedrock SetTime carries only the day time. Its daylight rule controls advancement.
             self.publish_bedrock_daylight_cycle();
         }
+        changed
     }
 }
 
