@@ -21,3 +21,26 @@ impl MobEffect for HungerMobEffect {
         }
     }
 }
+
+/// Java adds exhaustion each tick, including when the duration is infinite.
+pub(super) struct VanillaHunger;
+
+impl MobEffect for VanillaHunger {
+    fn should_apply_effect_tick(&self, _duration: i32, _amplifier: u8) -> bool {
+        true
+    }
+
+    fn apply_effect_tick(&self, living: &LivingEntity, amplifier: u8) {
+        let world = living.entity.world.load();
+        if let Some(entity) = world.get_entity_by_id(living.entity.entity_id)
+            && let Some(player) = entity.get_player()
+        {
+            let abilities = player.lock_abilities_and_hunger();
+            if !abilities.invulnerable {
+                player
+                    .hunger_manager
+                    .add_exhaustion(0.005 * (f32::from(amplifier) + 1.0));
+            }
+        }
+    }
+}

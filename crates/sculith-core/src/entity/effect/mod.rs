@@ -71,6 +71,16 @@ pub static OOZING: oozing::OozingMobEffect = oozing::OozingMobEffect;
 pub static WEAVING: weaving::WeavingMobEffect = weaving::WeavingMobEffect;
 pub static WIND_CHARGED: wind_charged::WindChargedMobEffect = wind_charged::WindChargedMobEffect;
 
+pub(super) fn ticking_effect(
+    kind: &'static StatusEffect,
+    living: &LivingEntity,
+) -> Option<&'static dyn MobEffect> {
+    if kind == &StatusEffect::HUNGER && living.entity.world.load().full_vanilla {
+        return Some(&hunger::VanillaHunger);
+    }
+    get_mob_effect(kind)
+}
+
 #[must_use]
 pub fn get_mob_effect(effect: &'static StatusEffect) -> Option<&'static dyn MobEffect> {
     if effect == &StatusEffect::REGENERATION {

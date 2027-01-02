@@ -1873,7 +1873,7 @@ impl BedrockClient {
     pub(crate) fn commit_regional_regeneration(
         &self,
         deadline: crate::server::TickDeadline,
-        spends_exhaustion: bool,
+        reserves_drain: bool,
         apply: impl FnOnce() -> bool,
     ) -> bool {
         let available = |clock: &AtomicCell<Option<Instant>>| {
@@ -1882,7 +1882,7 @@ impl BedrockClient {
                 .is_none_or(|previous| deadline.follows(previous))
         };
         if !available(&self.activity.last_food_regeneration)
-            || spends_exhaustion && !available(&self.activity.last_food_drain)
+            || reserves_drain && !available(&self.activity.last_food_drain)
             || !apply()
         {
             return false;
@@ -1890,7 +1890,7 @@ impl BedrockClient {
         self.activity
             .last_food_regeneration
             .store(Some(deadline.at));
-        if spends_exhaustion {
+        if reserves_drain {
             self.activity.last_food_drain.store(Some(deadline.at));
         }
         true

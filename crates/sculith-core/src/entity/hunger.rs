@@ -16,6 +16,7 @@ const MAX_FOOD: u8 = 20;
 const EXHAUSTION_COST: f32 = 4.0;
 const MAX_EXHAUSTION: f32 = 40.0;
 const FOOD_HEAL_TICKS: u32 = 80;
+const SATURATED_HEAL_TICKS: u32 = 10;
 const FOOD_HEAL_EXHAUSTION: f32 = 6.0;
 
 pub struct HungerManager {
@@ -42,7 +43,8 @@ impl HungerManager {
     }
 
     pub(super) fn tick_with_deadline(&self, player: &Player, deadline: Option<TickDeadline>) {
-        let level_info = player.world().level_info.load_full();
+        let world = player.world();
+        let level_info = world.level_info.load_full();
         let difficulty = level_info.difficulty;
         let natural_regen = level_info.game_rules.natural_health_regeneration;
         let client = player
@@ -75,12 +77,16 @@ impl HungerManager {
         let owns_regeneration = (regenerating || deadline.is_none())
             && client.is_none_or(|client| client.claim_food_regeneration(deadline));
         if regenerating {
-            if owns_regeneration && Self::advance_regeneration_timer(&mut timer) {
-                heal_amount = 1.0;
-                exhaustion = (exhaustion + FOOD_HEAL_EXHAUSTION).min(MAX_EXHAUSTION);
+            if owns_regeneration
+                && let Some(cost) =
+                    Self::regeneration_cost(&mut timer, level, saturation, world.full_vanilla)
+            {
+                heal_amount = cost / FOOD_HEAL_EXHAUSTION;
+                exhaustion = (exhaustion + cost).min(MAX_EXHAUSTION);
                 // Bedrock spends the healing cost in the same tick. Respect the
                 // existing drain deadline if either owner spent exhaustion already.
-                if !has_excess
+                if !world.full_vanilla
+                    && !has_excess
                     && exhaustion > EXHAUSTION_COST
                     && (owns_drain || client.is_none_or(|client| client.claim_food_drain(deadline)))
                 {
@@ -137,13 +143,30 @@ impl HungerManager {
         }
     }
 
-    const fn advance_regeneration_timer(timer: &mut u32) -> bool {
+    /// Both tick owners advance the same timer. A full food bar with saturation
+    /// can restore a fraction of a health point, at six exhaustion per point.
+    fn regeneration_cost(
+        timer: &mut u32,
+        level: u8,
+        saturation: f32,
+        full_vanilla: bool,
+    ) -> Option<f32> {
+        let saturated = full_vanilla && level == MAX_FOOD && saturation > 0.0;
+        let interval = if saturated {
+            SATURATED_HEAL_TICKS
+        } else {
+            FOOD_HEAL_TICKS
+        };
         *timer = timer.saturating_add(1);
-        if *timer < FOOD_HEAL_TICKS {
-            return false;
+        if *timer < interval {
+            return None;
         }
         *timer = 0;
-        true
+        Some(if saturated {
+            saturation.min(FOOD_HEAL_EXHAUSTION)
+        } else {
+            FOOD_HEAL_EXHAUSTION
+        })
     }
 
     fn spend_exhaustion(
@@ -196,7 +219,8 @@ impl HungerManager {
         owns: impl FnOnce() -> bool,
         publish: impl FnOnce(RegionalEffectData) -> Option<bool>,
     ) -> bool {
-        let info = player.world().level_info.load_full();
+        let world = player.world();
+        let info = world.level_info.load_full();
         if info.difficulty == Difficulty::Peaceful || !info.game_rules.natural_health_regeneration {
             return false;
         }
@@ -234,13 +258,17 @@ impl HungerManager {
             return true;
         }
         let mut timer = self.tick_timer.load();
-        let heal = Self::advance_regeneration_timer(&mut timer);
+        let cost = Self::regeneration_cost(&mut timer, level, saturation, world.full_vanilla);
         let mut next_health = health;
-        let committed = client.commit_regional_regeneration(deadline, heal, || {
-            if heal {
-                next_health = (health + 1.0).min(max_health);
-                exhaustion = (exhaustion + FOOD_HEAL_EXHAUSTION).min(MAX_EXHAUSTION);
-                Self::spend_exhaustion(&mut level, &mut saturation, &mut exhaustion, info.difficulty);
+        // Reserve the drain for this tick even when it is deferred. The full
+        // pack starts spending new exhaustion at the start of the next tick.
+        let committed = client.commit_regional_regeneration(deadline, cost.is_some(), || {
+            if let Some(cost) = cost {
+                next_health = (health + cost / FOOD_HEAL_EXHAUSTION).min(max_health);
+                exhaustion = (exhaustion + cost).min(MAX_EXHAUSTION);
+                if !world.full_vanilla {
+                    Self::spend_exhaustion(&mut level, &mut saturation, &mut exhaustion, info.difficulty);
+                }
                 if !living.entity.synched_data.try_publish_value(DATA_HEALTH_ID, next_health, |java| {
                     publish(RegionalEffectData {
                         java,
@@ -404,3 +432,6 @@ impl NBTStorage for HungerManager {
 }
 
 impl NBTStorageInit for HungerManager {}
+
+#[cfg(test)]
+mod tests;

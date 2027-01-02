@@ -3917,7 +3917,7 @@ impl LivingEntity {
                     effect.duration
                 };
 
-                if let Some(mob_effect) = crate::entity::effect::get_mob_effect(effect.effect_type)
+                if let Some(mob_effect) = super::effect::ticking_effect(effect.effect_type, self)
                     && mob_effect.should_apply_effect_tick(tick_duration, effect.amplifier)
                 {
                     let last_pulse = (effect.effect_type.instantaneous && effect.duration == 1)
