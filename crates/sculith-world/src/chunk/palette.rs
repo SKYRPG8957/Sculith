@@ -718,6 +718,15 @@ impl<V: Default + Hash + Eq + Copy, const DIM: usize> Default for PalettedContai
     }
 }
 
+pub(super) fn bedrock_biome_id(id: u8, legacy: bool) -> u8 {
+    use sculith_data::biome::Biome;
+    if legacy && id == Biome::ICE_CAVES.id {
+        Biome::FROZEN_OCEAN.be_network_id
+    } else {
+        Biome::from_id(id).map_or(1, |b| b.be_network_id)
+    }
+}
+
 impl BiomePalette {
     /// Direct palettes use this width for an unmodified vanilla registry.
     pub const DIRECT_BITS: u8 = BIOME_NETWORK_MAX_BITS;
@@ -827,14 +836,7 @@ impl BiomePalette {
     /// Protocol 2225 has no ice caves entry. Change the view, never the saved ID.
     #[must_use]
     pub fn convert_be_network_for_protocol(&self, legacy: bool) -> BeNetworkSerialization<u8> {
-        use sculith_data::biome::Biome;
-        let mapped = |id| {
-            if legacy && id == Biome::ICE_CAVES.id {
-                Biome::FROZEN_OCEAN.be_network_id
-            } else {
-                Biome::from_id(id).map_or(1, |b| b.be_network_id)
-            }
-        };
+        let mapped = |id| bedrock_biome_id(id, legacy);
         match self {
             Self::Homogeneous(registry_id) => BeNetworkSerialization {
                 bits_per_entry: 0,

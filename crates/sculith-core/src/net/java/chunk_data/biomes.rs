@@ -4,6 +4,7 @@ use sculith_protocol::{
     ser::{NetworkWriteExt, WritingError},
 };
 use sculith_util::{encompassing_bits, version::JavaMinecraftVersion};
+use sculith_world::chunk::biome::BiomeSection;
 use sculith_world::chunk::palette::{BiomePalette, NetworkPalette, NetworkSerialization};
 
 #[cfg(test)]
@@ -55,6 +56,50 @@ impl BiomeRegistry {
         }
     }
 
+    pub(super) fn write_section(
+        self,
+        section: &BiomeSection,
+        buf: &mut Vec<u8>,
+        version: JavaMinecraftVersion,
+    ) -> Result<usize, WritingError> {
+        if version.uses_26_4_layout()
+            && let BiomeSection::Detailed(data) = section
+        {
+            let (ids, map) = data.remap(|id| self.wire_id(id));
+            if let [id] = ids.as_slice() {
+                buf.write_u8(0)?;
+                buf.write_var_int(&VarInt(*id))?;
+                return Ok(0);
+            }
+            let bits = encompassing_bits(ids.len());
+            buf.write_u8(bits)?;
+            buf.write_var_int(&VarInt(ids.len() as i32))?;
+            for id in ids {
+                buf.write_var_int(&VarInt(id))?;
+            }
+            let bits = usize::from(bits);
+            let words = data.ids().chunks(64 / bits);
+            let count = words.len();
+            buf.reserve(count * 8);
+            for cells in words {
+                let packed = cells.iter().rev().fold(0u64, |word, &id| {
+                    (word << bits) | u64::from(map[usize::from(id)])
+                });
+                buf.extend_from_slice(&packed.to_be_bytes());
+            }
+            return Ok(count);
+        }
+        self.write(section.quarts(), buf, version)
+    }
+
+    fn wire_id(self, raw: u8) -> i32 {
+        if raw == Biome::ICE_CAVES.id {
+            self.ice_caves_id
+        } else {
+            i32::from(raw)
+        }
+    }
+
     pub(super) fn write(
         self,
         palette: &BiomePalette,
@@ -90,11 +135,7 @@ impl BiomeRegistry {
         let mut indices = [0; BiomePalette::VOLUME];
         let mut count = 0;
         for (index, raw) in indices.iter_mut().zip(palette.iter()) {
-            let id = if raw == Biome::ICE_CAVES.id {
-                self.ice_caves_id
-            } else {
-                i32::from(raw)
-            };
+            let id = self.wire_id(raw);
             let slot = entries[..count]
                 .iter()
                 .position(|&entry| entry == id)

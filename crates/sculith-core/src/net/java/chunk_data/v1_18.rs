@@ -150,7 +150,7 @@ pub(crate) fn write_chunk_data_with_content(
             }
 
             let biome_storage_len =
-                biomes.write(biome_palette, &mut blocks_and_biomes_buf, version)?;
+                biomes.write_section(biome_palette, &mut blocks_and_biomes_buf, version)?;
 
             if version == JavaMinecraftVersion::V_1_21_5 {
                 let block_storage_len = block_network.packed_data.len() as i32;

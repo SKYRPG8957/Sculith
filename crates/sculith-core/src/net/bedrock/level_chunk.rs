@@ -464,7 +464,7 @@ mod tests {
             .biome_sections
             .write()
             .unwrap_or_else(std::sync::PoisonError::into_inner)[0] =
-            BiomePalette::Homogeneous(Biome::ICE_CAVES.id);
+            BiomePalette::Homogeneous(Biome::ICE_CAVES.id).into();
         let snapshot = |legacy| -> std::io::Result<(u64, Vec<u32>)> {
             let (_, blobs) = CLevelChunk::encode_chunk_for_protocol(&chunk, 0, true, &[], legacy)?;
             let (hash, bytes) = blobs

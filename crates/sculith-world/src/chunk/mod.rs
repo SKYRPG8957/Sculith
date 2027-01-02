@@ -17,6 +17,8 @@ use std::sync::atomic::AtomicU64;
 use std::sync::{MutexGuard, RwLock, RwLockReadGuard, RwLockWriteGuard, TryLockError};
 use thiserror::Error;
 
+pub mod biome;
+use biome::BiomeSection;
 mod build_access;
 pub use build_access::BuildAccess;
 mod paired_change;
@@ -260,7 +262,7 @@ pub struct ChunkSections {
     pub block_sections: SectionPalettes<BlockPalette>,
     pub random_tick_sections: RwLock<Option<Box<[RandomTickSectionCache]>>>,
     pub randomly_ticking_mask: std::sync::atomic::AtomicU32,
-    pub biome_sections: SectionPalettes<BiomePalette>,
+    pub biome_sections: SectionPalettes<BiomeSection>,
     structure_spawns: std::sync::OnceLock<Box<[structure_spawns::SpawnVolume]>>,
     pub(crate) saved_structures: Option<std::sync::Arc<SavedStructures>>,
     pub(crate) terrain_step: TerrainStep,
@@ -309,7 +311,7 @@ impl ChunkSections {
             .read()
             .unwrap()
             .iter()
-            .flat_map(|section| section.iter())
+            .flat_map(|section| section.quarts().iter())
             .collect()
     }
 }
@@ -554,7 +556,8 @@ impl ChunkSections {
         let block_sections = vec![BlockPalette::default(); num_sections].into_boxed_slice();
         let (random_tick_sections, randomly_ticking_mask) =
             Self::build_random_tick_sections_cache(&block_sections);
-        let biome_sections = vec![BiomePalette::default(); num_sections].into_boxed_slice();
+        let biome_sections =
+            vec![BiomeSection::from(BiomePalette::default()); num_sections].into_boxed_slice();
 
         Self {
             count: num_sections,
@@ -581,6 +584,11 @@ impl ChunkSections {
             "block and biome section counts must match"
         );
         let count = block_sections.len();
+        let biome_sections = biome_sections
+            .into_vec()
+            .into_iter()
+            .map(BiomeSection::from)
+            .collect();
         let (random_tick_sections, randomly_ticking_mask) =
             Self::build_random_tick_sections_cache(&block_sections);
 
@@ -746,17 +754,17 @@ impl ChunkSections {
 
     pub(crate) fn read_rough_biome_from_palettes(
         &self,
-        palettes: &[BiomePalette],
+        palettes: &[BiomeSection],
         relative_x: usize,
         y: i32,
         relative_z: usize,
     ) -> Option<u8> {
         let y = usize::try_from(y.checked_sub(self.min_y)?).ok()?;
-        Some(palettes.get(y / BlockPalette::SIZE)?.get(
-            relative_x >> 2 & 3,
-            y >> 2 & 3,
-            relative_z >> 2 & 3,
-        ))
+        Some(
+            palettes
+                .get(y / BlockPalette::SIZE)?
+                .block(relative_x & 15, y & 15, relative_z & 15),
+        )
     }
 
     /// Gets the given block in the chunk
@@ -1022,10 +1030,7 @@ impl ChunkData {
                 continue;
             }
             matched += 1;
-            if previous != target {
-                palette.set(x, layer, z, target);
-                changed = true;
-            }
+            changed |= palette.set(x, layer, z, target);
         }
         if changed {
             sections.mark_changed();

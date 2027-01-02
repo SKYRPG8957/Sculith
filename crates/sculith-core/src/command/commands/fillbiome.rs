@@ -1,6 +1,6 @@
 use crate::command::argument_builder::{ArgumentBuilder, argument, command, literal};
 use crate::command::argument_types::coordinates::block_pos::{
-    BlockPosArgumentType, OUT_OF_BOUNDS_ERROR_TYPE,
+    BlockPosArgumentType, NOT_LOADED_ERROR_TYPE, OUT_OF_BOUNDS_ERROR_TYPE,
 };
 use crate::command::argument_types::resource_key::{BIOME_REGISTRY, ResourceKeyArgument};
 use crate::command::argument_types::resource_or_tag::{ResourceOrTag, ResourceOrTagArgument};
@@ -9,17 +9,21 @@ use crate::command::errors::error_types::CommandErrorType;
 use crate::command::node::dispatcher::CommandDispatcher;
 use crate::command::node::{CommandExecutor, CommandExecutorResult};
 use crate::net::java::chunk_data::resend_biomes;
-use rustc_hash::FxHashMap;
 use sculith_data::translation;
 use sculith_util::PermissionLvl;
 use sculith_util::math::vector2::Vector2;
 use sculith_util::permission::{Permission, PermissionDefault, PermissionRegistry};
 use sculith_util::text::TextComponent;
+use std::sync::Arc;
 
 const DESCRIPTION: &str = "Changes biomes of an area.";
 const PERMISSION: &str = "minecraft:command.fillbiome";
 
-const MAX_BIOME_BLOCKS: i64 = 32768;
+const MAX_QUART_CELLS: i64 = 32_768;
+const NO_CHANGES: CommandErrorType<0> = CommandErrorType::new(
+    translation::java::COMMANDS_FILLBIOME_NO_CHANGES,
+    translation::java::COMMANDS_FILLBIOME_NO_CHANGES,
+);
 
 static ERROR_TOOBIG: CommandErrorType<2> = CommandErrorType::new(
     translation::java::COMMANDS_FILLBIOME_TOOBIG,
@@ -47,22 +51,21 @@ impl CommandExecutor for FillBiomeExecutor {
         let min_z = from_pos.0.z.min(to_pos.0.z);
         let max_z = from_pos.0.z.max(to_pos.0.z);
 
-        let biome_min_x = min_x >> 2;
-        let biome_max_x = max_x >> 2;
-        let biome_min_y = min_y >> 2;
-        let biome_max_y = max_y >> 2;
-        let biome_min_z = min_z >> 2;
-        let biome_max_z = max_z >> 2;
-
-        let volume = (biome_max_x - biome_min_x + 1) as i64
-            * (biome_max_y - biome_min_y + 1) as i64
-            * (biome_max_z - biome_min_z + 1) as i64;
-
-        if volume > MAX_BIOME_BLOCKS {
-            return Err(ERROR_TOOBIG.create_without_context_args_slice(&[
-                TextComponent::text(MAX_BIOME_BLOCKS.to_string()),
+        let shift = if world.full_vanilla { 0 } else { 2 };
+        let span = |lo: i32, hi: i32| i64::from(hi >> shift) - i64::from(lo >> shift) + 1;
+        let volume = span(min_x, max_x)
+            .saturating_mul(span(min_y, max_y))
+            .saturating_mul(span(min_z, max_z));
+        let limit = if world.full_vanilla {
+            world.level_info.load().game_rules.max_block_modifications
+        } else {
+            MAX_QUART_CELLS
+        };
+        if volume > limit {
+            return Err(ERROR_TOOBIG.create_without_context(
+                TextComponent::text(limit.to_string()),
                 TextComponent::text(volume.to_string()),
-            ]));
+            ));
         }
 
         let target_biome = ResourceKeyArgument::get_biome(context, "biome")?;
@@ -73,41 +76,55 @@ impl CommandExecutor for FillBiomeExecutor {
             None
         };
 
-        let mut chunk_modifications: FxHashMap<Vector2<i32>, Vec<(usize, usize, usize)>> =
-            FxHashMap::default();
-        for y in biome_min_y..=biome_max_y {
-            for z in biome_min_z..=biome_max_z {
-                for x in biome_min_x..=biome_max_x {
-                    let chunk_pos = Vector2::new(x >> 2, z >> 2);
-                    let rel_x = (x & 3) as usize;
-                    let rel_z = (z & 3) as usize;
-                    let rel_y = (y - (world.min_y >> 2)) as usize;
-                    chunk_modifications
-                        .entry(chunk_pos)
-                        .or_default()
-                        .push((rel_x, rel_y, rel_z));
+        // Resolve all columns before the first edit. A missing column must not
+        // leave the other half of a full-pack command applied.
+        let mut chunks = Vec::new();
+        for z in (min_z >> 4)..=(max_z >> 4) {
+            for x in (min_x >> 4)..=(max_x >> 4) {
+                let pos = Vector2::new(x, z);
+                if let Some(chunk) = world.level.read_chunk_sync(&pos, Arc::clone) {
+                    chunks.push((pos, chunk));
+                } else if world.full_vanilla {
+                    return Err(NOT_LOADED_ERROR_TYPE.create_without_context());
                 }
             }
         }
 
-        let target_biome_id = target_biome.id;
-        let world = context.world().clone();
-
         let mut changed_count = 0;
         let mut changed_columns = Vec::new();
-        for (chunk_pos, mods) in chunk_modifications {
-            let result = world.level.read_chunk_sync(&chunk_pos, |chunk| {
-                let (count, changed) =
-                    chunk.set_biomes(&mods, target_biome_id, replace_biomes.as_deref());
-                (count, changed.then(|| chunk.clone()))
-            });
-            if let Some((count, updated)) = result {
-                changed_count += count;
-                if let Some(chunk) = updated {
-                    resend_biomes(&world, &chunk, context.server().content.as_ref());
-                    changed_columns.push(chunk_pos);
+        for (pos, chunk) in chunks {
+            let local = |x: i32, y: i32, z: i32| {
+                [
+                    (x - (pos.x << 4)).clamp(0, 15) as usize,
+                    (y - world.min_y) as usize,
+                    (z - (pos.y << 4)).clamp(0, 15) as usize,
+                ]
+            };
+            let lo = local(min_x, min_y, min_z);
+            let hi = local(max_x, max_y, max_z);
+            let filter = replace_biomes.as_deref();
+            let (count, changed) = if world.full_vanilla {
+                let count = chunk.fill_biome_blocks(lo, hi, target_biome.id, filter);
+                (count, count != 0)
+            } else {
+                let mut cells = Vec::new();
+                for y in (lo[1] >> 2)..=(hi[1] >> 2) {
+                    for z in (lo[2] >> 2)..=(hi[2] >> 2) {
+                        for x in (lo[0] >> 2)..=(hi[0] >> 2) {
+                            cells.push((x, y, z));
+                        }
+                    }
                 }
+                chunk.set_biomes(&cells, target_biome.id, filter)
+            };
+            changed_count += count;
+            if changed {
+                resend_biomes(world, &chunk, context.server().content.as_ref());
+                changed_columns.push(pos);
             }
+        }
+        if world.full_vanilla && changed_count == 0 {
+            return Err(NO_CHANGES.create_without_context());
         }
         world.refresh_biome_viewers(&changed_columns, true);
 
@@ -126,8 +143,7 @@ impl CommandExecutor for FillBiomeExecutor {
         );
         context.source.send_feedback(msg, true);
 
-        // Each sampled cell is counted at most once and volume is capped at 32,768.
-        Ok(changed_count as i32)
+        Ok(i32::try_from(changed_count).unwrap_or(i32::MAX))
     }
 }
 

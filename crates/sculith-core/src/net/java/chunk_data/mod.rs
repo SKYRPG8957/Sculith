@@ -101,7 +101,7 @@ fn encode_biome_frame(
             return Err(WritingError::Message("invalid biome section count".into()));
         }
         for palette in sections.iter() {
-            biomes.write(palette, &mut data, version)?;
+            biomes.write_section(palette, &mut data, version)?;
             if data.len() > CChunksBiomes::MAX_COLUMN_BYTES {
                 return Err(WritingError::Message("biome column exceeds 2 MiB".into()));
             }

@@ -101,10 +101,11 @@ fn check_wire(
     expected_width: u8,
 ) -> TestResult {
     let mut bytes = Vec::new();
-    let longs = registry.write(palette, &mut bytes, version)?;
+    let section = BiomeSection::from(palette.clone());
+    let longs = registry.write_section(&section, &mut bytes, version)?;
     let mut data = bytes.as_slice();
     assert_eq!(
-        read_section(&mut data, palette, registry, version, expected_width)?,
+        read_section(&mut data, &section, registry, version, expected_width)?,
         longs
     );
     assert!(data.is_empty());
@@ -113,7 +114,7 @@ fn check_wire(
 
 fn read_section(
     data: &mut &[u8],
-    palette: &BiomePalette,
+    palette: &BiomeSection,
     registry: BiomeRegistry,
     version: JavaMinecraftVersion,
     expected_width: u8,
@@ -136,7 +137,6 @@ fn read_section(
     let before_words = data.len();
     let side = if per_block { 16 } else { 4 };
     let volume = side * side * side;
-    let scale = side / 4;
     let mask = (1u64 << width) - 1;
     let cells_per_long = 64 / usize::from(width.max(1));
     for start in (0..volume).step_by(cells_per_long) {
@@ -153,7 +153,11 @@ fn read_section(
             let x = i % side;
             let z = (i / side) % side;
             let y = i / (side * side);
-            let id = palette.get(x / scale, y / scale, z / scale);
+            let id = if per_block {
+                palette.block(x, y, z)
+            } else {
+                palette.get(x, y, z)
+            };
             let wanted = if id == ICE {
                 registry.ice_caves_id
             } else {
@@ -165,6 +169,36 @@ fn read_section(
         assert_eq!(word, 0);
     }
     Ok((before_words - data.len()) / 8)
+}
+
+#[test]
+fn fine_biomes_use_the_login_registry_and_leave_legacy_corners_intact() -> TestResult {
+    let chunk = ChunkData::empty(0, 0);
+    chunk.fill_biome_blocks([0, 0, 0], [15, 15, 15], Biome::PLAINS.id, None);
+    for (i, id) in [ICE, FROZEN, Biome::SWAMP.id, Biome::BADLANDS.id]
+        .into_iter()
+        .enumerate()
+    {
+        let point = [5 + i, 7, 13];
+        assert_eq!(chunk.fill_biome_blocks(point, point, id, None), 1);
+    }
+    let sections = chunk
+        .section
+        .biome_sections
+        .read()
+        .map_err(|_| "biome lock")?;
+    for (version, bits) in [(V_26_3, 0), (V_26_4, 3), (V_26_4_1, 3)] {
+        let registry = negotiated(version, 72, None, false)?;
+        let mut bytes = Vec::new();
+        let count = registry.write_section(&sections[0], &mut bytes, version)?;
+        let mut data = bytes.as_slice();
+        assert_eq!(
+            read_section(&mut data, &sections[0], registry, version, bits)?,
+            count
+        );
+        assert!(data.is_empty());
+    }
+    Ok(())
 }
 
 fn direct_palette(background: u8) -> BiomePalette {
@@ -276,9 +310,9 @@ fn fixture() -> TestResult<PreparedBatch> {
         .biome_sections
         .write()
         .map_err(|_| "biome lock")?;
-    sections[0] = BiomePalette::Homogeneous(ICE);
-    sections[1] = direct_palette(ICE);
-    sections[2] = BiomePalette::Homogeneous(ICE);
+    sections[0] = BiomePalette::Homogeneous(ICE).into();
+    sections[1] = direct_palette(ICE).into();
+    sections[2] = BiomePalette::Homogeneous(ICE).into();
     sections[2].set(1, 0, 0, FROZEN);
     drop(sections);
     Ok(PreparedBatch {

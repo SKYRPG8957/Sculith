@@ -127,7 +127,14 @@ fn process_loaded_chunk(
         };
     }
 
-    let (fluid_ticks, custom_data) = chunk.snapshot_fluid_ticks_and_custom_data();
+    let (fluid_ticks, custom_data) = {
+        let biomes = chunk
+            .section
+            .biome_sections
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        chunk.snapshot_fluid_ticks_and_custom_data(&biomes)
+    };
     let mut proto = ProtoChunk::from_chunk_data_with_fluid_ticks(&chunk, &generator, fluid_ticks);
     if proto.stage >= StagedChunkEnum::Features && proto.saved_structures.is_none() {
         proto.structure_references = generator.spawn_structure_references(chunk.x, chunk.z);
@@ -310,7 +317,11 @@ pub(crate) struct ChunkWriteBatch {
     pub clock: Option<crate::world_info::clock::WorldClockSnapshot>,
 }
 
-pub(super) fn restore_chunk_custom_data(chunk: &ChunkData, custom_data: NbtCompound) {
+pub(super) fn restore_chunk_custom_data(chunk: &ChunkData, mut custom_data: NbtCompound) {
+    if let Err(error) = chunk.section.restore_block_biomes(&mut custom_data) {
+        // Keep the saved record if the destination dimension changed during relighting.
+        tracing::error!(x = chunk.x, z = chunk.z, %error, "Could not restore block biomes");
+    }
     let mut data = chunk
         .custom_data
         .lock()

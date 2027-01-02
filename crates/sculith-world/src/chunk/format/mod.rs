@@ -618,12 +618,13 @@ impl ChunkData {
             };
             section.saved_structures = Some(super::SavedStructures::from_tag(data));
         }
-        let custom_data = root_tag
+        let mut custom_data = root_tag
             .get_compound(CUSTOM_DATA_TAG)
             .or_else(|| root_tag.get_compound("PumpkinCustomData"))
             .or_else(|| root_tag.get_compound("BukkitValues"))
             .cloned()
             .unwrap_or_default();
+        section.restore_block_biomes(&mut custom_data)?;
 
         Ok(Self {
             section,
@@ -647,12 +648,17 @@ impl ChunkData {
 
     pub(crate) fn snapshot_fluid_ticks_and_custom_data(
         &self,
+        biomes: &[super::biome::BiomeSection],
     ) -> (Vec<ScheduledTick<&'static Fluid>>, NbtCompound) {
-        let data = self
-            .custom_data
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        (self.fluid_ticks.to_vec(), data.clone())
+        let (ticks, mut data) = {
+            let data = self
+                .custom_data
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            (self.fluid_ticks.to_vec(), data.clone())
+        };
+        self.section.save_block_biomes(biomes, &mut data);
+        (ticks, data)
     }
 
     #[allow(clippy::too_many_lines)]
@@ -776,7 +782,7 @@ impl ChunkData {
             section_comp.put_compound("block_states", bs_comp);
 
             // biomes
-            let biomes_nbt = biome_lock[i].to_disk_nbt();
+            let biomes_nbt = biome_lock[i].quarts().to_disk_nbt();
             let mut b_comp = NbtCompound::new();
             if let Some(ref data_arr) = biomes_nbt.data {
                 b_comp.put("data", NbtTag::LongArray(data_arr.to_vec()));
@@ -827,7 +833,7 @@ impl ChunkData {
         }
         root_compound.put_list("block_ticks", block_ticks_list);
 
-        let (fluid_ticks, custom_data) = self.snapshot_fluid_ticks_and_custom_data();
+        let (fluid_ticks, custom_data) = self.snapshot_fluid_ticks_and_custom_data(&biome_lock);
         let mut fluid_ticks_list = Vec::new();
         for tick in fluid_ticks {
             let mut tick_comp = NbtCompound::new();
@@ -895,7 +901,7 @@ impl ChunkData {
             .biome_sections
             .read()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        let (fluid_ticks, custom_data) = self.snapshot_fluid_ticks_and_custom_data();
+        let (fluid_ticks, custom_data) = self.snapshot_fluid_ticks_and_custom_data(&biome_lock);
 
         let ws = heightmap_lock
             .world_surface
@@ -964,7 +970,7 @@ impl ChunkData {
         out.put_u16(self.section.count as u16);
         for i in 0..self.section.count {
             block_lock[i].write_pump_binary(&mut out);
-            biome_lock[i].write_pump_binary(&mut out);
+            biome_lock[i].quarts().write_pump_binary(&mut out);
 
             let bl = match light_lock.block_light.get(i) {
                 Some(LightContainer::Full(data)) if data.len() == LightContainer::ARRAY_SIZE => {
@@ -1278,11 +1284,12 @@ impl ChunkData {
             }
         }
 
-        let custom_data = if (flags & (1 << 4)) != 0 {
+        let mut custom_data = if (flags & (1 << 4)) != 0 {
             read_pump_compound(&mut buf)?
         } else {
             NbtCompound::default()
         };
+        section.restore_block_biomes(&mut custom_data)?;
         if status == ChunkStatus::Terrain {
             section.terrain_step = TerrainStep::decode(i32::from(flags >> PUMP_TERRAIN_SHIFT))?;
         }
