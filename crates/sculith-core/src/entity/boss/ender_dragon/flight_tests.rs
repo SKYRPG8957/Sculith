@@ -1224,11 +1224,16 @@ async fn java_dragon_hits_recheck_part_reach_and_reloaded_identity() -> TestResu
     let head: Arc<dyn EntityBase> = dragon.parts[0].clone();
     assert!(player.can_interact_with_entity(dragon.as_ref(), 1.0));
     assert!(!player.can_interact_with_entity(head.as_ref(), 1.0));
+    // Charge a bare-handed attack before checking reach. A rejected attack
+    // must leave that charge available for the first valid head hit.
+    player.last_attacked_ticks.store(5, Relaxed);
     hit_head()?;
     assert_eq!(health.load(), before);
+    assert_eq!(player.last_attacked_ticks.load(Relaxed), 5);
     player.get_entity().set_pos(Vector3::new(4.5, 68.0, -8.5));
     hit_head()?;
     assert_eq!(health.load(), before - 8.0);
+    assert_eq!(player.last_attacked_ticks.load(Relaxed), 0);
     assert_eq!(player.living_entity.last_attacking_id.load(Relaxed), id);
 
     world.remove_entity(dragon.as_ref());
