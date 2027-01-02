@@ -4,7 +4,7 @@
 `--build-revision` 결과와 SHA-256을 기록한다. 서버나 플러그인을 바꾸면
 새 회차로 분리한다. 운영 월드는 중지한 상태에서 복사해 사용한다.
 
-개발 버전의 네이티브 Rust 플러그인 ABI는 97이다. 공격 재충전에 쓰는 주 손 아이템 종류가 플레이어 상태에 추가됐다.
+개발 버전의 네이티브 Rust 플러그인 ABI는 98이다. 청크의 바이옴 섹션이 바뀌었으므로 ABI 97 개발 빌드의 플러그인도 다시 빌드한다.
 이전 릴리스의 네이티브 플러그인이 초기화 전에 거부되는지 확인한다.
 네이티브 플러그인은 서버와 한 번에 빌드한다. ABI 번호가 같아도 별도 빌드에서
 Tokio 의존성이 달라지면 런타임을 공유할 수 없다.
@@ -239,9 +239,11 @@ python3 tests/interop/arrow_order.py target/release/sculith /tmp/probe-2225 /tmp
 | 주크박스 메뉴 | Java 26.3, 26.4, 26.4.1에서 각각 두 명이 같은 상자를 연다. 26.3에는 일반 상자 메뉴 2가 열리고, 26.4 계열에는 재생 목록 메뉴 8과 선택 위치가 온다. 일곱 번째 칸의 돌을 음반으로 바꾸고 재생을 시작한다. 6명 모두 같은 빈칸을 받고, 재생 목록을 지원하는 4명만 새 위치 6을 받아야 한다. |
 | 발사기 동작 | 같은 상자에서 `stone[dispense_behavior="minecraft:tnt"]`와 `stone[!dispense_behavior]`를 나란히 보낸다. `java_native.py`는 26.4 계열에서 속성 45의 추가·삭제를, 26.3에서는 둘 다 생략된 슬롯 전체를 확인한다. 저장 후 서버를 재시작하고 각 버전에서 상자를 다시 열어 프리셋, 제거한 속성, 빈 동작 목록이 각각 그대로인지 확인한다. Bedrock에서는 주크박스 위 상자에서 아이템 한 개를 꺼내 원래 묶음에 합친 뒤 발사기 설정이 남았는지 확인한다. 앞 상자가 가득 찬 경우, 상자가 없는 경우, 플러그인이 아이템 생성을 취소한 경우의 남은 수량도 검사한다. |
 | 아이템 이름 | Java 26.4.1의 `HashOps.CRC32C_INSTANCE`로 얻은 한글, 조합 문자, 이모지와 긴 문자열의 검사값을 확인한다. UTF-16 대리 쌍이 버퍼 경계에 걸친 경우도 검사한다. |
-| 얼음 동굴 | `ice_caves_java.py`로 시드 0의 일반 월드에서 좌표 (4480, −8, −832)를 포함하는 청크를 받는다. Java 26.4와 26.4.1의 얼음 동굴, 26.3의 얼어붙은 바다 표시를 비교한다. `/fillbiome` 직후와 재접속 후에도 같은 위치를 확인한다. 26.3은 섹션당 64칸, 26.4와 26.4.1은 4,096칸을 모두 읽는다. 9가지 바이옴이 섞인 섹션에서 전자는 7비트 직접 번호, 후자는 4비트 팔레트 인덱스를 쓴다. |
+| 늪지와 달 | `full_pack_encounters.py --case swamps`로 Y=64에서 보름과 삭을 비교한다. 늪지와 맹그로브 늪지에서는 보름에만 슬라임이 나와야 한다. 평원에서는 두 번 다 0마리여야 하며 다른 적대적 몹이 생성되는지도 확인한다. |
+| 시계와 바이옴 명령 | `full_pack_encounters.py --case environment`로 시각 지정 후 총 경과 시간과 달 주기를 확인한다. 같은 명령에 `store result score`와 `store success score`를 연결해 시각 0 지정 성공과 이미 해당 시각인 경우의 실패를 구분한다. 엔드의 시계가 1번으로 전달되고 오버월드가 그대로인지 확인한다. 네더에서는 시계를 명시해야 한다. 바이옴은 한 칸 수정, 음수 좌표, `replace`, 변경 없는 명령과 변경 한도를 검사한다. |
+| 얼음 동굴 | `ice_caves_java.py`로 시드 0의 일반 월드에서 좌표 (4480, −8, −832)를 포함하는 청크를 받는다. Java 26.4와 26.4.1의 얼음 동굴, 26.3의 얼어붙은 바다 표시를 비교한다. 한 칸과 섹션 경계를 걸친 구역을 수정해 즉시 반영, 재접속, 재시작 후의 결과를 비교한다. 같은 한 칸을 다시 칠하면 패킷을 더 보내지 않아야 한다. 26.3은 섹션당 64칸, 26.4와 26.4.1은 4,096칸을 모두 읽는다. 9가지 이상의 바이옴이 섞인 시험 섹션에서 전자는 7비트 직접 번호, 후자는 4비트 팔레트 인덱스를 쓴다. |
 | Bedrock 겨울 블록 | 2259에서 새 블록 25종의 상태 2,115가지를 한 섹션에 `setblock strict`로 넣는다. 일반 배치로 만들 수 없는 상태도 포함한다. 블록과 물의 전송 번호를 따로 읽고 변경 패킷, 바이옴 변경에 따른 청크 재전송, 재접속과 재시작에서 같은 순서로 비교한다. 실제 앱에서는 위아래 반 블록, 계단 모서리와 담장 기둥, 고인 물의 표시를 확인한다. |
-| Bedrock 바이옴 저장 | `ice_caves_bedrock.py`로 2259와 2225에서 각각 바이옴 목록, 청크 수정 전후와 재시작 뒤의 팔레트를 읽는다. 얼음 동굴의 번호는 2259에서 196, 2225에서 46이다. 게임 앱에서는 첫 접속과 재접속 후 색과 안개가 자연스럽게 이어지는지도 확인한다. |
+| Bedrock 바이옴 저장 | `ice_caves_bedrock.py`로 2259와 2225에서 각각 바이옴 목록, 청크 수정 전후와 재시작 뒤의 팔레트를 읽는다. 가로·세로·높이 6칸씩 바꾼 216칸과 인접한 평원을 구분한다. 얼음 동굴의 번호는 2259에서 196, 2225에서 46이다. 게임 앱에서는 첫 접속과 재접속 후 색과 안개가 자연스럽게 이어지는지도 확인한다. |
 | 일반 월드 생성 | 시드 0의 새 월드에서 Paper 26.4.1 빌드 93이 만든 청크와 `assets/tests/stage_hashes.json`의 다섯 좌표를 대조한다. 지형을 깎은 직후와 구조물·장식을 놓은 뒤를 구분하고, 원점처럼 주변 청크가 먼저 생성된 경우는 순서와 차이를 따로 기록한다. 기존 월드에는 이 비교를 적용하지 않는다. |
 | 동굴 지형 | Paper 26.4.1 빌드 93과 같은 시드 0의 네 청크에서 장식이 놓이기 전의 얼음·방해석·유황·진사 위치를 확인한다. 최종 지형의 얼음 결정, 고드름, 유황 샘 및 광물 분포는 장식 전 검사와 나누어 기록한다. |
 | 난파선 상자와 탐험 지도 | `explorer_maps.py`로 시드 0의 난파선에 서쪽에서 접근한다. Java 779에서 보급 상자와 지도 상자의 54칸을 Paper와 대조한다. 가죽 장화는 폭발 보호 I, 수프 두 개는 각각 실명 100틱이어야 한다. 지도를 손에 든 뒤 재시작해서 보물 좌표 (9, -343)와 128×128 이미지가 유지되는지 확인한다. Java가 돌려놓은 지도를 Bedrock 2259·2225에서 상자로부터 꺼내고 서버를 한 번 더 재시작한다. 상자·단축칸·거래 결과의 지도 종류 값 5와 위치 표시 속성을 검사한다. 첫 전송과 재요청의 픽셀, 표식 번호 4와 흰색 RGBA 값을 확인하고 Java 단축칸과 상자에 복제품이 남지 않았는지 확인한다. 실제 앱의 표식 렌더링은 별도로 확인한다. |
@@ -284,6 +286,8 @@ python3 tests/interop/full_pack_damage.py target/release/sculith --rounds 3
 python3 tests/interop/full_pack_encounters.py target/release/sculith --case interactions
 python3 tests/interop/full_pack_encounters.py target/release/sculith --case structures
 python3 tests/interop/full_pack_encounters.py target/release/sculith --case natural --rounds 3
+python3 tests/interop/full_pack_encounters.py target/release/sculith --case swamps --rounds 3
+python3 tests/interop/full_pack_encounters.py target/release/sculith --case environment
 python3 tests/interop/full_pack_encounters.py target/release/sculith --case portals --pairs 16
 python3 tests/interop/full_pack_encounters.py target/release/sculith --case shared
 python3 tests/interop/full_pack_encounters.py target/release/sculith --case edge

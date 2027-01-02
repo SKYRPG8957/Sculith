@@ -82,6 +82,8 @@ An unopened igloo chest has a 30% chance to contain the Flurry disc. Chiseled so
 
 With `vanilla-modules=all`, both editions use Java weapon damage, attack recovery, Strength, Weakness and sword sweeps. Switching to a different item type resets the charge. A fully charged diamond sword deals 7 damage before armor, or 10 with Sharpness V. The core and partial packs keep their existing melee rules.
 
+Surface slimes spawn in swamps and mangrove swamps at Y 51–69 when light and moon phase permit. With the full pack, named time markers advance the world clock. Numeric times set it directly. `/fillbiome` also respects individual block boundaries.
+
 With natural regeneration on, a wounded player at 20 food recovers up to 1 health point every 10 ticks while saturation lasts. At 18 or more food, slower recovery restores 1 point every 80 ticks when fast healing is unavailable.
 
 The full pack counts natural monsters for each player simulating their chunk. Commands, spawners, fixed structure occupants and ordinary plugin summons leave natural spawn slots free. The server keeps the previous behavior for older mobs without a recorded source.
@@ -173,6 +175,8 @@ The catalogue covers 163 entity types and 1,686 item IDs in the current engine, 
 아직 열지 않은 이글루 상자에서 30% 확률로 Flurry 음반이 나옵니다. 고대 도시 상자에서는 `chiseled_soulshale`을 얻을 수 있습니다. 팩을 업데이트해도 이미 연 상자의 아이템은 그대로 남습니다.
 
 `vanilla-modules=all`에서는 Java와 Bedrock 모두 Java 기준으로 무기 피해, 공격 재충전, 힘·나약함, 검의 휩쓸기를 계산합니다. 주 손에 다른 종류의 아이템을 들면 공격을 다시 충전합니다. 완전히 충전한 다이아몬드 검이 방어구 없는 대상에게 주는 피해는 7이고 날카로움 V를 붙이면 10입니다. 기본 구동기와 부분 팩은 기존 전투 규칙을 유지합니다.
+
+전체 팩에서는 Y 51~69의 늪지와 맹그로브 늪지에서 달의 위상과 밝기에 따라 슬라임이 생성됩니다. `/time set night`는 다음 밤까지 시간을 진행하고, 숫자를 지정하면 해당 시각으로 바로 설정합니다. `/fillbiome`은 지정한 블록만 바꿉니다.
 
 자연 회복이 켜져 있고 허기가 20이면 포화도가 남아 있는 동안 10틱마다 체력을 최대 1 회복합니다. 빠른 회복 조건을 벗어나도 허기가 18 이상이면 80틱마다 체력을 1 회복합니다.
 
