@@ -79,6 +79,7 @@ impl Spawns<Bytes> {
 #[derive(Default)]
 pub(super) struct SpawnPacer {
     next: Option<Instant>,
+    next_motion: Option<Instant>,
 }
 
 #[derive(Debug, Clone, Copy, Eq, PartialEq)]
@@ -92,6 +93,7 @@ pub(super) enum SpawnOrder {
 
 impl SpawnPacer {
     const INTERVAL: Duration = Duration::from_millis(8);
+    const MOTION_GAP: Duration = Duration::from_millis(1);
     const MAX_AGE: Duration = Duration::from_millis(96);
 
     /// If `recv_writer` already took a tail, it follows this group. Never
@@ -107,11 +109,34 @@ impl SpawnPacer {
         if !packets.is_empty() {
             return SpawnOrder::ActorsFirst;
         }
+        let next_motion = self.next_motion;
+        let motion = async {
+            receiver.gameplay_pending().await;
+            // Send the first pose immediately. If more players move in the
+            // same millisecond, reuse one deadline for the whole run.
+            let Some(until) = next_motion.filter(|end| *end > Instant::now()) else {
+                return;
+            };
+            let mut timer = std::pin::pin!(tokio::time::sleep_until(until));
+            loop {
+                let before = packets.len();
+                receiver.collect_older_poses(packets, own_id, batch);
+                // A hit, teleport or dependent actor cannot pass this group.
+                if packets.len() == before || packets.len() == super::MAX_BATCH_PACKETS {
+                    break;
+                }
+                tokio::select! {
+                    biased;
+                    () = &mut timer => break,
+                    () = receiver.gameplay_pending() => {}
+                }
+            }
+        };
         let due = tokio::select! {
             // A continuous stream of older poses must not starve a due group.
             biased;
             () = self.wait(batch, connection) => true,
-            () = receiver.gameplay_pending() => false,
+            () = motion => false,
         };
         receiver.collect_older_poses(packets, own_id, batch);
         if packets.is_empty() {
@@ -119,6 +144,7 @@ impl SpawnPacer {
         } else if due {
             SpawnOrder::MotionFirst
         } else {
+            self.next_motion = Some(Instant::now() + Self::MOTION_GAP);
             SpawnOrder::MotionOnly
         }
     }
@@ -536,6 +562,119 @@ mod tests {
         assert_eq!(out.len(), 2);
         assert_eq!(out[0].data, player_pose(32)?);
         assert_eq!(out[1].data, player_pose(3)?);
+        assert!(rx.is_empty());
+        Ok(())
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn staggered_player_poses_share_a_write_and_a_hit_ends_the_wait()
+    -> Result<(), Box<dyn std::error::Error>> {
+        use std::pin::pin;
+        use std::task::{Context, Poll, Waker};
+
+        let batch = tracked_group()?;
+        let (tx, mut rx) = packet_queue::channel::<OutgoingPacket, Bytes>();
+        let mut pacer = SpawnPacer::default();
+        let mut out = Vec::new();
+        let start = Instant::now();
+        tx.send_classified(OutgoingPacket::normal(player_pose(2)?), ordinary_pose)?;
+        assert_eq!(
+            pacer
+                .poll_motion(&batch, 0, &mut rx, &mut out, Some(1))
+                .await,
+            SpawnOrder::MotionOnly
+        );
+        assert_eq!(out.len(), 1);
+        assert_eq!(out[0].data, player_pose(2)?);
+        out.clear();
+        let hit = contact_push(1, 24)?;
+        let flushed = {
+            let mut next = pin!(pacer.poll_motion(&batch, 0, &mut rx, &mut out, Some(1)));
+            let mut cx = Context::from_waker(Waker::noop());
+            for id in 3..=20 {
+                tx.send_classified(OutgoingPacket::normal(player_pose(id)?), ordinary_pose)?;
+                assert!(next.as_mut().poll(&mut cx).is_pending());
+            }
+            tx.send(OutgoingPacket::normal(hit.clone()))?;
+            next.as_mut().poll(&mut cx)
+        };
+        assert_eq!(flushed, Poll::Ready(SpawnOrder::MotionOnly));
+        assert_eq!(out.len(), 18);
+        for (pose, id) in out.iter().zip(3..=20) {
+            assert_eq!(pose.data, player_pose(id)?);
+        }
+        out.clear();
+        assert_eq!(
+            pacer
+                .poll_motion(&batch, 0, &mut rx, &mut out, Some(1))
+                .await,
+            SpawnOrder::ActorsFirst
+        );
+        assert!(out.is_empty());
+        assert_eq!(rx.try_recv()?.data, hit);
+        assert!(rx.is_empty());
+        assert_eq!(start.elapsed(), Duration::ZERO);
+        Ok(())
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn repeated_poses_flush_before_the_next_actor_without_resetting_its_timer()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let batch = tracked_group()?;
+        let (tx, mut rx) = packet_queue::channel::<OutgoingPacket, Bytes>();
+        let mut pacer = SpawnPacer::default();
+        let mut out = Vec::new();
+        let start = Instant::now();
+        for id in 2..=3 {
+            tx.send_classified(OutgoingPacket::normal(player_pose(id)?), ordinary_pose)?;
+            assert_eq!(
+                pacer
+                    .poll_motion(&batch, 0, &mut rx, &mut out, Some(1))
+                    .await,
+                SpawnOrder::MotionOnly
+            );
+            assert_eq!(out.len(), 1);
+            assert_eq!(out[0].data, player_pose(id)?);
+            out.clear();
+        }
+        assert_eq!(start.elapsed(), Duration::from_millis(1));
+        assert_eq!(
+            pacer
+                .poll_motion(&batch, 0, &mut rx, &mut out, Some(1))
+                .await,
+            SpawnOrder::ActorsFirst
+        );
+        assert_eq!(start.elapsed(), Duration::from_millis(4));
+        Ok(())
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn the_actor_deadline_wins_a_tie_with_grouped_motion()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let batch = tracked_group()?;
+        let (tx, mut rx) = packet_queue::channel::<OutgoingPacket, Bytes>();
+        let mut pacer = SpawnPacer::default();
+        let mut out = Vec::new();
+        let start = Instant::now();
+        tokio::time::advance(Duration::from_millis(3)).await;
+        tx.send(OutgoingPacket::normal(player_pose(2)?))?;
+        assert_eq!(
+            pacer
+                .poll_motion(&batch, 0, &mut rx, &mut out, Some(1))
+                .await,
+            SpawnOrder::MotionOnly
+        );
+        out.clear();
+        tx.send(OutgoingPacket::normal(player_pose(3)?))?;
+        assert_eq!(
+            pacer
+                .poll_motion(&batch, 0, &mut rx, &mut out, Some(1))
+                .await,
+            SpawnOrder::MotionFirst
+        );
+        assert_eq!(start.elapsed(), Duration::from_millis(4));
+        assert_eq!(out.len(), 1);
+        assert_eq!(out[0].data, player_pose(3)?);
         assert!(rx.is_empty());
         Ok(())
     }
