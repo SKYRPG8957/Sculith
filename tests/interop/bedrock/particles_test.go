@@ -1,28 +1,12 @@
 package main
 
 import (
-	"bytes"
-	"io"
 	"testing"
-	"time"
 
 	"github.com/go-gl/mathgl/mgl32"
 	"github.com/sandertv/gophertunnel/minecraft/protocol"
 	"github.com/sandertv/gophertunnel/minecraft/protocol/packet"
 )
-
-type packetList []packet.Packet
-
-func (l *packetList) ReadPacket() (packet.Packet, error) {
-	if len(*l) == 0 {
-		return nil, io.EOF
-	}
-	pk := (*l)[0]
-	*l = (*l)[1:]
-	return pk, nil
-}
-
-func (*packetList) SetReadDeadline(time.Time) error { return nil }
 
 func particleCommandPackets() packetList {
 	level := func(id int32, x float32) packet.Packet {
@@ -59,13 +43,9 @@ func TestParticleCommandsFollowWireOrder(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			reads := append(packetList{&packet.NetworkStackLatency{}}, tc.reads...)
-			c := &particleReader{packetSource: &reads, frames: newParticleFrames()}
-			for _, pk := range tc.wire {
-				var body bytes.Buffer
-				pk.Marshal(protocol.NewWriter(&body, 0))
-				c.capture(packet.Header{PacketID: pk.ID()}, body.Bytes(), nil, nil)
-			}
-			if err := checkParticleCommands(c); (err == nil) != tc.valid {
+			c := newWireReader(packet.IDLevelEvent, packet.IDSpawnParticleEffect)
+			receivePackets(&c, tc.wire, reads)
+			if err := checkParticleCommands(&c); (err == nil) != tc.valid {
 				t.Fatalf("valid %v, got %v", tc.valid, err)
 			}
 		})

@@ -13,6 +13,7 @@ import (
 	"github.com/sandertv/gophertunnel/minecraft/protocol"
 	"github.com/sandertv/gophertunnel/minecraft/protocol/packet"
 	"log/slog"
+	"net"
 	"os"
 	"time"
 
@@ -69,7 +70,7 @@ func run() error {
 	var pickActors actorPickRegistry
 	var creativeItems creativeRegistry
 	var inventory inventoryClient
-	var particles particleReader
+	var ordered wireReader
 	reconnect := len(os.Args) == 3 && os.Args[2] == "--reconnect"
 	modelMode := len(os.Args) == 3 && (os.Args[2] == "--models-check" || os.Args[2] == "--model-snapshot" || os.Args[2] == "--model-unavailable")
 	d.IdentityData.DisplayName = "ForkProbe"
@@ -108,8 +109,12 @@ func run() error {
 		switch os.Args[2] {
 		case "--arrow-events":
 			d.IdentityData.DisplayName = fmt.Sprintf("Arrows%d", protocol.CurrentProtocol)
+			ordered = newWireReader(packet.IDAddActor, packet.IDRemoveActor)
+			d.PacketFunc = ordered.capture
 		case "--winter-events":
 			d.IdentityData.DisplayName = fmt.Sprintf("Winter%d", protocol.CurrentProtocol)
+			ordered = newWireReader(packet.IDAddActor, packet.IDSetActorData, packet.IDRemoveActor, packet.IDLevelEvent, packet.IDLevelSoundEvent)
+			d.PacketFunc = ordered.capture
 		case "--winter-live":
 			d.IdentityData.DisplayName = fmt.Sprintf("Live%d", protocol.CurrentProtocol)
 		case "--winter-late":
@@ -198,6 +203,8 @@ func run() error {
 	}
 	if len(os.Args) == 3 && os.Args[2] == "--packet-edits" {
 		d.IdentityData.DisplayName = "PacketNative"
+		ordered = newWireReader(packet.IDPlaySound, packet.IDStopSound)
+		d.PacketFunc = ordered.capture
 	}
 	if modelMode {
 		d.IdentityData.DisplayName = "ModelNative"
@@ -207,14 +214,18 @@ func run() error {
 		if os.Args[2] == "--model-unavailable" {
 			d.IdentityData.DisplayName = "ModelUnavailable"
 		}
-		d.PacketFunc = actors.observe
+		ordered = newWireReader(packet.IDAddActor, packet.IDSetActorData, packet.IDMoveActorAbsolute, packet.IDRemoveActor)
+		d.PacketFunc = func(h packet.Header, body []byte, src, dst net.Addr) {
+			actors.observe(h, body, src, dst)
+			ordered.capture(h, body, src, dst)
+		}
 	}
 	if len(os.Args) == 3 && os.Args[2] == "--forms-check" {
 		d.IdentityData.DisplayName = "FormBedrock"
 	}
 	if len(os.Args) == 3 && (os.Args[2] == "--particle-check" || os.Args[2] == "--particle-command-check") {
-		particles.frames = newParticleFrames()
-		d.PacketFunc = particles.capture
+		ordered = newWireReader(packet.IDLevelEvent, packet.IDSpawnParticleEffect)
+		d.PacketFunc = ordered.capture
 	}
 	if tracking {
 		fmt.Fprintf(os.Stderr, "TRACK Bedrock=%d %s DialContext\n", protocol.CurrentProtocol, os.Args[2])
@@ -263,13 +274,14 @@ func run() error {
 	if inventory.frames != nil {
 		inventory.attach(c)
 	}
+	ordered.packetSource = c
 	fmt.Printf("SPAWN id=%d position=%v hashed=%v\n", g.EntityRuntimeID, g.PlayerPosition, g.UseBlockNetworkIDHashes)
 	if len(os.Args) == 3 {
 		switch os.Args[2] {
 		case "--arrow-events":
-			return observeArrowEvents(c)
+			return observeArrowEvents(&ordered, os.Stdout)
 		case "--winter-events":
-			return observeWinterEvents(c)
+			return observeWinterEvents(&ordered)
 		case "--winter-live", "--winter-late":
 			return checkWinterViews(c)
 		case "--storage-inventory", "--storage-click-deny", "--storage-mutate", "--storage-drop-deny", "--storage-race":
@@ -348,7 +360,7 @@ func run() error {
 		return nil
 	}
 	if len(os.Args) == 3 && os.Args[2] == "--packet-edits" {
-		return checkPacketEdits(c)
+		return checkPacketEdits(&ordered)
 	}
 	if modelMode {
 		if err := actors.check(os.Args[2] != "--model-unavailable"); err != nil {
@@ -357,17 +369,19 @@ func run() error {
 		if os.Args[2] == "--model-unavailable" {
 			return checkUnavailableModel(c)
 		}
-		return checkModels(c, os.Args[2] == "--model-snapshot")
+		return checkModels(&ordered, os.Args[2] == "--model-snapshot")
 	}
 	if len(os.Args) == 3 && os.Args[2] == "--forms-check" {
 		return checkForms(c)
 	}
-	if particles.frames != nil {
-		particles.packetSource = c
-		if err := checkParticles(&particles); err != nil || os.Args[2] == "--particle-check" {
+	if len(os.Args) == 3 && os.Args[2] == "--particle-check" {
+		return checkParticles(&ordered)
+	}
+	if len(os.Args) == 3 && os.Args[2] == "--particle-command-check" {
+		if err := checkParticles(&ordered); err != nil {
 			return err
 		}
-		return checkParticleCommands(&particles)
+		return checkParticleCommands(&ordered)
 	}
 
 	if len(os.Args) == 3 && os.Args[2] == "--sound-check" {

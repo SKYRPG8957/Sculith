@@ -99,7 +99,7 @@ func checkUnavailableModel(c *minecraft.Conn) error {
 	return fmt.Errorf("unavailable-model observation limit exceeded")
 }
 
-func checkModels(c *minecraft.Conn, snapshot bool) error {
+func checkModels(c *wireReader, snapshot bool) error {
 	var runtimeID uint64
 	var uniqueID int64
 	stage := 0

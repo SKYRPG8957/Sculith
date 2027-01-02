@@ -5,14 +5,13 @@ import (
 	"strings"
 	"time"
 
-	"github.com/sandertv/gophertunnel/minecraft"
 	"github.com/sandertv/gophertunnel/minecraft/protocol"
 	"github.com/sandertv/gophertunnel/minecraft/protocol/packet"
 )
 
 // The two viewers receive the same world. Emit only the fields used by the
 // fixture, ending at the marker actor sent after the last conversion.
-func observeWinterEvents(c *minecraft.Conn) error {
+func observeWinterEvents(c *wireReader) error {
 	c.SetReadDeadline(time.Now().Add(60 * time.Second))
 	fmt.Printf("WINTER_READY %d\n", protocol.CurrentProtocol)
 	for {

@@ -14,7 +14,7 @@ type proposedProtocol struct{ minecraft.Protocol }
 
 func (proposedProtocol) ID() int32 { return protocol.CurrentProtocol - 1 }
 
-func checkPacketEdits(c *minecraft.Conn) error {
+func checkPacketEdits(c *wireReader) error {
 	expected := []string{"sculith:rewritten", "sculith:payload", "sculith:sentinel"}
 	c.SetReadDeadline(time.Now().Add(10 * time.Second))
 	for n := 0; n < 4096; n++ {

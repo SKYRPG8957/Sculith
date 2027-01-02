@@ -2,52 +2,14 @@ package main
 
 import (
 	"fmt"
-	"net"
 	"time"
-
-	"sculith-interop/internal/wireorder"
 
 	"github.com/go-gl/mathgl/mgl32"
 	"github.com/sandertv/gophertunnel/minecraft/protocol"
 	"github.com/sandertv/gophertunnel/minecraft/protocol/packet"
 )
 
-type packetSource interface {
-	ReadPacket() (packet.Packet, error)
-	SetReadDeadline(time.Time) error
-}
-
-// particleReader returns particle packets in the order the server sent them.
-// The source alone can swap two that arrive together.
-type particleReader struct {
-	packetSource
-	frames *wireorder.Queue
-}
-
-func newParticleFrames() *wireorder.Queue {
-	return wireorder.New(1024, 4<<10)
-}
-
-func particlePacket(id uint32) bool {
-	return id == packet.IDLevelEvent || id == packet.IDSpawnParticleEffect
-}
-
-// Clients never send these packets, so the direction needs no check.
-func (c *particleReader) capture(h packet.Header, body []byte, _, _ net.Addr) {
-	if particlePacket(h.PacketID) {
-		c.frames.Capture(h.PacketID, body)
-	}
-}
-
-func (c *particleReader) ReadPacket() (packet.Packet, error) {
-	pk, err := c.packetSource.ReadPacket()
-	if err != nil || !particlePacket(pk.ID()) {
-		return pk, err
-	}
-	return c.frames.Next(0)
-}
-
-func checkParticles(c *particleReader) error {
+func checkParticles(c *wireReader) error {
 	if err := c.SetReadDeadline(time.Now().Add(15 * time.Second)); err != nil {
 		return err
 	}
@@ -84,7 +46,7 @@ func checkParticles(c *particleReader) error {
 // The Python peer issues these commands only after both plugin events arrived.
 // Read through the final bubble column so an unexpected viewer, duplicate,
 // missing event, or short position cannot pass as a successful broadcast.
-func checkParticleCommands(c *particleReader) error {
+func checkParticleCommands(c *wireReader) error {
 	if err := c.SetReadDeadline(time.Now().Add(20 * time.Second)); err != nil {
 		return err
 	}
