@@ -365,7 +365,7 @@ impl World {
             let Some(client) = player.client.bedrock() else {
                 continue;
             };
-            if !client.has_waiting_input() || !player.can_simulate_in(self) {
+            if !client.has_waiting_step_candidate() || !player.can_simulate_in(self) {
                 continue;
             }
             let chunk = player.get_entity().chunk_pos.load();

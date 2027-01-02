@@ -540,6 +540,13 @@ impl BedrockClient {
                 .is_ok_and(|head| head.is_some())
     }
 
+    /// A successful spare-time walk cannot consume another packet until the
+    /// normal world drain resets its per-tick allowance. Keep the general
+    /// queue predicate unchanged for other users.
+    pub(crate) fn has_waiting_step_candidate(&self) -> bool {
+        !self.activity.walk_between_ticks.load(Relaxed) && self.has_waiting_input()
+    }
+
     fn waiting_packet<'a>(
         &self,
         head: &'a mut Option<QueuedPlayInput>,
@@ -3571,17 +3578,20 @@ pub(super) mod tests {
         step(8.5, 1, InputData::Right);
         step(8.75, 2, InputData::Up);
         assert!(world.movement_wake.pending_on_ticker());
+        assert!(client.has_waiting_step_candidate());
         world.process_waiting_steps(&server, Instant::now());
         assert_eq!(entity.pos.load().x, 8.25);
         service();
         assert_eq!(entity.pos.load().x, 8.5);
         assert_eq!(client.input_tick.load(Relaxed), 1);
         assert!(client.has_waiting_input());
+        assert!(!client.has_waiting_step_candidate());
         service();
         assert_eq!(entity.pos.load().x, 8.5);
         client.drain_world_input(&player, None, Some(&world), 1);
         assert_eq!(entity.pos.load().x, 8.5);
         assert!(client.has_waiting_input());
+        assert!(client.has_waiting_step_candidate());
         finish();
         assert_eq!(entity.pos.load().x, 8.75);
         assert_eq!(distance(), 50);
