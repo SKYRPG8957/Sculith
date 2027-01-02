@@ -8,7 +8,7 @@ import re
 import subprocess
 import tempfile
 
-from full_pack_damage import BLASTS, Survivor, detonate, falls
+from full_pack_damage import BLASTS, Survivor, detonate, falls, regeneration
 from full_pack_encounters import NAME, PROTOCOL, Observer, dragon, portals
 from java_native import setup
 from prepare_flat import command, running, wait
@@ -106,6 +106,9 @@ def damage(viewer, bedrock, transcript, protocol, check_effects=False):
     command(viewer.process, "gamemode survival SurvivalBedrock")
     viewer.query("tp SurvivalBedrock 8.5 100 8.5", "Teleported")
     viewer.pump(0.8)
+    start = transcript.stat().st_size
+    regeneration(viewer, "SurvivalBedrock", lambda: re.findall(
+        rb"PLAYER_HEALTH trial=0 value=([0-9.]+) ", transcript.read_bytes()[start:]))
     for trial, height in enumerate((4, 10, 22), 1):
         command(viewer.process, "effect give SurvivalBedrock minecraft:instant_health 1 7 true")
         viewer.pump(0.35)

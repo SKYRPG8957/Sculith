@@ -15,7 +15,7 @@ from shared_resources import Fields, free_port, varint
 
 GOLEM = wire_id(PROTOCOL, "entity_type", asset("entities.json")["iron_golem"]["id"])
 
-# Primary and neighbouring golem health loss on Paper 26.4.1 build 94.
+# Health loss on the official Java 26.4.1 server and Paper 26.4.1 build 94.
 MELEE = (
     ("diamond_sword", None, 7, 1),
     ("diamond_axe", None, 9, 0),
@@ -43,6 +43,7 @@ class Survivor(Observer):
     def __init__(self, port, process, log):
         self.golems = []
         self.health = None
+        self.health_steps = []
         self.effects = []
         super().__init__(port, process, log)
 
@@ -56,7 +57,10 @@ class Survivor(Observer):
                 if actor.vi() == GOLEM:
                     self.golems.append(entity)
             elif packet == self.cb["set_health"]:
-                self.health = struct.unpack_from(">f", fields.data, fields.offset)[0]
+                hp = struct.unpack_from(">f", fields.data, fields.offset)[0]
+                if hp != self.health:
+                    self.health_steps.append(hp)
+                self.health = hp
             elif packet == self.cb["update_mob_effect"]:
                 effect = Fields(fields.data[fields.offset:])
                 effect.vi()  # One player and no other living actors in this fixture.
@@ -73,6 +77,36 @@ class Survivor(Observer):
         command(self.process, f"effect give {NAME} minecraft:instant_health 1 7 true")
         self.teleport("overworld", *position)
         self.wait_for(lambda: self.position == position, ("teleport", position))
+
+
+def regeneration(viewer, name, health_updates):
+    """Compare server food values and the receiving client's health changes."""
+    def read(key):
+        result = viewer.query(f"data get entity {name} {key} 1000", r"after scale factor of 1000\.00 is (\d+)")
+        return int(result[1]) / 1000
+
+    def food():
+        return read("foodLevel"), read("foodSaturationLevel"), read("foodExhaustionLevel")
+
+    viewer.query(f"damage {name} 9 minecraft:generic", "Applied 9 damage")
+    assert (read("Health"), food()) == (11, (20, 5, 0))
+    viewer.query("gamerule minecraft:natural_health_regeneration true", "is now set to true")
+    start = viewer.age()
+    viewer.pump(4.5)
+    viewer.wait_for(lambda: viewer.age() >= start + 100, "food recovery")
+    viewer.query("gamerule minecraft:natural_health_regeneration false", "is now set to false")
+    # A food update can also repeat the current health on either edition.
+    observed = []
+    for value in health_updates():
+        hp = round(float(value), 3)
+        if not observed or hp != observed[-1]:
+            observed.append(hp)
+    # Official Java 26.4.1, normal difficulty, fresh player with 5 saturation.
+    expected = [11, 11.833, 12.5, 13, 13.5, 13.833, 14, 14.167, 14.333, 14.5]
+    assert observed == expected, (name, observed, expected)
+    state = (read("Health"), food())
+    assert state == (14.5, (20, 0, 1)), (name, state)
+    print(f"FOOD_RECOVERY player={name} health={observed} food=20 saturation=0 exhaustion=1")
 
 
 def falls(viewer, rounds):
@@ -243,6 +277,9 @@ def main():
             command(process, "gamerule minecraft:natural_health_regeneration false")
             viewer.teleport("overworld", 8.5, 100, 8.5)
             viewer.ready("overworld", 8, 100, 8)
+            viewer.fill("overworld", (5, 99, 6), (11, 99, 10), "obsidian")
+            viewer.health_steps.clear()
+            regeneration(viewer, NAME, lambda: viewer.health_steps)
             falls(viewer, args.rounds)
             melee(viewer)
             drinks(viewer)
