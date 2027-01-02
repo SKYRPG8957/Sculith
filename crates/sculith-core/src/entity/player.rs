@@ -11,6 +11,7 @@ mod flight;
 pub mod forms;
 mod item_use;
 pub(crate) mod maps;
+mod melee;
 mod merchant;
 mod merchant_inputs;
 mod move_check;
@@ -35,7 +36,7 @@ use std::num::NonZero;
 use std::path::{Path, PathBuf};
 use std::str::FromStr;
 use std::sync::atomic::{
-    AtomicBool, AtomicI8, AtomicI32, AtomicU8, AtomicU32, AtomicU64, Ordering,
+    AtomicBool, AtomicI8, AtomicI32, AtomicU8, AtomicU16, AtomicU32, AtomicU64, Ordering,
 };
 use std::sync::{Arc, Mutex, Weak};
 use std::time::{Duration, Instant};
@@ -277,7 +278,7 @@ use sculith_data::attributes::Attributes;
 use sculith_data::block_properties::HorizontalFacing;
 use sculith_data::damage::DamageScaling;
 use sculith_data::damage::DamageType;
-use sculith_data::data_component_impl::{AttributeModifiersImpl, EnchantmentsImpl, Operation};
+use sculith_data::data_component_impl::EnchantmentsImpl;
 use sculith_data::data_component_impl::{
     BlocksAttacksImpl, EquipmentSlot, EquippableImpl, GliderImpl, ToolImpl, WeaponImpl,
 };
@@ -872,6 +873,7 @@ pub struct Player {
     pub ping: AtomicU32,
     /// The amount of ticks since the player's last attack.
     pub last_attacked_ticks: AtomicU32,
+    last_attack_item: AtomicU16,
     /// The player's last known experience level.
     pub last_sent_health: AtomicI32,
     pub last_sent_food: AtomicU8,
@@ -1252,6 +1254,7 @@ impl Player {
             last_action_time: AtomicCell::new(std::time::Instant::now()),
             ping: AtomicU32::new(0),
             last_attacked_ticks: AtomicU32::new(0),
+            last_attack_item: AtomicU16::new(sculith_data::item::Item::AIR.id),
             client_loaded: AtomicBool::new(initially_loaded),
             bedrock_spawned: AtomicBool::new(false),
             client_loaded_timeout: AtomicU32::new(if initially_loaded { 0 } else { 60 }),
@@ -2005,26 +2008,6 @@ impl Player {
         self.attack(victim);
     }
 
-    pub(crate) fn apply_melee_potion_effects(&self, mut damage: f64) -> f64 {
-        let effects = self
-            .living_entity
-            .active_effects
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        // Bedrock applies Strength before Weakness, regardless of effect arrival order.
-        if let Some(strength) = effects.get(&StatusEffect::STRENGTH) {
-            for _ in 0..=strength.amplifier {
-                damage = damage.mul_add(1.3, 1.0);
-            }
-        }
-        if let Some(weakness) = effects.get(&StatusEffect::WEAKNESS) {
-            for _ in 0..=weakness.amplifier {
-                damage = damage.mul_add(0.8, -0.5);
-            }
-        }
-        damage.max(0.0)
-    }
-
     pub fn attack(&self, victim: &Arc<dyn EntityBase>) {
         if victim.get_entity().entity_type == &EntityType::ENDER_DRAGON
             && let Some(part) = victim.cast_any().downcast_ref::<EnderDragonPart>()
@@ -2066,6 +2049,13 @@ impl Player {
             Some((stack, slot)) => (stack, slot),
             None => (inventory.get_slot(held_slot), None),
         };
+        let Some(charge) = self.melee_charge(
+            &item_stack,
+            world.full_vanilla,
+            f64::from(server.basic_config.tps),
+        ) else {
+            return;
+        };
         if !item_stack.is_empty() && !is_spin_attack {
             self.increment_stat(
                 statistics::StatisticCategory::Used,
@@ -2080,13 +2070,12 @@ impl Player {
             self.living_entity
                 .get_attribute_value(&Attributes::ATTACK_DAMAGE)
         };
-        let mut damage_multiplier = 1.0;
         let mut extra_ench_damage = 0.0;
         let mut knockback_level = 0u32;
 
         if let Some(enchantments) = item_stack.get_data_component::<EnchantmentsImpl>() {
             for (enchantment, level) in enchantments.enchantment.iter() {
-                if *enchantment == &Enchantment::SHARPNESS {
+                if !world.full_vanilla && *enchantment == &Enchantment::SHARPNESS {
                     extra_ench_damage += f64::from(*level);
                 } else {
                     enchantment.modify_damage_against(
@@ -2100,64 +2089,25 @@ impl Player {
                 knockback_level += kb as u32;
             }
         }
-        let is_bedrock = matches!(self.client.as_ref(), ClientPlatform::Bedrock(_));
-        let attack_cooldown_progress = if !is_bedrock
-            && let Some(min_charge) = item_stack
-                .get_data_component::<sculith_data::data_component_impl::MinimumAttackChargeImpl>(
-            )
-            && min_charge.charge > 0.0
-        {
-            let attack_speed = if item_stack.is_empty() {
-                4.0 - 2.4
-            } else {
-                let added_speed = item_stack
-                    .get_data_component::<AttributeModifiersImpl>()
-                    .and_then(|modifiers| {
-                        modifiers.attribute_modifiers.iter().rfind(|modifier| {
-                            modifier.operation == Operation::AddValue
-                                && modifier.id == "minecraft:base_attack_speed"
-                        })
-                    })
-                    .map_or(0.0, |modifier| modifier.amount);
-                4.0 + added_speed
-            };
-            let charge_progress = self.get_attack_cooldown_progress(
-                f64::from(server.basic_config.tps),
-                5.0,
-                attack_speed,
-            );
-            if (charge_progress as f32) < min_charge.charge {
-                return;
-            }
-            self.get_attack_cooldown_progress(f64::from(server.basic_config.tps), 0.5, attack_speed)
-        } else {
-            // Bedrock ordinary hits use the shared weapon damage at any interval.
-            1.0
-        };
         self.last_attacked_ticks.store(0, Ordering::Relaxed);
 
         if self.deflect_projectile(victim.as_ref()) {
             return;
         }
 
-        // Only reduce attack damage if in cooldown
-        // TODO: Enchantments are reduced in the same way, just without the square.
-        if attack_cooldown_progress < 1.0 {
-            damage_multiplier = attack_cooldown_progress.powi(2).mul_add(0.8, 0.2);
+        let mut damage = base_damage * charge.mul_add(charge * 0.8, 0.2);
+        let bonus = extra_ench_damage * charge;
+        if world.full_vanilla {
+            if damage <= 0.0 && bonus <= 0.0 {
+                return;
+            }
+        } else {
+            damage = self.apply_melee_potion_effects(damage + bonus);
         }
-
-        let mut damage = self.apply_melee_potion_effects(
-            base_damage * damage_multiplier + extra_ench_damage * attack_cooldown_progress,
-        );
 
         let pos = hit.get_entity().pos.load();
         let living_target = victim.get_living_entity().is_some();
-        let attack_type = AttackType::for_weapon(
-            self,
-            attack_cooldown_progress as f32,
-            &item_stack,
-            living_target,
-        );
+        let attack_type = AttackType::for_weapon(self, charge as f32, &item_stack, living_target);
 
         let is_mace_smash = item_stack.item.id == sculith_data::item::Item::MACE.id
             && can_smash_attack(&self.living_entity);
@@ -2178,6 +2128,12 @@ impl Player {
             damage *= 1.5;
         }
 
+        // A critical hit multiplies weapon damage, never the enchantment.
+        // A sweep then evaluates enchantments against each secondary target.
+        let sweep_base = damage as f32;
+        if world.full_vanilla {
+            damage += bonus;
+        }
         let old_movement = victim_entity.velocity.load();
         if !hit.damage_with_context(
             hit,
@@ -2283,7 +2239,8 @@ impl Player {
                         self,
                         victim.as_ref(),
                         &item_stack,
-                        damage as f32,
+                        sweep_base,
+                        charge as f32,
                         config,
                     );
                 }
@@ -3808,7 +3765,7 @@ impl Player {
             }
         }
         drop(held_item);
-        self.last_attacked_ticks.fetch_add(1, Ordering::Relaxed);
+        self.tick_attack_charge(server.content.full_vanilla);
 
         self.living_entity
             .tick_with_deadline(self, server, deadline);

@@ -1027,6 +1027,7 @@ impl LivingEntity {
 
         let default_damage = if self.entity.entity_type == &EntityType::PLAYER
             && *slot == EquipmentSlot::MAIN_HAND
+            && !self.entity.world.load().full_vanilla
         {
             default_bedrock_melee_modifier(stack)
         } else {
@@ -1827,8 +1828,9 @@ impl LivingEntity {
     fn effect_attribute_modifiers(&self, effect: &StatusEffect) -> &'static [Modifiers] {
         if self.entity.entity_type == &EntityType::PLAYER
             && (effect == &StatusEffect::STRENGTH || effect == &StatusEffect::WEAKNESS)
+            && !self.entity.world.load().full_vanilla
         {
-            // Player melee applies these effects directly to the complete weapon damage.
+            // Base and partial packs use Bedrock's post-weapon damage formula.
             &[]
         } else {
             effect.attribute_modifiers
@@ -1932,30 +1934,29 @@ impl LivingEntity {
         true
     }
 
+    fn set_effect_modifiers(&self, modifiers: &[Modifiers], amplifier: u8) {
+        for modifier in modifiers {
+            let operation = match modifier.operation {
+                Operation::AddValue => ModifierOperation::Add,
+                Operation::AddMultipliedBase => ModifierOperation::MultiplyBase,
+                Operation::AddMultipliedTotal => ModifierOperation::MultiplyTotal,
+            };
+            self.update_attribute(modifier.attribute, |attr| {
+                attr.add_or_replace_permanent_modifier(Modifier {
+                    id: modifier.id.to_string(),
+                    amount: modifier.base_value * (f64::from(amplifier) + 1.0),
+                    operation,
+                });
+            });
+        }
+    }
+
     fn apply_effect_properties(&self, effect: &Effect) {
         // Effects that modify attributes (ex. speed) should also update the
         // entity's attribute instances (server-side) and then notify clients.
         let modifiers = self.effect_attribute_modifiers(effect.effect_type);
         if !modifiers.is_empty() {
-            // Apply each attribute modifier into the local AttributeInstance
-            for m in modifiers {
-                let id = m.id.to_string();
-                let op = match m.operation {
-                    Operation::AddValue => ModifierOperation::Add,
-                    Operation::AddMultipliedBase => ModifierOperation::MultiplyBase,
-                    Operation::AddMultipliedTotal => ModifierOperation::MultiplyTotal,
-                };
-                let scaled_amount = m.base_value * (f64::from(effect.amplifier) + 1.);
-                let mod_inst = Modifier {
-                    id,
-                    amount: scaled_amount,
-                    operation: op,
-                };
-
-                self.update_attribute(m.attribute, |inst| {
-                    inst.add_or_replace_permanent_modifier(mod_inst.clone());
-                });
-            }
+            self.set_effect_modifiers(modifiers, effect.amplifier);
 
             // Recompute packet modifiers from active effects for each affected attribute
             let mut touched_attrs: Vec<sculith_data::attributes::Attributes> = Vec::new();
@@ -4626,6 +4627,15 @@ impl LivingEntity {
             }
         }
         let _effect_edit = self.hold_living_effect_edit();
+        // Saved player attributes discard old Strength and Weakness modifiers.
+        // Rebuild them from the active effects under the currently selected rules.
+        if self.entity.entity_type == &EntityType::PLAYER && self.entity.world.load().full_vanilla {
+            for kind in [&StatusEffect::STRENGTH, &StatusEffect::WEAKNESS] {
+                if let Some(effect) = read_effects.get(kind) {
+                    self.set_effect_modifiers(kind.attribute_modifiers, effect.amplifier);
+                }
+            }
+        }
         let mut active_effects = self
             .active_effects
             .lock()

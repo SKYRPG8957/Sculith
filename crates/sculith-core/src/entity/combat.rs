@@ -83,12 +83,12 @@ impl AttackType {
             return Self::Critical;
         }
 
-        // Bedrock's ordinary sword hit is single-target. Explicit Sweeping Edge
-        // works on either edition and Java swords also have the base sweep.
+        // The full pack shares Java's sword sweep across both editions.
         if living_target
             && entity.on_ground.load(Ordering::Relaxed)
             && weapon.is_sword()
             && (player.client.java().is_some()
+                || entity.world.load().full_vanilla
                 || weapon.get_enchantment_level(&Enchantment::SWEEPING_EDGE) > 0)
         {
             let speed = player
@@ -143,13 +143,21 @@ pub(super) fn sweep(
     primary: &dyn EntityBase,
     weapon: &ItemStack,
     damage: f32,
+    charge: f32,
     config: &sculith_config::PVPConfig,
 ) {
     let entity = attacker.get_entity();
     let level = weapon
         .get_enchantment_level(&Enchantment::SWEEPING_EDGE)
         .max(0) as f32;
-    let amount = 1.0 + damage * (level / (level + 1.0));
+    let mut ratio = level / (level + 1.0);
+    if world.full_vanilla {
+        let attribute = attacker
+            .living_entity
+            .get_attribute_value(&Attributes::SWEEPING_DAMAGE_RATIO);
+        ratio = (ratio + attribute as f32).min(1.0);
+    }
+    let base = 1.0 + damage * ratio;
     let bounds = primary
         .get_entity()
         .bounding_box
@@ -164,6 +172,16 @@ pub(super) fn sweep(
         {
             continue;
         }
+        let amount = if world.full_vanilla {
+            crate::enchantment::EnchantmentHelper::modify_damage_against(
+                weapon,
+                f64::from(base),
+                Some(target.get_entity().entity_type),
+            ) as f32
+                * charge
+        } else {
+            base
+        };
         let old_velocity = target.get_entity().velocity.load();
         if target.damage_with_context(
             target,

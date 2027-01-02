@@ -59,7 +59,8 @@ pub type BoxFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
 /// Version 94 tracks flight time per player and exposes the server flight setting.
 /// Version 95 changes how the world plans parallel entity ticks and adds `Mob::reaction_reach`.
 /// Version 96 queues packets for `PacketSentEvent` per connection and adds packet filters and plugin restarts.
-pub const PLUGIN_API_VERSION: u32 = 96;
+/// Version 97 remembers the last main-hand item for player attack charge.
+pub const PLUGIN_API_VERSION: u32 = 97;
 
 pub(crate) const PLUGIN_DIR: &str = "./plugins";
 
