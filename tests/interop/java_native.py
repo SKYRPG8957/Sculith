@@ -233,8 +233,8 @@ def check_effects(process, clients):
         else:
             raise AssertionError(("hunger did not decrease", client.name))
 
-    # The final, universally supported effect marks the end of the sequence
-    # on each connection. No sleeps or elapsed-time assertions are needed.
+    # Haste marks the last command. A one-tick saturation pulse can finish
+    # on either side of that marker, depending on the command tick.
     for line in ("clear @a minecraft:hunger", "give @a minecraft:speed 30",
                  "give @a minecraft:freezing 45",
                  "clear @a minecraft:freezing", "clear @a minecraft:speed",
@@ -245,25 +245,29 @@ def check_effects(process, clients):
         cb = client.profile["clientbound"]["play"]
         own = []
         meals = []
+        markers = 0
         for packet, fields in play_packets(client):
             if packet == cb["set_health"]:
                 meals.append(meal(fields))
-            if packet not in (cb["update_mob_effect"], cb["remove_mob_effect"]):
-                continue
-            actor, effect = fields.vi(), fields.vi()
-            assert client.current or effect < 40, (client.version, actor, effect)
-            if actor != client.entity:
-                continue
-            added = packet == cb["update_mob_effect"]
-            if (effect, added) == (2, True):
+            if packet in (cb["update_mob_effect"], cb["remove_mob_effect"]):
+                actor, effect = fields.vi(), fields.vi()
+                assert client.current or effect < 40, (client.version, actor, effect)
+                if actor != client.entity:
+                    continue
+                added = packet == cb["update_mob_effect"]
+                if (effect, added) == (2, True):
+                    markers += 1
+                else:
+                    if (effect, added) == (22, True):
+                        assert (fields.vi(), fields.vi()) == (255, 1)
+                    own.append((effect, added))
+            if markers and (22, False) in own and (20, 20.0) in meals:
                 break
-            own.append((effect, added))
-        else:
-            raise AssertionError(("effect marker missing", client.version, own))
+        assert markers == 1, ("haste marker", client.version, markers, own)
         expected = [(16, False), (0, True)]
         if client.current:
             expected += [(40, True), (40, False)]
-        expected.append((0, False))
+        expected += [(0, False), (22, True), (22, False)]
         assert own == expected, (client.version, client.entity, own)
         assert (20, 20.0) in meals, (client.version, "missing saturation update", meals)
         print(f"PASS Java {client.version} instant saturation and player effects {own} "

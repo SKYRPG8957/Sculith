@@ -50,11 +50,41 @@ def blast_effects(viewer, transcript, offset, kind, protocol):
     print(f"BEDROCK_BLAST_EFFECTS protocol={protocol} kind={kind} particles=2025 sound=explode xyz={pos}")
 
 
+def shared_effect_expiry(viewer, transcript, protocol):
+    players = (NAME, "SurvivalBedrock")
+    command(viewer.process, "effect clear @a")
+    viewer.recover((10.5, 196.0, 8.5))
+    command(viewer.process, "effect give SurvivalBedrock minecraft:instant_health 1 7 true")
+    viewer.query("tp SurvivalBedrock 6.5 196 8.5", "Teleported")
+    viewer.pump(0.2)
+    viewer.sprint(24)
+    assert viewer.hp() == 100
+    health(viewer, 100)
+
+    for target in players:
+        viewer.query(f"effect give {target} minecraft:resistance 1 4 true", "Applied effect")
+    viewer.sprint(19)
+    for target in players:
+        viewer.query(f"data get entity {target} active_effects[0].duration 1",
+                     r"after scale factor of 1\.00 is 1\b")
+    viewer.sprint(1)
+    offset = transcript.stat().st_size
+    for target in players:
+        viewer.query(f"damage {target} 4 minecraft:generic", "Applied 4 damage")
+    viewer.sprint(1)
+    assert viewer.hp() == 96
+    health(viewer, 96)
+    viewer.wait_for(lambda: b"PLAYER_HEALTH trial=3 value=96 " in transcript.read_bytes()[offset:],
+                    "Bedrock health after Resistance expired")
+    print(f"SHARED_EFFECT_EXPIRY protocol={protocol} duration=20 health=96", flush=True)
+
+
 def shared_blasts(viewer, transcript, protocol, check_effects=False):
     viewer.fill("overworld", (2, 195, 6), (13, 195, 10), "obsidian")
     for name in (NAME, "SurvivalBedrock"):
         command(viewer.process, f"attribute {name} minecraft:max_health base set 100")
     viewer.query("tick freeze", "The game is frozen")
+    shared_effect_expiry(viewer, transcript, protocol)
     for kind, distance, nbt, expected in BLASTS:
         # Place the two players symmetrically around one explosion.
         viewer.recover((8.5 + distance, 196.0, 8.5))

@@ -298,6 +298,177 @@ def environment(viewer):
     print("PASS END_CLOCK id=1 time=10100 overworld=54000", flush=True)
 
 
+def effects(viewer):
+    dim = "overworld"
+    command(viewer.process, f"gamemode creative {NAME}")
+    viewer.teleport(dim, 8.5, 64, 0.5)
+    viewer.ready(dim, 0, 64, 0)
+    viewer.query("tick freeze", "The game is frozen")
+    viewer.fill(dim, (-8, 63, -8), (8, 63, 8), "grass_block")
+    who = "@e[type=minecraft:cow,limit=1]"
+
+    def advance(ticks):
+        finish = viewer.age() + ticks
+        viewer.query(f"tick step {ticks}t", "Stepping")
+        viewer.wait_for(lambda: viewer.age() >= finish, ("step", finish))
+        assert viewer.age() == finish
+
+    def field(key):
+        reply = viewer.query(f"data get entity {who} {key}",
+                             r"entity data: (.+)|Found no elements matching active_effects")
+        return reply[1] or ""
+
+    def verify(health, remaining, shield=0):
+        assert float(field("Health").rstrip("f")) == health, (name, health)
+        assert float(field("AbsorptionAmount").rstrip("f")) == shield, (name, shield)
+        visible = field("active_effects")
+        if remaining:
+            assert re.search(rf"\bduration: {remaining}\b", visible), (name, remaining, visible)
+            assert "show_icon: 0b" in visible and "show_particles: 0b" in visible, visible
+        else:
+            assert not visible, (name, visible)
+
+    # Step a frozen world to observe NBT and actual incoming damage on both
+    # sides of the boundary. No client wall-clock delay determines expiry.
+    for name, amplifier, start, end in (
+        ("resistance", 4, 10, 10), ("absorption", 1, 10, 10), ("health_boost", 1, 10, 10),
+        ("regeneration", 2, 4, 5), ("poison", 1, 10, 9), ("wither", 2, 10, 8),
+        ("instant_damage", 0, 10, 4), ("instant_health", 0, 4, 8),
+        ("glowing", 0, 10, 10), ("strength", 3, 10, 10),
+    ):
+        command(viewer.process, "kill @e[type=!minecraft:player]")
+        viewer.sprint(24)
+        viewer.query("summon cow 1.5 64 1.5 {Health:" + str(start) + "f,NoAI:1b}", "Summoned")
+        if name == "strength":
+            viewer.query(f"effect give {who} minecraft:strength 4 0 true", "Applied effect")
+        viewer.query(f"effect give {who} minecraft:{name} 1 {amplifier} true", "Applied effect")
+        if name.startswith("instant_"):
+            verify(start, 1)
+            advance(1)
+            verify(end, 0)
+            advance(1)
+            verify(end, 0)
+            continue
+        shield = 8 if name == "absorption" else 0
+        verify(start, 20, shield)
+        advance(19)
+        verify(end, 1, shield)
+        advance(1)
+        verify(end, 60 if name == "strength" else 0)
+        if name in ("resistance", "absorption"):
+            viewer.query(f"damage {who} 4 minecraft:generic", "Applied 4 damage")
+            end -= 4
+        advance(1)
+        verify(end, 59 if name == "strength" else 0)
+    print("STATUS_EFFECTS cases=10 steps=38", flush=True)
+
+
+def spawners(viewer):
+    dim = "overworld"
+    origin = (0.5, 64, 0.5)
+    for setting in ("gamerule minecraft:spawn_mobs false", "gamerule minecraft:advance_time false",
+                    "weather clear", "time set noon", f"gamemode creative {NAME}"):
+        command(viewer.process, setting)
+    viewer.teleport(dim, 8.5, 64, 0.5)
+    viewer.ready(dim, 0, 64, 0)
+    viewer.query("tick freeze", "The game is frozen")
+    # Same open platform and 72-tick observation as on the Java 26.4.1 server.
+    # A 400-tick minimum cooldown rules out a second successful spawn.
+    cases = (
+        ("control", "pig", None, 1),
+        ("spectator", "pig", None, 0),
+        ("no_sky", "pig", "sky_light_limit:0", 0),
+        ("full_sky", "pig", "sky_light_limit:15", 1),
+        ("dark", "pig", "block_light_limit:0", 1),
+        ("requires_light", "pig", "block_light_limit:[11,15]", 0),
+        ("normal_placement", "zombie", None, 0),
+        ("custom_placement", "zombie", "sky_light_limit:{min_inclusive:15,max_inclusive:15}", 1),
+        ("lit_floor", "pig", "block_light_limit:0", 0),
+        ("lit_floor_allowed", "pig", "block_light_limit:[10,15]", 1),
+        ("peaceful", "zombie", "", 0),
+    )
+    for source in ("block", "minecart"):
+        command(viewer.process, "difficulty normal")
+        viewer.fill(dim, (-8, 63, -8), (8, 63, 8), "grass_block")
+        viewer.teleport(dim, 8.5, 64, 0.5)
+        def place(mob, rule, *, traits="", choices="", radius=16, count=1, spectator=False):
+            command(viewer.process, "setblock 0 64 0 air")
+            command(viewer.process, "kill @e[type=!minecraft:player]")
+            mode = "spectator" if spectator else "creative"
+            command(viewer.process, f"gamemode {mode} {NAME}")
+            viewer.sprint(28)
+            selector = f"@e[type=minecraft:{mob},distance=..14]"
+            assert viewer.count(dim, origin, selector) == 0
+            custom = "" if rule is None else ",custom_spawn_rules:{" + rule + "}"
+            data = ('{SpawnData:{entity:{id:"minecraft:' + mob + '"' + traits + '}' + custom
+                    + '},Delay:0s,MinSpawnDelay:400s,MaxSpawnDelay:450s,MaxNearbyEntities:1s,'
+                    + f'SpawnCount:{count}s,SpawnRange:3s,RequiredPlayerRange:{radius}s' + choices + '}')
+            if source == "block":
+                viewer.query("setblock 0 64 0 spawner" + data, "Changed the block")
+                target = "block 0 64 0"
+            else:
+                viewer.query("summon minecraft:spawner_minecart 0.5 64.08 0.5 " + data, "Summoned new")
+                target = "entity @e[type=minecraft:spawner_minecart,limit=1]"
+            saved = inspect(target)
+            assert f"minecraft:{mob}" in saved and ("custom_spawn_rules" in saved) == (rule is not None), (
+                source, mob, rule, saved)
+            return target, selector
+
+        def inspect(target):
+            return viewer.query(f"data get {target} SpawnData", r"has the following (?:block|entity) data: (.+)")[1]
+
+        for label, mob, rule, expected in cases:
+            if label == "lit_floor":
+                viewer.fill(dim, (-8, 63, -8), (8, 63, 8), "sea_lantern")
+            if label == "peaceful":
+                command(viewer.process, "difficulty peaceful")
+            target, selector = place(mob, rule, spectator=label == "spectator")
+            viewer.sprint(72)
+            actual = viewer.count(dim, origin, selector)
+            assert actual == expected, (source, label, actual, expected, inspect(target))
+
+        command(viewer.process, "difficulty normal")
+        viewer.fill(dim, (-8, 63, -8), (8, 63, 8), "grass_block")
+        target, pigs = place("pig", "", traits=",Pos:[-5.5d,64d,0.5d]")
+        viewer.sprint(1)
+        assert viewer.count(dim, (-5.5, 64, 0.5), "@e[type=minecraft:pig,distance=..0.05]") == 1, (
+            source, "fixed position", inspect(target))
+        target, pigs = place("pig", "", traits=",Pos:[-5.5d,63d,0.5d]")
+        viewer.sprint(72)
+        assert viewer.count(dim, origin, pigs) == 0, (source, "blocked position", inspect(target))
+        for radius, count, expected in ((0, 1, 0), (-1, 1, 1), (16, 0, 0)):
+            target, pigs = place("pig", "", radius=radius, count=count)
+            viewer.sprint(72)
+            assert viewer.count(dim, origin, pigs) == expected, (source, radius, count, inspect(target))
+
+        # With SpawnRange 3 the search box ends at x=4. The first pig's
+        # hitbox still intersects at 4.3, but is clear of the box at 4.6.
+        for x, expected in ((4.3, 1), (4.6, 2)):
+            target, pigs = place("pig", "", traits=",Pos:[-2.5d,64d,0.5d]")
+            viewer.query(f"summon pig {x} 64 0.5", "Summoned new")
+            viewer.sprint(1)
+            assert viewer.count(dim, origin, pigs) == expected, (source, x, inspect(target))
+        target, pigs = place("pig", "", count=24)
+        viewer.sprint(72)
+        assert viewer.count(dim, origin, pigs) == 1, (source, "wave cap", inspect(target))
+        target, pigs = place("pig", "", traits=",Pos:[-5,64,0]")
+        viewer.sprint(1)
+        assert viewer.count(dim, (-5, 64, 0), "@e[type=minecraft:pig,distance=..0.05]") == 1, (
+            source, "integer position", inspect(target))
+
+        place("sheep", "", traits=",Age:-24000,Color:14b")
+        viewer.sprint(72)
+        viewer.query("data get entity @e[type=minecraft:sheep,limit=1] Color", r"entity data: 14b")
+        table = (',SpawnPotentials:[{weight:1,data:{entity:{id:"minecraft:sheep",Color:9b},'
+                 'custom_spawn_rules:{sky_light_limit:15}}}]')
+        target, pigs = place("pig", "", choices=table)
+        viewer.sprint(72)
+        assert viewer.count(dim, origin, pigs) == 1
+        after = inspect(target)
+        assert "minecraft:sheep" in after and "9b" in after and "sky_light_limit" in after, (source, after)
+        print(f"SPAWNER source={source} cases={len(cases) + 11}", flush=True)
+
+
 def swamps(viewer, rounds):
     dim = "overworld"
     origin = (0.5, 64, 0.5)
@@ -849,6 +1020,10 @@ def run(server, case, distance, rounds, pairs):
         with running(server, root, log) as process, closing(Observer(port, process, log)) as viewer:
             if case == "natural":
                 natural(viewer, rounds)
+            elif case == "effects":
+                effects(viewer)
+            elif case == "spawners":
+                spawners(viewer)
             elif case == "swamps":
                 swamps(viewer, rounds)
             elif case == "environment":
@@ -895,7 +1070,7 @@ def run(server, case, distance, rounds, pairs):
 def main():
     cli = argparse.ArgumentParser(description=__doc__)
     cli.add_argument("server", type=Path)
-    defaults = {"natural": 6, "swamps": 5, "environment": 4, "structures": 4, "interactions": 4, "portals": 4, "shared": 4, "edge": 4,
+    defaults = {"natural": 6, "swamps": 5, "spawners": 5, "effects": 4, "environment": 4, "structures": 4, "interactions": 4, "portals": 4, "shared": 4, "edge": 4,
                 "dragon": 9, "breath": 4, "livestock": 4}
     cli.add_argument("--case", choices=list(defaults))
     cli.add_argument("--simulation", type=int, choices=range(2, 17))

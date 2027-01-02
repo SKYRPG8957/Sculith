@@ -328,6 +328,8 @@ jobs:
           python3 tests/interop/full_pack_encounters.py "$server" --case interactions || failure=1
           python3 tests/interop/full_pack_encounters.py "$server" --case environment || failure=1
           python3 tests/interop/full_pack_encounters.py "$server" --case swamps || failure=1
+          python3 tests/interop/full_pack_encounters.py "$server" --case spawners || failure=1
+          python3 tests/interop/full_pack_encounters.py "$server" --case effects || failure=1
           python3 tests/interop/full_pack_encounters.py "$server" --case livestock || failure=1
           python3 tests/interop/cartographer_trades.py "$server" || failure=1
           python3 tests/interop/explorer_map_checkpoint.py "$server" || failure=1

@@ -4,7 +4,7 @@
 `--build-revision` 결과와 SHA-256을 기록한다. 서버나 플러그인을 바꾸면
 새 회차로 분리한다. 운영 월드는 중지한 상태에서 복사해 사용한다.
 
-개발 버전의 네이티브 Rust 플러그인 ABI는 98이다. 청크의 바이옴 섹션이 바뀌었으므로 ABI 97 개발 빌드의 플러그인도 다시 빌드한다.
+개발 버전의 네이티브 Rust 플러그인 ABI는 99다. 생성기 광산 수레의 내부 구조가 바뀌었으므로 ABI 98 개발 빌드의 플러그인도 서버와 함께 다시 빌드한다.
 이전 릴리스의 네이티브 플러그인이 초기화 전에 거부되는지 확인한다.
 네이티브 플러그인은 서버와 한 번에 빌드한다. ABI 번호가 같아도 별도 빌드에서
 Tokio 의존성이 달라지면 런타임을 공유할 수 없다.
@@ -240,6 +240,8 @@ python3 tests/interop/arrow_order.py target/release/sculith /tmp/probe-2225 /tmp
 | 발사기 동작 | 같은 상자에서 `stone[dispense_behavior="minecraft:tnt"]`와 `stone[!dispense_behavior]`를 나란히 보낸다. `java_native.py`는 26.4 계열에서 속성 45의 추가·삭제를, 26.3에서는 둘 다 생략된 슬롯 전체를 확인한다. 저장 후 서버를 재시작하고 각 버전에서 상자를 다시 열어 프리셋, 제거한 속성, 빈 동작 목록이 각각 그대로인지 확인한다. Bedrock에서는 주크박스 위 상자에서 아이템 한 개를 꺼내 원래 묶음에 합친 뒤 발사기 설정이 남았는지 확인한다. 앞 상자가 가득 찬 경우, 상자가 없는 경우, 플러그인이 아이템 생성을 취소한 경우의 남은 수량도 검사한다. |
 | 아이템 이름 | Java 26.4.1의 `HashOps.CRC32C_INSTANCE`로 얻은 한글, 조합 문자, 이모지와 긴 문자열의 검사값을 확인한다. UTF-16 대리 쌍이 버퍼 경계에 걸친 경우도 검사한다. |
 | 늪지와 달 | `full_pack_encounters.py --case swamps`로 Y=64에서 보름과 삭을 비교한다. 늪지와 맹그로브 늪지에서는 보름에만 슬라임이 나와야 한다. 평원에서는 두 번 다 0마리여야 하며 다른 적대적 몹이 생성되는지도 확인한다. |
+| 몹 생성기 | 블록과 광산 수레에 각각 22가지 조건을 적용한다. 한 번에 24마리를 시도해도 주변 개체 상한을 지켜야 한다. 지정한 위치가 막히면 생성을 보류하고, 다음 몹을 선택할 때도 색과 밝기 조건을 보존해야 한다. 관전자만 있을 때는 멈춰야 하며, 하늘빛과 블록빛을 따로 판정해야 한다. 평화로움에서는 밝기 제한을 없애도 좀비가 나오면 안 된다. |
+| 상태 효과 | 정지한 월드에서 효과 10종을 한 틱씩 전진시켜 체력, 흡수량, 남은 시간과 아이콘을 검사한다. 1초 저항이 끝난 직후에는 Java와 Bedrock 양쪽에서 피해 4를 받아 체력이 100에서 96으로 줄어야 한다. |
 | 시계와 바이옴 명령 | `full_pack_encounters.py --case environment`로 시각 지정 후 총 경과 시간과 달 주기를 확인한다. 같은 명령에 `store result score`와 `store success score`를 연결해 시각 0 지정 성공과 이미 해당 시각인 경우의 실패를 구분한다. 엔드의 시계가 1번으로 전달되고 오버월드가 그대로인지 확인한다. 네더에서는 시계를 명시해야 한다. 바이옴은 한 칸 수정, 음수 좌표, `replace`, 변경 없는 명령과 변경 한도를 검사한다. |
 | 얼음 동굴 | `ice_caves_java.py`로 시드 0의 일반 월드에서 좌표 (4480, −8, −832)를 포함하는 청크를 받는다. Java 26.4와 26.4.1의 얼음 동굴, 26.3의 얼어붙은 바다 표시를 비교한다. 한 칸과 섹션 경계를 걸친 구역을 수정해 즉시 반영, 재접속, 재시작 후의 결과를 비교한다. 같은 한 칸을 다시 칠하면 패킷을 더 보내지 않아야 한다. 26.3은 섹션당 64칸, 26.4와 26.4.1은 4,096칸을 모두 읽는다. 9가지 이상의 바이옴이 섞인 시험 섹션에서 전자는 7비트 직접 번호, 후자는 4비트 팔레트 인덱스를 쓴다. |
 | Bedrock 겨울 블록 | 2259에서 새 블록 25종의 상태 2,115가지를 한 섹션에 `setblock strict`로 넣는다. 일반 배치로 만들 수 없는 상태도 포함한다. 블록과 물의 전송 번호를 따로 읽고 변경 패킷, 바이옴 변경에 따른 청크 재전송, 재접속과 재시작에서 같은 순서로 비교한다. 실제 앱에서는 위아래 반 블록, 계단 모서리와 담장 기둥, 고인 물의 표시를 확인한다. |
@@ -287,6 +289,8 @@ python3 tests/interop/full_pack_encounters.py target/release/sculith --case inte
 python3 tests/interop/full_pack_encounters.py target/release/sculith --case structures
 python3 tests/interop/full_pack_encounters.py target/release/sculith --case natural --rounds 3
 python3 tests/interop/full_pack_encounters.py target/release/sculith --case swamps --rounds 3
+python3 tests/interop/full_pack_encounters.py target/release/sculith --case spawners
+python3 tests/interop/full_pack_encounters.py target/release/sculith --case effects
 python3 tests/interop/full_pack_encounters.py target/release/sculith --case environment
 python3 tests/interop/full_pack_encounters.py target/release/sculith --case portals --pairs 16
 python3 tests/interop/full_pack_encounters.py target/release/sculith --case shared
