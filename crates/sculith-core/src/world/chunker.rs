@@ -128,6 +128,22 @@ impl ColumnSet {
             return Vec::new();
         }
         let Some(edge) = other.and_then(|other| self.edge(view, other)) else {
+            if matches!(self, Self::BedrockTerrain)
+                && let Some(offsets) = Self::terrain_offsets(view)
+            {
+                // The static circle is a subset of the centre-out watch LUT.
+                // On registration, retries and larger jumps, avoid rescanning
+                // and testing the wider cylinder for each player.
+                let chunks = offsets.iter().map(|&(dx, dz)| {
+                    Vector2::new(view.center.x + i32::from(dx), view.center.y + i32::from(dz))
+                });
+                return match other {
+                    Some(old) => chunks
+                        .filter(|&pos| !bedrock_column_in_view(old, pos))
+                        .collect(),
+                    None => chunks.collect(),
+                };
+            }
             return view
                 .all_chunks_within()
                 .filter(|&pos| exclusive(pos))
@@ -147,6 +163,32 @@ impl ColumnSet {
         .iter()
         .map(absolute)
         .collect()
+    }
+
+    fn terrain_offsets(view: Cylindrical) -> Option<&'static [(i8, i8)]> {
+        use sculith_data::chunk_view_lut::MAX_VIEW_DISTANCE;
+        static CIRCLES: [ColumnEdge; MAX_VIEW_DISTANCE as usize + 1] =
+            [const { ColumnEdge::new() }; MAX_VIEW_DISTANCE as usize + 1];
+        let radius = view.view_distance.get();
+        let entry = CIRCLES.get(usize::from(radius))?;
+        // Keep the original fallback for coordinates outside the normal
+        // world range, where adding watch offsets could overflow.
+        let border = i32::from(radius) + 2;
+        for axis in [view.center.x, view.center.y] {
+            if axis.checked_add(border).is_none() || axis.checked_sub(border).is_none() {
+                return None;
+            }
+        }
+        Some(entry.get_or_init(|| {
+            let origin = Cylindrical::new(Vector2::new(0, 0), view.view_distance);
+            Cylindrical::get_offsets(radius)
+                .iter()
+                .copied()
+                .filter(|&(dx, dz)| {
+                    bedrock_column_in_view(origin, Vector2::new(i32::from(dx), i32::from(dz)))
+                })
+                .collect()
+        }))
     }
 
     fn edge(self, view: Cylindrical, other: Cylindrical) -> Option<&'static ColumnEdge> {
@@ -785,6 +827,40 @@ mod tests {
                         };
                         assert_eq!(edge.loading, exclusive(next, old));
                         assert_eq!(edge.unloading, exclusive(old, next));
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn bedrock_full_circle_cache_preserves_registration_and_jump_order()
+    -> Result<(), &'static str> {
+        for radius in 1..=64 {
+            let distance = NonZero::new(radius).ok_or("missing radius")?;
+            for (x, z) in [(0, 0), (-109, 240)] {
+                let view = Cylindrical::new(Vector2::new(x, z), distance);
+                let exact = |from: Cylindrical, other: Option<Cylindrical>| {
+                    from.all_chunks_within()
+                        .filter(|&pos| {
+                            bedrock_column_in_view(from, pos)
+                                && other.is_none_or(|old| !bedrock_column_in_view(old, pos))
+                        })
+                        .collect::<Vec<_>>()
+                };
+                let initial = ColumnSet::BedrockTerrain.changes(None, view);
+                assert_eq!(initial.loading, exact(view, None));
+                assert!(initial.unloading.is_empty());
+                for (dx, dz) in [(-12, 9), (25, -50), (0, 0)] {
+                    for next_radius in [radius, 1, 16, 32, 64] {
+                        let next = Cylindrical::new(
+                            Vector2::new(x + dx, z + dz),
+                            NonZero::new(next_radius).ok_or("missing next radius")?,
+                        );
+                        let changes = ColumnSet::BedrockTerrain.changes(Some(view), next);
+                        assert_eq!(changes.loading, exact(next, Some(view)));
+                        assert_eq!(changes.unloading, exact(view, Some(next)));
                     }
                 }
             }

@@ -1,0 +1,69 @@
+name: Experimental paired Bedrock benchmark
+on:
+  push:
+    branches: ['perf/sculith-500x-paired']
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: sculith-paired-experiment
+  cancel-in-progress: false
+jobs:
+  paired:
+    if: github.ref == 'refs/heads/perf/sculith-500x-paired'
+    runs-on: ubuntu-latest
+    timeout-minutes: 75
+    env:
+      CARGO_BUILD_JOBS: '2'
+      CARGO_TARGET_DIR: ${{ runner.temp }}/sculith-paired-target
+      PINNED_BASE: a42d1755d00a4188d24056f6d78c68a55dd21d6b
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          path: source
+          fetch-depth: 2
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@1.100.0
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: source/tests/interop/bedrock/go.mod
+          cache-dependency-path: |
+            source/tests/interop/bedrock/go.sum
+            source/tests/interop/bedrock/protocol-2259/go.work.sum
+      - name: Record hardware and pinned reference
+        run: |
+          set -euo pipefail
+          mkdir -p results bin
+          git -C source worktree add --detach "$GITHUB_WORKSPACE/baseline" "$PINNED_BASE"
+          test "$(git -C baseline rev-parse HEAD)" = "$PINNED_BASE"
+          test "$(git -C source rev-parse HEAD)" = "$GITHUB_SHA"
+          { lscpu; free -h; df -h; rustc --version; cargo --version; go version; } > results/environment.txt
+          git -C source diff --stat "$PINNED_BASE" "$GITHUB_SHA" > results/source-diff.txt
+      - name: Build reference and candidate on the same machine
+        shell: bash
+        run: |
+          set -euo pipefail
+          (cd baseline && cargo build --locked --release -p sculith -j 2) 2>&1 | tee results/baseline-build.log
+          cp "$CARGO_TARGET_DIR/release/sculith" bin/baseline
+          test "$(bin/baseline --build-revision)" = "$PINNED_BASE"
+          (cd source && cargo build --locked --release -p sculith -j 2) 2>&1 | tee results/candidate-build.log
+          cp "$CARGO_TARGET_DIR/release/sculith" bin/candidate
+          test "$(bin/candidate --build-revision)" = "$GITHUB_SHA"
+          sha256sum bin/baseline bin/candidate > results/binary-hashes.txt
+          git -C source diff --check "$PINNED_BASE" "$GITHUB_SHA"
+      - name: Build unchanged protocol client
+        working-directory: baseline/tests/interop/bedrock/protocol-2259
+        run: go build -mod=readonly -o "$GITHUB_WORKSPACE/bin/travel-2259" ../cmd/burst
+      - name: Run three alternating pairs on fresh worlds
+        run: |
+          set -euo pipefail
+          cp source/tools/perf-experiment/paired_bedrock.py .
+          python3 -u paired_bedrock.py --baseline bin/baseline --candidate bin/candidate --client bin/travel-2259 --output results/paired --rounds 3 2>&1 | tee results/paired.log
+      - name: Retain measurements (including failed trials)
+        if: always()
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: sculith-paired-bedrock
+          path: results
+          retention-days: 14
+          if-no-files-found: warn
