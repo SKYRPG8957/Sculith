@@ -1054,6 +1054,9 @@ mod tests {
         spawn_entity.put_string("id", "minecraft:pig".to_string());
         let mut spawn_data = NbtCompound::new();
         spawn_data.put_compound("entity", spawn_entity);
+        let mut rules = NbtCompound::new();
+        rules.put_int("sky_light_limit", 15);
+        spawn_data.put_compound("custom_spawn_rules", rules);
 
         let mut nbt = NbtCompound::new();
         nbt.put_short("Delay", 45);
@@ -1076,6 +1079,13 @@ mod tests {
         assert_eq!(saved.get_short("SpawnRange"), Some(3));
         assert_eq!(saved.get_short("MaxNearbyEntities"), Some(5));
         assert_eq!(saved.get_short("RequiredPlayerRange"), Some(12));
+        assert_eq!(
+            saved
+                .get_compound("SpawnData")
+                .and_then(|data| data.get_compound("custom_spawn_rules"))
+                .and_then(|rules| rules.get_int("sky_light_limit")),
+            Some(15)
+        );
         assert_eq!(
             saved
                 .get_compound("SpawnData")

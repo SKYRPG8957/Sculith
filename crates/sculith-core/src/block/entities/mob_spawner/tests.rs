@@ -58,7 +58,9 @@ fn configured_spawner_round_trips_safe_data_and_egg_resets_the_table() -> Result
     assert_eq!(entity.get_int("Age"), Some(-24000));
     assert_eq!(entity.get_byte("Color"), Some(14));
     assert_eq!(entity.get_bool("Sheared"), Some(true));
-    for key in ["UUID", "Passengers", "Pos"] {
+    let pos_tag = entity.get_list("Pos").ok_or("missing placement")?;
+    assert_eq!(pos_tag, vec![NbtTag::Double(50.0); 3].as_slice());
+    for key in ["UUID", "Passengers"] {
         assert!(!entity.has(key));
     }
     let restored = MobSpawnerBlockEntity::from_nbt(&disk, pos);
@@ -350,5 +352,88 @@ async fn configured_spawner_does_not_announce_baby_traits_when_vetoed()
     java.client.java().ok_or("no Java client")?.close();
     client.close().await;
     world.level.shutdown().await;
+    Ok(())
+}
+
+#[test]
+fn light_limits_follow_the_selected_spawn_data_and_each_weighted_choice() -> Result<(), &'static str>
+{
+    let mut input = NbtCompound::new();
+    let mut pig = data("pig", NbtCompound::new());
+    let mut daylight = NbtCompound::new();
+    daylight.put_int("sky_light_limit", 15);
+    pig.put_compound("custom_spawn_rules", daylight);
+    input.put_compound("SpawnData", pig);
+    let mut zombie = data("zombie", NbtCompound::new());
+    let mut dark = NbtCompound::new();
+    dark.put_list("block_light_limit", vec![NbtTag::Int(0), NbtTag::Int(4)]);
+    zombie.put_compound("custom_spawn_rules", dark);
+    input.put_list("SpawnPotentials", vec![weighted(2, zombie)]);
+    let pos = BlockPos::new(1, 64, -1);
+    let first = MobSpawnerBlockEntity::from_nbt(&input, pos);
+    let second = MobSpawnerBlockEntity::from_nbt(&saved(&first), pos);
+    let restored = saved(&second);
+    let current = restored
+        .get_compound("SpawnData")
+        .and_then(|entry| entry.get_compound("custom_spawn_rules"))
+        .ok_or("missing sky limit")?;
+    assert_eq!(current.get_int("sky_light_limit"), Some(15));
+    let other = restored
+        .get_list("SpawnPotentials")
+        .and_then(|entries| entries.first())
+        .and_then(NbtTag::extract_compound)
+        .and_then(|entry| entry.get_compound("data"))
+        .and_then(|entry| entry.get_compound("custom_spawn_rules"))
+        .ok_or("missing block limit")?;
+    assert_eq!(
+        other.get_list("block_light_limit").map(|values| values
+            .iter()
+            .filter_map(NbtTag::extract_int)
+            .collect::<Vec<_>>()),
+        Some(vec![0, 4])
+    );
+    second.set_entity_type(&EntityType::COW);
+    let after_egg = saved(&second);
+    assert!(!after_egg.has("SpawnPotentials"));
+    assert!(
+        after_egg
+            .get_compound("SpawnData")
+            .is_some_and(|entry| !entry.has("custom_spawn_rules"))
+    );
+    Ok(())
+}
+
+#[test]
+fn spawner_does_not_fall_back_to_random_placement_for_invalid_coordinates() {
+    for coords in [
+        vec![NbtTag::Double(f64::NAN); 3],
+        vec![NbtTag::Double(f64::INFINITY); 3],
+    ] {
+        let mut pig = NbtCompound::new();
+        pig.put_list("Pos", coords);
+        let mut input = NbtCompound::new();
+        input.put_compound("SpawnData", data("pig", pig));
+        let cycle = MobileSpawner::from_data(&input, ());
+        assert_eq!(cycle.entity_type.load(), None);
+    }
+}
+
+#[test]
+fn three_numeric_coordinates_are_required_for_a_fixed_spawn() -> Result<(), &'static str> {
+    for (coords, expected) in [
+        (vec![], None),
+        (vec![NbtTag::Double(2.5); 2], None),
+        (
+            vec![NbtTag::Int(-5), NbtTag::Int(64), NbtTag::Int(0)],
+            Some(Vector3::new(-5.0, 64.0, 0.0)),
+        ),
+    ] {
+        let mut pig = NbtCompound::new();
+        pig.put_list("Pos", coords);
+        let mut input = NbtCompound::new();
+        input.put_compound("SpawnData", data("pig", pig));
+        let current = Templates::from_nbt(&input).current.ok_or("no spawn data")?;
+        assert_eq!(current.position, expected);
+    }
     Ok(())
 }

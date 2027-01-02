@@ -61,7 +61,8 @@ pub type BoxFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
 /// Version 96 queues packets for `PacketSentEvent` per connection and adds packet filters and plugin restarts.
 /// Version 97 remembers the last main-hand item for player attack charge.
 /// Version 98 exposes per-block biome edits alongside the quart palettes.
-pub const PLUGIN_API_VERSION: u32 = 98;
+/// Version 99 keeps placement rules with the spawn data in spawner minecarts.
+pub const PLUGIN_API_VERSION: u32 = 99;
 
 pub(crate) const PLUGIN_DIR: &str = "./plugins";
 

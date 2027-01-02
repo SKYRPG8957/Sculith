@@ -10,6 +10,7 @@ use sculith_data::{
 use sculith_nbt::{compound::NbtCompound, tag::NbtTag};
 use sculith_util::math::{boundingbox::BoundingBox, vector3::Vector3};
 
+use super::lighting::SpawnLighting;
 use crate::{entity::EntityBase, world::World};
 
 const MAX_CHOICES: usize = 64;
@@ -17,11 +18,26 @@ const SLOTS: [&str; 8] = [
     "mainhand", "offhand", "feet", "legs", "chest", "head", "body", "saddle",
 ];
 
-/// Only copy the supported scalar fields. An entity save can also carry
-/// identities, positions, passengers and nested item components.
+/// Identity and passengers never propagate to spawned entities. A placement
+/// override is kept separate from the traits applied after collision checks.
 pub(super) struct Template {
     pub kind: &'static EntityType,
     settings: NbtCompound,
+    pub(super) position: Option<Vector3<f64>>,
+    pub(super) lighting: Option<SpawnLighting>,
+}
+
+fn coordinate(value: &NbtTag) -> Option<f64> {
+    let n = match value {
+        NbtTag::Double(n) => *n,
+        NbtTag::Float(n) => f64::from(*n),
+        NbtTag::Long(n) => *n as f64,
+        NbtTag::Int(n) => f64::from(*n),
+        NbtTag::Short(n) => f64::from(*n),
+        NbtTag::Byte(n) => f64::from(*n),
+        _ => return None,
+    };
+    n.is_finite().then_some(n)
 }
 
 fn stack_from_tag(value: &NbtTag) -> Option<ItemStack> {
@@ -74,10 +90,17 @@ fn villager(raw: &NbtCompound) -> NbtCompound {
 impl Template {
     fn read(data: &NbtCompound) -> Option<Arc<Self>> {
         let raw = data.get_compound("entity").unwrap_or(data);
-        let kind = EntityType::from_name(raw.get_string("id")?)?;
+        let id = raw.get_string("id").or_else(|| data.get_string("id"))?;
+        let kind = EntityType::from_name(id)?;
         if !kind.summonable {
             return None;
         }
+        // Java ignores incomplete lists. All three numeric components form
+        // one absolute position, never a mix of fixed and random coordinates.
+        let position = match raw.get_list("Pos") {
+            Some([x, y, z]) => Some(Vector3::new(coordinate(x)?, coordinate(y)?, coordinate(z)?)),
+            _ => None,
+        };
         let mut settings = NbtCompound::new();
         if let Some(age) = raw.get_int("Age") {
             settings.put_int("Age", age.max(-i32::MAX));
@@ -109,7 +132,12 @@ impl Template {
         {
             settings.put_compound("equipment", slots);
         }
-        Some(Arc::new(Self { kind, settings }))
+        Some(Arc::new(Self {
+            kind,
+            settings,
+            position,
+            lighting: SpawnLighting::read(data).ok()?,
+        }))
     }
 
     pub fn customized(&self) -> bool {
@@ -119,8 +147,21 @@ impl Template {
     fn data(&self) -> NbtCompound {
         let mut entity = self.settings.clone();
         entity.put_string("id", format!("minecraft:{}", self.kind.resource_name));
+        if let Some(pos) = self.position {
+            entity.put_list(
+                "Pos",
+                vec![
+                    NbtTag::Double(pos.x),
+                    NbtTag::Double(pos.y),
+                    NbtTag::Double(pos.z),
+                ],
+            );
+        }
         let mut data = NbtCompound::new();
         data.put_compound("entity", entity);
+        if let Some(rules) = self.lighting {
+            rules.write(&mut data);
+        }
         data
     }
 
