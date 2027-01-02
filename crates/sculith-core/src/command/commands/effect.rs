@@ -92,7 +92,7 @@ impl CommandExecutor for GiveExecutor {
                 amplifier,
                 ambient: false,
                 show_particles: !hide_particles,
-                show_icon: true,
+                show_icon: !hide_particles || !target.get_entity().world.load().full_vanilla,
                 blend: false,
             }) {
                 if let Some(player) = target.get_player() {

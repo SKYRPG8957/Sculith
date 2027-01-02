@@ -1848,10 +1848,16 @@ impl LivingEntity {
     pub(crate) fn add_command_effect(&self, effect: Effect) -> bool {
         if effect.duration == 0
             || self.get_effect(effect.effect_type).is_some_and(|current| {
-                current.amplifier > effect.amplifier
-                    || (current.amplifier == effect.amplifier
-                        && (current.duration == -1
-                            || (effect.duration != -1 && current.duration >= effect.duration)))
+                if current.amplifier < effect.amplifier {
+                    return false;
+                }
+                // A weaker but longer command can resume after the visible layer.
+                let shorter = current.duration == -1
+                    || (effect.duration != -1 && current.duration >= effect.duration);
+                shorter
+                    || (current.amplifier > effect.amplifier
+                        && (!self.entity.world.load().full_vanilla
+                            || effect.effect_type.instantaneous))
             })
         {
             return false;
@@ -1880,19 +1886,21 @@ impl LivingEntity {
             return false;
         }
 
-        // A one-shot potion or plugin call stays immediate. Explicit multi-tick
-        // command effects use the ordinary effect clock, including save and clear.
+        // Even a one-tick /effect command waits for the next entity tick on
+        // Java. Drinking, splashing and direct plugin delivery stay immediate.
         let command = delivery == EffectDelivery::Command;
-        let pulses = command && effect.effect_type.instantaneous && effect.duration != 1;
+        let full_command = command && self.entity.world.load().full_vanilla;
+        let pulses =
+            command && effect.effect_type.instantaneous && (effect.duration != 1 || full_command);
         if !pulses && self.apply_instant_effect(effect.effect_type, effect.amplifier, None, None) {
             return command;
         }
 
-        let merge =
-            delivery == EffectDelivery::Potion && self.stacks_potion_effect(effect.effect_type);
+        let merge = (full_command && !effect.effect_type.instantaneous)
+            || (delivery == EffectDelivery::Potion
+                && self.stacks_potion_effect(effect.effect_type));
         let effect_edit = self.hold_effect_edit();
-        // Explicit command and plugin replacements keep their existing ordering.
-        // A potion must first win against the visible effect before changing attributes.
+        // Hidden layers must not change attributes before becoming visible.
         if !merge {
             self.apply_effect_properties(&effect);
         }
@@ -3651,13 +3659,20 @@ impl LivingEntity {
             && kind != &StatusEffect::FREEZING
     }
 
-    fn effects_can_advance_on_region(effects: &FxHashMap<&'static StatusEffect, Effect>) -> bool {
+    fn expires_this_tick(&self, effect: &Effect) -> bool {
+        effect.duration == 0 || (effect.duration == 1 && self.entity.world.load().full_vanilla)
+    }
+
+    fn effects_can_advance_on_region(
+        &self,
+        effects: &FxHashMap<&'static StatusEffect, Effect>,
+    ) -> bool {
         let mut finite = false;
         for effect in effects.values() {
             let regional_regeneration =
                 effect.effect_type == &StatusEffect::REGENERATION && effect.duration >= 0;
             if effect.duration < -1
-                || (effect.duration == 0 && !Self::effect_can_expire_on_region(effect))
+                || (self.expires_this_tick(effect) && !Self::effect_can_expire_on_region(effect))
                 || (!regional_regeneration
                     && crate::entity::effect::get_mob_effect(effect.effect_type).is_some())
             {
@@ -3672,7 +3687,7 @@ impl LivingEntity {
         if !self.entity.entity_type.mob {
             return false;
         }
-        let ready = Self::effects_can_advance_on_region(effects);
+        let ready = self.effects_can_advance_on_region(effects);
         let previous = self.entity.regional_effects.swap(ready, Relaxed);
         ready && !previous
     }
@@ -3718,7 +3733,7 @@ impl LivingEntity {
             return true;
         };
         let mob = self.entity.entity_type.mob;
-        if !Self::effects_can_advance_on_region(&effects) {
+        if !self.effects_can_advance_on_region(&effects) {
             return false;
         }
         let Ok(hidden) = self
@@ -3746,7 +3761,10 @@ impl LivingEntity {
             .is_some_and(|effect| {
                 REGENERATION.should_apply_effect_tick(effect.duration, effect.amplifier)
             });
-        if (regenerates || effects.values().any(|effect| effect.duration == 0))
+        if (regenerates
+            || effects
+                .values()
+                .any(|effect| self.expires_this_tick(effect)))
             && !self.commit_regional_effects(&mut effects, regenerates, publish)
         {
             self.last_effect_step.store(previous);
@@ -3758,7 +3776,7 @@ impl LivingEntity {
         if let Some(mut hidden) = hidden {
             hidden.tick();
         }
-        let ready = Self::effects_can_advance_on_region(&effects);
+        let ready = self.effects_can_advance_on_region(&effects);
         if mob {
             self.entity.regional_effects.store(ready, Relaxed);
             tracing::trace!(
@@ -3807,15 +3825,17 @@ impl LivingEntity {
         });
         let expired: Vec<_> = effects
             .values()
-            .filter_map(|effect| (effect.duration == 0).then_some(effect.effect_type))
+            .filter_map(|effect| self.expires_this_tick(effect).then_some(effect.effect_type))
             .collect();
         if expired.is_empty() && health.is_none() {
             return true;
         }
         let visible_expiration = effects
             .values()
-            .any(|effect| effect.duration == 0 && effect.show_particles);
-        let remaining = effects.values().filter(|effect| effect.duration != 0);
+            .any(|effect| effect.show_particles && self.expires_this_tick(effect));
+        let remaining = effects
+            .values()
+            .filter(|effect| !self.expires_this_tick(effect));
         let tracks_bedrock_particles =
             self.entity.entity_type.mob || self.entity.entity_type == &EntityType::PLAYER;
         let packed = (tracks_bedrock_particles && visible_expiration)
@@ -3920,9 +3940,13 @@ impl LivingEntity {
                 if let Some(mob_effect) = super::effect::ticking_effect(effect.effect_type, self)
                     && mob_effect.should_apply_effect_tick(tick_duration, effect.amplifier)
                 {
-                    let last_pulse = (effect.effect_type.instantaneous && effect.duration == 1)
+                    // Apply the last pulse while its properties are still active.
+                    let last_pulse = (self.expires_this_tick(effect)
+                        || (effect.effect_type.instantaneous && effect.duration == 1))
                         .then_some(effect.effect_type);
                     effects_to_apply.push((mob_effect, effect.amplifier, last_pulse));
+                } else if self.expires_this_tick(effect) {
+                    effects_to_remove.push(effect.effect_type);
                 }
 
                 if effect.duration != -1 {
@@ -3935,8 +3959,7 @@ impl LivingEntity {
             }
             let mob_ready = self.refresh_mob_effect_work(&effects);
             deadline.is_some()
-                && (mob_ready
-                    || (regional_bedrock && Self::effects_can_advance_on_region(&effects)))
+                && (mob_ready || (regional_bedrock && self.effects_can_advance_on_region(&effects)))
         };
 
         // The original application already passed the cancellable potion event.

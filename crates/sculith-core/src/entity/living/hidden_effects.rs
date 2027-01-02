@@ -21,6 +21,9 @@ const fn outlasts(duration: i32, other: i32) -> bool {
 
 impl LivingEntity {
     pub(super) fn stacks_potion_effect(&self, kind: &StatusEffect) -> bool {
+        if self.entity.world.load().full_vanilla {
+            return !kind.instantaneous;
+        }
         self.entity.entity_type == &EntityType::PLAYER
             && matches!(
                 kind.minecraft_name,
