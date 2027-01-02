@@ -63,6 +63,8 @@ use sculith_util::permission::{Permission, PermissionDefault, PermissionRegistry
 use sculith_util::text::TextComponent;
 use std::sync::{Arc, LazyLock};
 
+mod store;
+
 const DESCRIPTION: &str = "Execute a command with a modified context.";
 const PERMISSION: &str = "minecraft:command.execute";
 
@@ -1097,6 +1099,7 @@ fn build_command() -> CommandDetachedNode {
     let builder = command("execute", DESCRIPTION)
         .requires(PERMISSION)
         .then(literal("run").redirect(Redirection::Root))
+        .then(store::branch())
         .then(
             literal("as").then(argument("targets", EntityArgumentType::Entities).fork(
                 Redirection::Root,
@@ -1846,6 +1849,55 @@ mod tests {
             );
         }
         assert_eq!(nether.get_block_state_id(&destination), emerald);
+        server.shutdown().await;
+        Ok(())
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn execute_store_scores_distinguish_zero_from_failure()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let folder = tempfile::tempdir()?;
+        let server = command_server(&folder).await?;
+        let source = CommandSender::Console.into_source(&server).with_silent();
+        let dispatcher = server.command_dispatcher.load_full();
+        let run = |input: &str| {
+            dispatcher
+                .execute_input(input, &source)
+                .map_err(|error| error.message.get_text())
+        };
+        let score = |holder: &str| {
+            source
+                .world()
+                .scoreboard
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .get_score_value(holder, "test")
+        };
+
+        run("scoreboard objectives add test dummy")?;
+        let both = "execute store result score saved test store success score ok test run scoreboard players get input test";
+        for value in [42, 0] {
+            run(&format!("scoreboard players set input test {value}"))?;
+            run(both)?;
+            assert_eq!(score("saved"), Some(value));
+            assert_eq!(score("ok"), Some(1));
+        }
+        run("scoreboard players set saved test 99")?;
+        assert!(run(&both.replace("get input", "get absent")).is_err());
+        assert_eq!(score("saved"), Some(0));
+        assert_eq!(score("ok"), Some(0));
+
+        // A missing destination fails before the inner command can mutate the world.
+        assert!(
+            run("execute store result score saved missing run scoreboard players set input test 8")
+                .is_err()
+        );
+        assert_eq!(score("input"), Some(0));
+        run("scoreboard players set input test 3")?;
+        run("execute store result score * test run scoreboard players get input test")?;
+        for holder in ["input", "saved", "ok"] {
+            assert_eq!(score(holder), Some(3));
+        }
         server.shutdown().await;
         Ok(())
     }
