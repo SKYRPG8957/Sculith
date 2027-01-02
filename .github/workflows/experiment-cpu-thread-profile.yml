@@ -1,0 +1,64 @@
+name: Experimental Bedrock CPU thread profile
+on:
+  push:
+    branches: ['perf/sculith-500x-cpu-profile']
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: sculith-cpu-thread-profile
+  cancel-in-progress: false
+jobs:
+  profile:
+    if: github.ref == 'refs/heads/perf/sculith-500x-cpu-profile'
+    runs-on: ubuntu-latest
+    timeout-minutes: 50
+    env:
+      CARGO_BUILD_JOBS: '2'
+      PINNED_BASE: a42d1755d00a4188d24056f6d78c68a55dd21d6b
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          path: source
+          fetch-depth: 2
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@1.100.0
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: source/tests/interop/bedrock/go.mod
+          cache-dependency-path: |
+            source/tests/interop/bedrock/go.sum
+            source/tests/interop/bedrock/protocol-2259/go.work.sum
+      - name: Pin original source and hardware
+        run: |
+          set -euo pipefail
+          mkdir -p results bin
+          git -C source fetch --depth=1 origin "$PINNED_BASE"
+          git -C source worktree add --detach "$GITHUB_WORKSPACE/baseline" "$PINNED_BASE"
+          test "$(git -C baseline rev-parse HEAD)" = "$PINNED_BASE"
+          { lscpu; free -h; rustc --version; cargo --version; go version; } > results/environment.txt
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: baseline
+      - name: Build unchanged baseline
+        run: |
+          set -euo pipefail
+          (cd baseline && cargo build --locked --release -p sculith -j 2) 2>&1 | tee results/build.log
+          test "$(baseline/target/release/sculith --build-revision)" = "$PINNED_BASE"
+          sha256sum baseline/target/release/sculith > results/server-hash.txt
+      - name: Build unchanged protocol client
+        working-directory: baseline/tests/interop/bedrock/protocol-2259
+        run: go build -mod=readonly -o "$GITHUB_WORKSPACE/bin/travel-2259" ../cmd/burst
+      - name: Profile three real 100-client sessions
+        run: |
+          set -euo pipefail
+          cp source/tools/perf-experiment/profile_cpu.py .
+          python3 -u profile_cpu.py --server baseline/target/release/sculith --client bin/travel-2259 --output results/profile 2>&1 | tee results/profile.log
+      - name: Retain original diagnostic logs
+        if: always()
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: sculith-bedrock-cpu-profile
+          path: results
+          retention-days: 14
+          if-no-files-found: warn
