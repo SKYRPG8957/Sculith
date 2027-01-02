@@ -326,6 +326,8 @@ jobs:
           python3 tests/interop/content_pack.py "$server" || failure=1
           python3 tests/interop/full_pack_damage.py "$server" --rounds 1 || failure=1
           python3 tests/interop/full_pack_encounters.py "$server" --case interactions || failure=1
+          python3 tests/interop/full_pack_encounters.py "$server" --case environment || failure=1
+          python3 tests/interop/full_pack_encounters.py "$server" --case swamps || failure=1
           python3 tests/interop/full_pack_encounters.py "$server" --case livestock || failure=1
           python3 tests/interop/cartographer_trades.py "$server" || failure=1
           python3 tests/interop/explorer_map_checkpoint.py "$server" || failure=1

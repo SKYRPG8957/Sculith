@@ -131,6 +131,9 @@ class NativeJava(Java):
                 songs = registries["minecraft:jukebox_song"]
                 self.jukebox_songs = tuple(songs)
                 self.registry_count = len(registries)
+                assert tuple(registries["minecraft:world_clock"])[:2] == (
+                    "minecraft:overworld", "minecraft:the_end",
+                )
                 flurry = "minecraft:flurry"
                 assert (flurry in songs) == self.current, (self.name, list(songs))
                 if self.current:

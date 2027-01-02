@@ -120,7 +120,7 @@ func checkIceColumn(registry world.BlockRegistry, p *packet.LevelChunk, biome ui
 		for z := uint8(0); z < 16; z++ {
 			for y := int16(31); y <= 48; y++ {
 				want := uint32(1) // The flat fixture starts entirely in plains.
-				if x >= 4 && x < 12 && z >= 8 && y >= 32 && y < 40 {
+				if x >= 5 && x <= 10 && z >= 9 && z <= 14 && y >= 33 && y <= 38 {
 					want = biome
 				}
 				if got := column.Biome(x, y, z); got != want {

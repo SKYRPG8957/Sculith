@@ -85,7 +85,7 @@ def biome_section(fields, names, block_biomes):
     volume = 4096 if block_biomes else 64
     bits = fields.take(1)[0]
     if not bits:
-        return 0, (names[fields.vi()],) * 64
+        return 0, (names[fields.vi()],) * volume
     if bits <= (8 if block_biomes else 3):
         count = fields.vi()
         assert 2 <= count <= 1 << bits
@@ -102,14 +102,6 @@ def biome_section(fields, names, block_biomes):
             cells.append(palette[word & ((1 << bits) - 1)])
             word >>= bits
         assert word == 0, ("nonzero biome padding", bits, word)
-    if block_biomes:
-        # Check every transmitted block before comparing the shared grid.
-        grid = tuple(cells[y * 256 + z * 16 + x]
-                     for y in range(0, 16, 4) for z in range(0, 16, 4) for x in range(0, 16, 4))
-        for i, name in enumerate(cells):
-            quart = (i // 1024) * 16 + ((i // 64) % 4) * 4 + (i % 16) // 4
-            assert name == grid[quart], ("biome projection", i, name, grid[quart])
-        return bits, grid
     return bits, tuple(cells)
 
 
@@ -203,10 +195,17 @@ def viewers(process, port, stack, known):
 def check_column(client, sample, expected):
     for y, source in expected.items():
         bits, cells = sample[y]
-        wanted = tuple(FROZEN if name == ICE and not client.current else name for name in source)
+        if client.current:
+            wanted = tuple(source)
+        else:
+            # The old edition samples the low corner of each 4³ cell.
+            corners = (source[y0 * 256 + z * 16 + x]
+                       for y0 in range(0, 16, 4) for z in range(0, 16, 4) for x in range(0, 16, 4))
+            wanted = tuple(FROZEN if name == ICE else name for name in corners)
         if cells != wanted:
-            i = next(i for i in range(64) if cells[i] != wanted[i])
-            position = X + 4 * (i % 4), y + 4 * (i // 16), Z + 4 * ((i // 4) % 4)
+            i = next(i for i in range(len(wanted)) if cells[i] != wanted[i])
+            side, stride = (16, 1) if client.current else (4, 4)
+            position = X + stride * (i % side), y + stride * (i // (side * side)), Z + stride * ((i // side) % side)
             raise AssertionError((client.name, position, cells[i], wanted[i]))
         distinct = len(set(wanted))
         threshold = 256 if client.current else 8
@@ -218,30 +217,34 @@ def check_column(client, sample, expected):
 def edit(process, log, clients, expected, start, end, biome):
     x, y, z = start
     count = 0
-    for by in range(y, end[1] + 1, 4):
-        for bz in range(z, end[2] + 1, 4):
-            for bx in range(x, end[0] + 1, 4):
-                index = (by % 16 // 4) * 16 + ((bz - Z) // 4) * 4 + (bx - X) // 4
-                expected[by // 16 * 16][index] = biome
-                count += 1
+    for by in range(y, end[1] + 1):
+        layer = expected[by // 16 * 16]
+        for bz in range(z, end[2] + 1):
+            for bx in range(x, end[0] + 1):
+                index = (by % 16) * 256 + (bz - Z) * 16 + bx - X
+                if layer[index] != biome:
+                    count += 1
+                    layer[index] = biome
     previous = [(len(c.samples), len(c.updates)) for c in clients]
     coords = " ".join(map(str, (*start, *end)))
     offset = log.stat().st_size
     command(process, f"fillbiome {coords} {biome}")
-    wait(process, log, f"{count} biome entry/entries set between", offset, 15)
+    reply = f"{count} biome entry/entries set between" if count else "No biome entries were changed"
+    wait(process, log, reply, offset, 15)
     # The console reply follows the resend. Fence each FIFO before the next edit.
     flush_views(clients, b"icepaint")
     for client, (terrain, updates) in zip(clients, previous):
         assert len(client.samples) == terrain, ("full column resend", client.name, coords)
-        assert len(client.updates) == updates + 1, (client.name, coords, updates, len(client.updates))
-        check_column(client, client.updates[-1], expected)
+        assert len(client.updates) == updates + int(count > 0), (client.name, coords, updates, len(client.updates))
+        if count:
+            check_column(client, client.updates[-1], expected)
 
 
 def check(process, log, port, stack):
     live = viewers(process, port, stack, False)
     reference = next(c for c in live if c.protocol == 779).samples[0]
     expected = {y: list(cells) for y, (_, cells) in reference.items()}
-    natural = expected[Y // 16 * 16][Y % 16 // 4 * 16]
+    natural = expected[Y // 16 * 16][Y % 16 * 256]
     assert natural == ICE, ("seed 0", X, Y, Z, natural)
     for client in live:
         check_column(client, client.samples[0], expected)
@@ -261,6 +264,13 @@ def check(process, log, port, stack):
     for i, name in enumerate(("badlands", "beach", "cherry_grove", "desert",
                               "forest", "ice_spikes", "jungle", "wooded_badlands")):
         cell(176, i * 9, "minecraft:" + name)
+    # A non-corner edit must survive even when every quart sample is unchanged.
+    spot = X + 5, 148, Z + 3
+    for _ in range(2):
+        edit(process, log, live, expected, spot, spot, "minecraft:swamp")
+    # Cross a vertical section edge with unaligned X, Z and Y limits.
+    edit(process, log, live, expected, (X + 5, 159, Z + 3), (X + 11, 161, Z + 13), "minecraft:mangrove_swamp")
+    edit(process, log, live, expected, (X + 7, 181, Z + 1), (X + 7, 181, Z + 1), "minecraft:river")
     resends = {c.protocol: len(c.updates) - before[c.protocol] for c in live}
     # A fresh login gets the edited column through normal terrain delivery.
     late = viewers(process, port, stack, True)
@@ -271,6 +281,8 @@ def check(process, log, port, stack):
         print(f"PASS ICE_CAVES_JAVA protocol={client.protocol} seed=0 biome={name} "
               f"id={client.biomes.index(name)} widths={widths} "
               f"resends={resends[client.protocol]} late_join=true", flush=True)
+
+    return expected
 
 
 def main():
@@ -288,7 +300,11 @@ def main():
             config.write("level-seed=0\nspawn-protection=0\ngenerate-structures=true\n")
         log = root / "server.log"
         with running(args.server, root, log) as process, ExitStack() as stack:
-            check(process, log, port, stack)
+            expected = check(process, log, port, stack)
+        with running(args.server, root, root / "restart.log") as process, ExitStack() as stack:
+            for client in viewers(process, port, stack, False):
+                check_column(client, client.samples[0], expected)
+                print(f"PASS BLOCK_BIOMES_JAVA protocol={client.protocol} restart=true", flush=True)
 
 
 if __name__ == "__main__":

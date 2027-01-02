@@ -32,7 +32,7 @@ def session(args, root, port, server, log, phase, target=None):
                 x, z = (value * 16 for value in target)
                 if args.winter:
                     place_winter_section(server, client, transcript, x, z, args.winter[0])
-                command(server, f"fillbiome {x+4} 32 {z+8} {x+11} 39 {z+15} minecraft:ice_caves")
+                command(server, f"fillbiome {x+5} 33 {z+9} {x+10} 38 {z+14} minecraft:ice_caves")
             status = client.wait(timeout=65)
             expected = 196 if args.protocol == 2259 else 46
             marker = (f"PASS ICE_CAVES protocol={args.protocol} cx={target[0]} cz={target[1]} "

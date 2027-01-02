@@ -14,7 +14,7 @@ from java_native import setup
 from java_profiles import VERSIONS, wire_id
 from mixed_viewers import JavaViewer
 from prepare_flat import command, running
-from shared_resources import Fields, ROOT, free_port
+from shared_resources import Fields, ROOT, free_port, varint
 
 PROTOCOL = max(VERSIONS)
 NAME = "EncounterTest"
@@ -41,6 +41,7 @@ OBSERVED = {
 class Observer(JavaViewer):
     def __init__(self, port, process, log):
         self.process, self.log = process, log
+        self.clock_update = None
         self.respawns = 0
         self.corrections_at_respawn = 0
         self.dragon = None
@@ -57,7 +58,11 @@ class Observer(JavaViewer):
         packet, fields = super().receive()
         if self.position is None:
             return packet, fields
-        if packet == self.cb["respawn"]:
+        if packet == self.cb["set_time"]:
+            update = fields.data[fields.offset + 8:]
+            if update and update[0]:
+                self.clock_update = update
+        elif packet == self.cb["respawn"]:
             self.respawns += 1
             self.corrections_at_respawn = self.corrections
             self.send(self.sb["player_loaded"])
@@ -205,6 +210,135 @@ def natural(viewer, rounds):
         # Population is stochastic. No single target count is a parity threshold.
         missing.update(mob for mob in mobs if not seen[mob])
     assert not missing, ("no natural spawns in any observation", sorted(missing))
+
+
+def environment(viewer):
+    # Java 26.4.1, with the clock stopped so adjacent queries see identical ticks.
+    viewer.teleport("overworld", 0.5, 64, 0.5)
+    viewer.ready("overworld", 0, 64, 0)
+    viewer.freeze()
+    viewer.query("gamerule minecraft:advance_time false", "advance_time is now set to false")
+    viewer.query("time set 114000", "Set minecraft:overworld to 114000 tick")
+    viewer.query("time set 114000", "already set to 114000 tick")
+    viewer.query("time set midnight", "already at time marker minecraft:midnight")
+    viewer.query("time query day", "Timeline minecraft:day is at 18000 tick")
+    viewer.query("time query minecraft:moon", "Timeline minecraft:moon is at 114000 tick")
+    for marker, ticks in (("night", 133000), ("minecraft:noon", 150000), ("day", 169000)):
+        viewer.query(f"time set {marker}", "Set minecraft:overworld to time marker")
+        viewer.query("time query time", f"Clock minecraft:overworld is at {ticks} tick")
+    viewer.query("time set 198001", "Set minecraft:overworld to 198001 tick")
+    for name, ticks in (("moon", 6001), ("villager_schedule", 6001), ("early_game", 198001)):
+        viewer.query(f"time query {name}", f"Timeline minecraft:{name} is at {ticks} tick")
+    viewer.query("time set 6000", "Set minecraft:overworld to 6000 tick")
+    viewer.query("time query time", "Clock minecraft:overworld is at 6000 tick")
+    # The score is consumed by commands and command blocks, independently of the translated text.
+    viewer.query("scoreboard objectives add clock dummy", "Created new objective")
+    store = "execute store result score saved clock store success score ok clock run "
+    for line, result, success in (
+        ("time set 114000", 114000, 1),
+        ("time set midnight", 0, 0),
+        ("time set night", 133000, 1),
+        ("time query day", 13000, 1),
+        ("time set 0", 0, 1),
+        ("time pause", 1, 1),
+        ("time pause", 0, 0),
+        ("time rate 2", 1, 1),
+        ("time rate 2", 0, 0),
+        ("time rate 1", 1, 1),
+        ("time resume", 1, 1),
+        ("time resume", 0, 0),
+        ("time set 2147483647", 2147483647, 1),
+        ("time query time", 0, 1),
+        ("time add 2", 2, 1),
+    ):
+        command(viewer.process, store + line)
+        viewer.query("scoreboard players get saved clock", rf"saved has {result}\b")
+        viewer.query("scoreboard players get ok clock", rf"ok has {success}\b")
+    viewer.query("time set 54000", "Set minecraft:overworld to 54000 tick")
+    viewer.query("time of the_end set 9600", "Set minecraft:the_end to 9600 tick")
+    viewer.query("execute in the_end run time query time", "Clock minecraft:the_end is at 9600 tick")
+    viewer.query("execute in the_end run time set night", "does not exist for clock minecraft:the_end")
+    viewer.query("time of the_end query day", "not valid for clock minecraft:the_end")
+    viewer.query("execute in the_nether run time set 101", "no default clock in dimension minecraft:the_nether")
+    viewer.query("execute in the_nether run time of overworld query time", "Clock minecraft:overworld is at 54000 tick")
+    viewer.query("time query time", "Clock minecraft:overworld is at 54000 tick")
+    print("PASS CLOCK markers=3 timelines=4 scores=15 dimensions=3", flush=True)
+
+    def paint(bounds, name, changed):
+        reply = rf"\b{changed} biome entry/entries" if changed else "No biome entries were changed"
+        viewer.query(f"fillbiome {bounds} minecraft:{name}", reply)
+
+    paint("0 64 0 0 64 0", "swamp", 1)
+    viewer.query("execute if biome 0 64 0 minecraft:swamp", "Test passed")
+    viewer.query("execute if biome 3 67 3 minecraft:plains", "Test passed")
+    paint("1 65 1 3 67 3", "swamp", 27)
+    paint("3 67 3 4 68 4", "mangrove_swamp", 8)
+    paint("-1 64 -1 0 67 0", "plains", 1)
+    paint("-4 64 -4 -1 67 -1", "swamp", 64)
+    paint("-4 64 -4 3 67 3", "desert replace minecraft:swamp", 90)
+    viewer.query("execute if biome -1 65 -1 minecraft:desert", "Test passed")
+    viewer.query("execute if biome 3 67 3 minecraft:mangrove_swamp", "Test passed")
+    paint("0 64 0 7 71 7", "ice_caves", 512)
+    paint("0 64 0 7 71 7", "ice_caves", 0)
+    paint("0 64 0 7 71 7", "ice_caves replace minecraft:plains", 0)
+    viewer.query("fillbiome -16 62 -16 16 93 15 plains", "maximum 32768, but specified 33792")
+    viewer.query("gamerule minecraft:max_block_modifications 64", "max_block_modifications is now set to 64")
+    viewer.query("fillbiome 0 64 0 4 67 3 swamp", "maximum 64, but specified 80")
+    paint("3 67 3 0 64 0", "mangrove_swamp", 64)
+    viewer.query("execute if biome 4 67 3 minecraft:ice_caves", "Test passed")
+    print("PASS FILLBIOME negative=true replace=90 no_ops=2 limit=64", flush=True)
+
+    # Single clock update, End registry index, positive VarLong, fractional tick and paused rate.
+    viewer.teleport("the_end", 0.5, 80, 0.5)
+    viewer.ready("the_end", 0, 80, 0)
+    viewer.query("time of the_end add 500", "Set minecraft:the_end to 10100 tick")
+    expected = varint(1) + varint(1) + varint(10100) + struct.pack(">ff", 0.0, 0.0)
+    viewer.wait_for(lambda: viewer.clock_update == expected, ("End clock", viewer.clock_update))
+    viewer.query("time query time", "Clock minecraft:overworld is at 54000 tick")
+    print("PASS END_CLOCK id=1 time=10100 overworld=54000", flush=True)
+
+
+def swamps(viewer, rounds):
+    dim = "overworld"
+    origin = (0.5, 64, 0.5)
+    command(viewer.process, "gamerule minecraft:spawn_mobs false")
+    command(viewer.process, "gamerule minecraft:advance_time false")
+    command(viewer.process, "weather clear")
+    viewer.teleport(dim, 0.5, 100, 0.5)
+    for x in (-16, 0):
+        for z in (-16, 0):
+            viewer.ready(dim, x, 64, z)
+    viewer.fill(dim, (-1, 99, -1), (1, 99, 1), "stone")
+    viewer.teleport(dim, 0.5, 100, 0.5)
+    viewer.freeze()
+    viewer.fill(dim, (-32, 63, -32), (31, 63, 31), "stone")
+
+    def count(kind):
+        return viewer.count(dim, origin, f"@e[type=minecraft:{kind},distance=..49]")
+
+    for biome in ("swamp", "mangrove_swamp", "plains"):
+        viewer.query(f"fillbiome -32 60 -32 31 67 31 minecraft:{biome}", "biome entr")
+        viewer.query(f"execute if biome 8 64 8 minecraft:{biome}", "Test passed")
+        for moon, time_of_day in (("full", 18000), ("new", 114000)):
+            viewer.query(f"time set {time_of_day}", f"to {time_of_day} tick")
+            expect_slimes = biome != "plains" and moon == "full"
+            seen = Counter()
+            for trial in range(1, rounds + 1):
+                # Large slimes can split twice. Wait for all generations to die.
+                for _ in range(3):
+                    command(viewer.process, "kill @e[type=!minecraft:player]")
+                    viewer.sprint(32)
+                assert count("slime") == 0, (biome, moon, "nonempty baseline")
+                command(viewer.process, "gamerule minecraft:spawn_mobs true")
+                viewer.sprint(380)
+                command(viewer.process, "gamerule minecraft:spawn_mobs false")
+                assert viewer.count(dim, (0.5, 100, 0.5), f"@a[name={NAME},distance=..2]") == 1
+                counts = {kind: count(kind) for kind in ("slime", "zombie", "spider", "creeper")}
+                print("SWAMP_RESULT", json.dumps(dict(biome=biome, moon=moon, trial=trial, **counts)), flush=True)
+                seen.update(counts)
+            # Nearby hostiles distinguish a correct negative from a disabled spawner.
+            assert seen.total() > seen["slime"], (biome, moon, "no control spawns")
+            assert bool(seen["slime"]) == expect_slimes, (biome, moon, seen)
 
 
 def cross(viewer, source, target, pos):
@@ -701,12 +835,12 @@ def run(server, case, distance, rounds, pairs):
         port = free_port()
         in_end = case in ("dragon", "breath")
         setup(root, port, {
-            ("", "allow_nether"): json.dumps(case in ("natural", "portals", "shared", "edge")),
-            ("", "allow_end"): json.dumps(in_end),
+            ("", "allow_nether"): json.dumps(case in ("natural", "portals", "shared", "edge", "environment")),
+            ("", "allow_end"): json.dumps(in_end or case == "environment"),
             ("networking.java", "view_distance"): str(max(distance, 9) if in_end else distance),
             ("networking.java", "simulation_distance"): str(distance),
             ("world", "generator"): '"normal"' if in_end or case in ("natural", "structures") else '"flat"',
-            ("world", "spawn_mobs"): json.dumps(case == "natural"),
+            ("world", "spawn_mobs"): json.dumps(case in ("natural", "swamps")),
             ("logging", "color"): "false",
         })
         with (root / "server.properties").open("a", encoding="utf-8") as settings:
@@ -715,6 +849,10 @@ def run(server, case, distance, rounds, pairs):
         with running(server, root, log) as process, closing(Observer(port, process, log)) as viewer:
             if case == "natural":
                 natural(viewer, rounds)
+            elif case == "swamps":
+                swamps(viewer, rounds)
+            elif case == "environment":
+                environment(viewer)
             elif case == "breath":
                 saved = save_breath(viewer)
             elif case == "structures":
@@ -757,7 +895,7 @@ def run(server, case, distance, rounds, pairs):
 def main():
     cli = argparse.ArgumentParser(description=__doc__)
     cli.add_argument("server", type=Path)
-    defaults = {"natural": 6, "structures": 4, "interactions": 4, "portals": 4, "shared": 4, "edge": 4,
+    defaults = {"natural": 6, "swamps": 5, "environment": 4, "structures": 4, "interactions": 4, "portals": 4, "shared": 4, "edge": 4,
                 "dragon": 9, "breath": 4, "livestock": 4}
     cli.add_argument("--case", choices=list(defaults))
     cli.add_argument("--simulation", type=int, choices=range(2, 17))
