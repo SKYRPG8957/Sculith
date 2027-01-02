@@ -5,7 +5,7 @@ from pathlib import Path
 from unittest.mock import Mock
 
 from mixed_viewers import JavaViewer, id_hash, match_order, match_receipts, order_hash
-from world_ticks import TICK, WorldTick, measure, read_world, timing_breakdown, world_report
+from world_ticks import MAX_SLIP, TICK, WorldTick, measure, read_world, timing_breakdown, world_report
 
 
 def fixture():
@@ -105,7 +105,7 @@ class WorldTimingTests(unittest.TestCase):
         ticks[120] = replace(ticks[120], start_ns=ticks[120].start_ns + 1000, end_ns=ticks[120].end_ns + 1020)
         result = measure(ticks, TICK, 6, 100)
         info = timing_breakdown(ticks, result, 120)
-        self.assertFalse(result["passed"])
+        self.assertEqual(result["schedule_slip_ns"], 1000)
         self.assertEqual(info["start_delta_ns"], 1000)
         self.assertEqual(info["work_delta_ns"], 20)
         self.assertEqual(info["max_completion_gap_ms"], 50.00102)
@@ -123,38 +123,53 @@ class WorldTimingTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             timing_breakdown(ticks, dict(result, completion_delta_ns=0))
 
-    def test_exact_rate_is_not_rounded(self):
+    def test_work_of_the_last_tick_is_not_a_lower_rate(self):
+        for extra in (0, 1, 4_600_000, 30_000_000):
+            with self.subTest(extra=extra):
+                ticks = fixture()
+                ticks[120] = replace(ticks[120], end_ns=ticks[120].end_ns + extra)
+                result = measure(ticks, TICK, 6, 100)
+                self.assertEqual((result["tps_passed"], result["passed"]), (True, True))
+                self.assertEqual((result["completed_ticks"], result["completed_per_second"]), (120, 20))
+                self.assertEqual((result["completion_delta_ns"], result["schedule_slip_ns"]), (extra, 0))
+                self.assertEqual(result["completion_tps"] < 20, extra > 0)
+
+    def test_tick_that_ends_a_whole_period_late_is_a_miss(self):
         ticks = fixture()
+        ticks[119] = replace(ticks[119], end_ns=ticks[119].end_ns + 2 * TICK - 1)
+        for n in (120, 121):
+            start = ticks[n - 1].end_ns
+            ticks[n] = replace(ticks[n], start_ns=start, end_ns=start + 100)
         result = measure(ticks, TICK, 6, 100)
-        self.assertTrue(result["passed"])
-        self.assertEqual(result["completed_ticks"], 120)
-        ticks[120] = replace(ticks[120], end_ns=ticks[120].end_ns + 1)
-        result = measure(ticks, TICK, 6, 100)
-        self.assertFalse(result["passed"])
-        self.assertEqual(result["completed_per_second"], 20)
-        self.assertEqual(result["completion_delta_ns"], 1)
+        self.assertEqual((result["last_tick"], result["schedule_slip_ns"]), (119, 0))
+        self.assertEqual(result["whole_ticks_over_budget"], 1)
+        self.assertFalse(result["tps_passed"])
 
     def test_overrun_counts_whole_ticks_without_rounding_the_rate(self):
-        for late, count, periods in ((0, 120, 0), (1, 120, 0), (TICK - 1, 120, 0),
-                                     (TICK, 119, 1), (2 * TICK, 118, 2)):
+        for late, count, periods in ((0, 120, 0), (1, 120, 0), (MAX_SLIP - 1, 120, 0), (MAX_SLIP, 120, 0),
+                                     (TICK - 1, 120, 0), (TICK, 119, 1), (2 * TICK, 118, 2)):
             with self.subTest(late=late):
                 ticks = [replace(t, start_ns=t.start_ns + late, end_ns=t.end_ns + late)
                          if t.number >= 60 else t for t in fixture()]
                 result = measure(ticks, TICK, 6, 100)
                 self.assertEqual(result["completed_ticks"], count)
-                self.assertEqual(result["completion_delta_ns"], late)
+                self.assertEqual((result["completion_delta_ns"], result["schedule_slip_ns"]), (late, late))
                 self.assertEqual(result["whole_ticks_over_budget"], periods)
                 self.assertEqual(result["completion_tps"] < 20, late > 0)
-                self.assertEqual(result["tps_passed"], late == 0)
-                self.assertEqual(result["passed"], late == 0)
+                self.assertEqual(result["tps_passed"], late < MAX_SLIP)
+                self.assertEqual(result["passed"], late < MAX_SLIP)
                 self.assertTrue(result["p95_passed"])
 
     def test_rate_detects_steady_drift_within_one_tick(self):
-        for period, periods in ((TICK - 1, 0), (TICK + TICK // 200, 0), (TICK + TICK // 100, 1)):
-            with self.subTest(period=period):
-                ticks = [WorldTick(i, i * period - 100, i * period, 100, 2048, False) for i in range(123)]
-                result = measure(ticks, period, 6, 100)
-                self.assertEqual(result["tps_passed"], period <= TICK)
+        # Over one minute, 0.01% is already too slow.
+        for seconds, period, periods, passed in (
+                (6, TICK, 0, True), (6, TICK + TICK // 200, 0, False), (6, TICK + TICK // 100, 1, False),
+                (60, TICK + TICK // 50_000, 0, True), (60, TICK + TICK // 10_000, 0, False)):
+            with self.subTest(seconds=seconds, period=period):
+                ticks = [WorldTick(i, i * period - 100, i * period, 100, 2048, False)
+                         for i in range(seconds * 20 + 3)]
+                result = measure(ticks, period, seconds, 100)
+                self.assertEqual(result["tps_passed"], passed)
                 self.assertEqual(result["whole_ticks_over_budget"], periods)
 
     def test_last_sliding_window_and_threshold(self):

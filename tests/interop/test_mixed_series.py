@@ -199,14 +199,14 @@ class MixedSeriesTests(unittest.TestCase):
         self.assertEqual(cleanup_transition([unrelated, after], wave), {"command_round_trip_ms": 80.0})
         self.assertIsNone(cleanup_transition([before, after], {}))
 
-    def test_summary_preserves_a_missed_deadline_hidden_by_rounding(self):
-        row = dict(name="hold-01-base", phase="play", passed=False, tps=19.999999999,
-                   tick_delta_ns=1, whole_ticks_over_budget=0, p95_ms=40, spawn_ms=89.5)
-        self.assertIn("| Fail | 20.000000 | +1 | 40.000000 | 89.500 | 0 |", mixed_row(row))
-        row.update(phase="hold", passed=True, tps=20, tick_delta_ns=0)
-        self.assertIn("| Pass | 20.000000 | +0 | 40.000000 | — | 0 |", mixed_row(row))
-        row.update(passed=False, tps=19.98, tick_delta_ns=60_010_010, whole_ticks_over_budget=1)
-        self.assertIn("| Fail | 19.980000 | +60010010 | 40.000000 | — | 1 |", mixed_row(row))
+    def test_summary_shows_how_far_the_schedule_slipped(self):
+        row = dict(name="hold-01-base", phase="play", passed=False, tps=19.999,
+                   schedule_slip_ns=5_000_000, whole_ticks_over_budget=0, p95_ms=40, spawn_ms=89.5)
+        self.assertIn("| Fail | 19.999000 | +5.000 | 40.000000 | 89.500 | 0 |", mixed_row(row))
+        row.update(phase="hold", passed=True, tps=19.999999999, schedule_slip_ns=-4_200)
+        self.assertIn("| Pass | 20.000000 | -0.004 | 40.000000 | — | 0 |", mixed_row(row))
+        row.update(passed=False, tps=19.98, schedule_slip_ns=60_010_010, whole_ticks_over_budget=1)
+        self.assertIn("| Fail | 19.980000 | +60.010 | 40.000000 | — | 1 |", mixed_row(row))
 
     def scored_hold(self, spawn_ns=50_000_000, *, motion_ok=True, status=0, late_tick=1399, late_ns=0, cadence="pass"):
         # One slow command can miss its own deadline without moving any P95
@@ -287,12 +287,17 @@ class MixedSeriesTests(unittest.TestCase):
         code, result, _, _ = self.scored_hold(motion_ok=False)
         self.assertEqual(code, 2)
         self.assertEqual(result["failed_checks"], {"hold-01-base": ["no_viewer_motion_gap_above_250_ms"]})
-        # The final tick costs one extra nanosecond. No full tick of delay
-        # accumulates, but the exact completion rate is still below 20.
-        code, result, rows, _ = self.scored_hold(late_ns=1)
-        self.assertEqual((code, result["passed"]), (2, False))
-        self.assertEqual([(r["passed"], r["tick_delta_ns"], r["whole_ticks_over_budget"]) for r in rows],
-                         [(True, 0, 0), (False, 1, 0)])
+        # A longer last tick is not a delay. The next one still starts on time.
+        code, result, rows, _ = self.scored_hold(late_ns=4_600_000)
+        self.assertEqual((code, result["passed"]), (0, True))
+        self.assertEqual([(r["passed"], r["tick_delta_ns"], r["schedule_slip_ns"]) for r in rows],
+                         [(True, 0, 0), (True, 4_600_000, 0)])
+        # The tick before it runs over, so the last one starts 5 ms behind schedule.
+        for late_ns, passed in ((53_999_999, True), (54_000_000, False)):
+            code, result, rows, _ = self.scored_hold(late_tick=1398, late_ns=late_ns)
+            self.assertEqual((code, result["passed"]), (0 if passed else 2, passed))
+            self.assertEqual([(r["passed"], r["schedule_slip_ns"], r["whole_ticks_over_budget"]) for r in rows],
+                             [(True, 0, 0), (passed, late_ns - 49_000_000, 0)])
         # Here the hold ends one tick short. The world catches up during the rest of the play interval.
         code, result, rows, _ = self.scored_hold(late_tick=1398, late_ns=98_000_000)
         self.assertEqual(code, 2)

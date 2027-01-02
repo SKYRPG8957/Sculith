@@ -349,12 +349,14 @@ and non-profiling runs in a comparison.
 python3 tests/interop/mixed_report.py /tmp/sculith-qa/base-1.json > /tmp/sculith-qa.csv
 ```
 
-The first-to-last completion rate is the number of complete tick intervals
-divided by their duration. The gate requires at least 20 TPS and a P95 of at
-most 50 ms in every sliding window of 100 consecutive world ticks.
-The mixed summary reports `whole_ticks_over_budget` in units of 50 ms.
-A 1 ms overrun and a 50 ms overrun both miss the TPS target. The reported
-counts are 0 and 1 respectively. In the CSV,
+The gate requires 20 TPS and a P95 of at most 50 ms in every sliding window of
+100 consecutive world ticks. The server starts ticks on a fixed 50 ms schedule
+and never early. An interval misses 20 TPS when its last tick starts 5 ms or
+more behind the schedule of the first (`schedule_slip_ns`), or when a whole tick
+is missing (`whole_ticks_over_budget`). Over one minute, a steady slowdown of
+0.01% is enough. The first-to-last completion rate also contains the difference
+in work between those two ticks, so it can fall just below 20 on a server that
+is on time. It is reported but not scored. In the CSV,
 `passed` covers those two interval targets. `trial_passed` includes every interval
 and all recorded workload checks, including the spawn tick and packet delivery.
 The play and hold rows share the same `trial_passed` and `failed_checks` values.

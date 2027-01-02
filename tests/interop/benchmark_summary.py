@@ -21,4 +21,4 @@ def mixed_row(row):
     spawn = f"{row['spawn_ms']:.3f}" if row["phase"] == "play" else "—"
     status = "Pass" if row["passed"] else "Fail"
     return (f"| {row['name']} | {row['phase']} | {status} | {row['tps']:.6f} | "
-            f"{row['tick_delta_ns']:+d} | {row['p95_ms']:.6f} | {spawn} | {row['whole_ticks_over_budget']} |")
+            f"{row['schedule_slip_ns'] / 1e6:+.3f} | {row['p95_ms']:.6f} | {spawn} | {row['whole_ticks_over_budget']} |")
